@@ -349,7 +349,10 @@ impl LiveSkatingView {
     pub(crate) fn update_audio(&mut self, dt: f32, state: skate2_audio::system::GameAudioState, world: Option<crate::game_audio::AudioWorldInput>,
         menu_sounds: Vec<skate2_core::ui::FeSoundRequest>, playlist: (&[u32], i32),
         music: Vec<skate2_core::ui::music_player::MusicRequest>) -> Option<(u32, i32)> {
-        let movie_sounds = self.marker_ui.as_mut().map(crate::marker_ui::MarkerUi::take_sounds).unwrap_or_default();
+        let movie_sounds = self.marker_ui.as_mut().map(|marker| {
+            marker.sample_revert_pop(&state, world.as_ref());
+            marker.take_sounds()
+        }).unwrap_or_default();
         let audio = self.audio.as_mut()?;
         if audio.exporting(){return None;}
         for request in menu_sounds.into_iter().chain(movie_sounds.into_iter()) {
@@ -431,18 +434,18 @@ impl LiveSkatingView {
 
     pub(crate) fn update_editor(&mut self, renderer:&GpuRenderer,scene:&mut GpuScene,
         now:Instant,character:&mut skate2_core::edit_skater_character::EditSkaterCharacter,
-        male:bool,body_key:u64,camera_key:u64,gesture:Option<u32>,grip_view:bool,near_plane:f32)->RenderResult<()> {
+        male:bool,body_key:u64,camera_key:u64,gesture:Option<u32>,grip_view:bool,turn:f32,near_plane:f32)->RenderResult<()> {
         if self.editor.is_none() {
             let mut editor=crate::edit_skater_room::EditSkaterRoomView::load(&self.mounts,male,now)?;
             let mut room_scene=editor.initialize(renderer)?;
             // Prepare a complete room before replacing the visible scene.
-            editor.update(renderer,&mut room_scene,&self.mounts,now,character,male,body_key,camera_key,gesture,grip_view,near_plane)?;
+            editor.update(renderer,&mut room_scene,&self.mounts,now,character,male,body_key,camera_key,gesture,grip_view,turn,near_plane)?;
             self.retained_world_scene=Some(std::mem::replace(scene,room_scene));
             self.editor=Some(editor);
             return Ok(());
         }
         self.editor.as_mut().ok_or("CAS room owner missing")?.update(
-            renderer,scene,&self.mounts,now,character,male,body_key,camera_key,gesture,grip_view,near_plane)
+            renderer,scene,&self.mounts,now,character,male,body_key,camera_key,gesture,grip_view,turn,near_plane)
     }
 
     pub(crate) fn close_editor(&mut self,scene:&mut GpuScene) {

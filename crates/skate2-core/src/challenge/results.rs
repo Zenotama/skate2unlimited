@@ -708,6 +708,14 @@ fn open_continue_retry_dialog(_: &mut Lua<World>, world: &mut World, call: &Nati
     };
     let challenge = world.closure.map_or(0, |activity| world.activities.activities[activity].key);
     let screen = end_screen(world, win, throwdown);
+    let fade_out = super::effects::FADE_OUT;
+    if crate::gap_to_meat::in_career(world, challenge)
+        && world.results.current().num_players == 1
+        && world.effects.params[fade_out].active
+    {
+        super::effects::reset_effect(world, fade_out);
+        world.effects.fade_amount = None;
+    }
     world.output(Output::OpenEndChallengeOptions(EndChallengeOptions { win, throwdown, challenge, screen }));
     none()
 }

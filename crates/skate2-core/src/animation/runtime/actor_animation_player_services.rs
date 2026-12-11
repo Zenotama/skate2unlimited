@@ -151,10 +151,12 @@ impl ActorAnimationStartSource for ActorAnimationPlayerServices<'_> {
             .map_err(PlayerAnimationError::Settings)
     }
     fn player_style(&mut self, player: u32) -> Result<u32, Self::Error> {
-        self.players
-            .settings
-            .try_style(player)
-            .map_err(PlayerAnimationError::Settings)
+        let style = self.players.settings.try_style(player).map_err(PlayerAnimationError::Settings)?;
+        if player == 0 && style == 1 {
+            let male = self.players.settings.try_character_is_male(player).map_err(PlayerAnimationError::Settings)?;
+            return Ok(crate::unlimited_animations::runtime_style(style, male));
+        }
+        Ok(style)
     }
     fn command_manager(&mut self) -> Result<Arc<Mutex<FaceCommandManager>>, Self::Error> {
         Ok(Arc::clone(&self.startup.managers.command))

@@ -444,6 +444,12 @@ impl MixerHost for Host<'_> {
 }
 
 /// The parts of `Sk8::Audio::AudioSystem` and `AudioCore` the HUD and menu sounds run through.
+struct FrontendPcmVoice {
+    key: u64,
+    samples: Arc<[f32]>,
+    cursor: usize,
+}
+
 pub struct AudioSystem {
     pub core: AudioCore,
     pub splicer: SpliceManager,
@@ -462,6 +468,9 @@ pub struct AudioSystem {
     /// AudioSystem constructor8250e39c: eSk8Character_Max.
     last_contest_leader: i32,
     fe_sounds: HashMap<u64, FeSound>,
+    frontend_pcm: HashMap<u64, Arc<[f32]>>,
+    frontend_pcm_voices: VecDeque<FrontendPcmVoice>,
+    frontend_pcm_enabled: fn() -> bool,
     fe_hud_splices: [FeHudSplice; 10],
     messages: VecDeque<AudioMessage>,
     initialized: bool,
@@ -651,6 +660,9 @@ impl AudioSystem {
             flange_voice: None,
             last_contest_leader: 100,
             fe_sounds: HashMap::new(),
+            frontend_pcm: HashMap::new(),
+            frontend_pcm_voices: VecDeque::new(),
+            frontend_pcm_enabled: || false,
             fe_hud_splices: [FeHudSplice::default(); 10],
             messages: VecDeque::new(),
             initialized: false,
@@ -920,16 +932,28 @@ impl AudioSystem {
 
     /// `PlayMenuSound` 0x82504dd0: posts `cMsgPlayMenuSound` to the audio event broadcaster.
     pub fn play_menu_sound(&mut self, key: u64, looping: bool) {
+        if !looping && (self.frontend_pcm_enabled)() && let Some(samples) = self.frontend_pcm.get(&key) {
+            if self.frontend_pcm_voices.len() == 10 {
+                self.frontend_pcm_voices.pop_front();
+            }
+            self.frontend_pcm_voices.push_back(FrontendPcmVoice { key, samples: Arc::clone(samples), cursor: 0 });
+            return;
+        }
         self.messages.push_back(AudioMessage::PlayMenuSound { key, looping });
     }
 
     /// `StopMenuSound` 0x82504e20.
     pub fn stop_menu_sound(&mut self, key: u64) {
+        self.frontend_pcm_voices.retain(|voice| voice.key != key);
         self.messages.push_back(AudioMessage::StopMenuSound { key });
     }
 
     /// `FE::GlobalFEPlaySound` 0x826150b0: plays only keys whose `fe` collection names a sound.
     pub fn global_fe_play_sound(&mut self, key: u64, looping: bool) {
+        if !looping && (self.frontend_pcm_enabled)() && self.frontend_pcm.contains_key(&key) {
+            self.play_menu_sound(key, false);
+            return;
+        }
         if let Some(sound) = self.fe_sounds.get(&key) {
             if sound.fe_splice != 0 || sound.menu_splice != 0 || sound.hom_splice != 0 || sound.logo_type != 0 {
                 self.play_menu_sound(key, looping);
@@ -939,6 +963,7 @@ impl AudioSystem {
 
     /// `FE::GlobalFEStopSound` 0x826151a0: the same gate, then `StopMenuSound`.
     pub fn global_fe_stop_sound(&mut self, key: u64) {
+        self.frontend_pcm_voices.retain(|voice| voice.key != key);
         if let Some(sound) = self.fe_sounds.get(&key) {
             if sound.fe_splice != 0 || sound.menu_splice != 0 || sound.hom_splice != 0 || sound.logo_type != 0 {
                 self.stop_menu_sound(key);
@@ -2201,11 +2226,17 @@ impl AudioSystem {
         emitter_system.update(t, microphones.microphones[0].cur_position, key, emitters, &mut io);
     }
 
+    pub fn set_frontend_pcm(&mut self, samples: HashMap<u64, Arc<[f32]>>, enabled: fn() -> bool) {
+        self.frontend_pcm = samples;
+        self.frontend_pcm_enabled = enabled;
+    }
+
     /// One 256-frame block of the mastering voice, folded to stereo the way RWAC's
     /// `FoldDownMapper` 6-to-2 map does it (`sFoldDownMaps` 28..33: L = C * 0.707, + FL, + SL).
     /// AEMS, the `GlobalEffects` LFOs, Pathfinder, a movie's audio renderer and the skateboards'
     /// grain players run as the frame's `TIMERSTAGE_BEFORECOMMANDS` timers.
     pub fn render_stereo(&mut self, out: &mut Vec<f32>) {
+        let start = out.len();
         let gain = f32::from_bits(0x3f34_fdf4);
         let Self { core, players, rng, aems, global_effects, music, master_sub_mix, movie, .. } = self;
         let frame = core.render_frame_with(|core, id, period| {
@@ -2228,6 +2259,22 @@ impl AudioSystem {
             out.push(center * gain + front_left + surround_left);
             out.push(center * gain + front_right + surround_right);
         }
+        if self.frontend_pcm_voices.is_empty() {
+            return;
+        }
+        if !(self.frontend_pcm_enabled)() {
+            self.frontend_pcm_voices.clear();
+            return;
+        }
+        let gain = self.state.sfx_volume.clamp(0.0, 1.0).powi(2);
+        self.frontend_pcm_voices.retain_mut(|voice| {
+            let count = (voice.samples.len() - voice.cursor).min(out.len() - start);
+            for (output, sample) in out[start..start + count].iter_mut().zip(&voice.samples[voice.cursor..voice.cursor + count]) {
+                *output += sample * gain;
+            }
+            voice.cursor += count;
+            voice.cursor < voice.samples.len()
+        });
     }
 }
 

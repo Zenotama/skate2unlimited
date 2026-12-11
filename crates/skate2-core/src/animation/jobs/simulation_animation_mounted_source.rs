@@ -64,7 +64,7 @@ where
     fn read_animation(&mut self, source_path: &str) -> Result<Box<[u8]>, Self::Error> {
         self.mounts
             .read_path(source_path)
-            .map(Vec::into_boxed_slice)
+            .map(|bytes| crate::unlimited_animations::bank(source_path, bytes).into_boxed_slice())
             .map_err(MountedAnimationSourceError::Mount)
     }
     fn require_job_manager(&mut self) -> Result<Arc<AnimationJobManager>, Self::Error> {

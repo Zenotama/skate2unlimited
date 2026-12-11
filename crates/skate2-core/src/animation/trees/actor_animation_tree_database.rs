@@ -19,7 +19,13 @@ impl FacePlaybackData {
         name: &FastString36,
         construction_map: &[(FastString30, FastString30)],
     ) -> Result<Option<AnimationNodeHandle>, AnimationTreeError> {
+        let alias = crate::unlimited_animations::offboard_alias(name);
         for database in &self.databases {
+            if let Some(alias) = alias
+                && let Some(node) = construct_database_tree(database, pool, &alias, construction_map)?
+            {
+                return Ok(Some(node));
+            }
             if let Some(node) = construct_database_tree(database, pool, name, construction_map)? {
                 return Ok(Some(node));
             }

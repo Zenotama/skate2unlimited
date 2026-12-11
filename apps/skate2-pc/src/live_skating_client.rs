@@ -350,10 +350,15 @@ pub(crate) fn run(root: &std::path::Path) -> RenderResult<()> {
     let dlc = crate::dlc_link::DlcLinks::mount_linked(&mounts);
     // PC: a linked Skate 3 folder's districts join after the downloadable content.
     let skate3 = crate::skate3_link::Skate3Link::mount_linked(&mounts);
-    if let Ok(exe) = std::env::current_exe()
-        && let Err(error) = skate2_core::beta_wardrobe::mount(&mounts, &exe.with_file_name("custom"))
-    {
-        eprintln!("Skate 2 Beta Wardrobe: {error}");
+    if let Ok(exe) = std::env::current_exe() {
+        let custom = exe.with_file_name("custom");
+        if let Err(error) = skate2_core::beta_wardrobe::mount(&mounts, &custom) {
+            eprintln!("Skate 2 Beta Wardrobe: {error}");
+        }
+        skate2_core::cut_activities::mount(&mounts, &custom);
+        if let Err(error) = skate2_core::gap_to_meat::mount(&mounts, &custom) {
+            eprintln!("Gap to Meat: {error}");
+        }
     }
     let terrain_catalog = WorldStreamCatalog::new();
     // `SyncLoadProxyWorldStream`'s order and proxy map precede the world
@@ -4329,7 +4334,7 @@ impl LiveSkatingClient {
                 u64::try_from(self.accumulator.as_nanos()%self.step.as_nanos()).expect("frontend fraction fits u64"));
         } else if let Some(editor_view)=self.session.edit_skater_view()? {
             changed = true;
-            let (character,male,body,camera,gesture)=self.session.edit_skater_character()
+            let (character,male,body,camera,gesture,turn)=self.session.edit_skater_character()
                 .ok_or("Edit Skater character missing")?;
             if matches!(self.controls_demo, Some(ControlsDemo::EditSkaterRemoveShirt))
                 && self.frontend_demo_ticks >= 1000 {
@@ -4348,7 +4353,7 @@ impl LiveSkatingClient {
                 eprintln!("Eye-color diagnostic completed: {:?}", editor_view.rows.first());
             }
             // CAS camera constructor82f54320: normal near plane .05.
-            view.update_editor(renderer,scene,now,character,male,body,camera,gesture,editor_view.grip_view,0.05)?;
+            view.update_editor(renderer,scene,now,character,male,body,camera,gesture,editor_view.grip_view,turn,0.05)?;
             let (intro,outro)=view.update_editor_ui(renderer,scene,now,&editor_view)?;
             self.session.acknowledge_frontend_scene_ready();
             self.session.acknowledge_edit_skater_movie(intro,outro);

@@ -12,9 +12,26 @@ impl<T, C> SelectedLiveSession<T, C> {
     }
 
     pub(super) fn open_mods(&mut self) {
-        let mut packs = Vec::new();
+        let mut packs = vec![
+            Pack { title: "Board Size".into(), description: String::new() },
+            Pack { title: "Hair".into(), description: String::new() },
+            Pack { title: "Hoodie".into(), description: String::new() },
+            Pack { title: "Revert Pop Glitch".into(), description: String::new() },
+        ];
         if self.inner.assets.as_ref().is_some_and(|assets| crate::beta_wardrobe::installed(&assets.mounts)) {
             packs.push(Pack { title: "Skate 2 Beta Wardrobe".into(), description: String::new() });
+        }
+        if crate::skate3::linked().is_some_and(|data| data.has_beta_wardrobe()) {
+            packs.push(Pack { title: "Skate 3 Beta Wardrobe".into(), description: String::new() });
+        }
+        if self.inner.assets.as_ref().is_some_and(|assets| crate::cut_activities::installed(&assets.mounts)) {
+            packs.push(Pack { title: "Cut Activities".into(), description: String::new() });
+        }
+        if self.inner.assets.as_ref().is_some_and(|assets| crate::gap_to_meat::installed(&assets.mounts)) {
+            packs.push(Pack { title: "Gap to Meat".into(), description: String::new() });
+        }
+        if crate::beta_audio::installed() {
+            packs.push(Pack { title: "Beta Audio".into(), description: String::new() });
         }
         if let Some(menu) = self.main_menu.as_mut() {
             menu.dlc = Some(dlc_menu::Controller::new_mods(packs));

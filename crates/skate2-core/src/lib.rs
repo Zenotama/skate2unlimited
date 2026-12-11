@@ -16,6 +16,13 @@ pub mod challenge;
 #[path = "dlc/dlc.rs"]
 pub mod dlc;
 pub mod beta_wardrobe;
+pub mod beta_audio;
+pub mod cut_activities;
+pub mod gap_to_meat;
+mod hoodie;
+mod hair_choices;
+mod board_size;
+mod unlimited_animations;
 mod beta_piercings;
 #[path = "skate3/skate3.rs"]
 pub mod skate3;

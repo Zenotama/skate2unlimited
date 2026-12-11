@@ -266,20 +266,24 @@ pub(crate) fn list_key(world: &World, id: i32) -> u64 {
 /// `challenges` keys (`ConvertSignpostKeyToChallengeKey`), those without one left out.
 pub(crate) fn challenges_in_list(world: &World, id: i32) -> Vec<u64> {
     let db = &world.db;
-    let Some(refs) = db.attribute(
+    let mut challenges: Vec<u64> = db.attribute(
         class::PROGRESSION_LISTS,
         list_key(world, id),
         field::LIST_CHALLENGES,
-    ) else {
-        return Vec::new();
-    };
-    (0..refs.len())
-        .filter_map(|i| refs.ref_spec(i).map(|(_, signpost)| signpost))
-        .filter(|&signpost| {
-            db.layout_byte(class::PROGRESSION_CHALLENGES, signpost, UNLISTED_BYTE) == 0
-        })
-        .filter_map(|signpost| map_icons::challenge_key(world, signpost))
-        .collect()
+    ).into_iter().flat_map(|refs| {
+        (0..refs.len()).filter_map(move |i| refs.ref_spec(i).map(|(_, signpost)| signpost))
+    })
+    .filter(|&signpost| db.layout_byte(class::PROGRESSION_CHALLENGES, signpost, UNLISTED_BYTE) == 0)
+    .filter_map(|signpost| map_icons::challenge_key(world, signpost))
+    .collect();
+    let gap = crate::gap_to_meat::CHALLENGE;
+    if id == crate::gap_to_meat::BONUS_LIST
+        && crate::gap_to_meat::in_career(world, gap)
+        && !challenges.contains(&gap)
+    {
+        challenges.push(gap);
+    }
+    challenges
 }
 
 /// `challenges.Title`, `ID_COMMON_UNKNOWN` without one.

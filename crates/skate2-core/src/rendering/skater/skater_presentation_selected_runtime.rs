@@ -200,7 +200,7 @@ impl SelectedPresentationRuntime {
             .ok_or(E::Missing("LOD 0 model bounds"))?;
         local_bounds.minimum[1] -= 1.0;
         local_bounds.maximum[1] -= 1.0;
-        let palette = CharacterPalette::new(
+        let mut palette = CharacterPalette::new(
             scene,
             &CharacterHierarchy {
                 bone_names: hierarchy.bone_names,
@@ -208,6 +208,7 @@ impl SelectedPresentationRuntime {
             policy.lod,
         )
         .map_err(E::Palette)?;
+        palette.bake_board_size();
         let offsets = animation
             .offsets
             .as_ref()

@@ -36,6 +36,7 @@ mod sponsor_overlay_movie;
 mod slappys_movie;
 mod skate_profile_movie;
 mod letterbox;
+mod revert_pop;
 mod main_movie;
 mod extras_movie;
 mod dlc_movie;
@@ -343,6 +344,7 @@ pub(crate) struct MarkerUi {
     jolt: skate2_core::ui::apt_jolt::HudJolt,
     textures: Textures,
     fps_font: String,
+    revert_pop: revert_pop::Tracker,
     fps_cached: Option<(u32, (u32, u32))>,
     /// The career's HUD state (objective, sign-up prompt, poster, choice).
     career: Option<skate2_core::CareerHud>,
@@ -1156,6 +1158,7 @@ impl MarkerUi {
             jolt: Default::default(),
             textures,
             fps_font,
+            revert_pop: Default::default(),
             fps_cached: None,
             career: None,
             hud: Default::default(),
@@ -2209,6 +2212,11 @@ impl MarkerUi {
             // gFEStateInfo[44], [45], [68] and [69]: mShowHUD Hide.
             || self.online_hub.open() || self.skate_profile.open() || (self.main.is_none() && self.online_hub_dim)
     }
+    pub(crate) fn sample_revert_pop(&mut self, state: &skate2_audio::system::GameAudioState,
+        world: Option<&crate::game_audio::AudioWorldInput>) {
+        self.revert_pop.sample(state, world);
+    }
+
     fn draw_geometry(&self, renderer: &GpuRenderer, scene: &mut GpuScene) -> RenderResult<()> {
         let mut batches = Vec::new();
         if self.trick_guide.open() {
@@ -2448,6 +2456,11 @@ impl MarkerUi {
         }
         if let Some(tutorial) = &self.fmv.tutorial {
             flatten_projected(&self.assets,tutorial,fmv_tutorial_movie::PLACEMENT,Colour::default(),renderer.dimensions(),&mut batches,true,None)?;
+        }
+        if let Some(font) = self.assets.fonts.values().find(|font| font.file.eq_ignore_ascii_case("helvetica_presto"))
+            .or_else(|| self.assets.fonts.get(&self.fps_font))
+        {
+            self.revert_pop.draw(&self.assets, font, renderer.dimensions(), &mut batches);
         }
         renderer.update_marker_ui(scene, &self.textures, batches)
     }

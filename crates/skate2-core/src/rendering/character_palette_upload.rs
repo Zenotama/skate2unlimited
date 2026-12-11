@@ -73,6 +73,7 @@ pub struct CharacterPalette {
     deck_matrix: Option<AnimationMatrix>,
     /// The deck's world matrix the last publication placed it at.
     deck_world: Option<AnimationMatrix>,
+    board_size_preview: bool,
 }
 /// Host publication ownership; distinct palettes may share the same asset scene.
 #[derive(Clone, Debug)]
@@ -187,6 +188,7 @@ impl CharacterPalette {
             deck_bone,
             deck_matrix: None,
             deck_world: None,
+            board_size_preview: false,
         })
     }
     #[must_use]
@@ -251,6 +253,38 @@ impl CharacterPalette {
         Ok(true)
     }
 
+    pub(crate) fn set_board_size_preview(&mut self) {
+        self.board_size_preview = true;
+    }
+
+    fn board_scale(&self) -> Option<crate::board_size::BoardScale> {
+        let steps = crate::board_size::current();
+        if steps == [crate::board_size::STOCK; 2] {
+            return None;
+        }
+        let inverse = self.skinning.hierarchy_inverse_bind_pose.get(self.deck_bone?)?;
+        crate::board_size::BoardScale::new(inverse, steps)
+    }
+
+    pub(crate) fn bake_board_size(&mut self) {
+        let Some(scale) = self.board_scale() else { return };
+        let mut uses = vec![0; self.skinning.hierarchy_inverse_bind_pose.len()];
+        for part in &self.skinning.parts {
+            let component = &self.scene.components[part.component_index];
+            let bit = if crate::board_size::board_component(&component.name) { 1 } else { 2 };
+            for &bone in &part.bone_remap {
+                if let Some(used) = uses.get_mut(bone) {
+                    *used |= bit;
+                }
+            }
+        }
+        for (matrix, used) in Arc::make_mut(&mut self.skinning.hierarchy_inverse_bind_pose).iter_mut().zip(uses) {
+            if used == 1 {
+                scale.apply(matrix);
+            }
+        }
+    }
+
     /// `UpdateBoneTransforms827efb78`: fill every selected part from the actual
     /// synchronized hierarchy output, including the saved hips at slot zero.
     ///
@@ -273,11 +307,18 @@ impl CharacterPalette {
         self.published = false;
         self.transforms_complete = false;
         self.deck_matrix = self.deck_bone.and_then(|bone| matrices.get(bone).copied());
+        let preview = if self.board_size_preview { self.board_scale() } else { None };
         for (index, part) in self.parts.iter_mut().enumerate() {
-            part.matrices = Some(
-                self.scene
-                    .pack_skin_matrices(&self.skinning, index, matrices)?,
-            );
+            let mut packed = self.scene.pack_skin_matrices(&self.skinning, index, matrices)?;
+            let component = &self.scene.components[self.skinning.parts[index].component_index];
+            if let Some(scale) = &preview
+                && crate::board_size::board_component(&component.name)
+            {
+                for matrix in &mut packed {
+                    scale.apply(matrix);
+                }
+            }
+            part.matrices = Some(packed);
         }
         self.transforms_complete = true;
         Ok(())

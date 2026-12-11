@@ -7,7 +7,17 @@ use std::sync::Arc;
 pub type EditSkaterCharacterResult<T> = Result<T,Box<dyn std::error::Error>>;
 
 pub fn compose_recipe(db:&CacPartDb,parts:&[CacPartId;26],
-    customizations:skate2_formats::recipe::CharacterCustomizations)->EditSkaterCharacterResult<CharacterRecipe> {
+    mut customizations:skate2_formats::recipe::CharacterCustomizations)->EditSkaterCharacterResult<CharacterRecipe> {
+    // The retired ASI shine switch stored the previous highlight in this reserved colour record.
+    if let Some(index) = customizations.colours.iter().position(|colour| colour.key == -3302) {
+        let old = customizations.colours.remove(index);
+        if old.material_id != 0
+            && let Some(hair) = customizations.colours.iter_mut().find(|colour| colour.key == 1)
+            && hair.highlight_rgb_bits == [1.0_f32.to_bits(); 3]
+        {
+            hair.highlight_rgb_bits = old.highlight_rgb_bits;
+        }
+    }
     let mut recipe=db.master.clone();
     recipe.components.clear();recipe.clone_type=2;recipe.packed_size=0;
     recipe.has_customizations=true;recipe.customizations=Some(customizations);
@@ -15,8 +25,10 @@ pub fn compose_recipe(db:&CacPartDb,parts:&[CacPartId;26],
     let mut piercings: Vec<_> = crate::beta_piercings::saved_models(db, custom).collect();
     for (slot, id) in parts.iter().copied().enumerate() {
         let Some(component) = db.master.components.iter().find(|p| p.name == SLOT_NAMES[slot]) else { continue };
-        let mut selected = component.clone();
-        selected.models.clear();
+        let mut selected = skate2_formats::recipe::CharacterComponent {
+            name: component.name.clone(),
+            models: Vec::new(),
+        };
         let mut add = |id| -> EditSkaterCharacterResult<()> {
             selected.models.push(compose_model(db, component, id, custom)?);
             Ok(())
@@ -39,6 +51,7 @@ pub fn compose_recipe(db:&CacPartDb,parts:&[CacPartId;26],
             recipe.components.push(selected);
         }
     }
+    crate::hoodie::transfer_shirt(db, parts, &mut recipe);
     recipe.components.sort_by_key(|p|skate2_formats::hash::rw_hash32_string(&p.name));
     if recipe.components.is_empty(){return Err("CAS assembled recipe contains no components".into());}
     Ok(recipe)
@@ -168,7 +181,8 @@ impl EditSkaterCharacter {
         let scene=Arc::new(scene);
         let mut finalized=FinalizedRecipeScene::new(Arc::clone(&scene));
         finalized.try_finalize(2).map_err(|e|format!("CAS finalize: {e:?}"))?;
-        let palette=CharacterPalette::new(scene,hierarchy,0)?;
+        let mut palette=CharacterPalette::new(scene,hierarchy,0)?;
+        palette.set_board_size_preview();
         let mut materials=CharacterMaterialAdmission::try_new(&finalized,&palette,vault,cvars)?;
         materials.try_construct_cas()?;
         Ok(Self{recipe:Arc::new(recipe),palette,materials,finalized:Arc::new(finalized)})

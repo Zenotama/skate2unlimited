@@ -250,6 +250,9 @@ fn index_of(player: i32) -> Option<usize> {
 /// dynamically chosen competitors with a profile, else `Num_Competitors` (`0x825ad2a0`), the
 /// `Competitors` array's length.
 pub(crate) fn num_competitors(world: &World, activity: usize) -> u32 {
+    if crate::gap_to_meat::solo_activity(world, activity) {
+        return 0;
+    }
     if uses_dynamic_competitors(world, activity) {
         return world.competitors.infos.iter().flatten().filter(|i|i.profile_name.is_some()).count() as u32;
     }

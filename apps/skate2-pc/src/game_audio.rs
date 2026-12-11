@@ -133,23 +133,27 @@ fn fe_sounds(db: &AttribDb) -> (HashMap<u64, FeSound>, HashMap<String, u64>) {
 }
 
 /// The banks of one `data\audio` splicer archive.
-fn splicer_banks(root: &Path, archive: &str, banks: &[(&str, usize)]) -> Result<Vec<(String, usize, Arc<[u8]>)>, String> {
+fn splicer_banks(root: &Path, archive: &str, banks: &[(&str, usize)], beta: Option<&MountedBig>) -> Result<Vec<(String, usize, Arc<[u8]>)>, String> {
     let big = MountedBig::open(root.join("data/audio").join(archive), false).map_err(|e| format!("{archive}: {e}"))?;
     banks
         .iter()
-        .map(|&(name, slot)| big.read_path(name).map(|bytes| (name.to_owned(), slot, Arc::from(bytes))).map_err(|e| format!("{name}: {e}")))
+        .map(|&(name, slot)| {
+            beta_world_file(beta, archive, name).map_or_else(|| big.read_path(name), Ok)
+                .map(|bytes| (name.to_owned(), slot, Arc::from(bytes))).map_err(|e| format!("{name}: {e}"))
+        })
         .collect()
 }
 
 /// `data\audio\grains.big`'s `.grain` files, which the skateboards' `LoadDataForSurface` loads by
 /// their `GrainFile` name, and the loose `data\audio` samples and seek tables (`.snr`, `.sek`)
 /// the wheels load by name (`AudioAssetManager::SyncLoad`, `FileLoader::SyncLoad`).
-fn grain_files(root: &Path) -> Result<GrainFiles, String> {
+fn grain_files(root: &Path, beta: Option<&MountedBig>) -> Result<GrainFiles, String> {
     let big = MountedBig::open(root.join("data/audio/grains.big"), false).map_err(|e| format!("grains.big: {e}"))?;
     let mut files = GrainFiles::new();
     for entry in &big.archive().entries {
         let BigEntryKey::Name(name) = &entry.key else { continue };
-        let bytes = big.read_entry(entry).map_err(|e| format!("{name}: {e}"))?;
+        let bytes = beta_world_file(beta, "grains.big", name).map_or_else(|| big.read_entry(entry), Ok)
+            .map_err(|e| format!("{name}: {e}"))?;
         files.insert(name.to_lowercase(), GrainData { bytes: Arc::from(bytes) });
     }
     let audio = skate2_formats::host_path::on_disk(&root.join("data/audio"));
@@ -256,7 +260,24 @@ const CROWD_BANKS: [(&str, &str); 11] = [
     ("crowds.big", "arena_ohhs.abk"),
 ];
 
-fn big_file(root: &Path, big: &str, name: &str) -> Result<Vec<u8>, String> {
+fn beta_world_file(beta: Option<&MountedBig>, archive: &str, name: &str) -> Option<Vec<u8>> {
+    let pack = beta?;
+    let (canonical_archive, member) = [
+        ("skateboard.big", "board_scrapes.abk"),
+        ("grains.big", "asphalt_rough_soft.grain"),
+        ("grains.big", "concrete_aggregate_soft.grain"),
+        ("rolling.big", "patchbank_rolling_surfaces.abk"),
+        ("splicercollision.big", "skate_collisions.bnk"),
+        ("splicercollision.big", "skate_metal.bnk"),
+        ("vehicle.big", "traffic_skid.abk"),
+    ].into_iter().find(|&(source, member)| archive.eq_ignore_ascii_case(source) && name.eq_ignore_ascii_case(member))?;
+    pack.read_path(&format!("world/{canonical_archive}/{member}")).ok()
+}
+
+fn big_file(root: &Path, big: &str, name: &str, beta: Option<&MountedBig>) -> Result<Vec<u8>, String> {
+    if let Some(bytes) = beta_world_file(beta, big, name) {
+        return Ok(bytes);
+    }
     let archive = MountedBig::open(root.join("data/audio").join(big), false).map_err(|e| format!("{big}: {e}"))?;
     let entry = archive
         .archive()
@@ -270,7 +291,7 @@ fn big_file(root: &Path, big: &str, name: &str) -> Result<Vec<u8>, String> {
 /// `Sk8EmitterSystem::LoadGameFiles` 0x824e9e00's data files, in its order.
 const EMITTER_DATA_FILES: [&str; 5] = ["sfx.ems", "reverb.ems", "music.ems", "speakers.ems", "crowds.ems"];
 
-fn aems_files(root: &Path) -> Result<AemsFiles, String> {
+fn aems_files(root: &Path, beta: Option<&MountedBig>) -> Result<AemsFiles, String> {
     let mut files = AemsFiles::default();
     for name in EMITTER_DATA_FILES {
         let bytes = skate2_formats::host_path::read(&skate2_formats::host_path::on_disk(&root.join("data/audio").join(name))).map_err(|e| format!("{name}: {e}"))?;
@@ -285,19 +306,19 @@ fn aems_files(root: &Path) -> Result<AemsFiles, String> {
         }
     }
     for (big, name) in AEMS_INTERFACES {
-        files.interfaces.push((name.to_owned(), big_file(root, big, name)?));
+        files.interfaces.push((name.to_owned(), big_file(root, big, name, beta)?));
     }
     for (big, name) in AEMS_BANKS {
-        files.banks.push((name.to_owned(), Arc::from(big_file(root, big, name)?)));
+        files.banks.push((name.to_owned(), Arc::from(big_file(root, big, name, beta)?)));
     }
     for (big, name) in DMO_BANKS {
-        files.banks.push((name.to_owned(), Arc::from(big_file(root, big, name)?)));
+        files.banks.push((name.to_owned(), Arc::from(big_file(root, big, name, beta)?)));
     }
     for (big, name) in MOMENTS_BANKS {
-        files.banks.push((name.to_owned(), Arc::from(big_file(root, big, name)?)));
+        files.banks.push((name.to_owned(), Arc::from(big_file(root, big, name, beta)?)));
     }
     for (big, name) in VEHICLE_BANKS.iter().chain(&CROWD_BANKS) {
-        files.asset_files.push((name.to_string(), Arc::from(big_file(root, big, name)?)));
+        files.asset_files.push((name.to_string(), Arc::from(big_file(root, big, name, beta)?)));
     }
     Ok(files)
 }
@@ -324,15 +345,24 @@ fn load_system(mounts: &MountSet) -> Result<(AudioSystem, HashMap<String, u64>, 
     let banks = MountedBig::open(root.join("data/audio/splicerfe.big"), false).map_err(|e| e.to_string())?;
     let fe_bank: Arc<[u8]> = banks.read_path("Sk82_FE.bnk").map_err(|e| format!("Sk82_FE.bnk: {e}"))?.into();
     let menu_bank: Arc<[u8]> = banks.read_path("sk8_menu.bnk").map_err(|e| format!("sk8_menu.bnk: {e}"))?.into();
-    let mut world_banks = splicer_banks(&root, "splicerskateboard.big", &SKATEBOARD_BANKS)?;
-    world_banks.extend(splicer_banks(&root, "splicercollision.big", &COLLISION_BANKS)?);
+    let beta = skate2_core::beta_audio::archive_path().filter(|path| path.is_file()).and_then(|path| {
+        MountedBig::open(path, false).inspect_err(|error| eprintln!("Beta Audio: {error}")).ok()
+    });
+    // Capture the world switch once. Linking other content can restart audio without restarting the game.
+    static BETA_WORLD: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let world_beta = beta.as_ref().filter(|_| *BETA_WORLD.get_or_init(|| skate2_core::beta_audio::choices()[1]));
+    let mut world_banks = splicer_banks(&root, "splicerskateboard.big", &SKATEBOARD_BANKS, world_beta)?;
+    world_banks.extend(splicer_banks(&root, "splicercollision.big", &COLLISION_BANKS, world_beta)?);
     let mix_map = skate2_formats::host_path::read(&skate2_formats::host_path::on_disk(&root.join("data/audio/MixMapSK8.mxb"))).map_err(|e| format!("MixMapSK8.mxb: {e}"))?;
-    let grains = grain_files(&root)?;
-    let aems = aems_files(&root)?;
+    let grains = grain_files(&root, world_beta)?;
+    let aems = aems_files(&root, world_beta)?;
     // `skater.vlt` and the challenge Vaults the contests' audio reads `challenges` from.
     let db = AttribDb::load_career(mounts).map_err(|e| e.to_string())?;
-    let (sounds, globals) = fe_sounds(&db);
+    let (sounds, mut globals) = fe_sounds(&db);
     let mut system = AudioSystem::new();
+    if let Some(pack) = beta.as_ref() {
+        system.set_frontend_pcm(beta_frontend_cues(pack, &mut globals), skate2_core::beta_audio::menu_enabled);
+    }
     system.set_hom_banks(hom_banks(&root)?);
     // `rw::core::filesys` for the streamed ambience beds and `ambienceresident.big`; with Skate 3
     // data linked, its own ambience data for its districts.
@@ -342,6 +372,28 @@ fn load_system(mounts: &MountSet) -> Result<(AudioSystem, HashMap<String, u64>, 
     system.set_skate3_attributes(skate3.as_deref().map(skate3_vault));
     system.enter_world(Vault::new(Some(Box::new(VaultSource(Arc::new(db))))), fe_bank, menu_bank, world_banks, mix_map, sounds, grains, aems)?;
     Ok((system, globals, files))
+}
+
+fn beta_frontend_cues(pack: &MountedBig, globals: &mut HashMap<String, u64>) -> HashMap<u64, Arc<[f32]>> {
+    let mut cues = HashMap::new();
+    for entry in &pack.archive().entries {
+        let BigEntryKey::Name(path) = &entry.key else { continue };
+        let path = path.replace('\\', "/").to_ascii_lowercase();
+        let Some(name) = path.strip_prefix("frontend/audio/cues/fe_sound_").and_then(|name| name.strip_suffix(".pcm"))
+        else { continue };
+        if name.is_empty() || !name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_') {
+            continue;
+        }
+        let Ok(bytes) = pack.read_entry(entry) else { continue };
+        if bytes.is_empty() || bytes.len() % 4 != 0 || bytes.len() > 3 * MIX_RATE as usize * 4 {
+            continue;
+        }
+        let key = string_hash64(name);
+        let samples = bytes.chunks_exact(2).map(|sample| f32::from(i16::from_le_bytes([sample[0], sample[1]])) / 32768.).collect();
+        cues.insert(key, samples);
+        globals.insert(format!("FE_SOUND_{}", name.to_ascii_uppercase()), key);
+    }
+    cues
 }
 
 /// PC port: a linked Skate 3 data folder's attributes, as the audio reads them.

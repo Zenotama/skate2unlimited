@@ -112,6 +112,9 @@ pub enum Row {
     SfxVolume,
     DialogueVolume,
     MusicVolume,
+    BetaMenuAudio,
+    BetaWorldAudio,
+    BetaOffboard,
     PostFx,
     Fisheye,
     FrameRateCap,
@@ -200,7 +203,7 @@ impl Row {
             | Self::MiniMap | Self::Hud | Self::OffboardYAxis | Self::Vibration | Self::ShowLobbyChat
             | Self::ShowGhostPlayers | Self::SkateDuringTurnWait | Self::StickMultiplier | Self::PhysicsMode | Self::Difficulty
             | Self::Weather | Self::PuddlePhysics | Self::OnlineSpeed | Self::ShuvBounce | Self::PollingRate
-            | Self::BackgroundInput => "selector",
+            | Self::BackgroundInput | Self::BetaMenuAudio | Self::BetaWorldAudio | Self::BetaOffboard => "selector",
         }
     }
     /// `gGameOptionsItems`' title id; the PC rows carry literal text.
@@ -216,6 +219,9 @@ impl Row {
             Self::SfxVolume => "ID_GAMESETTINGS_SFXVOLUME",
             Self::DialogueVolume => "ID_GAMESETTINGS_DIALOGVOLUME",
             Self::MusicVolume => "ID_GAMESETTINGS_MUSICVOLUME",
+            Self::BetaMenuAudio => "Beta Menu & Challenge",
+            Self::BetaWorldAudio => "Beta World Sounds (Restart)",
+            Self::BetaOffboard => "Beta Off-Board Transitions",
             Self::PostFx => "PostFX",
             Self::Fisheye => "Fisheye",
             Self::FrameRateCap => "Frame Rate Cap",
@@ -293,11 +299,15 @@ const IN_GAME_LINKED: &[Row] = &[
 ];
 /// Physics Settings: Skate 3's difficulty and Pre-patch Shuvit Bounce only under Skate 3's physics.
 const PHYSICS_SKATE2: &[Row] = &[Row::PhysicsMode];
+const PHYSICS_SKATE2_BETA: &[Row] = &[Row::PhysicsMode, Row::BetaOffboard];
 const PHYSICS_SKATE3: &[Row] = &[Row::PhysicsMode, Row::Difficulty, Row::ShuvBounce];
 /// Weather Settings: the rain's volume only where there is rain to hear.
 const WEATHER_DRY: &[Row] = &[Row::Weather];
 const WEATHER_RAIN: &[Row] = &[Row::Weather, Row::RainVolume, Row::PuddlePhysics];
 const AUDIO: &[Row] = &[Row::SfxVolume, Row::DialogueVolume, Row::MusicVolume];
+const BETA_AUDIO: &[Row] = &[
+    Row::SfxVolume, Row::DialogueVolume, Row::MusicVolume, Row::BetaMenuAudio, Row::BetaWorldAudio,
+];
 /// `gGameOptionsScreens` rows 7, 3 and 5 without `eSk8FEGameOption_VideoCalibration`, whose
 /// FE state 0 calibration screen is not ported. The PC Field of View row is last, in a game only.
 const VIDEO_MAIN_MENU: &[Row] = &[Row::Subtitles, Row::WeatherSettings, Row::OnlineSpeed];
@@ -382,6 +392,8 @@ pub struct Snapshot {
     pub modes: PcGameplayModes,
     /// Skate 3 data is linked, so Physics Settings shows.
     pub skate3_linked: bool,
+    pub beta_audio: Option<[bool; 2]>,
+    pub beta_offboard: Option<bool>,
 }
 impl Snapshot {
     #[must_use]
@@ -394,6 +406,7 @@ impl Snapshot {
                 (false, true) => FRONT_END_LINKED,
                 (false, false) => FRONT_END,
             },
+            Page::Audio if self.beta_audio.is_some() => BETA_AUDIO,
             Page::Audio => AUDIO,
             Page::Video => match self.video {
                 VideoScreen::MainMenu => VIDEO_MAIN_MENU,
@@ -407,6 +420,7 @@ impl Snapshot {
             Page::LeftStick | Page::RightStick => STICK,
             Page::PollingDelay => POLLING_DELAY,
             Page::Physics => match self.modes.physics {
+                PhysicsMode::Skate2 if self.beta_offboard.is_some() => PHYSICS_SKATE2_BETA,
                 PhysicsMode::Skate2 => PHYSICS_SKATE2,
                 PhysicsMode::Skate3 => PHYSICS_SKATE3,
             },
@@ -801,17 +815,48 @@ impl Controller {
             self.sounds.push("FE_SOUND_CORE_A_BUTTON");
             match row {
                 Row::MusicPlayer => return Action::MusicPlayer,
-                Row::AudioSettings => self.state.page = Page::Audio,
+                Row::AudioSettings => {
+                    self.state.beta_audio = crate::beta_audio::installed().then(crate::beta_audio::choices);
+                    self.state.page = Page::Audio;
+                }
                 Row::ControlSettings => self.state.page = Page::Control,
                 Row::StickSettings => self.state.page = Page::StickSettings,
                 Row::PollingDelay => self.state.page = Page::PollingDelay,
                 Row::DisplaySettings => self.state.page = Page::Display,
                 Row::OnlineSettings => self.state.page = Page::Online,
-                Row::PhysicsSettings => self.state.page = Page::Physics,
+                Row::PhysicsSettings => {
+                    self.state.beta_offboard = crate::unlimited_animations::installed()
+                        .then(crate::unlimited_animations::offboard_enabled);
+                    self.state.page = Page::Physics;
+                }
                 Row::WeatherSettings => self.state.page = Page::Weather,
                 _ => self.state.page = Page::Video,
             }
             self.state.selected = 0;
+            return Action::None;
+        }
+        if row == Row::BetaOffboard {
+            if input.select || input.left != input.right {
+                match crate::unlimited_animations::toggle_offboard() {
+                    Ok(()) => {
+                        self.state.beta_offboard = Some(crate::unlimited_animations::offboard_enabled());
+                        self.sounds.push(if input.left { "FE_SOUND_CORE_NAV_LEFT" } else { "FE_SOUND_CORE_NAV_RIGHT" });
+                    }
+                    Err(error) => eprintln!("Animations: cannot save preferences: {error}"),
+                }
+            }
+            return Action::None;
+        }
+        if matches!(row, Row::BetaMenuAudio | Row::BetaWorldAudio) {
+            if input.select || input.left != input.right {
+                match crate::beta_audio::toggle(row == Row::BetaWorldAudio) {
+                    Ok(choices) => {
+                        self.state.beta_audio = Some(choices);
+                        self.sounds.push(if input.left { "FE_SOUND_CORE_NAV_LEFT" } else { "FE_SOUND_CORE_NAV_RIGHT" });
+                    }
+                    Err(error) => eprintln!("Beta Audio: cannot save preferences: {error}"),
+                }
+            }
             return Action::None;
         }
         if input.left == input.right {

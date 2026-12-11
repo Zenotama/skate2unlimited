@@ -26,6 +26,8 @@ pub(crate) struct EditSkaterSession {
     pub(crate) originally_male: bool,
     hierarchies: [Option<crate::character::CharacterHierarchy>; 2],
     elapsed_millisecond_fraction:f64,
+    pub(crate) turn_angle: f32,
+    turn_scope: Vec<EditSkaterMenu>,
     /// What `character` was built wearing.
     worn: Worn,
 }
@@ -44,7 +46,8 @@ impl EditSkaterSession {
     ) -> Result<Self> {
         let (db, beta_wardrobe) = crate::beta_wardrobe::clothing_catalog(mounts)?;
         // PC port: a linked Skate 3 data folder's clothing joins Slappy's (`crate::skate3`).
-        let skate3 = crate::skate3::linked().and_then(|data| data.clothing_for(&db));
+        let skate3_data = crate::skate3::linked();
+        let skate3 = skate3_data.as_ref().and_then(|data| data.clothing_for(&db));
         let skate3_merchandise = skate3.is_some();
         let db = Arc::new(skate3.unwrap_or(db));
         edit_skater_record::log_limbs(&db);
@@ -66,6 +69,8 @@ impl EditSkaterSession {
         )?;
         frontend.set_beta_wardrobe(beta_wardrobe);
         frontend.controller.skate3_merchandise = skate3_merchandise;
+        frontend.controller.skate3_beta_merchandise = skate3_merchandise
+            && skate3_data.is_some_and(|data| data.has_beta_wardrobe());
         // PC port: Skate 3's emo hair joined too, so Back Alley Pete's Hair asks which game's.
         frontend.controller.skate3_hair = db.slot_range(2).any(|index| db.is_skate3(index));
         // PC port: the Gesture Set row only with linked Skate 3 data, whose gestures it lists.
@@ -92,6 +97,8 @@ impl EditSkaterSession {
             originally_male,
             hierarchies,
             elapsed_millisecond_fraction:0.,
+            turn_angle: 0.0,
+            turn_scope: Vec::new(),
             worn,
         })
     }
@@ -129,7 +136,7 @@ impl EditSkaterSession {
     /// materials take without loading it again (`set_colours`).
     fn colours_alone(then: &Worn, now: &Worn) -> bool {
         let markings = |custom: &CharacterCustomizations| -> Vec<_> {
-            custom.colours.iter().filter(|c| crate::beta_piercings::is_marker(c)).cloned().collect()
+            custom.colours.iter().filter(|c| crate::beta_piercings::is_marker(c) || crate::hoodie::is_shirt_note(c)).cloned().collect()
         };
         then.0 == now.0
             && markings(&then.1) == markings(&now.1)
@@ -176,6 +183,19 @@ impl EditSkaterSession {
                 .try_cas_preview_delay()
                 .map_err(|e| e.to_string())? as u32,
         )?;
+        let scope = self.frontend.controller.turn_scope();
+        if self.turn_scope != scope {
+            self.turn_scope.clear();
+            self.turn_scope.extend_from_slice(scope);
+            self.turn_angle = 0.0;
+        } else if self.frontend.controller.visible && !self.frontend.controller.busy {
+            let axis = input.triggers[1] - input.triggers[0];
+            let strength = ((axis.abs() - 0.22) / 0.78).clamp(0.0, 1.0);
+            if strength > 0.0 {
+                self.turn_angle = (self.turn_angle + axis.signum() * strength * 2.7 * elapsed_seconds.min(0.05))
+                    % std::f32::consts::TAU;
+            }
+        }
         if effects.recipe_changed {
             let worn = Self::worn(&self.db, &self.vault, &self.cvars, self.frontend.preview_record_mut())?;
             // PC port: new colours alone (a colour row's, the colour picker's while its sticks move)

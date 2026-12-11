@@ -100,13 +100,13 @@ impl<T, C> SelectedLiveSession<T, C> {
             .map(|e| e.frontend.view().map_err(error))
             .transpose()
     }
-    pub fn edit_skater_character(&mut self) -> Option<(&mut EditSkaterCharacter, bool, u64, u64, Option<u32>)> {
+    pub fn edit_skater_character(&mut self) -> Option<(&mut EditSkaterCharacter, bool, u64, u64, Option<u32>, f32)> {
         self.editor.as_mut().map(|e| {
             let male = e.frontend.preview_record().data.is_male;
             let body = e.frontend.body_key();
             let camera = e.frontend.camera_key();
             let gesture=e.frontend.skate3_gesture_preview();
-            (&mut e.character, male, body, camera, gesture)
+            (&mut e.character, male, body, camera, gesture, e.turn_angle)
         })
     }
     /// Original APT intro/outro completion messages gate frontend input/exit.
@@ -263,6 +263,9 @@ impl<T, C> SelectedLiveSession<T, C> {
             .as_mut()
             .ok_or_else(|| error("CAC owner absent"))?;
         let record = editor.gameplay_record().map_err(error)?;
+        if editor.frontend.push_style_changed {
+            crate::unlimited_animations::save_styles(editor.frontend.push_styles).map_err(error)?;
+        }
         let gender_changed = record.data.is_male != editor.originally_male;
         let player = self
             .inner
@@ -343,6 +346,9 @@ impl<T, C> SelectedLiveSession<T, C> {
         editor.store.save_record_and_mod_preferences(&record, Some(editor.frontend.gesture_settings), Some(editor.frontend.skate3_style)).map_err(error)?;
         #[cfg(feature = "skate3-runtime")]
         if let Some(tick)=self.inner.selected_tick.as_mut(){tick.gesture_preferences=None;tick.style_preferences=None;}
+        if let Err(error) = crate::board_size::save() {
+            eprintln!("Board Size: {error}");
+        }
         let purchases = editor.frontend.shop.purchases().to_vec();
         self.editor_sounds.extend(editor.frontend.leave());
         self.editor = None;

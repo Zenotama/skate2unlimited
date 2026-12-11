@@ -12,7 +12,7 @@ use crate::{
 };
 use skate2_core::{
     edit_skater_character::EditSkaterCharacter,
-    ui::edit_skater_presentation::{EditSkaterAnimation, EditSkaterPresentationAttributes},
+    ui::edit_skater_presentation::{EditSkaterAnimation, EditSkaterPresentationAttributes, EditorRotation},
 };
 use skate2_core::{
     mounted_character_scene::{own_presentation_arena, own_texture_arena},
@@ -77,9 +77,10 @@ impl EditSkaterRoomView {
         camera_key: u64,
         gesture: Option<u32>,
         grip_view: bool,
+        turn: f32,
         near: f32,
     ) -> RenderResult<()> {
-        if male != self.male {
+        if male != self.male || self.animation.idle_bank_changed() {
             self.animation = EditSkaterAnimation::load(
                 mounts,
                 male,
@@ -89,6 +90,12 @@ impl EditSkaterRoomView {
         }
         self.animation.set_skate3_gesture_preview(gesture)?;
         self.animation.set_board_grip_view(grip_view);
+        let board = grip_view || camera_key == 0xa9a4_a1c4_34a3_e055;
+        self.animation.set_rotation(if board {
+            EditorRotation { skater: 0.0, board: turn }
+        } else {
+            EditorRotation { skater: turn, board: 0.0 }
+        });
         let body = self.attributes.body(body_key)?;
         let camera = self.attributes.camera(camera_key)?;
         let projection = self.attributes.project_camera(&camera, near)?;

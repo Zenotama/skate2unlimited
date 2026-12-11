@@ -40,10 +40,12 @@ pub enum EditSkaterMenu {
     /// PC port: with Skate 3's emo hair joined (`Skate3Data::clothing_for`), Back Alley Pete's
     /// Hair first asks which game's hair styles to show.
     HairPools = 29,
+    Board = 30,
+    Gestures = 31,
 }
 
 /// The menus, `EditSkaterMenu` values `0..MENU_COUNT`.
-const MENU_COUNT: usize = 30;
+const MENU_COUNT: usize = 32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -149,6 +151,11 @@ pub enum EditSkaterOption {
     Skate2Merchandise = 97,
     Skate3Merchandise = 98,
     Skate2BetaMerchandise = 108,
+    Skate3BetaMerchandise = 109,
+    HatHairs = 110,
+    Board = 111,
+    BoardLength = 112,
+    BoardWidth = 113,
     /// PC port: Skate 2 or Skate 3 gestures, with linked Skate 3 data.
     GestureSet = 99,
     /// PC port: Skate 3's skate style and posture (FrontEndState_CaC options 54 and 53), with
@@ -168,6 +175,9 @@ pub enum EditSkaterOption {
     /// Color (Y, [`EditSkaterAction::ApplyColour`]) opens it on a part with no colour of its own;
     /// a deck's griptape colour, the menu's one row when Edit Griptape (Y on a deck) opens it.
     WearStylesFilter = 107,
+    Gestures = 114,
+    IdleAnimation = 115,
+    FacialAnimation = 116,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -183,6 +193,24 @@ impl EditSkaterOption {
     pub fn definition(self) -> OptionDefinition {
         use EditSkaterMenu as M;
         match self {
+            Self::Gestures => OptionDefinition {
+                title: "#Gestures",
+                description: "#Assign a gesture to each direction.",
+                submenu: Some(M::Gestures),
+                kind: "option",
+            },
+            Self::IdleAnimation => OptionDefinition {
+                title: "#Idle Animation",
+                description: "#Choose the standing idle in Edit Skater.",
+                submenu: None,
+                kind: "selector",
+            },
+            Self::FacialAnimation => OptionDefinition {
+                title: "#Facial Animation",
+                description: "#Choose the facial animation bank. Restart to reload it.",
+                submenu: None,
+                kind: "selector",
+            },
             Self::GestureSet => OptionDefinition {
                 title: "#Gesture Set",
                 description: "#The gestures these rows set: Skate 2 physics plays the Skate 2 set, Skate 3 physics the Skate 3 set.",
@@ -424,6 +452,24 @@ impl EditSkaterOption {
                 submenu: Some(M::EditSkaterStyle),
                 kind: "option",
             },
+            Self::Board => OptionDefinition {
+                title: "#Board",
+                description: "#Adjust your trucks, wheels and board dimensions.",
+                submenu: Some(M::Board),
+                kind: "option",
+            },
+            Self::BoardLength => OptionDefinition {
+                title: "#Board Length",
+                description: "#Scale the board setup from nose to tail.",
+                submenu: None,
+                kind: "slider",
+            },
+            Self::BoardWidth => OptionDefinition {
+                title: "#Board Width",
+                description: "#Scale the board setup across the deck.",
+                submenu: None,
+                kind: "slider",
+            },
             Self::EditTrucks => OptionDefinition {
                 title: "ID_CAC_LABEL_TRUCK_TIGHTNESS",
                 description: "ID_CAC_LABEL_TRUCK_DESC",
@@ -489,6 +535,12 @@ impl EditSkaterOption {
                 description: "0",
                 submenu: Some(M::BodyShape),
                 kind: "list",
+            },
+            Self::HatHairs => OptionDefinition {
+                title: "#Hat Hairs",
+                description: "#Browse versions of hairstyles made to fit under hats.",
+                submenu: None,
+                kind: "selector",
             },
             Self::Hair => OptionDefinition {
                 title: "ID_CAC_HAIR_TITLE",
@@ -826,6 +878,12 @@ impl EditSkaterOption {
                 submenu: Some(M::Slappys),
                 kind: "option",
             },
+            Self::Skate3BetaMerchandise => OptionDefinition {
+                title: "#Skate 3 Beta",
+                description: "ID_CAC_SLAPPYS_MERCH_DESC",
+                submenu: Some(M::Slappys),
+                kind: "option",
+            },
             Self::Skate2Hair => OptionDefinition {
                 title: "#Skate 2",
                 description: "0",
@@ -856,6 +914,7 @@ impl EditSkaterMenu {
             Self::GraphicThumbnails => "ID_CAC_THUMBNAILS_TITLE",
             Self::EditSkaterMain => "ID_CAC_EDITSKATER_TITLE",
             Self::EditSkaterStyle => "ID_CAC_SKATE_STYLE_TITLE",
+            Self::Gestures => "#Gestures",
             Self::BackAlleyPete => "ID_CAC_BODY_MODIFICATION_TITLE",
             Self::Skin => "ID_CAC_SKIN_TITLE",
             Self::BodyShape => "ID_CAC_BODY_SHAPE_TITLE",
@@ -874,6 +933,7 @@ impl EditSkaterMenu {
             Self::BrandFilters => "ID_CAC_BRAND_FILTERS_TITLE",
             Self::MerchandisePools => "ID_CAC_SLAPPYS_MERCH_TITLE",
             Self::Skate3Physics => "#Skate 3 Physics",
+            Self::Board => "#Board",
             Self::HairPools => "ID_CAC_HAIR_TITLE",
         }
     }
@@ -907,7 +967,7 @@ impl EditSkaterMenu {
             Self::Filters => "list",
             Self::BrandFilters => "list",
             Self::MerchandisePools => "list",
-            Self::Skate3Physics => "morph",
+            Self::Skate3Physics | Self::Board | Self::Gestures => "morph",
             Self::HairPools => "list",
         }
     }
@@ -941,7 +1001,7 @@ impl EditSkaterMenu {
             Self::Filters => "slappys",
             Self::BrandFilters => "slappys",
             Self::MerchandisePools => "slappys",
-            Self::Skate3Physics => "none",
+            Self::Skate3Physics | Self::Board | Self::Gestures => "none",
             Self::HairPools => "petes",
         }
     }
@@ -982,16 +1042,10 @@ impl EditSkaterMenu {
                 O::BackAlleyPete,
                 O::SlappysMerch,
                 O::EditSkaterStyle,
-                O::EditTrucks,
-                O::EditWheels,
+                O::Board,
             ],
-            Self::EditSkaterStyle => &[
-                O::EditGestureUp,
-                O::EditGestureRight,
-                O::EditGestureLeft,
-                O::EditGestureDown,
-                O::EditStance,
-            ],
+            Self::EditSkaterStyle => &[O::Gestures, O::EditPosture, O::EditStance],
+            Self::Gestures => &[O::EditGestureUp, O::EditGestureRight, O::EditGestureLeft, O::EditGestureDown],
             Self::BackAlleyPete => &[
                 O::Gender,
                 O::Skin,
@@ -1002,7 +1056,7 @@ impl EditSkaterMenu {
             ],
             Self::Skin => &[O::SkinColourDarkness, O::PartUndo],
             Self::BodyShape => &[O::BodyShapeSize, O::MorphingUndo],
-            Self::Hair => &[O::HairStyle, O::HairColour, O::PartUndo],
+            Self::Hair => &[O::HairStyle, O::HatHairs, O::HairColour, O::PartUndo],
             Self::FacialHair => &[O::FacialHairStyle, O::PartUndo],
             Self::FaceMod => &[O::Eyes, O::Brow, O::Nose, O::Jaw, O::Mouth, O::Chin],
             Self::Eyes => &[
@@ -1034,6 +1088,7 @@ impl EditSkaterMenu {
             Self::Filters => &[],
             Self::BrandFilters => &[],
             Self::MerchandisePools => &[O::Skate2Merchandise, O::Skate3Merchandise],
+            Self::Board => &[O::EditTrucks, O::EditWheels, O::BoardLength, O::BoardWidth],
             Self::Skate3Physics => &[O::Skate3Posture, O::Skate3Style, O::Skate3Trucks, O::Skate3Wheels],
             Self::HairPools => &[O::Skate2Hair, O::Skate3Hair],
         }
@@ -1131,6 +1186,8 @@ pub struct EditSkaterController {
     pub skate3_pool: bool,
     pub skate2_beta_merchandise: bool,
     pub skate2_beta_pool: bool,
+    pub skate3_beta_merchandise: bool,
+    pub skate3_beta_pool: bool,
     /// PC port: Skate 3 data is linked, so the style menu ends with the Gesture Set, Style and
     /// Posture rows.
     pub skate3_gestures: bool,
@@ -1162,6 +1219,8 @@ impl Default for EditSkaterController {
             skate3_pool: false,
             skate2_beta_merchandise: false,
             skate2_beta_pool: false,
+            skate3_beta_merchandise: false,
+            skate3_beta_pool: false,
             skate3_gestures: false,
             skate3_hair: false,
             skate3_hair_pool: false,
@@ -1177,6 +1236,8 @@ fn native_adjust(menu: EditSkaterMenu, option: EditSkaterOption) -> bool {
         option,
         O::EditTrucks
             | O::GestureSet
+            | O::IdleAnimation
+            | O::FacialAnimation
             | O::Skate3Style
             | O::Skate3Posture
             | O::Skate3Trucks
@@ -1190,6 +1251,9 @@ fn native_adjust(menu: EditSkaterMenu, option: EditSkaterOption) -> bool {
             | O::EditStance
             | O::SkinTone
             | O::HairStyle
+            | O::HatHairs
+            | O::BoardLength
+            | O::BoardWidth
             | O::FacialHairStyle
             | O::BrowStyle
             | O::EthnicityPresets
@@ -1239,6 +1303,12 @@ impl EditSkaterController {
     pub fn options(&self) -> &[EditSkaterOption] {
         &self.options[self.menu() as usize]
     }
+    pub(crate) fn turn_scope(&self) -> &[EditSkaterMenu] {
+        let end = self.stack.iter().position(|menu| matches!(menu, EditSkaterMenu::PartThumbnails | EditSkaterMenu::TattooThumbnails))
+            .map_or(self.stack.len(), |index| index + 1);
+        &self.stack[..end]
+    }
+
     pub fn selected_option(&self) -> Option<EditSkaterOption> {
         self.options().get(self.selected()).copied()
     }
@@ -1255,6 +1325,9 @@ impl EditSkaterController {
             if self.skate2_beta_merchandise {
                 options.push(EditSkaterOption::Skate2BetaMerchandise);
             }
+            if self.skate3_beta_merchandise {
+                options.push(EditSkaterOption::Skate3BetaMerchandise);
+            }
             self.indices[menu as usize] = self.indices[menu as usize].min(options.len() - 1);
         }
         if menu == EditSkaterMenu::Slappys && self.skate2_beta_pool {
@@ -1264,8 +1337,12 @@ impl EditSkaterController {
                 O::Legs, O::Shoes, O::Hats, O::Skateboards, O::Piercings,
             ]);
         }
+        if menu == EditSkaterMenu::Slappys && self.skate3_beta_pool {
+            self.set_options(vec![EditSkaterOption::TShirts]);
+        }
         if menu == EditSkaterMenu::Skateboards && self.skate2_beta_pool {
-            self.set_options(vec![EditSkaterOption::Boards, EditSkaterOption::Wheels]);
+            use EditSkaterOption as O;
+            self.set_options(vec![O::Boards, O::Trucks, O::Wheels]);
         }
         if menu == EditSkaterMenu::Piercings && self.skate2_beta_pool {
             let options = self.options().iter().copied()
@@ -1273,11 +1350,17 @@ impl EditSkaterController {
                 .collect();
             self.set_options(options);
         }
-        if menu == EditSkaterMenu::EditSkaterStyle && self.skate3_gestures {
-            // PC port: the gesture set after Stance, and Skate 3 Physics last, set apart.
+        if menu == EditSkaterMenu::EditSkaterStyle {
             let options = &mut self.options[menu as usize];
-            options.push(EditSkaterOption::GestureSet);
-            options.push(EditSkaterOption::Skate3Physics);
+            if crate::unlimited_animations::installed() {
+                options.extend([EditSkaterOption::IdleAnimation, EditSkaterOption::FacialAnimation]);
+            }
+            if self.skate3_gestures {
+                options.push(EditSkaterOption::Skate3Physics);
+            }
+        }
+        if menu == EditSkaterMenu::Gestures && self.skate3_gestures {
+            self.options[menu as usize].insert(0, EditSkaterOption::GestureSet);
         }
         if menu == EditSkaterMenu::EditSkaterMain && self.new_career {
             // SetScreenState82684eb0..826850cc: mSubState==1 rebuilds
@@ -1285,8 +1368,7 @@ impl EditSkaterController {
             // This is the final creation step, after visiting both shops.
             self.options[menu as usize] = vec![
                 EditSkaterOption::EditSkaterStyle,
-                EditSkaterOption::EditTrucks,
-                EditSkaterOption::EditWheels,
+                EditSkaterOption::Board,
             ];
         }
         self.enter_state(menu);
@@ -1370,7 +1452,7 @@ impl EditSkaterController {
                     out.push(self.push(EditSkaterMenu::EditSkaterMain));
                     out.push(EditSkaterAction::ClearPreview);
                 }
-                CacState::EditSkater if menu == EditSkaterMenu::EditSkaterStyle && self.stack.len() > 1 => {
+                CacState::EditSkater if matches!(menu, EditSkaterMenu::EditSkaterStyle | EditSkaterMenu::Board | EditSkaterMenu::Gestures | EditSkaterMenu::Skate3Physics) && self.stack.len() > 1 => {
                     self.stack.pop();
                     self.enter_state(self.menu());
                     out.push(EditSkaterAction::EnterMenu(self.menu()));
@@ -1504,13 +1586,16 @@ impl EditSkaterController {
                         EditSkaterOption::SlappysMerch => {
                             self.skate3_pool = false;
                             self.skate2_beta_pool = false;
+                            self.skate3_beta_pool = false;
                             option.definition().submenu
                         }
                         EditSkaterOption::Skate2Merchandise
                         | EditSkaterOption::Skate3Merchandise
-                        | EditSkaterOption::Skate2BetaMerchandise => {
-                            self.skate3_pool = option == EditSkaterOption::Skate3Merchandise;
+                        | EditSkaterOption::Skate2BetaMerchandise
+                        | EditSkaterOption::Skate3BetaMerchandise => {
+                            self.skate3_pool = matches!(option, EditSkaterOption::Skate3Merchandise | EditSkaterOption::Skate3BetaMerchandise);
                             self.skate2_beta_pool = option == EditSkaterOption::Skate2BetaMerchandise;
+                            self.skate3_beta_pool = option == EditSkaterOption::Skate3BetaMerchandise;
                             option.definition().submenu
                         }
                         // PC port: with Skate 3's emo hair joined, Hair asks which game's hair

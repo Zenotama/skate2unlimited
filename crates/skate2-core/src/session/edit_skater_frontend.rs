@@ -5,6 +5,7 @@ use super::edit_skater_shop::{self as shop, EditSkaterShop, ReceiptState, ShopSe
 use crate::{
     attribute_runtime::{AttributeRuntimeInstance, AttributeRuntimeVault},
     beta_piercings::{self, Placement},
+    hair_choices::{self, HairCatalog, Variant as HairVariant},
     ui::{edit_skater::*, FeSoundRequest},
 };
 use skate2_formats::{
@@ -30,6 +31,8 @@ pub(crate) struct EditSkaterFrontend {
     pub record: CacRecord,
     pub(crate) gesture_settings: PcGestureSettings,
     pub(crate) skate3_style: PcSkate3Style,
+    pub(crate) push_styles: [u8; 2],
+    pub(crate) push_style_changed: bool,
     db: Arc<CacPartDb>,
     vault: Arc<AttributeRuntimeVault>,
     policy: EditSkaterPolicy,
@@ -53,6 +56,7 @@ pub(crate) struct EditSkaterFrontend {
     stamps: Vec<Option<StampChoice>>,
     available_parts: Vec<bool>,
     beta_wardrobe: crate::beta_wardrobe::Wardrobe,
+    hair_variant: HairVariant,
     available_gestures: Vec<u32>,
     camera: u64,
     body: u64,
@@ -496,6 +500,8 @@ impl EditSkaterFrontend {
             record,
             gesture_settings: PcGestureSettings::default(),
             skate3_style: PcSkate3Style::default(),
+            push_styles: crate::unlimited_animations::push_styles(),
+            push_style_changed: false,
             preview: None,
             available_parts: db
                 .parts
@@ -509,6 +515,7 @@ impl EditSkaterFrontend {
             parts: Vec::new(),
             part_rows: Default::default(),
             beta_wardrobe: Default::default(),
+            hair_variant: HairVariant::Normal,
             wear_styles: Vec::new(),
             wear_style_index: 0,
             current_part: None,
@@ -597,7 +604,7 @@ impl EditSkaterFrontend {
         self.available_gestures = (0..u32::try_from(count)?).collect();
         // The body follows the gestures only in the style menu, as `update` keeps it; another
         // menu keeps its own (a new career opens on Back Alley Pete's table).
-        if self.controller.menu() == EditSkaterMenu::EditSkaterStyle {
+        if matches!(self.controller.menu(), EditSkaterMenu::EditSkaterStyle | EditSkaterMenu::Gestures) {
             self.gesture_presentation();
         }
         Ok(())
@@ -752,7 +759,7 @@ impl EditSkaterFrontend {
         {
             self.stop_slider();
         }
-        if self.controller.menu() == EditSkaterMenu::EditSkaterStyle
+        if matches!(self.controller.menu(), EditSkaterMenu::EditSkaterStyle | EditSkaterMenu::Gestures)
             && self.controller.selected_option() != previous_option
         {
             self.gesture_presentation();
@@ -888,8 +895,13 @@ impl EditSkaterFrontend {
                         self.camera = SHOP;
                         self.body = SHOP;
                     }
-                    M::EditSkaterStyle => self.gesture_presentation(),
+                    M::EditSkaterStyle | M::Gestures => self.gesture_presentation(),
+                    M::Board => {
+                        self.body = SHOP;
+                        self.camera = 0xa9a4_a1c4_34a3_e055;
+                    }
                     M::WearStyles => self.wear_styles_menu()?,
+                    M::Hair => self.hair_variant = self.installed_hair().and_then(|p| HairVariant::of(&self.db, p)).unwrap_or(HairVariant::Normal),
                     M::BackAlleyPete => {
                         self.camera = PETE;
                         self.body = PETE;
@@ -920,6 +932,8 @@ impl EditSkaterFrontend {
                 let pooled = self.controller.skate3_merchandise;
                 let skate3 = self.controller.skate3_pool;
                 let beta = self.beta_wardrobe.available() && self.controller.skate2_beta_pool;
+                let beta3 = self.controller.skate3_beta_pool;
+                let skate3_data = crate::skate3::linked();
                 let indices = clothing_parts(&self.db, o, self.record.data.is_male, |p| {
                     self.db
                         .parts
@@ -931,6 +945,10 @@ impl EditSkaterFrontend {
                                 && match self.beta_wardrobe.display(p) {
                                     Some(display) => beta && display.selectable,
                                     None => !beta,
+                                }
+                                && match skate3_data.as_ref().and_then(|data| data.beta_part(p)) {
+                                    Some(display) => beta3 && display.selectable,
+                                    None => !beta3,
                                 }
                         })
                 })?;
@@ -1013,6 +1031,23 @@ impl EditSkaterFrontend {
                         && record_ops::part_filter(part.slot).is_some());
                 self.select_part(row, e)?;
             }
+            A::AdjustOption { option: option @ (O::BoardLength | O::BoardWidth), forward } => {
+                crate::board_size::step(option == O::BoardWidth, forward);
+            }
+            A::AdjustOption { option: O::HairStyle, forward } => {
+                let current = self.record.installed_parts[hair_choices::SLOT];
+                let next = self.hair_catalog().step(current, self.hair_variant, forward);
+                e.recipe_changed |= self.set_hair(next);
+            }
+            A::AdjustOption { option: O::HatHairs, .. } | A::ActivateOption(O::HatHairs) => {
+                self.hair_variant = match self.hair_variant {
+                    HairVariant::Normal => HairVariant::Hat,
+                    HairVariant::Hat => HairVariant::Normal,
+                };
+                let current = self.record.installed_parts[hair_choices::SLOT];
+                let next = self.hair_catalog().counterpart(current, self.hair_variant);
+                e.recipe_changed |= self.set_hair(next);
+            }
             A::AdjustOption { option, forward } => {
                 if self.adjust(option, forward, e)? {
                     e.recipe_changed = true;
@@ -1079,6 +1114,29 @@ impl EditSkaterFrontend {
         }
         Ok(())
     }
+    fn installed_hair(&self) -> Option<&skate2_formats::cac_parts::CacPart> {
+        let id = self.record.installed_parts[hair_choices::SLOT];
+        self.db.find(hair_choices::SLOT as u8, id.model, id.material)
+    }
+
+    fn hair_catalog(&self) -> HairCatalog<'_> {
+        HairCatalog {
+            db: &self.db,
+            available: &self.available_parts,
+            skate3: self.controller.skate3_hair_pool,
+        }
+    }
+
+    fn set_hair(&mut self, id: Option<CacPartId>) -> bool {
+        let current = &mut self.record.installed_parts[hair_choices::SLOT];
+        if let Some(id) = id.filter(|&id| id != *current) {
+            *current = id;
+            self.preview = None;
+            return true;
+        }
+        false
+    }
+
     fn piercing_location(&self) -> Option<Placement> {
         if self.controller.skate2_beta_pool && self.controller.menu() == EditSkaterMenu::PartThumbnails {
             self.controller.category.and_then(Placement::from_option)
@@ -1417,7 +1475,14 @@ impl EditSkaterFrontend {
             }
             O::EditStance => self.record.data.stance = u32::from(self.record.data.stance == 0),
             O::EditPosture => {
-                self.record.data.style = cycle(self.record.data.style as usize, 3, forward) as u32
+                let preference = &mut self.push_styles[usize::from(!self.record.data.is_male)];
+                *preference = crate::unlimited_animations::step_push_style(self.record.data.style, *preference, forward);
+                self.record.data.style = 1;
+                self.push_style_changed = true;
+            }
+            O::IdleAnimation | O::FacialAnimation => {
+                crate::unlimited_animations::toggle(o == O::FacialAnimation)?;
+                return Ok(false);
             }
             O::HairStyle | O::FacialHairStyle | O::BrowStyle => {
                 let parts = self.body_parts(o)?;
@@ -1933,8 +1998,23 @@ impl EditSkaterFrontend {
                         GestureSet::Skate3 => SKATE3_GESTURE_HAL[gesture as usize].into(),
                     };
                 }
-                if o == EditSkaterOption::GestureSet {
-                    row.subtitle = format!("#{}", self.gesture_settings.selected.label());
+                match o {
+                    EditSkaterOption::GestureSet => row.subtitle = format!("#{}", self.gesture_settings.selected.label()),
+                    EditSkaterOption::IdleAnimation | EditSkaterOption::FacialAnimation => {
+                        row.subtitle = if crate::unlimited_animations::enabled(o == EditSkaterOption::FacialAnimation) {
+                            "#Beta".into()
+                        } else {
+                            "#Standard".into()
+                        };
+                    }
+                    EditSkaterOption::EditPosture => {
+                        row.title = "#Push Style".into();
+                        row.description = "#Choose a pro skater's push animation.".into();
+                        row.subtitle = crate::unlimited_animations::push_style_label(
+                            self.record.data.style, self.push_styles[usize::from(!self.record.data.is_male)],
+                        ).into();
+                    }
+                    _ => {}
                 }
                 if o == EditSkaterOption::Skate3Style {
                     row.description = skate3_text(d.description);
@@ -1987,8 +2067,19 @@ impl EditSkaterFrontend {
                         } else {
                             row.subtitle = "ID_CAC_HAIRSTYLE_BALD".into();
                         }
+                        if o == EditSkaterOption::HairStyle
+                            && let Some(part) = self.installed_hair()
+                            && (hair_choices::is_long_loose(part) || matches!(row.subtitle.as_str(), "ID_CAC_HAIRSTYLE_" | "#"))
+                        {
+                            row.subtitle = hair_choices::model_label(&self.db, part);
+                        }
                     }
                     // GetStringValue 0x826775f0.
+                    EditSkaterOption::HatHairs => {
+                        let enabled = self.hair_variant == HairVariant::Hat;
+                        row.subtitle = if enabled { "#On" } else { "#Off" }.into();
+                        row.value = i32::from(enabled);
+                    }
                     EditSkaterOption::WearStylesStyle => {
                         row.subtitle = format!("ID_CAC_WEAR_STYLE_OPTION_{}", self.wear_style_index + 1);
                     }
@@ -1999,6 +2090,11 @@ impl EditSkaterFrontend {
                             "ID_CAC_CHOOSE_GENDER_FEMALE"
                         }
                         .into()
+                    }
+                    EditSkaterOption::BoardLength | EditSkaterOption::BoardWidth => {
+                        let step = crate::board_size::current()[usize::from(o == EditSkaterOption::BoardWidth)];
+                        row.value = i32::from(step);
+                        row.subtitle = format!("#{}%", crate::board_size::percent(step));
                     }
                     EditSkaterOption::EditTrucks | EditSkaterOption::EditWheels => {
                         let wheel = o == EditSkaterOption::EditWheels;
@@ -2113,11 +2209,14 @@ impl EditSkaterFrontend {
     fn wear_style_alternates(&self, index: usize) -> Vec<usize> {
         let mut alternates = shop::wear_style_alternates(&self.db, &self.available_parts, index);
         let beta = self.beta_wardrobe.display(&self.db.parts[index]).is_some();
+        let skate3 = crate::skate3::linked();
+        let beta3 = skate3.as_ref().and_then(|data| data.beta_part(&self.db.parts[index])).is_some();
         alternates.retain(|&candidate| {
-            candidate == index || match self.beta_wardrobe.display(&self.db.parts[candidate]) {
-                Some(entry) => beta && entry.selectable,
-                None => !beta,
-            }
+            let part = &self.db.parts[candidate];
+            let same_beta2 = self.beta_wardrobe.display(part).map_or(!beta, |entry| beta && entry.selectable);
+            let same_beta3 = skate3.as_ref().and_then(|data| data.beta_part(part))
+                .map_or(!beta3, |entry| beta3 && entry.selectable);
+            candidate == index || same_beta2 && same_beta3
         });
         alternates
     }
@@ -2133,6 +2232,11 @@ impl EditSkaterFrontend {
     fn part_thumbnail(&self, index: usize) -> RecordResult<String> {
         let p = &self.db.parts[index];
         if let Some(entry) = self.beta_wardrobe.display(p) {
+            return Ok(entry.thumbnail.as_deref().unwrap_or(GENERIC_THUMBNAIL).to_owned());
+        }
+        if let Some(data) = crate::skate3::linked()
+            && let Some(entry) = data.beta_part(p)
+        {
             return Ok(entry.thumbnail.as_deref().unwrap_or(GENERIC_THUMBNAIL).to_owned());
         }
         let male = self.record.data.is_male;
@@ -2159,6 +2263,11 @@ impl EditSkaterFrontend {
         let p = &self.db.parts[index];
         if let Some(entry) = self.beta_wardrobe.display(p) {
             return Ok(format!("#{}", entry.label));
+        }
+        if let Some(data) = crate::skate3::linked()
+            && let Some(entry) = data.beta_part(p)
+        {
+            return Ok(format!("#{}", entry.name));
         }
         let id = format!(
             "ID_CAC_PART_{}_{}",

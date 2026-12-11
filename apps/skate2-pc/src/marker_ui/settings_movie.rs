@@ -464,6 +464,9 @@ fn options_row(assets: &Assets, state: &Snapshot, row: Row) -> RenderResult<Edit
             Row::PuddlePhysics => on_off(state.modes.puddle_physics),
             Row::OnlineSpeed => on_off(state.modes.online_speed),
             Row::ShuvBounce => on_off(state.modes.shuv_bounce),
+            Row::BetaMenuAudio => on_off(state.beta_audio.is_some_and(|choices| choices[0])),
+            Row::BetaWorldAudio => on_off(state.beta_audio.is_some_and(|choices| choices[1])),
+            Row::BetaOffboard => on_off(state.beta_offboard.unwrap_or(false)),
             Row::Msaa => match state.values.msaa {
                 skate2_core::ui::options::Msaa::Off => "ID_COMMON_OFF",
                 skate2_core::ui::options::Msaa::X2 => "2x",

@@ -211,7 +211,12 @@ fn get_num_human_skaters(_: &mut Lua<World>, world: &mut World, _: &NativeCall) 
 
 /// `ChallengeManager.GetSkaterCount()` (`0x828825f8`): `PlayersBackEnd::GetNumPlayers`.
 fn get_skater_count(_: &mut Lua<World>, world: &mut World, _: &NativeCall) -> R {
-    Ok(vec![int(backend(world).map_or(0, PlayersBackEnd::num_players))])
+    let count = if world.closure.is_some_and(|activity| crate::gap_to_meat::solo_activity(world, activity)) {
+        1
+    } else {
+        backend(world).map_or(0, PlayersBackEnd::num_players)
+    };
+    Ok(vec![int(count)])
 }
 
 /// `ChallengeManager.SetManualsAreConnectors(value, player)` (`0x828824c0`).

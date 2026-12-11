@@ -461,7 +461,9 @@ pub(crate) fn switch_gender(
             CharacterCustomizations::parse_prefix(record.customizations_bytes()?)?;
         let (defaults, _) = CharacterCustomizations::parse_prefix(fresh.customizations_bytes()?)?;
         custom.is_male = defaults.is_male;
-        custom.colours.retain(crate::beta_piercings::is_marker);
+        custom.colours.retain(|colour| {
+            crate::beta_piercings::is_marker(colour) || crate::hoodie::is_shirt_note(colour)
+        });
         custom.colours.extend(defaults.colours);
         custom.colour_capacity = custom.colour_capacity.max(custom.colours.len() as u32);
         custom.morph_bits = defaults.morph_bits;
@@ -699,7 +701,8 @@ pub(crate) fn assemble_parts(
         if let Some(hair) = old_hair {
             let hat_hair = hair.attributes[HAIR_TYPE] == index(db, "hat");
             let need_full = required == index(db, "full");
-            let chosen = if hat_hair == !need_full {
+            // Unlimited keeps an explicitly selected hat hair even when there is no hat.
+            let chosen = if hat_hair || need_full {
                 Some(hair)
             } else {
                 db.parts_in_slot(2)
@@ -757,6 +760,13 @@ pub(crate) fn assemble_parts(
         }
     }
     let outer = outer.ok_or("CAS assembly requires outer torso")?;
+    let open_hoodie = crate::hoodie::is_open(db, outer);
+    if open_hoodie && !inner.is_some_and(|p| p.attributes[INNER_CUT] == outer.attributes[INNER_REQUIRED]
+        && p.attributes[GENDER] == outer.attributes[GENDER])
+    {
+        inner = db.parts_in_slot(22).find(|p| p.attributes[INNER_CUT] == outer.attributes[INNER_REQUIRED]
+            && p.attributes[GENDER] == outer.attributes[GENDER]);
+    }
     if outer.attributes[INNER_REQUIRED] == MISSING {
         inner = None;
     } else {
@@ -850,6 +860,11 @@ pub(crate) fn assemble_parts(
             }
         }
     }
+    if crate::hoodie::is_hoodie(db, outer) && part(db, &record.installed_parts, 18).is_some() {
+        ids[18] = record.installed_parts[18];
+        apply_colour(&mut custom, 0, ids[18]);
+    }
+    crate::hoodie::remember_shirt(db, &mut custom, id(outer));
     for slot in [0, 1, 3] {
         record.installed_parts[slot] = ids[slot];
     }
@@ -865,7 +880,9 @@ pub(crate) fn assemble_parts(
             record.installed_parts[23] = ids[23];
         } else if part(db, &ids, 22).is_some_and(|p| truth(p.skinned)) {
             apply_colour(&mut custom, 5, ids[22]);
-            record.installed_parts[22] = ids[22];
+            if !open_hoodie {
+                record.installed_parts[22] = ids[22];
+            }
         }
     }
     if part(db, &ids, 18).is_some_and(|p| truth(p.colourizable)) {

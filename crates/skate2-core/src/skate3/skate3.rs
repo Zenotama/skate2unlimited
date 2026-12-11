@@ -44,6 +44,8 @@ use std::{
 /// Skate 3's downloadable content packs.
 #[path = "skate3_dlc.rs"]
 pub mod dlc;
+#[path = "skate3_beta_wardrobe.rs"]
+mod beta_wardrobe;
 
 /// Skate 2's head under Skate 3's tops.
 #[path = "skate3_head_fit.rs"]
@@ -507,6 +509,7 @@ pub struct Skate3Data {
     locators: HashMap<u32, [f32; 16]>,
     /// Skate 3's clothing database.
     clothing: Option<Arc<CacPartDb>>,
+    beta_wardrobe: beta_wardrobe::Wardrobe,
     /// The local data's shared records ([`LOCAL_DATA_FRAMEWORK`] and the packs' frameworks),
     /// sorted: what a game's local data inherits, which only a graph game's graft reads.
     framework_locals: Vec<u64>,
@@ -809,6 +812,24 @@ impl Skate3Data {
     /// [`Skate3Error`] when the folder is not Skate 3's, or its database or strings cannot be read.
     pub fn open_with(root: &Path, packs: &[Arc<dlc::Pack>]) -> Result<Self, Skate3Error> {
         validate(root)?;
+        let mut packs = packs.to_vec();
+        let beta = std::env::current_exe().ok().and_then(|exe| {
+            match beta_wardrobe::Wardrobe::open(&exe.with_file_name("custom")) {
+                Ok(wardrobe) => wardrobe,
+                Err(error) => {
+                    eprintln!("Skate 3 Beta Wardrobe: {error}");
+                    None
+                }
+            }
+        });
+        let mut beta_wardrobe = beta_wardrobe::Wardrobe::default();
+        if let Some((pack, wardrobe)) = beta {
+            if !packs.iter().any(|held| held.identity.eq_ignore_ascii_case(&pack.identity)) {
+                packs.push(pack);
+            }
+            beta_wardrobe = wardrobe;
+        }
+        let packs = packs.as_slice();
         let mut mounts = MountSet::new();
         for relative in [DATABASE_ARCHIVE, BOOT_ARCHIVE] {
             mounts.push(open(&archive(root, relative))?);
@@ -1062,10 +1083,21 @@ impl Skate3Data {
             online,
             locators,
             clothing,
+            beta_wardrobe,
             framework_locals,
             packs: contents,
             pack_archives,
             disc_worlds,
+        })
+    }
+
+    pub(crate) fn beta_part(&self, part: &CacPart) -> Option<&beta_wardrobe::ManifestPart> {
+        self.beta_wardrobe.part(part)
+    }
+
+    pub(crate) fn has_beta_wardrobe(&self) -> bool {
+        self.clothing.as_ref().is_some_and(|clothing| {
+            clothing.parts.iter().any(|part| self.beta_part(part).is_some_and(|part| part.selectable))
         })
     }
 

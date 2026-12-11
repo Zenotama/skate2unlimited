@@ -101,7 +101,7 @@ impl ActorConstruction {
                     0 => None,
                     1 => Some(b"Loose"),
                     2 => Some(b"Aggressive"),
-                    style => return Err(Error::InvalidStyle(style)),
+                    style => Some(crate::unlimited_animations::pro_style_name(style).ok_or(Error::InvalidStyle(style))?),
                 }
             }
             _ => None,

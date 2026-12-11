@@ -575,10 +575,20 @@ pub struct EndOptionsView {
 }
 
 impl EndOptionsView {
-    fn new(options: EndChallengeOptions, world: &crate::challenge::system::World) -> Self {
+    fn new(mut options: EndChallengeOptions, world: &crate::challenge::system::World) -> Self {
+        use results::{option, screen};
+        let mut leaderboard = world.results.current().clone();
+        if crate::gap_to_meat::in_career(world, options.challenge)
+            && leaderboard.num_players == 1
+            && options.screen == screen::RESULTS_SMALL
+            && leaderboard.options[..3] == [option::REMATCH, option::EXIT_PARTY_PLAY, option::ADJUST_SETTINGS]
+        {
+            options.screen = screen::RESULTS;
+            leaderboard.options = [option::CONTINUE, option::RETRY, option::UNKNOWN, option::UNKNOWN];
+        }
         Self {
             options,
-            leaderboard: world.results.current().clone(),
+            leaderboard,
             second: world.results.second().clone(),
             stance_regular: world.players.as_deref().is_none_or(|players| players.is_stance_regular(world.local_player)),
             team_totals: std::array::from_fn(|i| world.results.final_results.players[i].score),
@@ -1746,6 +1756,9 @@ impl CareerSession {
     /// `MapBackEndManager::TeleportToChallenge8256dc10`: only a challenge with a Location
     /// reaches the replay/start flags. Reuse the authored offline player's spawn point.
     pub(super) fn prepare_challenge_map_travel(&mut self, key: u64, retry: bool) -> Option<[f32; 16]> {
+        if crate::gap_to_meat::in_career(self.system.world(), key) {
+            return self.prepare_start_challenge_travel(key);
+        }
         let transform = self.challenge_teleport_transform(key)?;
         if self.system.prepare_map_challenge(key, retry) {
             self.map_challenge_load = Some(MapChallengeLoad::Teleport { key });
