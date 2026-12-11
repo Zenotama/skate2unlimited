@@ -471,6 +471,7 @@ pub struct AudioSystem {
     frontend_pcm: HashMap<u64, Arc<[f32]>>,
     frontend_pcm_voices: VecDeque<FrontendPcmVoice>,
     frontend_pcm_enabled: fn() -> bool,
+    contest_voice: Option<FrontendPcmVoice>,
     fe_hud_splices: [FeHudSplice; 10],
     messages: VecDeque<AudioMessage>,
     initialized: bool,
@@ -663,6 +664,7 @@ impl AudioSystem {
             frontend_pcm: HashMap::new(),
             frontend_pcm_voices: VecDeque::new(),
             frontend_pcm_enabled: || false,
+            contest_voice: None,
             fe_hud_splices: [FeHudSplice::default(); 10],
             messages: VecDeque::new(),
             initialized: false,
@@ -2231,6 +2233,10 @@ impl AudioSystem {
         self.frontend_pcm_enabled = enabled;
     }
 
+    pub fn play_contest_voice(&mut self, samples: Arc<[f32]>) {
+        self.contest_voice = Some(FrontendPcmVoice { key: 0, samples, cursor: 0 });
+    }
+
     /// One 256-frame block of the mastering voice, folded to stereo the way RWAC's
     /// `FoldDownMapper` 6-to-2 map does it (`sFoldDownMaps` 28..33: L = C * 0.707, + FL, + SL).
     /// AEMS, the `GlobalEffects` LFOs, Pathfinder, a movie's audio renderer and the skateboards'
@@ -2259,6 +2265,17 @@ impl AudioSystem {
             out.push(center * gain + front_left + surround_left);
             out.push(center * gain + front_right + surround_right);
         }
+        let gain = self.state.sfx_volume.clamp(0.0, 1.0).powi(2);
+        if let Some(voice) = &mut self.contest_voice {
+            let count = (voice.samples.len() - voice.cursor).min(out.len() - start);
+            for (output, sample) in out[start..start + count].iter_mut().zip(&voice.samples[voice.cursor..voice.cursor + count]) {
+                *output = (*output + sample * gain).clamp(-1., 1.);
+            }
+            voice.cursor += count;
+            if voice.cursor == voice.samples.len() {
+                self.contest_voice = None;
+            }
+        }
         if self.frontend_pcm_voices.is_empty() {
             return;
         }
@@ -2266,7 +2283,6 @@ impl AudioSystem {
             self.frontend_pcm_voices.clear();
             return;
         }
-        let gain = self.state.sfx_volume.clamp(0.0, 1.0).powi(2);
         self.frontend_pcm_voices.retain_mut(|voice| {
             let count = (voice.samples.len() - voice.cursor).min(out.len() - start);
             for (output, sample) in out[start..start + count].iter_mut().zip(&voice.samples[voice.cursor..voice.cursor + count]) {

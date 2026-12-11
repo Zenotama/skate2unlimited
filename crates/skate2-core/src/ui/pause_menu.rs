@@ -558,6 +558,7 @@ pub struct PauseMenuInput {
     pub right_stick: [f32; 2],
     /// `GP_LTrigger` and `GP_RTrigger` (input map states 80 and 81): the triggers' travel.
     pub triggers: [f32; 2],
+    pub bumpers: [bool; 2],
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

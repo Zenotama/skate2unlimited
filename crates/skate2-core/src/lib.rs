@@ -17,13 +17,17 @@ pub mod challenge;
 pub mod dlc;
 pub mod beta_wardrobe;
 pub mod beta_audio;
+pub mod beta_trick_callouts;
 pub mod cut_activities;
+pub mod custom_graphics;
 pub mod skate_it;
+pub mod skate_lighting;
 pub mod gap_to_meat;
 mod hoodie;
 mod hair_choices;
 mod board_size;
 mod unlimited_animations;
+pub mod unlimited_tattoos;
 mod beta_piercings;
 #[path = "skate3/skate3.rs"]
 pub mod skate3;

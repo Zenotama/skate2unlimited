@@ -68,6 +68,8 @@ impl EditSkaterSession {
             new_career,
         )?;
         frontend.set_beta_wardrobe(beta_wardrobe);
+        frontend.graphics = store.load_graphics()?;
+        crate::custom_graphics::publish_slots(frontend.graphics.clone());
         frontend.controller.skate3_merchandise = skate3_merchandise;
         frontend.controller.skate3_beta_merchandise = skate3_merchandise
             && skate3_data.is_some_and(|data| data.has_beta_wardrobe());
@@ -183,6 +185,9 @@ impl EditSkaterSession {
                 .try_cas_preview_delay()
                 .map_err(|e| e.to_string())? as u32,
         )?;
+        if let Some(slot) = self.frontend.graphic_delete.take() {
+            self.receive_graphic(mounts, slot, None);
+        }
         let scope = self.frontend.controller.turn_scope();
         if self.turn_scope != scope {
             self.turn_scope.clear();
@@ -197,7 +202,13 @@ impl EditSkaterSession {
             }
         }
         if effects.recipe_changed {
-            let worn = Self::worn(&self.db, &self.vault, &self.cvars, self.frontend.preview_record_mut())?;
+            let worn = if self.frontend.controller.menu().is_tattoo_menu() && crate::unlimited_tattoos::installed() {
+                let mut preview = self.frontend.preview_record().clone();
+                crate::unlimited_tattoos::preview_parts(&self.db, preview.data.is_male, &mut preview.installed_parts);
+                Self::worn(&self.db, &self.vault, &self.cvars, &mut preview)?
+            } else {
+                Self::worn(&self.db, &self.vault, &self.cvars, self.frontend.preview_record_mut())?
+            };
             // PC port: new colours alone (a colour row's, the colour picker's while its sticks move)
             // go on the built skater's materials. Building it again for each would take its
             // scene's every model and texture from the archives each frame.
@@ -211,11 +222,35 @@ impl EditSkaterSession {
                 )?;
                 self.character = Self::build_character(mounts, &self.db, &self.vault, &self.cvars, worn.clone(), hierarchy)?;
             }
+            self.frontend.cache_graphic_adjustment(mounts, &self.character.recipe);
             self.worn = worn;
+        } else if let Some(update) = effects.decal_update {
+            self.worn.1 = CharacterCustomizations::parse_prefix(self.frontend.record.customizations_bytes()?)?.0;
+            self.character.decal_update = Some(update);
         }
         self.finishing = effects.finish;
         Ok(())
     }
+    pub(crate) fn receive_graphic(&mut self, mounts: &MountSet, slot: usize, image: Option<&crate::custom_graphics::Image>) {
+        let result = (|| -> Result<()> {
+            self.frontend.graphics = self.store.save_graphic(slot, image, &self.frontend.record)?;
+            crate::custom_graphics::publish_slots(self.frontend.graphics.clone());
+            self.frontend.refresh_graphic_slot();
+            // Rebuild the editor alone if it already wears that graphic.
+            let wears_graphic = self.worn.1.stamps.iter().any(|stamp| crate::custom_graphics::references_slot(stamp, slot));
+            if wears_graphic {
+                let male = self.frontend.preview_record().data.is_male;
+                let hierarchy = Self::cached_hierarchy(mounts, &mut self.hierarchies, male)?;
+                self.character = Self::build_character(mounts, &self.db, &self.vault, &self.cvars, self.worn.clone(), hierarchy)?;
+            }
+            Ok(())
+        })();
+        if let Err(error) = result {
+            self.frontend.graphic_error = Some("#Graphic import failed".to_owned());
+            eprintln!("Custom Graphics: {error}");
+        }
+    }
+
     pub fn gameplay_record(&mut self) -> Result<CacRecord> {
         let mut record = self.frontend.record.clone();
         let parts = edit_skater_record::assemble_parts(

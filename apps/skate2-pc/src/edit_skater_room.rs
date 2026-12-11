@@ -30,6 +30,7 @@ pub(crate) struct EditSkaterRoomView {
     attributes: EditSkaterPresentationAttributes,
     animation: EditSkaterAnimation,
     bindings: Vec<SelectedCharacterGpuBinding>,
+    live_decals: std::collections::BTreeMap<u64, Vec<crate::gpu_renderer::GpuTexture>>,
     recipe: Option<Arc<skate2_formats::recipe::CharacterRecipe>>,
     previous: Instant,
     male: bool,
@@ -55,6 +56,7 @@ impl EditSkaterRoomView {
                 if male { "CAC_male" } else { "CAC_female" },
             )?,
             bindings: vec![],
+            live_decals: Default::default(),
             recipe: None,
             previous: now,
             male,
@@ -78,6 +80,7 @@ impl EditSkaterRoomView {
         gesture: Option<u32>,
         grip_view: bool,
         turn: f32,
+        face_preview: bool,
         near: f32,
     ) -> RenderResult<()> {
         if male != self.male || self.animation.idle_bank_changed() {
@@ -90,14 +93,29 @@ impl EditSkaterRoomView {
         }
         self.animation.set_skate3_gesture_preview(gesture)?;
         self.animation.set_board_grip_view(grip_view);
+        self.animation.set_face_preview(face_preview);
         let board = grip_view || camera_key == 0xa9a4_a1c4_34a3_e055;
         self.animation.set_rotation(if board {
             EditorRotation { skater: 0.0, board: turn }
         } else {
             EditorRotation { skater: turn, board: 0.0 }
         });
-        let body = self.attributes.body(body_key)?;
-        let camera = self.attributes.camera(camera_key)?;
+        const STANDING: u64 = 0xad45_4a0e_cd0e_2edf;
+        let standing = !board && matches!(body_key, 0xb5c3_cac4_b3dc_0165 | 0xe986_20ed_39c8_3b7a);
+        let body = self.attributes.body(if standing { STANDING } else { body_key })?;
+        let shot = if board { None } else { standing_shot(camera_key, face_preview) };
+        let mut camera = self.attributes.camera(if standing || shot.is_some() { STANDING } else { camera_key })?;
+        if let Some([distance, height, pitch]) = shot {
+            let dx = camera.look_position[0] - camera.position[0];
+            let dz = camera.look_position[2] - camera.position[2];
+            let length = dx.hypot(dz);
+            if length > 0.0 {
+                let [forward_x, forward_z] = [dx / length, dz / length];
+                let side = 0.14 * distance;
+                camera.look_position = [0.5 + side * forward_z, height, 0.3 - side * forward_x];
+                camera.position = [camera.look_position[0] - distance * forward_x, height + pitch, camera.look_position[2] - distance * forward_z];
+            }
+        }
         let projection = self.attributes.project_camera(&camera, near)?;
         let dt = now.saturating_duration_since(self.previous).as_secs_f32();
         let root = self.animation
@@ -160,7 +178,8 @@ impl EditSkaterRoomView {
                 }
                 std::fs::write(path, output)?;
             }
-            let created = selected_character_material::create_objects(
+            self.live_decals.clear();
+            let created = selected_character_material::create_objects_with_decals(
                 renderer,
                 mounts,
                 &character.palette,
@@ -170,6 +189,7 @@ impl EditSkaterRoomView {
                 self.room.environment(),
                 self.room.frame_environment(),
                     self.lighting.coefficients,
+                Some(&mut self.live_decals),
             )?;
             if created.is_empty() {
                 return Err("CAS material admitted no GPU objects".into());
@@ -182,6 +202,13 @@ impl EditSkaterRoomView {
             }
             self.recipe = Some(Arc::clone(&character.recipe));
         } else {
+            if let Some(update) = character.decal_update.take()
+                && let Some(textures) = self.live_decals.get(&update.asset)
+            {
+                for texture in textures {
+                    renderer.update_decal(texture, &update);
+                }
+            }
             if self.bindings.len() != scene.objects.len() {
                 return Err("CAS GPU object ownership mismatch".into());
             }
@@ -269,4 +296,23 @@ impl EditSkaterRoom {
         };
         Ok(Self { scene, textures })
     }
+}
+
+fn standing_shot(camera: u64, face: bool) -> Option<[f32; 3]> {
+    let face_shot = [0.95, 1.60, 0.02];
+    if face {
+        return Some(face_shot);
+    }
+    Some(match camera {
+        0x2567_99dc_a03f_926d => [1.19, 1.66, 0.20],
+        0x1cdb_c33d_837b_77bf => [1.64, 1.20, 0.03],
+        0xdb2f_5ed8_1cbd_0eeb => [1.67, 0.57, 0.23],
+        0xbfa9_1a11_ec02_8d11 => [0.99, 0.20, 0.26],
+        0x1b01_2076_1b96_12cb | 0x3eab_49a4_31ab_6160 => [1.57, 0.95, 0.06],
+        0x3d35_b410_f999_f142 => [1.10, 1.38, 0.07],
+        0x613e_62f9_184d_d337 | 0x1d2b_d97f_603c_84ce | 0x3d43_79d3_8e4e_834e |
+        0x2768_32c2_190b_b63e | 0xbc0b_d0d7_b560_df0f | 0xfcaa_f08a_6fa8_be00 |
+        0xcf2b_1252_6927_baca | 0xd99e_3068_bf71_3c37 | 0x3e90_675c_017c_b7eb => face_shot,
+        _ => return None,
+    })
 }

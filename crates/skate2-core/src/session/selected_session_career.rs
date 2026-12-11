@@ -341,6 +341,7 @@ pub struct FreeSkateHud {
 /// What the HUD shows of the running career.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CareerHud {
+    pub beta_callout: Option<crate::beta_trick_callouts::View>,
     /// ProcessPlayerName 0x8255a4d0 reads ProfileBackEnd +0x28, mProfileName.
     pub profile_name: String,
     /// ProcessBoard/Truck/Wheel/ShoeSponsor's current HAL IDs.
@@ -2335,6 +2336,10 @@ impl<T, C> SelectedLiveSession<T, C> {
 
     /// Central messages and objective HUD screen states since the last call,
     /// and the current HUD state.
+    pub fn take_beta_callout_voice(&mut self) -> Option<Arc<[f32]>> {
+        self.career.as_mut()?.system.world_mut().beta_callouts.take_voice()
+    }
+
     pub fn take_career_hud(&mut self) -> Option<CareerHud> {
         let career = self.career.as_mut()?;
         let central_messages = std::mem::take(&mut career.hud.central_messages);
@@ -2357,6 +2362,7 @@ impl<T, C> SelectedLiveSession<T, C> {
         let slappys_screen = std::mem::take(&mut career.hud.slappys_screen);
         let phone_data_dirty = std::mem::take(&mut career.hud.phone_data_dirty);
         Some(CareerHud {
+            beta_callout: career.system.world().beta_callouts.view(),
             profile_name: self.inner.player.as_ref().and_then(|player| player.selected.owners.services.profile.name()).unwrap_or_default(),
             sponsor_labels: crate::challenge::sponsors::frontend_sponsor_labels(career.system.world()),
             hom_completed:career.system.world().hom.completed_count(),

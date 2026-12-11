@@ -91,7 +91,11 @@ fn foliage_colour(input: PsIn, minimum: f32) -> vec4<f32> {
     if diffuse.a < 30.0/255.0 { discard; }
     let lm=dot(textureSample(i_lightmap,clamp_sampler,input.uv.zw),input.lightmap_channel);
     let chroma=textureSample(i_chromaticity,clamp_sampler,input.uv.zw).rgb;
-    let lighting=max(lm*lm*chroma*4.5,vec3<f32>(minimum))*globals.view_dot_light.x;
+    var lighting = max(lm*lm*chroma*4.5,vec3<f32>(minimum))*globals.view_dot_light.x;
+    let mode = globals.view_position.w;
+    if mode == 31101. { lighting = vec3<f32>(0.22 + 0.78 * clamp(lm,0.,1.)); }
+    if mode == 31103. { lighting = max(vec3<f32>(lm*lm)*chroma,vec3<f32>(minimum)); }
+    if mode == 31104. { lighting = vec3<f32>(1.); }
     let colour=vec4<f32>(lighting*diffuse.rgb*diffuse.rgb,diffuse.a);
     let tone=fog_bloom_tone(colour*input.material.y,input.fog,globals.envattributes2.x);
     return vec4<f32>(tone.rgb,diffuse.a);
@@ -138,7 +142,25 @@ fn incandescent_colour(input: PsIn) -> vec4<f32> {
     let chroma=textureSample(i_chromaticity,clamp_sampler,uv).rgb;
     let lighting=vec4<f32>(lm*lm*chroma*4.5,lm*lm);
     let diffuse=textureSample(i_diffuse,wrap_sampler,input.uv.xy);
-    return vec4<f32>(diffuse.rgb*diffuse.rgb,diffuse.a)*((lighting-vec4<f32>(1.))*input.material.x+vec4<f32>(1.));
+    let albedo = diffuse.rgb * diffuse.rgb;
+    let surface = cross(dpdx(input.world), dpdy(input.world));
+    let facing = select(-surface, surface, dot(surface, globals.view_position.xyz-input.world) >= 0.);
+    let normal = facing * inverseSqrt(max(dot(facing,facing), 1.e-12));
+    let mode = globals.view_position.w;
+    if mode == 31104. { return vec4<f32>(albedo,diffuse.a); }
+    if mode == 31101. || mode == 31103. {
+        let baked = clamp(lm, 0., 1.);
+        let sun = max(dot(normal, globals.light_direction.xyz), 0.);
+        let shadow = csm_shadow_map(vec4<f32>(input.world,1.),vec3<f32>(-0.005,10.,25.));
+        if mode == 31103. {
+            let light = min(vec3<f32>(shadow) + vec3<f32>(0.05,0.09,0.13),vec3<f32>(baked*baked));
+            return vec4<f32>(albedo * light,diffuse.a);
+        }
+        let ambient = mix(0.22,0.60,baked);
+        let direct = 0.72 * sun * baked * shadow;
+        return vec4<f32>(albedo * (ambient + direct),diffuse.a);
+    }
+    return vec4<f32>(albedo,diffuse.a)*((lighting-vec4<f32>(1.))*input.material.x+vec4<f32>(1.));
 }
 @fragment fn incandescentPS(input: PsIn) -> @location(0) vec4<f32> {
     let colour=incandescent_colour(input);

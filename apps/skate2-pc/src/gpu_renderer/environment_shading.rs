@@ -2022,6 +2022,17 @@ fn shadowed_lightmap(
 ) -> vec4<f32> {
     let gamma = dot(lightmap_sample, lightmap_dot);
     let lm_val = gamma * gamma;
+    let mode = globals.view_position.w;
+    if mode == 31104. { return vec4<f32>(1.,1.,1.,0.); }
+    if mode == 31101. {
+        let baked = clamp(gamma,0.,1.);
+        let light = 0.22 + baked * (0.38 + 0.45 * shadow_inv_lerp);
+        return vec4<f32>(vec3<f32>(light),light);
+    }
+    if mode == 31103. {
+        let light = min(vec3<f32>(shadow_inv_lerp) + vec3<f32>(0.05,0.09,0.13), lm_val * chromaticity.rgb * multiplier.rgb);
+        return vec4<f32>(light,light.g);
+    }
     let interpolator = clamp((lm_val - shadow_value.a) * shadow_ramp, 0.0, 1.0) * (1.0 - shadow_inv_lerp);
     var lm_col = vec4<f32>(lm_val, lm_val, lm_val, 1.0) * chromaticity * multiplier;
     lm_col = vec4<f32>(mix(lm_col.rgb, shadow_value.rgb, vec3<f32>(interpolator)), lm_col.a);
@@ -2032,6 +2043,7 @@ fn shadowed_lightmap(
 
 // common_lighting.fxh:6 phong_specular.
 fn phong_specular(normal: vec3<f32>, view: vec3<f32>, light: vec3<f32>, power: f32) -> f32 {
+    if globals.view_position.w == 31104. { return 0.; }
     let reflected = -reflect(light, normal);
     let specular = pow(clamp(dot(reflected, view), 0.0, 1.0), power);
     if globals.animation_time.w > 0.0 { return specular * (1.0 - globals.animation_time.w); }
@@ -2040,6 +2052,7 @@ fn phong_specular(normal: vec3<f32>, view: vec3<f32>, light: vec3<f32>, power: f
 
 // environment_lighting.fxh:154 GetTangentLight.
 fn tangent_light(n: vec3<f32>, tbn_light_pos: vec3<f32>, actual_light: vec3<f32>) -> f32 {
+    if globals.view_position.w == 31104. { return 1.; }
     let norm_z = normalize(tbn_light_pos).z;
     var light = tbn_light_pos;
     light = vec3<f32>(light.xy * sign(actual_light.xy * light.xy), light.z);
@@ -2189,6 +2202,7 @@ fn specular_term(
     luminosity: f32
 ) -> vec3<f32> {
     let fresnel = environment_fresnel(view_dir,normal);
+    if globals.view_position.w == 31104. { return vec3<f32>(0.); }
     let reflection_luminosity = 0.3 * clamp(4.0 * (masks.b - 1.5), 0.0, 1.0);
     var reflect_vector = reflect(view_dir, normal);
     reflect_vector = vec3<f32>(-reflect_vector.xy, reflect_vector.z);
@@ -2652,7 +2666,18 @@ fn s3_lightmap(uv: vec2<f32>) -> vec3<f32> {
 
 fn s3_shadowed_lightmap(world: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
     let shadow = csm_shadow_map(vec4<f32>(world, 1.0), vec3<f32>(-0.005, 10.0, 25.0));
-    return min(vec3<f32>(shadow) + vec3<f32>(0.05, 0.09, 0.13), s3_lightmap(uv));
+    let baked = s3_lightmap(uv);
+    let mode = globals.view_position.w;
+    if mode == 31104. { return vec3<f32>(1.); }
+    if mode == 31101. {
+        let luma = sqrt(clamp(dot(baked,vec3<f32>(0.3,0.6,0.1)),0.,1.));
+        return vec3<f32>(0.22 + luma * (0.38 + 0.45 * shadow));
+    }
+    if mode == 31102. {
+        let ramp = clamp((dot(baked,vec3<f32>(0.3,0.6,0.1))-0.04)*50.,0.,1.);
+        return mix(4.5*baked,vec3<f32>(0.07,0.09,0.10),ramp*(1.-shadow));
+    }
+    return min(vec3<f32>(shadow) + vec3<f32>(0.05, 0.09, 0.13), baked);
 }
 
 struct S3Lighting {
@@ -2675,6 +2700,7 @@ const S3_LIT: &str = r"
 // direction (-0.14, 0.5, 0.9), tinted (2.1, 1.8, 1.5) and scaled by the green shadowed lightmap
 // and the specular map's x, its power 10 + 290 y.
 fn s3_lighting(input: PsIn, albedo: vec3<f32>) -> S3Lighting {
+    if globals.view_position.w == 31104. { return S3Lighting(albedo, vec3<f32>(1.), input.normal, normalize(globals.view_position.xyz-input.world), vec3<f32>(0.)); }
     let specular = textureSample(i_specular, wrap_sampler, input.uv.xy).xyz;
     let n = 2.0 * textureSample(i_normal, wrap_sampler, input.uv.xy).xyz - 1.0;
     let lit = s3_shadowed_lightmap(input.world, input.uv.zw);
@@ -3029,7 +3055,11 @@ fn s3_foliage(lightmap_uv: vec2<f32>, minimum: f32, albedo: vec3<f32>, alpha: f3
         discard;
     }
     let lightmap = textureSample(i_lightmap, clamp_sampler, lightmap_uv).rgb;
-    let light = max(lightmap * lightmap, vec3<f32>(minimum)) * globals.view_dot_light.x;
+    var light = max(lightmap * lightmap, vec3<f32>(minimum)) * globals.view_dot_light.x;
+    let mode = globals.view_position.w;
+    if mode == 31101. { light = vec3<f32>(0.22) + 0.78 * lightmap; }
+    if mode == 31102. { light = max(4.5 * lightmap * lightmap,vec3<f32>(minimum)) * globals.view_dot_light.x; }
+    if mode == 31104. { light = vec3<f32>(1.); }
     let tone = fog_bloom_tone(vec4<f32>(light * albedo, 1.0), fog, globals.envattributes2.x);
     return vec4<f32>(tone.rgb, alpha);
 }

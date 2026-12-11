@@ -144,7 +144,9 @@ fn apply_texture_customizations(master:&CharacterRecipe,material:&mut skate2_for
     part:&CacPartId,custom:&skate2_formats::recipe::CharacterCustomizations)->EditSkaterCharacterResult<()> {
     let Some(part_stamp)=custom.stamps.iter().find(|s|s.model_id==part.model&&s.material_id==part.material) else{return Ok(());};
     let Some(stamp)=custom.stamps.iter().find(|s|s.key==part_stamp.key) else{return Ok(());};
-    if stamp.user_generated {return Err("CAS user-generated stamp texture owner is not loaded".into());}
+    if stamp.user_generated && !crate::custom_graphics::keep_shared_path(stamp) {
+        return Ok(());
+    }
     // GetStampableTextureFromMaterialVariant82d093d0 searches Misc, models in
     // asset order, FIRST LOD only, then original material-instance order.
     let Some(misc)=master.components.iter().find(|c|c.name=="Misc") else{return Ok(());};
@@ -171,6 +173,7 @@ pub struct EditSkaterCharacter {
     pub recipe:Arc<CharacterRecipe>,
     pub palette:CharacterPalette,
     pub materials:CharacterMaterialAdmission,
+    pub decal_update: Option<crate::custom_graphics::DecalUpdate>,
     pub(crate) finalized:Arc<FinalizedRecipeScene>,
 }
 impl EditSkaterCharacter {
@@ -185,6 +188,6 @@ impl EditSkaterCharacter {
         palette.set_board_size_preview();
         let mut materials=CharacterMaterialAdmission::try_new(&finalized,&palette,vault,cvars)?;
         materials.try_construct_cas()?;
-        Ok(Self{recipe:Arc::new(recipe),palette,materials,finalized:Arc::new(finalized)})
+        Ok(Self{recipe:Arc::new(recipe),palette,materials,decal_update:None,finalized:Arc::new(finalized)})
     }
 }

@@ -23,6 +23,21 @@ pub(crate) fn create_objects(
     frame: crate::gpu_renderer::FrameEnvironment,
     irradiance: skate2_formats::irradiance::Coefficients,
 ) -> RenderResult<Vec<(SelectedCharacterGpuBinding, GpuObject)>> {
+    create_objects_with_decals(renderer, mounts, palette, materials, camera, ghost, environment, frame, irradiance, None)
+}
+
+pub(crate) fn create_objects_with_decals(
+    renderer: &GpuRenderer,
+    mounts: &MountSet,
+    palette: &CharacterPalette,
+    materials: &CharacterMaterialAdmission,
+    camera: &CameraRelativeClip,
+    ghost: CharacterGhostState,
+    environment: &crate::render_environment::EnvironmentLighting,
+    frame: crate::gpu_renderer::FrameEnvironment,
+    irradiance: skate2_formats::irradiance::Coefficients,
+    mut retained_decals: Option<&mut std::collections::BTreeMap<u64, Vec<crate::gpu_renderer::GpuTexture>>>,
+) -> RenderResult<Vec<(SelectedCharacterGpuBinding, GpuObject)>> {
     // `CreateEffectListFromMaterialKey` 0x82e203f8: each material's
     // `DrawOrder` RefSpec GUID is the first `InstanceSortKey` byte.
     let keys = materials
@@ -92,6 +107,9 @@ pub(crate) fn create_objects(
                 None if mode == 1. => Some(renderer.upload_native_texture(&crate::render_inspection::solid_texture("CAS tattoo", [255; 4]))?),
                 None => Some(renderer.upload_native_texture(&crate::render_inspection::solid_texture("CAS decal", [0; 4]))?),
             };
+            if let (Some(retained), Some(texture), Some(source)) = (&mut retained_decals, &decal, view.decal) {
+                retained.entry(source.guid).or_default().push(texture.clone());
+            }
             let decal2 = match view.decal2 {
                 Some(t) => Some(renderer.upload_native_texture(t)?),
                 None => Some(renderer.upload_native_texture(&crate::render_inspection::solid_texture("CAS dirt", [0; 4]))?),

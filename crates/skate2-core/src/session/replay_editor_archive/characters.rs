@@ -11,8 +11,12 @@ use std::sync::{Arc,Mutex};
 /// from the path a recipe named, and the port resolves stamps by asset id alone and loads no
 /// user-generated one. Colours and morphs that are no number read as neutral ones.
 fn shared(mut custom:CharacterCustomizations)->CharacterCustomizations {
-    custom.stamps.retain(|stamp|!stamp.user_generated);
-    for stamp in &mut custom.stamps {stamp.path.clear();}
+    custom.stamps.retain(|stamp| !stamp.user_generated || crate::custom_graphics::keep_shared_path(stamp));
+    for stamp in &mut custom.stamps {
+        if !crate::custom_graphics::keep_shared_path(stamp) {
+            stamp.path.clear();
+        }
+    }
     for colour in &mut custom.colours {
         for bits in colour.base_rgb_bits.iter_mut().chain(&mut colour.highlight_rgb_bits) {*bits=bounded(*bits,1.0,0.0,8.0);}
     }

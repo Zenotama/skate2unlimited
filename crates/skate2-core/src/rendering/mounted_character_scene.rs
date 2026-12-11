@@ -49,7 +49,21 @@ pub fn own_character_scene_category(
     recipe: &CharacterRecipe,
     category: &str,
 ) -> Result<CharacterScene, Box<dyn std::error::Error>> {
-    own_character_scene_with_geometry(mounts, recipe, category, &mut |_, _, _| Ok(()))
+    let placed = if category == "createacharacter" {
+        crate::custom_graphics::placement::prepare(recipe, mounts, &crate::custom_graphics::loaded_slots())
+    } else {
+        None
+    };
+    let source = placed.as_ref().map_or(recipe, |(recipe, _)| recipe);
+    let mut scene = own_character_scene_with_geometry(mounts, source, category, &mut |_, _, _| Ok(()))?;
+    if let Some((_, decals)) = placed {
+        for decal in decals {
+            if let Some(asset) = scene.textures.iter_mut().find(|asset| asset.source_asset_id == decal.alias) {
+                crate::custom_graphics::replace_texture(&mut asset.texture, decal.render());
+            }
+        }
+    }
+    Ok(scene)
 }
 
 /// Lets the same load retain collision data before its decoded resource buffers
@@ -247,6 +261,10 @@ pub(crate) fn own_character_scene_with_geometry(
     // PC port: Skate 2's tattoos on a linked Skate 3 data folder's arms and legs, once their
     // materials name the skater's own maps.
     crate::skate3::tattoos::fit_limbs(mounts, category, &mut scene);
+    crate::custom_graphics::apply_to_scene(&mut scene);
+    if category == "createacharacter" {
+        crate::unlimited_tattoos::apply(mounts, recipe, &mut scene);
+    }
     add_missing_texture(mounts, &mut scene)?;
     Ok(scene)
 }

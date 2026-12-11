@@ -72,7 +72,8 @@ pub enum Page {
     Control,
     /// PC port addition.
     Display,
-    /// PC port addition.
+    PostFx,
+    Lighting(crate::skate_lighting::Section),
     Online,
     /// PC port addition: Control Settings' Stick Settings.
     StickSettings,
@@ -116,6 +117,9 @@ pub enum Row {
     BetaWorldAudio,
     BetaOffboard,
     PostFx,
+    PostFxMenu,
+    LightingPage(crate::skate_lighting::Section),
+    Lighting(crate::skate_lighting::Setting),
     Fisheye,
     FrameRateCap,
     /// PC port addition: frames wait for the display's refresh.
@@ -194,7 +198,8 @@ impl Row {
         match self {
             Self::MusicPlayer | Self::AudioSettings | Self::VideoSettings | Self::ControlSettings | Self::DisplaySettings
             | Self::OnlineSettings | Self::StickSettings | Self::LeftStick | Self::RightStick | Self::ResetSticks
-            | Self::PhysicsSettings | Self::WeatherSettings | Self::PollingDelay => "option",
+            | Self::PhysicsSettings | Self::WeatherSettings | Self::PollingDelay
+            | Self::PostFxMenu | Self::LightingPage(_) => "option",
             Self::SfxVolume | Self::DialogueVolume | Self::MusicVolume | Self::RainVolume => "slider",
             Self::StickDeadzone | Self::StickAntiDeadzone | Self::TriggerThreshold | Self::InputDelay
             | Self::FieldOfView | Self::Brightness => "morph",
@@ -203,12 +208,12 @@ impl Row {
             | Self::MiniMap | Self::Hud | Self::OffboardYAxis | Self::Vibration | Self::ShowLobbyChat
             | Self::ShowGhostPlayers | Self::SkateDuringTurnWait | Self::StickMultiplier | Self::PhysicsMode | Self::Difficulty
             | Self::Weather | Self::PuddlePhysics | Self::OnlineSpeed | Self::ShuvBounce | Self::PollingRate
-            | Self::BackgroundInput | Self::BetaMenuAudio | Self::BetaWorldAudio | Self::BetaOffboard => "selector",
+            | Self::BackgroundInput | Self::BetaMenuAudio | Self::BetaWorldAudio | Self::BetaOffboard | Self::Lighting(_) => "selector",
         }
     }
     /// `gGameOptionsItems`' title id; the PC rows carry literal text.
     #[must_use]
-    pub const fn title(self) -> &'static str {
+    pub fn title(self) -> &'static str {
         match self {
             Self::MusicPlayer => "ID_GAMESETTINGS_MUSICPLAYER",
             Self::AudioSettings => "ID_GAMESETTINGS_AUDIO_SETTINGS",
@@ -222,7 +227,9 @@ impl Row {
             Self::BetaMenuAudio => "Beta Menu & Challenge",
             Self::BetaWorldAudio => "Beta World Sounds (Restart)",
             Self::BetaOffboard => "Beta Off-Board Transitions",
-            Self::PostFx => "PostFX",
+            Self::PostFx | Self::PostFxMenu => "PostFX",
+            Self::LightingPage(page) => page.title(),
+            Self::Lighting(setting) => setting.label(),
             Self::Fisheye => "Fisheye",
             Self::FrameRateCap => "Frame Rate Cap",
             Self::VSync => "VSync",
@@ -350,6 +357,39 @@ const DISPLAY: &[Row] = &[
     Row::Fullscreen,
     Row::Brightness,
 ];
+const LIGHTING_DISPLAY: &[Row] = &[
+    Row::PostFxMenu,
+    Row::Fisheye,
+    Row::FrameRateCap,
+    Row::VSync,
+    Row::ResolutionScale,
+    Row::Msaa,
+    Row::FpsCounter,
+    Row::Fullscreen,
+    Row::Brightness,
+];
+
+const POSTFX: &[Row] = &[
+    Row::LightingPage(LightingSection::Lighting), Row::LightingPage(LightingSection::Atmosphere),
+    Row::LightingPage(LightingSection::Exposure), Row::LightingPage(LightingSection::Bloom),
+    Row::LightingPage(LightingSection::Grade), Row::LightingPage(LightingSection::Lens),
+    Row::PostFx,
+];
+
+use crate::skate_lighting::{Section as LightingSection, Setting as Light};
+
+const fn lighting_rows(section: LightingSection) -> &'static [Row] {
+    use Row::Lighting as L;
+    match section {
+        LightingSection::Lighting => &[L(Light::Preset), L(Light::SunSource), L(Light::Azimuth), L(Light::Elevation), L(Light::Ambient), L(Light::WorldLighting)],
+        LightingSection::Atmosphere => &[L(Light::SkySource), L(Light::SkyBrightness), L(Light::FogSource), L(Light::FogDensity), L(Light::FogDistance)],
+        LightingSection::Exposure => &[L(Light::ExposureMode), L(Light::ExposureTarget), L(Light::FixedExposure)],
+        LightingSection::Bloom => &[L(Light::BloomSource), L(Light::BloomStrength), L(Light::BloomThreshold), L(Light::BloomColor)],
+        LightingSection::Grade => &[L(Light::GradeSource), L(Light::Saturation), L(Light::Contrast)],
+        LightingSection::Lens => &[L(Light::Vignette), L(Light::FisheyeStrength)],
+    }
+}
+
 const ONLINE: &[Row] = &[Row::ShowLobbyChat, Row::ShowGhostPlayers, Row::SkateDuringTurnWait];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -394,6 +434,7 @@ pub struct Snapshot {
     pub skate3_linked: bool,
     pub beta_audio: Option<[bool; 2]>,
     pub beta_offboard: Option<bool>,
+    pub lighting: Option<crate::skate_lighting::Preferences>,
 }
 impl Snapshot {
     #[must_use]
@@ -414,7 +455,10 @@ impl Snapshot {
                 VideoScreen::FreeSkate => VIDEO_FREESKATE,
             },
             Page::Control => CONTROL,
+            Page::Display if self.lighting.is_some() => LIGHTING_DISPLAY,
             Page::Display => DISPLAY,
+            Page::PostFx => POSTFX,
+            Page::Lighting(section) => lighting_rows(section),
             Page::Online => ONLINE,
             Page::StickSettings => STICK_SETTINGS,
             Page::LeftStick | Page::RightStick => STICK,
@@ -452,6 +496,8 @@ impl Snapshot {
             Page::Video => "Gameplay Settings",
             Page::Control => "ID_GAMESETTINGS_CONTROL_SETTINGS",
             Page::Display => "Display Settings",
+            Page::PostFx => "PostFX",
+            Page::Lighting(section) => section.title(),
             Page::Online => "Online Settings",
             Page::StickSettings => "Stick Settings",
             Page::LeftStick => "Left Stick",
@@ -697,6 +743,7 @@ impl Controller {
         self.state.in_game = in_game;
         self.state.video = video;
         self.state.skate3_linked = crate::skate3::is_linked();
+        self.state.lighting = crate::skate_lighting::available().then(crate::skate_lighting::current);
         self.state.page = Page::Options;
         self.state.selected = 0;
         self.held = None;
@@ -773,6 +820,8 @@ impl Controller {
                 Page::LeftStick => (Page::StickSettings, 0),
                 Page::RightStick => (Page::StickSettings, 1),
                 Page::PollingDelay => (Page::Control, CONTROL.iter().position(|&row| row == Row::PollingDelay).unwrap_or(0)),
+                Page::PostFx => (Page::Display, 0),
+                Page::Lighting(section) => (Page::PostFx, crate::skate_lighting::Section::ALL.iter().position(|&page| page == section).unwrap_or(0)),
                 Page::Physics => {
                     let rows = Snapshot { page: Page::Options, ..self.state }.rows();
                     (Page::Options, rows.iter().position(|&row| row == Row::PhysicsSettings).unwrap_or(0))
@@ -823,6 +872,8 @@ impl Controller {
                 Row::StickSettings => self.state.page = Page::StickSettings,
                 Row::PollingDelay => self.state.page = Page::PollingDelay,
                 Row::DisplaySettings => self.state.page = Page::Display,
+                Row::PostFxMenu => self.state.page = Page::PostFx,
+                Row::LightingPage(section) => self.state.page = Page::Lighting(section),
                 Row::OnlineSettings => self.state.page = Page::Online,
                 Row::PhysicsSettings => {
                     self.state.beta_offboard = crate::unlimited_animations::installed()
@@ -833,6 +884,20 @@ impl Controller {
                 _ => self.state.page = Page::Video,
             }
             self.state.selected = 0;
+            return Action::None;
+        }
+        if let Row::Lighting(setting) = row {
+            if input.left != input.right || input.select {
+                if crate::skate_lighting::adjust(setting, !input.left) {
+                    self.sounds.push(if input.left { "FE_SOUND_CORE_NAV_LEFT" } else { "FE_SOUND_CORE_NAV_RIGHT" });
+                }
+            }
+            if let Page::Lighting(section) = self.state.page
+                && input.misc
+            {
+                crate::skate_lighting::reset(section.settings().iter().copied());
+            }
+            self.state.lighting = Some(crate::skate_lighting::current());
             return Action::None;
         }
         if row == Row::BetaOffboard {

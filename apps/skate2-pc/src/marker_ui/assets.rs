@@ -232,6 +232,29 @@ impl Assets {
         }
     }
 
+    pub(super) fn load_beta_callout(&mut self) -> RenderResult<Option<usize>> {
+        let Some(archive) = skate2_core::beta_trick_callouts::archive() else { return Ok(None) };
+        let base = "data/fe/source/screens/hud2/trickcallout";
+        let member = |extension| archive.read_path(&format!("{base}.{extension}"));
+        let bytes = member("apt")?;
+        let movie = MovieAsset {
+            texture_owner: "october_trickcallout".into(),
+            movie: Animation::parse(&bytes, &member("const")?)?,
+            geometry: Geometry::parse(&member("geo")?)?,
+            bytes,
+            moved_actions: &[],
+        };
+        let loaded = textures(&member("rx2")?)?;
+        let index = self.movies.len();
+        self.movies.push(movie);
+        for mut texture in loaded {
+            texture.name.insert_str(0, "october_");
+            self.textures.insert(texture.name.to_ascii_lowercase(), texture);
+        }
+        self.forget_texture_suffixes();
+        Ok(Some(index))
+    }
+
     /// Loads the [`Skate3Hud`] from a Skate 3 data folder's `mounts`.
     pub(super) fn load_skate3_hud(&mut self, mounts: &MountSet) -> RenderResult<Skate3Hud> {
         let mut loaded = Vec::with_capacity(SKATE3_HUD_MOVIES.len());

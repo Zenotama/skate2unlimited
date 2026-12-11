@@ -297,34 +297,8 @@ fn offboard_plan<'a>(
     Ok((edits, records))
 }
 
-pub(super) fn gameplay_face(
-    original: &[u8],
-    retail: &AndaleDatabase,
-    source_bytes: &[u8],
-    face: &AndaleDatabase,
-    clip: &AndaleClip,
-) -> Result<Vec<u8>> {
-    check_hierarchy(retail, face)?;
-    let name = &retail
-        .clips
-        .first()
-        .ok_or("missing retail face palette")?
-        .name;
-    let target = named(retail, CLIP, name)?;
-    let mut replacement = data(source_bytes, named(face, CLIP, &clip.name)?).to_vec();
-    name_at(&mut replacement, HEADER_NAME, name)?;
-    finish(
-        original,
-        retail,
-        BTreeMap::from([(target.offset, replacement)]),
-        &[],
-    )
-}
-
 const STANDARD_FACE_FRAME_COUNT: usize = 30;
 const BETA_FACE_FRAME_COUNT: usize = 59;
-// This palette count distinguishes the two retained CAC palettes from native
-// face (30) and hand (61) commands in the stock x64 renderer.
 const LIVE_FACE_FRAME_COUNT: usize = STANDARD_FACE_FRAME_COUNT + BETA_FACE_FRAME_COUNT;
 
 pub(super) fn live_face(

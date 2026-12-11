@@ -94,6 +94,30 @@ impl<T, C> SelectedLiveSession<T, C> {
             self.frontend_fade.reveal();
         }
     }
+    pub fn take_graphic_picker(&mut self) -> Option<usize> {
+        self.editor.as_mut()?.frontend.graphic_request.take()
+    }
+
+    pub fn graphic_picker_converting(&mut self, converting: bool) {
+        if let Some(editor) = self.editor.as_mut() {
+            editor.frontend.graphic_importing = converting;
+        }
+    }
+
+    pub fn graphic_picker_finished(&mut self, slot: usize, image: Option<Result<crate::custom_graphics::Image, String>>) {
+        let (Some(editor), Some(assets)) = (self.editor.as_mut(), self.inner.assets.as_ref()) else { return };
+        editor.frontend.graphic_pending = false;
+        editor.frontend.graphic_importing = false;
+        match image {
+            Some(Ok(image)) => editor.receive_graphic(&assets.mounts, slot, Some(&image)),
+            Some(Err(error)) => {
+                editor.frontend.graphic_error = Some("#Could not import image".to_owned());
+                eprintln!("Custom Graphics: {error}");
+            }
+            None => {}
+        }
+    }
+
     pub fn edit_skater_view(&self) -> Result<Option<EditSkaterView>, SelectedLiveError> {
         self.editor
             .as_ref()
@@ -244,6 +268,7 @@ impl<T, C> SelectedLiveSession<T, C> {
                         left_stick_y: input.left_stick_y,
                         right_stick: input.right_stick,
                         triggers: input.triggers,
+                        bumpers: input.bumpers,
                         dpad: [input.dpad_up, input.dpad_down, input.dpad_left, input.dpad_right],
                     },
                     dt,

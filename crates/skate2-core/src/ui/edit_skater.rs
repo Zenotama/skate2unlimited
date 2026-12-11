@@ -42,10 +42,17 @@ pub enum EditSkaterMenu {
     HairPools = 29,
     Board = 30,
     Gestures = 31,
+    CustomGraphics = 32,
+    GraphicSlot = 33,
+    LogoSources = 34,
+    LogoLocation = 35,
+    GraphicAdjust = 36,
+    TattooSources = 37,
+    TattooAdjust = 38,
 }
 
 /// The menus, `EditSkaterMenu` values `0..MENU_COUNT`.
-const MENU_COUNT: usize = 32;
+const MENU_COUNT: usize = 39;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -178,6 +185,21 @@ pub enum EditSkaterOption {
     Gestures = 114,
     IdleAnimation = 115,
     FacialAnimation = 116,
+    CustomGraphics = 117,
+    Graphic1 = 118,
+    Graphic2 = 119,
+    Graphic3 = 120,
+    Graphic4 = 121,
+    GraphicAdd = 122,
+    GraphicReplace = 123,
+    GraphicDelete = 124,
+    LogoStock = 125,
+    LogoSkate3 = 126,
+    LogoLocal = 127,
+    LogoFront = 128,
+    LogoBack = 129,
+    LogoLeft = 130,
+    LogoRight = 131,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -189,10 +211,39 @@ pub struct OptionDefinition {
 }
 
 impl EditSkaterOption {
+    pub(crate) fn graphic_slot(self) -> Option<usize> {
+        match self {
+            Self::Graphic1 => Some(0),
+            Self::Graphic2 => Some(1),
+            Self::Graphic3 => Some(2),
+            Self::Graphic4 => Some(3),
+            _ => None,
+        }
+    }
     /// Constructor8267ccf8 initializes these fields in option ordinal order.
     pub fn definition(self) -> OptionDefinition {
         use EditSkaterMenu as M;
         match self {
+            Self::LogoStock | Self::LogoSkate3 | Self::LogoLocal => OptionDefinition {
+                title: match self { Self::LogoStock => "#Skate 2", Self::LogoSkate3 => "#Skate 3", _ => "#Custom Graphics" },
+                description: "#", submenu: None, kind: "option",
+            },
+            Self::LogoFront | Self::LogoBack | Self::LogoLeft | Self::LogoRight => OptionDefinition {
+                title: match self { Self::LogoFront => "#Front", Self::LogoBack => "#Back", Self::LogoLeft => "#Left", _ => "#Right" },
+                description: "#", submenu: None, kind: "option",
+            },
+            Self::CustomGraphics => OptionDefinition {
+                title: "#Custom Graphics", description: "#Manage saved graphics.",
+                submenu: Some(M::CustomGraphics), kind: "option",
+            },
+            Self::Graphic1 | Self::Graphic2 | Self::Graphic3 | Self::Graphic4 => OptionDefinition {
+                title: ["#Graphic 1", "#Graphic 2", "#Graphic 3", "#Graphic 4"][self.graphic_slot().expect("graphic slot")],
+                description: "#", submenu: None, kind: "option",
+            },
+            Self::GraphicAdd | Self::GraphicReplace | Self::GraphicDelete => OptionDefinition {
+                title: match self { Self::GraphicAdd => "#Add New", Self::GraphicReplace => "#Replace", _ => "#Delete" },
+                description: "#", submenu: None, kind: "option",
+            },
             Self::Gestures => OptionDefinition {
                 title: "#Gestures",
                 description: "#Assign a gesture to each direction.",
@@ -207,7 +258,7 @@ impl EditSkaterOption {
             },
             Self::FacialAnimation => OptionDefinition {
                 title: "#Facial Animation",
-                description: "#Choose the facial animation bank. Restart to reload it.",
+                description: "#Preview and choose the facial expressions used in gameplay.",
                 submenu: None,
                 kind: "selector",
             },
@@ -901,6 +952,10 @@ impl EditSkaterOption {
 }
 
 impl EditSkaterMenu {
+    pub const fn is_tattoo_menu(self) -> bool {
+        matches!(self, Self::Tattoos | Self::TattooSources | Self::TattooThumbnails | Self::TattooAdjust)
+    }
+
     pub const fn title(self) -> &'static str {
         match self {
             Self::Shops => "ID_CAC_SHOPS_TITLE",
@@ -915,6 +970,12 @@ impl EditSkaterMenu {
             Self::EditSkaterMain => "ID_CAC_EDITSKATER_TITLE",
             Self::EditSkaterStyle => "ID_CAC_SKATE_STYLE_TITLE",
             Self::Gestures => "#Gestures",
+            Self::CustomGraphics | Self::GraphicSlot => "#Custom Graphics",
+            Self::LogoSources => "#Add Logo",
+            Self::LogoLocation => "#Graphic Location",
+            Self::GraphicAdjust => "#Graphic Adjust",
+            Self::TattooAdjust => "#Tattoo Adjust",
+            Self::TattooSources => "ID_CAC_TATTOOS_TITLE",
             Self::BackAlleyPete => "ID_CAC_BODY_MODIFICATION_TITLE",
             Self::Skin => "ID_CAC_SKIN_TITLE",
             Self::BodyShape => "ID_CAC_BODY_SHAPE_TITLE",
@@ -943,7 +1004,7 @@ impl EditSkaterMenu {
             Self::Slappys => "list",
             Self::Accessories => "list",
             Self::Skateboards => "list",
-            Self::Tattoos => "list",
+            Self::Tattoos | Self::TattooSources | Self::TattooAdjust => "list",
             Self::Piercings => "list",
             Self::PartThumbnails => "thumbs",
             Self::TattooThumbnails => "thumbs",
@@ -968,6 +1029,7 @@ impl EditSkaterMenu {
             Self::BrandFilters => "list",
             Self::MerchandisePools => "list",
             Self::Skate3Physics | Self::Board | Self::Gestures => "morph",
+            Self::CustomGraphics | Self::GraphicSlot | Self::LogoSources | Self::LogoLocation | Self::GraphicAdjust => "list",
             Self::HairPools => "list",
         }
     }
@@ -977,10 +1039,10 @@ impl EditSkaterMenu {
             Self::Slappys => "slappys",
             Self::Accessories => "slappys",
             Self::Skateboards => "slappys",
-            Self::Tattoos => "slappys",
+            Self::Tattoos | Self::TattooSources | Self::TattooAdjust => "petes",
             Self::Piercings => "slappys",
             Self::PartThumbnails => "slappys",
-            Self::TattooThumbnails => "slappys",
+            Self::TattooThumbnails => "petes",
             Self::GraphicThumbnails => "slappys",
             Self::EditSkaterMain => "none",
             Self::EditSkaterStyle => "none",
@@ -1002,6 +1064,7 @@ impl EditSkaterMenu {
             Self::BrandFilters => "slappys",
             Self::MerchandisePools => "slappys",
             Self::Skate3Physics | Self::Board | Self::Gestures => "none",
+            Self::CustomGraphics | Self::GraphicSlot | Self::LogoSources | Self::LogoLocation | Self::GraphicAdjust => "slappys",
             Self::HairPools => "petes",
         }
     }
@@ -1024,7 +1087,7 @@ impl EditSkaterMenu {
             ],
             Self::Accessories => &[O::Tattoos, O::Glasses, O::Wrist, O::Necklaces, O::Rings],
             Self::Skateboards => &[O::Boards, O::Trucks, O::Wheels],
-            Self::Tattoos => &[],
+            Self::Tattoos | Self::TattooSources | Self::TattooAdjust => &[],
             Self::Piercings => &[
                 O::PiercingsLE,
                 O::PiercingsRE,
@@ -1043,7 +1106,12 @@ impl EditSkaterMenu {
                 O::SlappysMerch,
                 O::EditSkaterStyle,
                 O::Board,
+                O::CustomGraphics,
             ],
+            Self::CustomGraphics => &[O::Graphic1, O::Graphic2, O::Graphic3, O::Graphic4],
+            Self::GraphicSlot | Self::GraphicAdjust => &[],
+            Self::LogoSources => &[O::LogoStock, O::LogoSkate3, O::LogoLocal],
+            Self::LogoLocation => &[O::LogoFront, O::LogoBack, O::LogoLeft, O::LogoRight],
             Self::EditSkaterStyle => &[O::Gestures, O::EditPosture, O::EditStance],
             Self::Gestures => &[O::EditGestureUp, O::EditGestureRight, O::EditGestureLeft, O::EditGestureDown],
             Self::BackAlleyPete => &[
@@ -1124,6 +1192,7 @@ pub struct EditSkaterInput {
     pub left_stick_y: f32,
     pub right_stick: [f32; 2],
     pub triggers: [f32; 2],
+    pub bumpers: [bool; 2],
     pub dpad: [bool; 4],
 }
 
@@ -1303,6 +1372,26 @@ impl EditSkaterController {
     pub fn options(&self) -> &[EditSkaterOption] {
         &self.options[self.menu() as usize]
     }
+    pub(crate) fn finish_graphic(&mut self) -> EditSkaterAction {
+        while matches!(self.menu(), EditSkaterMenu::GraphicAdjust | EditSkaterMenu::GraphicThumbnails
+            | EditSkaterMenu::LogoSources | EditSkaterMenu::LogoLocation) && self.stack.len() > 1
+        {
+            self.stack.pop();
+        }
+        self.enter_state(self.menu());
+        EditSkaterAction::EnterMenu(self.menu())
+    }
+
+    pub(crate) fn finish_tattoo(&mut self) -> EditSkaterAction {
+        while matches!(self.menu(), EditSkaterMenu::TattooAdjust | EditSkaterMenu::TattooThumbnails | EditSkaterMenu::TattooSources)
+            && self.stack.len() > 1
+        {
+            self.stack.pop();
+        }
+        self.enter_state(self.menu());
+        EditSkaterAction::EnterMenu(self.menu())
+    }
+
     pub(crate) fn turn_scope(&self) -> &[EditSkaterMenu] {
         let end = self.stack.iter().position(|menu| matches!(menu, EditSkaterMenu::PartThumbnails | EditSkaterMenu::TattooThumbnails))
             .map_or(self.stack.len(), |index| index + 1);
@@ -1436,6 +1525,9 @@ impl EditSkaterController {
             return out;
         }
         if input.start {
+            if crate::unlimited_tattoos::installed() && menu.is_tattoo_menu() && self.stack.len() > 1 {
+                return self.update(EditSkaterInput { back: true, ..Default::default() });
+            }
             // ReceiveInput8268d818 by mCACState, each sounding cas_finish: Back Alley Pete's
             // moves on to Slappy's (new career) or the Edit Skater menu; Slappy's opens the
             // receipt for a part on it, else the Edit Skater menu; the Edit Skater menu
@@ -1452,7 +1544,7 @@ impl EditSkaterController {
                     out.push(self.push(EditSkaterMenu::EditSkaterMain));
                     out.push(EditSkaterAction::ClearPreview);
                 }
-                CacState::EditSkater if matches!(menu, EditSkaterMenu::EditSkaterStyle | EditSkaterMenu::Board | EditSkaterMenu::Gestures | EditSkaterMenu::Skate3Physics) && self.stack.len() > 1 => {
+                CacState::EditSkater if matches!(menu, EditSkaterMenu::EditSkaterStyle | EditSkaterMenu::Board | EditSkaterMenu::Gestures | EditSkaterMenu::Skate3Physics | EditSkaterMenu::CustomGraphics | EditSkaterMenu::GraphicSlot) && self.stack.len() > 1 => {
                     self.stack.pop();
                     self.enter_state(self.menu());
                     out.push(EditSkaterAction::EnterMenu(self.menu()));
@@ -1519,7 +1611,7 @@ impl EditSkaterController {
                 out.push(EditSkaterAction::ApplyColour(self.indices[m]));
             }
         } else {
-            let n = if menu == EditSkaterMenu::Tattoos {
+            let n = if matches!(menu, EditSkaterMenu::Tattoos | EditSkaterMenu::TattooSources) {
                 self.dynamic_count
             } else {
                 self.options[m].len()
@@ -1560,7 +1652,7 @@ impl EditSkaterController {
             if list && input.select {
                 self.sounds.push("FE_SOUND_CORE_A_BUTTON");
             }
-            if menu == EditSkaterMenu::Tattoos {
+            if matches!(menu, EditSkaterMenu::Tattoos | EditSkaterMenu::TattooSources) {
                 if input.select {
                     out.push(EditSkaterAction::SelectDynamicRow(self.indices[m]));
                 }
@@ -1676,6 +1768,8 @@ pub struct EditSkaterView {
     pub help_y: String,
     /// PC port: Edit Griptape's menu is up: the deck shows its top face.
     pub grip_view: bool,
+    pub face_preview: bool,
+    pub graphic_preview: Option<std::sync::Arc<crate::custom_graphics::Image>>,
     /// PC port: the open colour picker.
     pub colour_picker: Option<ColourPickerView>,
     /// The `ID_CAC_NOT_ENOUGH_CASH` popup is up.

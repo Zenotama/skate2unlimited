@@ -461,6 +461,26 @@ impl GpuRenderer {
         settings.postfx |= self.cutscene_postfx.get();
         settings
     }
+    pub(crate) fn update_decal(&self, target: &GpuTexture, update: &skate2_core::custom_graphics::DecalUpdate) {
+        let texture = target.view.texture();
+        for level in &update.levels {
+            let [x, y] = update.origin.map(|value| value >> level.level);
+            if level.level >= texture.mip_level_count()
+                || x + level.width > (texture.width() >> level.level).max(1)
+                || y + level.height > (texture.height() >> level.level).max(1)
+            {
+                continue;
+            }
+            self.queue.write_texture(
+                wgpu::TexelCopyTextureInfo { texture, mip_level: level.level,
+                    origin: wgpu::Origin3d { x, y, z: 0 }, aspect: wgpu::TextureAspect::All },
+                &level.data,
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(level.row_pitch), rows_per_image: Some(level.height) },
+                wgpu::Extent3d { width: level.width, height: level.height, depth_or_array_layers: 1 },
+            );
+        }
+    }
+
     pub(crate) fn postfx_exposure(&self)->Option<f32> {
         Some(if self.effective_display_settings().postfx { self.final_pass.as_ref().map_or(1., |p|p.exposure()) } else { 1. })
     }
@@ -1655,6 +1675,9 @@ impl GpuRenderer {
                     let [x,y,z,a]=parameters.warp;
                     parameters.warp=[x*w,y.mul_add(w,1.-w),z*w,a*w];
                 }
+            }
+            if let Some(lighting) = map_view.and_then(GpuMap::lighting) {
+                crate::unlimited_lighting::lens(&mut parameters, lighting);
             }
             let mut parameters = parameters.for_display(settings);
             // Without PostFX the bloom to white also blows the scene out as it rises, as the
@@ -2998,6 +3021,18 @@ impl GpuResourceBuilder {
     }
     /// Starts one immutable map generation; objects keep admission order.
     pub(crate) fn map_builder(&self, capacity: usize) -> GpuMapBuilder {
+        self.map_pipelines.alternate_skies.get_or_init(|| {
+            [0, skate2_core::skate_lighting::BETA].map(|source| {
+                let textures = crate::unlimited_lighting::sky_textures(source)?;
+                let upload = || -> RenderResult<_> {
+                    let [gradient, detail, sun] = textures.each_ref().map(|texture| self.upload_native_texture(texture));
+                    let [gradient, detail, sun] = [gradient?, detail?, sun?];
+                    let views = [&*gradient.view, &*detail.view, &*sun.view];
+                    Ok(Arc::new(self.map_pipelines.environment.material(&self.device, EnvironmentEffect::Sky, &views)))
+                };
+                upload().inspect_err(|error| eprintln!("SkateLighting sky: {error}")).ok()
+            })
+        });
         GpuMapBuilder::new(
             Arc::clone(&self.device),
             Arc::clone(&self.map_pipelines),

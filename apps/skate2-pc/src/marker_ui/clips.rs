@@ -133,6 +133,35 @@ impl Clip {
         }
         Ok(clip)
     }
+    /// Read a frame's authored layout with no ActionScript callbacks.
+    pub(super) fn static_frame(assets: &Assets, asset: usize, character: u32, frame: usize, depth: u8) -> RenderResult<Self> {
+        if depth >= 32 {
+            return Err("APT static frame exceeds the nesting limit".into());
+        }
+        let mut clip = Self {
+            asset, character, playback: Default::default(), children: BTreeMap::new(),
+            properties: BTreeMap::new(), text: None, visible: true, calls: Vec::new(),
+            script_transform: false, layout_offset: [0.0; 2], deferred_actions: None,
+        };
+        let Ok(definition) = clip.definition(assets) else {
+            clip.visible = false;
+            return Ok(clip);
+        };
+        if let Character::Text(text) = definition {
+            clip.text = Some(assets.initial_text(&text.initial_text));
+        }
+        if let Some(movie) = definition.movie().filter(|movie| !movie.frames.is_empty()) {
+            clip.playback.goto_number(movie, frame.min(movie.frames.len() - 1) + 1, false)?;
+            for (&slot, entry) in clip.playback.timeline().entries() {
+                clip.children.insert(slot, Child {
+                    entry: entry.clone(),
+                    clip: Self::static_frame(assets, asset, entry.identity.character, 0, depth + 1)?,
+                });
+            }
+        }
+        Ok(clip)
+    }
+
     pub fn definition<'a>(&self, assets: &'a Assets) -> RenderResult<&'a Character> {
         assets.movies[self.asset]
             .movie

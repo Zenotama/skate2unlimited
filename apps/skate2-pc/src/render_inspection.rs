@@ -168,7 +168,13 @@ impl Inspection {
     }
     pub(crate) fn light_probe_at(&mut self, position: [f32;3]) -> skate2_formats::irradiance::Coefficients {
         // kbRenderEnableWorldSHProbes82f6f840 has native enabled default.
-        self.world_probes.sample(position, self.environment.use_world_sh_probes, self.environment.default_irradiance)
+        let mut probe = self.world_probes.sample(position, self.environment.use_world_sh_probes, self.environment.default_irradiance);
+        if self.additional_world.as_deref() != Some("S1_BAM")
+            && let Some(prefs) = crate::unlimited_lighting::settings()
+        {
+            crate::unlimited_lighting::ambient(&mut probe[0], self.environment.default_irradiance[0], prefs);
+        }
+        probe
     }
     pub(crate) fn frame_environment(&self)->FrameEnvironment { self.frame_environment }
     /// The presented time the last frame advanced the world's animation by.
@@ -727,6 +733,8 @@ impl RenderWindowClient for Inspection {
         let light_direction = self
             .environment
             .light_direction_at(self.sun_sample_position.unwrap_or(view_position));
+        let lighting = if self.additional_world.as_deref() == Some("S1_BAM") { None } else { crate::unlimited_lighting::settings() };
+        let light_direction = lighting.map_or(light_direction, |prefs| crate::unlimited_lighting::sun(light_direction, prefs));
         // `RenderShadows_CSM` 0x82855888 runs right after `UpdateRenderParams`.
         let shadows = self
             .shadow_inputs
@@ -788,8 +796,14 @@ impl RenderWindowClient for Inspection {
                 .painter
                 .update(&self.environment, dt, keys, light_direction)
         };
-        let postfx=self.painter.postfx(&self.environment,dt,keys,now);
-        scene.postfx=Some((self.environment.postfx.clone(),postfx));
+        let postfx = self.painter.postfx(&self.environment, dt, keys, now);
+        let assets = &self.environment.postfx;
+        scene.postfx = Some(if let Some(prefs) = lighting {
+            crate::unlimited_lighting::atmosphere(&mut self.frame_environment, prefs);
+            crate::unlimited_lighting::postfx(assets, postfx, prefs)
+        } else {
+            (assets.clone(), postfx)
+        });
         // Object transforms and colors are fixed per generation; camera and
         // WorldPainter blends change, uploaded once per frame.
         scene

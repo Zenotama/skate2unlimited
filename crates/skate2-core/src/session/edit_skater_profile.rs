@@ -169,6 +169,29 @@ impl EditSkaterProfileStore {
             .map(Option::flatten)
             .map_err(Into::into)
     }
+    pub(crate) fn load_graphics(&self) -> Result<crate::custom_graphics::Slots, EditSkaterProfileError> {
+        self.profile.as_ref().map_or(Ok(Default::default()), crate::custom_graphics::load).map_err(Into::into)
+    }
+
+    pub(crate) fn save_graphic(
+        &mut self,
+        slot: usize,
+        image: Option<&crate::custom_graphics::Image>,
+        create_record: &CacRecord,
+    ) -> Result<crate::custom_graphics::Slots, EditSkaterProfileError> {
+        let _file = access();
+        let mut next = Self::read(self.path.clone())?.profile.unwrap_or_else(SkaterProfile::new_empty);
+        if next.cac_record()?.is_none() {
+            next.set_cac_record(create_record)?;
+        }
+        crate::custom_graphics::write(&mut next, slot, image)?;
+        let bytes = next.encode()?;
+        let validated = SkaterProfile::parse(&bytes)?;
+        let slots = crate::custom_graphics::load(&validated)?;
+        self.commit(&bytes, validated)?;
+        Ok(slots)
+    }
+
     pub fn load_gesture_settings(&self) -> Result<skate2_formats::skater_profile::PcGestureSettings, EditSkaterProfileError> {
         self.profile.as_ref().map_or(Ok(Default::default()), SkaterProfile::gesture_settings).map_err(Into::into)
     }

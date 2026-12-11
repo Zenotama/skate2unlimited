@@ -117,6 +117,8 @@ pub(crate) struct MapEnvironment {
 /// `RenderShadows_CSM` builds from that light.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct FrameEnvironment {
+    pub(crate) lighting: Option<skate2_core::skate_lighting::Preferences>,
+    pub world_light_mode: u8,
     pub(crate) exposure: Option<f32>,
     pub(crate) fog_k1: [f32; 4],
     pub(crate) fog_colour: [f32; 4],
@@ -345,6 +347,7 @@ pub(super) struct MapPipelines {
     solid: Arc<wgpu::RenderPipeline>,
     textured: Arc<wgpu::RenderPipeline>,
     pub(super) environment: EnvironmentPipelines,
+    pub(super) alternate_skies: OnceLock<[Option<Arc<wgpu::BindGroup>>; 2]>,
 }
 
 impl MapPipelines {
@@ -417,6 +420,7 @@ impl MapPipelines {
             solid,
             textured,
             environment,
+            alternate_skies: OnceLock::new(),
         }
     }
 
@@ -542,6 +546,8 @@ struct MapObject {
     pipeline: Arc<wgpu::RenderPipeline>,
     /// Group 1: diagnostic diffuse or an original effect's material samplers.
     texture: Option<Arc<wgpu::BindGroup>>,
+    /// Whether the retained stock sky material admits a lighting override.
+    lighting_sky: bool,
     /// Vertex slot 2 for original effects (TEXCOORD1 and TANGENT).
     lighting: Option<Arc<wgpu::Buffer>>,
     /// World-space bounds; None is never culled.
@@ -823,6 +829,9 @@ impl GpuMapBuilder {
             cull: false,
         };
         self.push(mesh, record);
+        if matches!(effect, EnvironmentEffect::Sky) && let Some(draw) = self.objects.last_mut() {
+            draw.lighting_sky = true;
+        }
         Ok(())
     }
 
@@ -854,6 +863,7 @@ impl GpuMapBuilder {
             mesh: mesh.clone(),
             pipeline,
             texture,
+            lighting_sky: false,
             lighting,
             bounds,
             island_bounds,
@@ -882,6 +892,7 @@ impl GpuMapBuilder {
                 usage: wgpu::BufferUsages::VERTEX,
             });
         GpuMap {
+            alternate_skies: self.pipelines.alternate_skies.get().cloned().unwrap_or_default(),
             objects: self.objects,
             anti_frustums: self.anti_frustums,
             instances,
@@ -1000,6 +1011,7 @@ pub(super) fn draw_runs(visible: &[(u32, usize)], count: usize) -> Vec<std::ops:
 
 /// What the map's draws read: shared by the threads that encode its runs.
 pub(super) struct MapDrawSource<'a> {
+    alternate_sky: Option<&'a Arc<wgpu::BindGroup>>,
     objects: &'a [MapObject],
     instances: &'a wgpu::Buffer,
     environment: Option<&'a wgpu::BindGroup>,
@@ -1045,7 +1057,8 @@ impl<'a> MapDrawSource<'a> {
                     bound_pipeline = Some(&object.pipeline);
                     bound_texture = None;
                 }
-                if let Some(texture) = &object.texture
+                let alternate = self.alternate_sky.filter(|_| object.lighting_sky);
+                if let Some(texture) = alternate.or(object.texture.as_ref())
                     && !bound_texture.is_some_and(|bound| Arc::ptr_eq(bound, texture))
                 {
                     pass.set_bind_group(1, Some(texture), &[]);
@@ -1085,6 +1098,7 @@ struct CachedShadowCommands {
 
 /// One immutable generation of map draws. Only the camera changes per frame.
 pub(crate) struct GpuMap {
+    alternate_skies: [Option<Arc<wgpu::BindGroup>>; 2],
     objects: Vec<MapObject>,
     instances: wgpu::Buffer,
     clip_from_world: [f32; 16],
@@ -1111,6 +1125,10 @@ pub(crate) struct GpuMap {
 
 impl GpuMap {
     /// PC weather: this frame's weather inputs, or none for Vanilla.
+    pub(super) fn lighting(&self) -> Option<skate2_core::skate_lighting::Preferences> {
+        self.frame.lighting
+    }
+
     pub(super) fn weather_frame(&self, eye: Option<&super::stereoscopy::Eye>) -> Option<super::weather::Frame> {
         let mode = crate::weather::current();
         if mode == crate::weather::Mode::Vanilla {
@@ -1269,7 +1287,8 @@ impl GpuMap {
             self.world_shadow.take();
         }
         self.clip_from_world = clip_from_world;
-        self.view_position = [view_position[0], view_position[1], view_position[2], 0.0];
+        let lighting = if frame.world_light_mode == 0 { 0.0 } else { 31_100.0 + f32::from(frame.world_light_mode) };
+        self.view_position = [view_position[0], view_position[1], view_position[2], lighting];
         self.frame = frame;
     }
 
@@ -1363,7 +1382,16 @@ impl GpuMap {
 
     /// The map's draws, for the threads that encode its runs.
     pub(super) fn draw_source(&self) -> MapDrawSource<'_> {
+        let alternate_sky = self.lighting().and_then(|prefs| {
+            let index = match prefs.source(skate2_core::skate_lighting::Setting::SkySource) {
+                0 => 0,
+                skate2_core::skate_lighting::BETA => 1,
+                _ => return None,
+            };
+            self.alternate_skies[index].as_ref()
+        });
         MapDrawSource {
+            alternate_sky,
             objects: &self.objects,
             instances: &self.instances,
             environment: self

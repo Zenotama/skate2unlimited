@@ -344,7 +344,11 @@ pub(crate) fn run(root: &std::path::Path) -> RenderResult<()> {
     if hold_at_completion && completion_limit.is_none() {
         return Err("--live-hold requires --live-completions".into());
     }
-    let mounts = Arc::new(crate::mount_reference_archives(root)?);
+    let mut mounts = crate::mount_reference_archives(root)?;
+    if let Ok(exe) = std::env::current_exe() {
+        skate2_core::cut_activities::overlay_october_pedestrians(&mut mounts, &exe.with_file_name("custom"));
+    }
+    let mounts = Arc::new(mounts);
     // PC: the linked downloadable content mounts after the game's archives, before anything
     // reads them.
     let dlc = crate::dlc_link::DlcLinks::mount_linked(&mounts);
@@ -357,6 +361,9 @@ pub(crate) fn run(root: &std::path::Path) -> RenderResult<()> {
         }
         skate2_core::cut_activities::mount(&mounts, &custom);
         skate2_core::skate_it::mount(&mounts, &custom);
+        skate2_core::custom_graphics::mount(&mounts, &custom);
+        skate2_core::unlimited_tattoos::mount(&mounts, &custom);
+        skate2_core::beta_trick_callouts::load(&custom);
         if let Err(error) = skate2_core::gap_to_meat::mount(&mounts, &custom) {
             eprintln!("Gap to Meat: {error}");
         }
@@ -484,6 +491,7 @@ pub(crate) fn run(root: &std::path::Path) -> RenderResult<()> {
         dlc,
         skate3,
         song_picker: crate::song_picker::SongPicker::default(),
+        graphic_picker: crate::custom_graphics_picker::GraphicPicker::default(),
         custom_songs: 0,
         trick_guide_previous:None,
         pedestrian_approach_stick: [0, i16::MAX],
@@ -587,6 +595,7 @@ struct LiveSkatingClient {
     /// PC: the music player's Add Song picker, and the custom songs the music system was last
     /// given (`custom_songs::generation`).
     song_picker: crate::song_picker::SongPicker,
+    graphic_picker: crate::custom_graphics_picker::GraphicPicker,
     custom_songs: u64,
     trick_guide_previous:Option<Instant>,
     pedestrian_approach_stick: [i16; 2],
@@ -3764,6 +3773,9 @@ impl LiveSkatingClient {
         let (audio_state,audio_world)=self.audio_inputs();
         let menu_sounds = self.session.take_menu_sounds();
         view.play_nis_sfx(self.session.take_nis_sfx());
+        if let Some(samples) = self.session.take_beta_callout_voice() {
+            view.play_contest_voice(samples);
+        }
         // PC: the music system plays the music player's custom songs from their files.
         let custom_songs = skate2_core::ui::custom_songs::generation();
         if custom_songs != self.custom_songs && view.set_custom_songs(&skate2_core::ui::custom_songs::files()) {
@@ -4181,6 +4193,13 @@ impl LiveSkatingClient {
             self.skate3.open_picker();
         }
         // PC: the music player's Add Song: the file picker, then the picked file's names.
+        if let Some(slot) = self.session.take_graphic_picker() {
+            self.graphic_picker.open(slot);
+        }
+        self.session.graphic_picker_converting(self.graphic_picker.converting());
+        if let Some((slot, result)) = self.graphic_picker.poll() {
+            self.session.graphic_picker_finished(slot, result);
+        }
         if self.session.take_song_picker_request() {
             self.song_picker.open();
         }
@@ -4354,7 +4373,7 @@ impl LiveSkatingClient {
                 eprintln!("Eye-color diagnostic completed: {:?}", editor_view.rows.first());
             }
             // CAS camera constructor82f54320: normal near plane .05.
-            view.update_editor(renderer,scene,now,character,male,body,camera,gesture,editor_view.grip_view,turn,0.05)?;
+            view.update_editor(renderer,scene,now,character,male,body,camera,gesture,editor_view.grip_view,turn,editor_view.face_preview,0.05)?;
             let (intro,outro)=view.update_editor_ui(renderer,scene,now,&editor_view)?;
             self.session.acknowledge_frontend_scene_ready();
             self.session.acknowledge_edit_skater_movie(intro,outro);

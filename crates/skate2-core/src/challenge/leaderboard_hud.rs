@@ -350,6 +350,7 @@ fn leaderboard_set_turn(_: &mut Lua<World>, world: &mut World, call: &NativeCall
 fn leaderboard_set_rank(_: &mut Lua<World>, world: &mut World, call: &NativeCall) -> R {
     let group = get_string(call, 0).unwrap_or_default();
     let (index, rank) = (get_int(call, 1), get_int(call, 2));
+    world.beta_callouts.rank(index, rank);
     if let Some(data) = leaderboard(world, &group) {
         if let Some(player) = data.player_mut(index) {
             player.rank = rank;
@@ -574,6 +575,7 @@ fn abd_refresh_copy_trick(_: &mut Lua<World>, world: &mut World, call: &NativeCa
 fn leaderboard_set_variant_type(_: &mut Lua<World>, world: &mut World, call: &NativeCall) -> R {
     let group = get_string(call, 0).unwrap_or_default();
     let variant = get_int(call, 1);
+    world.beta_callouts.variant(variant);
     let best_trick = get_bool_or(call, 2, true);
     if let Some(data) = leaderboard(world, &group) {
         data.contest_variant = variant;

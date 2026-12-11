@@ -424,6 +424,9 @@ pub struct EditSkaterAnimation {
     board_grip_view: bool,
     beta_idle: bool,
     rotation: EditorRotation,
+    face_preview: Option<Option<crate::unlimited_animations::face_preview::Preview>>,
+    face_clock: Option<(bool, f32)>,
+    face_focused: bool,
     #[cfg(feature="skate3-runtime")]
     skate3_preview:Option<(u32,crate::skate3_gesture_playback::Playback)>,
     #[cfg(feature="skate3-runtime")]
@@ -470,6 +473,9 @@ impl EditSkaterAnimation {
             board_grip_view: false,
             beta_idle: crate::unlimited_animations::enabled(false),
             rotation: EditorRotation::default(),
+            face_preview: None,
+            face_clock: None,
+            face_focused: false,
             #[cfg(feature="skate3-runtime")]
             skate3_preview:None,
             #[cfg(feature="skate3-runtime")]
@@ -490,6 +496,13 @@ impl EditSkaterAnimation {
 
     pub fn set_rotation(&mut self, rotation: EditorRotation) {
         self.rotation = rotation;
+    }
+
+    pub fn set_face_preview(&mut self, focused: bool) {
+        self.face_focused = focused;
+        if !focused {
+            self.face_clock = None;
+        }
     }
 
     pub fn set_skate3_gesture_preview(&mut self,id:Option<u32>)->EditSkaterResult<()> {
@@ -565,6 +578,15 @@ impl EditSkaterAnimation {
         };
         let previous_gesture = self.active_gesture;
         let grip_view = self.board_grip_view;
+        if self.face_focused {
+            if self.face_preview.is_none() {
+                self.face_preview = Some(crate::unlimited_animations::face_preview::Preview::load(&self.mounts, self.male, &self.database)
+                    .inspect_err(|error| eprintln!("Animations face preview: {error}")).ok());
+            }
+            let beta = crate::unlimited_animations::enabled(true);
+            let elapsed = self.face_clock.filter(|(old, _)| *old == beta).map_or(0., |(_, age)| age + dt);
+            self.face_clock = Some((beta, elapsed));
+        }
         if body.gesture {
             let name = if self.male {
                 body.animation.clone()
@@ -782,9 +804,19 @@ impl EditSkaterAnimation {
             }
             if let Some(hands)=&self.skate3_preview_hands {hands.apply(runtime,&mut pose)?;}
             attributes.publish_local_pose(&database.hierarchy,bind,pose,body,palette,grip_view,self.rotation)?
+        }else if let (Some(Some(preview)), Some((beta, elapsed))) = (&self.face_preview, self.face_clock) {
+            let mut pose: Vec<_> = delta.iter().zip(bind).map(|(a, b)| numeric::add_sqt(*a, *b, true)).collect();
+            preview.apply(bind, &mut pose, beta, elapsed);
+            attributes.publish_local_pose(&database.hierarchy, bind, pose, body, palette, grip_view, self.rotation)?
         }else{attributes.publish_pose(&database.hierarchy,bind,&delta,body,palette,grip_view,self.rotation)?};
         #[cfg(not(feature="skate3-runtime"))]
-        let root=attributes.publish_pose(&database.hierarchy,bind,&delta,body,palette,grip_view,self.rotation)?;
+        let root=if let (Some(Some(preview)), Some((beta, elapsed))) = (&self.face_preview, self.face_clock) {
+            let mut pose: Vec<_> = delta.iter().zip(bind).map(|(a, b)| numeric::add_sqt(*a, *b, true)).collect();
+            preview.apply(bind, &mut pose, beta, elapsed);
+            attributes.publish_local_pose(&database.hierarchy, bind, pose, body, palette, grip_view, self.rotation)?
+        } else {
+            attributes.publish_pose(&database.hierarchy,bind,&delta,body,palette,grip_view,self.rotation)?
+        };
         self.previous = self.time;
         Ok(root)
     }

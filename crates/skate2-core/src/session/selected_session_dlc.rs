@@ -17,6 +17,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             Pack { title: "Hair".into(), description: String::new() },
             Pack { title: "Hoodie".into(), description: String::new() },
             Pack { title: "Revert Pop Glitch".into(), description: String::new() },
+            Pack { title: "Custom Graphics".into(), description: String::new() },
         ];
         if self.inner.assets.as_ref().is_some_and(|assets| crate::beta_wardrobe::installed(&assets.mounts)) {
             packs.push(Pack { title: "Skate 2 Beta Wardrobe".into(), description: String::new() });
@@ -32,6 +33,18 @@ impl<T, C> SelectedLiveSession<T, C> {
         }
         if !crate::skate_it::destinations().is_empty() {
             packs.push(Pack { title: crate::skate_it::TITLE.to_owned(), description: String::new() });
+        }
+        if crate::unlimited_animations::installed() {
+            packs.push(Pack { title: "Animations".into(), description: String::new() });
+        }
+        if crate::unlimited_tattoos::installed() {
+            packs.push(Pack { title: "Tattoos".into(), description: String::new() });
+        }
+        if crate::skate_lighting::available() {
+            packs.push(Pack { title: "SkateLighting".into(), description: String::new() });
+        }
+        if crate::beta_trick_callouts::archive().is_some() {
+            packs.push(Pack { title: "Beta Trick Callouts".into(), description: String::new() });
         }
         if crate::beta_audio::installed() {
             packs.push(Pack { title: "Beta Audio".into(), description: String::new() });

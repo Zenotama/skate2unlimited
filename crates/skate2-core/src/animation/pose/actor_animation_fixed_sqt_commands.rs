@@ -20,6 +20,7 @@ impl TreeCommands {
         id: u32,
     ) -> Result<(), BindPoseError> {
         let retained = owner.lock().map_err(|_| ActorFaceError::Lock)?;
+        let id = crate::unlimited_animations::fixed_face_frame(retained.max_frames, id);
         let actual = retained
             .buffered
             .as_ref()

@@ -1,6 +1,7 @@
 //! Live original marker, trick-score and Hall of Meat HUDs. Authored APT
 //! timelines, translated screen controllers and completed facts have separate owners.
 mod assets;
+mod beta_callout;
 mod clips;
 mod score_movie;
 mod hom_movie;
@@ -268,6 +269,8 @@ pub(crate) struct MarkerUi {
     /// whether its HUD movies' textures await upload.
     skate3_throwdown_message: Option<hud_throwmes_movie::ThrowDownMessageMovie>,
     skate3_hud_textures: bool,
+    beta_callout_movie: Option<usize>,
+    beta_callout: Option<(skate2_core::beta_trick_callouts::View, Clip)>,
     abd: hud_abd_movie::AbdMovie,
     leaderboard: hud_leaderboard_movie::LeaderboardMovie,
     dpo: hud_dpo_movie::DpoMovie,
@@ -1010,7 +1013,9 @@ impl MarkerUi {
         self.update_fps(renderer, scene)
     }
     pub fn load(mounts: &MountSet, renderer: &GpuRenderer) -> RenderResult<Self> {
-        let assets = Assets::load(mounts)?;
+        let mut assets = Assets::load(mounts)?;
+        let beta_callout_movie = assets.load_beta_callout()
+            .inspect_err(|error| eprintln!("Beta Trick Callouts HUD: {error}")).ok().flatten();
         let root = Clip::new(&assets, 0, 0)?;
         let mut score = score_movie::ScoreMovie::new(&assets)?;
         let hom = hom_movie::HomMovie::new(&assets)?;
@@ -1112,6 +1117,8 @@ impl MarkerUi {
             throwdown_message,
             skate3_throwdown_message: None,
             skate3_hud_textures: false,
+            beta_callout_movie,
+            beta_callout: None,
             abd,
             leaderboard,
             dpo,
@@ -1401,6 +1408,18 @@ impl MarkerUi {
     /// HUD is suppressed; otherwise a hide/show transition is lost on resume.
     fn apply_career_hud_screens(&mut self, career: &skate2_core::CareerHud, central_visible: bool) -> RenderResult<()> {
         self.hud_binding = career.binding;
+        if self.beta_callout.as_ref().map(|(view, _)| *view) != career.beta_callout {
+            self.beta_callout = self.beta_callout_movie.zip(career.beta_callout).and_then(|(asset, view)| {
+                match beta_callout::panel(&self.assets, asset, view) {
+                    Ok(clip) => Some((view, clip)),
+                    Err(error) => {
+                        eprintln!("Beta Trick Callouts HUD: {error}");
+                        self.beta_callout_movie = None;
+                        None
+                    }
+                }
+            });
+        }
         self.assets.pro_film_pro_name.clone_from(&career.pro_film_pro_name);
         self.assets.frontend_arguments.clone_from(&career.frontend_arguments);
         self.can_show_phone_options=career.can_show_phone_options;
@@ -1711,6 +1730,26 @@ impl MarkerUi {
                 None=>None,
             };
         }
+        if let Some(image) = view.graphic_preview.as_ref()
+            && self.editor_view.as_ref().and_then(|old| old.graphic_preview.as_ref())
+                .is_none_or(|old| !std::sync::Arc::ptr_eq(old, image))
+        {
+            let level = skate2_formats::material::LinearTextureLevel {
+                level: 0, face: 0, width: image.width as u32, height: image.height as u32,
+                width_in_blocks: image.width as u32, height_in_blocks: image.height as u32,
+                bytes_per_block: 4, row_pitch: image.width as u32 * 4,
+                data: image.pixels.iter().flatten().copied().collect(),
+            };
+            let texture = skate2_core::texture::NativeTexture {
+                dictionary_index: 0, guid: 0, name: "custom_graphics_slot_preview.texture".into(),
+                texture_type: skate2_formats::material::TextureType::TwoDimensional,
+                endian: skate2_formats::material::TextureEndian::None,
+                width: level.width, height: level.height, depth: 1, mip_levels: 1,
+                pixel_format: skate2_formats::material::PIXEL_FORMAT_A8R8G8B8,
+                packed_mips: false, mip_data_offset: 0, encoded_data: Vec::new(), linear_levels: vec![level],
+            };
+            self.textures.extend(renderer.upload_ui_textures(std::iter::once(&texture))?);
+        }
         self.editor.update(&self.assets,&localized)?;
         self.receipt.update(&self.assets,view.receipt.as_ref())?;
         self.editor_view = Some(view.clone());
@@ -1728,6 +1767,36 @@ impl MarkerUi {
         if let Some(receipt) = &self.receipt.root {
             flatten_projected(&self.assets,receipt,IDENTITY,Colour::default(),
                 renderer.dimensions(),&mut batches,true,None)?;
+        }
+        if view.graphic_preview.is_some() || matches!(view.menu, skate2_core::ui::edit_skater::EditSkaterMenu::GraphicAdjust | skate2_core::ui::edit_skater::EditSkaterMenu::TattooAdjust) {
+            let size = renderer.dimensions();
+            let aspect = size.0.max(1) as f32 / size.1.max(1) as f32;
+            let fit = [((16. / 9.) / aspect).min(1.), (aspect / (16. / 9.)).min(1.)];
+            let graphic = |[l, t, r, b]: [f32; 4], colour: [f32; 4], texture: Option<&str>| {
+                let corners = [[l, t, 0., 0.], [r, t, 1., 0.], [r, b, 1., 1.], [l, b, 0., 1.]];
+                let vertices = [0, 1, 2, 0, 2, 3].map(|i| {
+                    let [x, y, u, v] = corners[i];
+                    [(x / 640. - 1.) * fit[0], (1. - y / 360.) * fit[1], 0., 1., u, v,
+                        colour[0], colour[1], colour[2], colour[3]]
+                }).to_vec();
+                crate::gpu_renderer::marker_ui::Batch { texture: texture.map(str::to_owned), wrapped: false, vertices }
+            };
+            if let Some(image) = &view.graphic_preview {
+                batches.push(graphic([322., 194., 420., 292.], [0.08, 0.07, 0.05, 0.92], None));
+                let half_height = 46. * image.height as f32 / image.width as f32;
+                batches.push(graphic(
+                    [325., 243. - half_height, 417., 243. + half_height],
+                    [1.; 4], Some("custom_graphics_slot_preview.texture"),
+                ));
+            } else {
+                for (row, key) in ["button_stick_right.texture", "button_stick_left.texture",
+                    "button_l_bumper.texture", "button_r_bumper.texture", "button_y.texture"].into_iter().enumerate() {
+                    if self.textures.contains_key(key) {
+                        let y = 179. + row as f32 * 35.;
+                        batches.push(graphic([76., y, 101., y + 25.], [1.; 4], Some(key)));
+                    }
+                }
+            }
         }
         if let Some(popup) = &self.editor.popup {
             flatten_projected(&self.assets,popup,IDENTITY,Colour::default(),
@@ -2274,6 +2343,9 @@ impl MarkerUi {
         }
         // ABDHUD's template (0x82fdb878) places hudabd in HUD layer 5, as the score.
         flatten(&self.assets, &self.abd.root, hud_matrix, Colour::default(), renderer.dimensions(), &mut batches)?;
+        if !self.hud_hidden() && let Some((_, callout)) = &self.beta_callout {
+            flatten_projected(&self.assets, callout, hud_matrix, Colour::default(), renderer.dimensions(), &mut batches, false, None)?;
+        }
         // HUD2_OnlineEventLog's template (0x82fdb8b8) is placement 5 too.
         if self.online_event_log_open && !self.online_event_log_hidden {
             flatten(&self.assets, &self.online_event_log.root, hud_matrix, Colour::default(), renderer.dimensions(), &mut batches)?;

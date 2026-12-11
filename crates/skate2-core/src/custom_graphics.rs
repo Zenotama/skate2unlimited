@@ -1,0 +1,305 @@
+//! The original four retail save slots and the ASI's 256 by 128 BC3 canvas.
+use std::{collections::HashMap, path::Path, sync::{Arc, OnceLock, RwLock}};
+use skate2_formats::{
+    material::{LinearTextureLevel, PIXEL_FORMAT_A8R8G8B8, TextureEndian},
+    recipe::customizations::CharacterCustomizations,
+    cac_parts::{self, CacPartDb},
+    mount::{MountSet, MountedBig},
+    skater_profile::{ProfileError, SkaterProfile},
+};
+
+pub(crate) mod artwork;
+mod blocks;
+mod canvas;
+pub(crate) mod garment;
+pub(crate) mod placement;
+mod sharing;
+
+pub const COUNT: usize = 4;
+pub const WIDTH: usize = canvas::WIDTH;
+pub const HEIGHT: usize = canvas::HEIGHT;
+const LEGACY_EDGE: usize = 128;
+const CAPACITY: usize = 86_016;
+const LEAF: &str = "CACBackEnd::Data";
+const LOCAL: &str = "customgraphics://local/";
+const SKATE3_ROOT: &str = "customgraphics://skate3/";
+static STOCK_LOGOS: OnceLock<HashMap<u64, u64>> = OnceLock::new();
+static SKATE3_LOGOS: OnceLock<Vec<String>> = OnceLock::new();
+static MODEL_PROJECTIONS: OnceLock<HashMap<u64, u64>> = OnceLock::new();
+
+pub fn mount(mounts: &MountSet, custom: &Path) {
+    if let Ok(bytes) = mounts.read_path(cac_parts::DATABASE_PATH)
+        && let Ok(db) = CacPartDb::parse(&bytes)
+    {
+        let lookup = db.master.components.iter().filter(|part| part.name == "Misc")
+            .flat_map(|part| &part.models).flat_map(|model| model.lods.iter().min_by_key(|lod| lod.level))
+            .flat_map(|lod| &lod.material_instances).flat_map(|instance| &instance.materials)
+            .filter_map(|material| material.shader_parameters.iter().find(|p| p.channel_name == "decal")
+                .map(|parameter| (material.asset_id, parameter.asset_id))).collect();
+        let _ = STOCK_LOGOS.set(lookup);
+    }
+    let path = custom.join("CustomGraphics.big");
+    if !path.is_file() {
+        return;
+    }
+    let result = (|| -> Result<()> {
+        let pack = MountedBig::open(path, false)?;
+        let logos = String::from_utf8(pack.read_path(r"data\content\customgraphics\skate3.txt")?)?;
+        let models = String::from_utf8(pack.read_path(r"data\content\customgraphics\models.txt")?)?;
+        let _ = SKATE3_LOGOS.set(logos.lines().filter(|name| !name.is_empty()
+            && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')).map(str::to_owned).collect());
+        let _ = MODEL_PROJECTIONS.set(models.lines().filter_map(|line| {
+            let (original, replacement) = line.split_once(' ')?;
+            Some((u64::from_str_radix(original, 16).ok()?, u64::from_str_radix(replacement, 16).ok()?))
+        }).collect());
+        mounts.push_dlc(pack);
+        Ok(())
+    })();
+    if let Err(error) = result {
+        eprintln!("Custom Graphics: {error}");
+    }
+}
+
+pub(crate) fn skate3_logos() -> &'static [String] {
+    SKATE3_LOGOS.get().map_or(&[], Vec::as_slice)
+}
+
+pub(crate) fn skate3_path(name: &str) -> String {
+    format!("{SKATE3_ROOT}{name}")
+}
+
+fn skate3_logo(path: &str) -> Option<&str> {
+    let name = placement::base_path(path).strip_prefix(SKATE3_ROOT)?;
+    skate3_logos().iter().any(|logo| logo == name).then_some(name)
+}
+
+pub(crate) fn skate3_logo_id(id: u32) -> Option<&'static str> {
+    skate3_logos().iter().find(|logo| skate2_formats::big::djb2(logo.as_bytes()) == id).map(String::as_str)
+}
+
+fn model_projections() -> &'static HashMap<u64, u64> {
+    MODEL_PROJECTIONS.get_or_init(HashMap::new)
+}
+
+pub(crate) fn stock_logo_texture(material: u64) -> Option<u64> {
+    STOCK_LOGOS.get()?.get(&material).copied()
+}
+
+pub(crate) const MATERIALS: [u64; COUNT] = [
+    0x0000_58c7_03e3_87e5, 0x0000_58c9_03e3_87e5, 0x0000_58ca_03e3_87e5, 0x0000_58d8_03e3_87e5,
+];
+const TEXTURES: [u64; COUNT] = [
+    0x0000_6f56_03e3_87e6, 0x0000_6f58_03e3_87e6, 0x0000_6f59_03e3_87e6, 0x0000_6f67_03e3_87e6,
+];
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+pub(crate) type Slots = [Option<Arc<Image>>; COUNT];
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Image {
+    pub width: usize,
+    pub height: usize,
+    pub pixels: Vec<[u8; 4]>,
+}
+
+impl Image {
+    /// The desktop importer hands in a fitted BGRA canvas, which the save stores with alpha.
+    pub fn imported(pixels: Vec<[u8; 4]>) -> Option<Self> {
+        (pixels.len() == WIDTH * HEIGHT).then_some(Self { width: WIDTH, height: HEIGHT, pixels })
+    }
+}
+
+fn tuples(index: usize) -> std::ops::Range<usize> {
+    let start = 3 + index * 3;
+    start..start + 3
+}
+
+pub(crate) fn load(profile: &SkaterProfile) -> std::result::Result<Slots, ProfileError> {
+    let leaf = profile.leaf("CAC", LEAF)?;
+    Ok(std::array::from_fn(|index| {
+        let row = leaf.as_ref()?.tuples.get(tuples(index))?;
+        let byte_count = u32::from_be_bytes(row[1].as_slice().try_into().ok()?) as usize;
+        canvas::decode(row[0].get(..byte_count)?).map(Arc::new)
+    }))
+}
+
+pub(crate) fn write(profile: &mut SkaterProfile, index: usize, image: Option<&Image>) -> std::result::Result<(), ProfileError> {
+    if index >= COUNT {
+        return Err(ProfileError("graphics slot out of range"));
+    }
+    let mut leaf = profile.leaf("CAC", LEAF)?.ok_or(ProfileError("create and save a skater first"))?;
+    if leaf.version != 7 || leaf.tuples.get(2).map(Vec::as_slice) != Some(&[0, 0, 0, 2]) {
+        return Err(ProfileError("unexpected custom graphics leaf version"));
+    }
+    let row = leaf.tuples.get_mut(tuples(index)).ok_or(ProfileError("missing custom graphics slot"))?;
+    if row.iter().map(Vec::len).ne([CAPACITY, 4, 256]) {
+        return Err(ProfileError("invalid custom graphics slot shape"));
+    }
+    for field in &mut *row {
+        field.fill(0);
+    }
+    if let Some(image) = image {
+        if (image.width, image.height) != (WIDTH, HEIGHT) || image.pixels.len() != WIDTH * HEIGHT {
+            return Err(ProfileError("invalid imported graphic dimensions"));
+        }
+        let bytes = canvas::encode(image);
+        row[0].get_mut(..bytes.len()).ok_or(ProfileError("graphic too large for save slot"))?.copy_from_slice(&bytes);
+        row[1].copy_from_slice(&(bytes.len() as u32).to_be_bytes());
+        let path = local_path(index);
+        row[2][..path.len()].copy_from_slice(path.as_bytes());
+    }
+    profile.set_leaf("CAC", &[], LEAF, 7, &leaf.tuples)
+}
+
+pub(crate) fn local_path(index: usize) -> String {
+    format!("{LOCAL}{}", index + 1)
+}
+
+pub(crate) fn local_index(path: &str) -> Option<usize> {
+    let path = path.split_once('#').map_or(path, |(base, _)| base);
+    path.strip_prefix(LOCAL)?.parse::<usize>().ok()?.checked_sub(1).filter(|&i| i < COUNT)
+}
+
+fn resident_slots() -> &'static RwLock<Slots> {
+    static SLOTS: OnceLock<RwLock<Slots>> = OnceLock::new();
+    SLOTS.get_or_init(|| {
+        let slots = crate::edit_skater_profile::EditSkaterProfileStore::default_path().ok()
+            .and_then(|path| std::fs::read(path).ok())
+            .and_then(|bytes| SkaterProfile::parse(&bytes).ok())
+            .and_then(|profile| load(&profile).ok()).unwrap_or_default();
+        RwLock::new(slots)
+    })
+}
+
+pub(crate) fn loaded_slots() -> Slots {
+    resident_slots().read().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+}
+
+pub(crate) fn publish_slots(slots: Slots) {
+    *resident_slots().write().unwrap_or_else(std::sync::PoisonError::into_inner) = slots;
+}
+
+pub(crate) fn texture_slot(stamp: &skate2_formats::recipe::customizations::TextureStamp) -> Option<usize> {
+    let index = local_index(&stamp.path)?;
+    (stamp.stamp_material_id == MATERIALS[index]).then_some(index)
+}
+
+pub(crate) fn references_slot(stamp: &skate2_formats::recipe::customizations::TextureStamp, slot: usize) -> bool {
+    texture_slot(stamp) == Some(slot)
+        || garment::read(Some(stamp)).iter().flatten().any(|graphic| graphic.logo == garment::Logo::Local(slot))
+        || crate::unlimited_tattoos::local_slot(stamp) == Some(slot)
+}
+
+pub(crate) fn keep_shared_path(stamp: &skate2_formats::recipe::customizations::TextureStamp) -> bool {
+    texture_slot(stamp).is_some() || sharing::canvas_marker(stamp) || garment::packed(stamp)
+        || placement::Placement::read(&stamp.path).is_some() || skate3_logo(&stamp.path).is_some()
+        || crate::unlimited_tattoos::is_placement_stamp(stamp)
+}
+
+pub(crate) fn material_index(material: u64) -> Option<usize> {
+    MATERIALS.iter().position(|&id| id == material)
+}
+
+/// Appearance shares keep recoverable graphics while bounding payload size and rejecting
+/// stamps that do not carry a local artwork ID. Imported images stay in their SKATER.P slot.
+pub(crate) fn shared_artwork(custom: &CharacterCustomizations, index: usize) -> Option<Image> {
+    sharing::get(custom, index)
+}
+
+pub(crate) fn pack_artwork(custom: &mut CharacterCustomizations, index: usize, image: &Image) {
+    sharing::put(custom, index, image);
+}
+
+/// Install a private texture decoded from the recipe, with its authored alias intact.
+pub(crate) fn apply_to_scene(scene: &mut crate::character::CharacterScene) {
+    let Some(custom) = scene.customizations.as_mut() else { return };
+    let references: [bool; COUNT] = std::array::from_fn(|i| custom.stamps.iter().any(|stamp| references_slot(stamp, i)));
+    if !references.into_iter().any(|present| present) {
+        return;
+    }
+    for (index, image) in loaded_slots().iter().enumerate() {
+        if references[index] && shared_artwork(custom, index).is_none() && let Some(image) = image {
+            pack_artwork(custom, index, image);
+        }
+    }
+    for texture in &mut scene.textures {
+        let Some(index) = TEXTURES.iter().position(|&id| id == texture.source_asset_id).filter(|&i| references[i]) else {
+            continue;
+        };
+        let image = if let Some(image) = shared_artwork(custom, index) {
+            image
+        } else {
+            Image { width: 1, height: 1, pixels: vec![[0; 4]] }
+        };
+        replace_texture(&mut texture.texture, image);
+    }
+}
+
+pub(crate) fn replace_texture(target: &mut crate::texture::NativeTexture, image: Image) {
+        target.width = image.width as u32;
+        target.height = image.height as u32;
+        target.pixel_format = PIXEL_FORMAT_A8R8G8B8;
+        target.endian = TextureEndian::None;
+        target.packed_mips = false;
+        target.mip_data_offset = 0;
+        target.encoded_data.clear();
+        target.linear_levels = mip_levels(image, [1, 1]);
+        target.mip_levels = target.linear_levels.len() as u32;
+}
+
+#[derive(Debug)]
+pub struct DecalUpdate {
+    pub asset: u64,
+    pub origin: [u32; 2],
+    pub levels: Vec<LinearTextureLevel>,
+}
+
+pub(crate) fn mip_levels(mut image: Image, minimum: [usize; 2]) -> Vec<LinearTextureLevel> {
+    let mut levels = Vec::new();
+    loop {
+        let Image {
+            width,
+            height,
+            pixels,
+        } = &image;
+        levels.push(LinearTextureLevel {
+            level: levels.len() as u32,
+            face: 0,
+            width: *width as u32,
+            height: *height as u32,
+            width_in_blocks: *width as u32,
+            height_in_blocks: *height as u32,
+            bytes_per_block: 4,
+            row_pitch: *width as u32 * 4,
+            data: pixels.iter().flatten().copied().collect(),
+        });
+        if *width <= minimum[0] && *height <= minimum[1] {
+            break;
+        }
+        let (w, h) = ((*width / 2).max(1), (*height / 2).max(1));
+        let next = (0..w * h)
+            .map(|i| {
+                let y = 2 * (i / w);
+                let x = 2 * (i % w);
+                let ys = [y, (y + 1).min(*height - 1)];
+                let xs = [x, (x + 1).min(*width - 1)];
+                let indices = [
+                    ys[0] * width + xs[0],
+                    ys[0] * width + xs[1],
+                    ys[1] * width + xs[0],
+                    ys[1] * width + xs[1],
+                ];
+                std::array::from_fn(|c| {
+                    let sum: u16 = indices.into_iter().map(|p| u16::from(pixels[p][c])).sum();
+                    (sum / 4) as u8
+                })
+            })
+            .collect();
+        image = Image {
+            width: w,
+            height: h,
+            pixels: next,
+        };
+    }
+    levels
+}

@@ -385,6 +385,13 @@ fn push_activity_vars(lua: &mut Lua<World>, world: &mut World, graph: usize) -> 
 /// `cMessageHandler::ExecuteScriptedHandler` (`0x82ce3ed8`): attach the
 /// handler chunk once per Lua state, then call `h_<key>(data, message, vars)`.
 fn execute_scripted_handler(lua: &mut Lua<World>, world: &mut World, graph: usize, handler: u64, args: &[Value]) {
+    let october_activity = (world.game_mode == 1 && matches!(
+        handler, 0x243a_1b34_758a_91fb | 0x62bb_a5c4_67f3_0179 | 0x6fdb_2bfe_54ba_96fd
+            | 0xcfdf_cf78_d946_048c | 0x0e7c_28bc_5557_866c
+    )).then(|| world.activities.activities[graph].key);
+    if let Some(activity) = october_activity {
+        world.beta_callouts.handle(activity, handler, world.tick, false);
+    }
     if !world.attached.contains(&handler) {
         attach(lua, world, handler);
     }
@@ -405,6 +412,8 @@ fn execute_scripted_handler(lua: &mut Lua<World>, world: &mut World, graph: usiz
         let context = format!("{}/{state}/{}", activity.name, handler_name(&world.db, handler));
         eprintln!("career script error in {context}: {e}");
         world.output(Output::ScriptError { context, error: e.to_string() });
+    } else if let Some(activity) = october_activity {
+        world.beta_callouts.handle(activity, handler, world.tick, true);
     }
 }
 

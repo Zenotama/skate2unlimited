@@ -19,12 +19,18 @@ mod custom_colour;
 use custom_colour::ColourPicker;
 #[path = "edit_skater_colour_filter.rs"]
 mod colour_filter;
+#[path = "edit_skater_graphic_adjust.rs"]
+mod graphic_adjust;
+#[path = "edit_skater_tattoos.rs"]
+mod tattoo_editor;
+use crate::unlimited_tattoos as tattoos;
 
 #[derive(Default, Debug)]
 pub(crate) struct EditSkaterEffects {
     pub recipe_changed: bool,
     pub finish: bool,
     pub gesture: Option<u32>,
+    pub decal_update: Option<crate::custom_graphics::DecalUpdate>,
 }
 pub(crate) struct EditSkaterFrontend {
     pub controller: EditSkaterController,
@@ -33,6 +39,18 @@ pub(crate) struct EditSkaterFrontend {
     pub(crate) skate3_style: PcSkate3Style,
     pub(crate) push_styles: [u8; 2],
     pub(crate) push_style_changed: bool,
+    pub(crate) graphics: crate::custom_graphics::Slots,
+    pub(crate) graphic_request: Option<usize>,
+    pub(crate) graphic_delete: Option<usize>,
+    pub(crate) graphic_importing: bool,
+    pub(crate) graphic_pending: bool,
+    pub(crate) graphic_error: Option<String>,
+    graphic_slot: usize,
+    logo_source: EditSkaterOption,
+    logo_zone: u8,
+    logo_target: Option<graphic_adjust::Target>,
+    graphic_adjustment: Option<graphic_adjust::Adjustment>,
+    tattoos: tattoo_editor::Editor,
     db: Arc<CacPartDb>,
     vault: Arc<AttributeRuntimeVault>,
     policy: EditSkaterPolicy,
@@ -502,6 +520,18 @@ impl EditSkaterFrontend {
             skate3_style: PcSkate3Style::default(),
             push_styles: crate::unlimited_animations::push_styles(),
             push_style_changed: false,
+            graphics: Default::default(),
+            graphic_request: None,
+            graphic_delete: None,
+            graphic_importing: false,
+            graphic_pending: false,
+            graphic_error: None,
+            graphic_slot: 0,
+            logo_source: EditSkaterOption::LogoStock,
+            logo_zone: 0,
+            logo_target: None,
+            graphic_adjustment: None,
+            tattoos: Default::default(),
             preview: None,
             available_parts: db
                 .parts
@@ -666,6 +696,17 @@ impl EditSkaterFrontend {
         preview_delay_ms: u32,
     ) -> RecordResult<EditSkaterEffects> {
         let mut e = EditSkaterEffects::default();
+        if self.graphic_pending {
+            return Ok(e);
+        }
+        if self.controller.menu() == EditSkaterMenu::GraphicAdjust {
+            self.adjust_graphic(input, elapsed_ms, &mut e)?;
+            return Ok(e);
+        }
+        if self.controller.menu() == EditSkaterMenu::TattooAdjust {
+            self.adjust_tattoo(input, elapsed_ms, &mut e)?;
+            return Ok(e);
+        }
         if self.shop.not_enough_cash {
             // The one-option sk8popup takes A (core_a_button); NotEnoughCashCallback
             // 0x82659e78 then opens the receipt in mode 1 when it holds a part.
@@ -749,6 +790,9 @@ impl EditSkaterFrontend {
             .extend(self.controller.take_sounds().into_iter().map(FeSoundRequest::Play));
         for action in actions {
             self.action(action, &mut e)?;
+        }
+        if tattoos::installed() && self.controller.menu().is_tattoo_menu() != previous_menu.is_tattoo_menu() {
+            e.recipe_changed = true;
         }
         // createskater SetSelection, behind every style and morph Up/Down, calls
         // Game.OnMenuHilight; Push/PopScreenState call SetScreenState. Both stop the slider.
@@ -845,6 +889,12 @@ impl EditSkaterFrontend {
         use EditSkaterOption as O;
         match a {
             A::SelectDynamicRow(row) => {
+                if self.controller.menu() == M::TattooSources {
+                    return self.choose_tattoo_source(row, e);
+                }
+                if tattoos::installed() {
+                    return self.enter_tattoo_region(row, e);
+                }
                 let key = *self
                     .stamp_zones
                     .get(row)
@@ -873,8 +923,16 @@ impl EditSkaterFrontend {
                         for slot in [0, 1, 23] {
                             self.stamp_zones.extend(self.zones_for_slot(slot, true)?);
                         }
-                        self.controller.set_dynamic_count(self.stamp_zones.len());
+                        let extra = if tattoos::installed() {
+                            self.camera = PETE;
+                            tattoos::EXTRA_ZONES.len()
+                        } else {
+                            0
+                        };
+                        self.controller.set_dynamic_count(self.stamp_zones.len() + extra);
                     }
+                    M::TattooSources => self.controller.set_dynamic_count(tattoos::SOURCES.len()),
+                    M::TattooThumbnails if tattoos::installed() => self.load_tattoo_designs()?,
                     M::TattooThumbnails | M::GraphicThumbnails => {
                         self.load_stamps()?;
                         self.controller.set_part_count(self.stamps.len(), None);
@@ -896,6 +954,13 @@ impl EditSkaterFrontend {
                         self.body = SHOP;
                     }
                     M::EditSkaterStyle | M::Gestures => self.gesture_presentation(),
+                    M::CustomGraphics => {
+                        self.body = SHOP;
+                        self.camera = SHOP;
+                        self.graphic_error = None;
+                    }
+                    M::GraphicSlot => self.refresh_graphic_slot(),
+                    M::LogoSources => self.logo_sources(),
                     M::Board => {
                         self.body = SHOP;
                         self.camera = 0xa9a4_a1c4_34a3_e055;
@@ -905,15 +970,11 @@ impl EditSkaterFrontend {
                     M::BackAlleyPete => {
                         self.camera = PETE;
                         self.body = PETE;
-                        if !self.record.data.is_male {
-                            self.controller.set_options(vec![
-                                O::Gender,
-                                O::Skin,
-                                O::BodyShape,
-                                O::Hair,
-                                O::FaceMod,
-                            ]);
-                        }
+                        self.refresh_body_mods();
+                    }
+                    M::Accessories if tattoos::installed() => {
+                        self.controller.set_options(M::Accessories.initial_options().iter().copied()
+                            .filter(|option| *option != O::Tattoos).collect());
                     }
                     _ => {}
                 }
@@ -998,13 +1059,20 @@ impl EditSkaterFrontend {
                 e.recipe_changed = true;
             }
             A::SelectPart(row) => {
-                if matches!(
-                    self.controller.menu(),
-                    M::TattooThumbnails | M::GraphicThumbnails
-                ) {
-                    self.select_stamp(row)?;
-                    e.recipe_changed = true;
-                    return Ok(());
+                match self.controller.menu() {
+                    M::GraphicThumbnails => {
+                        self.choose_logo(row, e)?;
+                        return Ok(());
+                    }
+                    M::TattooThumbnails => {
+                        if tattoos::installed() {
+                            return self.choose_tattoo(row, e);
+                        }
+                        self.select_stamp(row)?;
+                        e.recipe_changed = true;
+                        return Ok(());
+                    }
+                    _ => {}
                 }
                 if let Some(placement) = self.piercing_location() {
                     let choice = self.piercing_choice(row)?;
@@ -1054,18 +1122,26 @@ impl EditSkaterFrontend {
                 }
             }
             A::ActivateOption(o) => match o {
-                O::WearStylesGraphic => {
-                    let slot = clothing_slot(
-                        self.controller
-                            .category
-                            .ok_or("CAC graphic category absent")?,
-                    )
-                    .ok_or("CAC graphic slot absent")?;
-                    let zones = self.zones_for_slot(slot, false)?;
-                    if zones.len() != 1 {
-                        return Err("CAC garment requires exactly one stamp zone".into());
-                    }
-                    self.stamp_zone = Some(zones[0]);
+                o if o.graphic_slot().is_some() => {
+                    self.graphic_slot = o.graphic_slot().expect("selected graphic slot");
+                    self.graphic_error = None;
+                    let a = self.controller.push(M::GraphicSlot);
+                    self.action(a, e)?;
+                }
+                O::GraphicAdd | O::GraphicReplace => {
+                    self.graphic_error = None;
+                    self.graphic_pending = true;
+                    self.graphic_request = Some(self.graphic_slot);
+                }
+                O::GraphicDelete => self.graphic_delete = Some(self.graphic_slot),
+                O::WearStylesGraphic => self.open_logo_options(e)?,
+                O::LogoFront | O::LogoBack | O::LogoLeft | O::LogoRight => {
+                    self.logo_zone = o as u8 - O::LogoFront as u8;
+                    let a = self.controller.push(M::LogoSources);
+                    self.action(a, e)?;
+                }
+                O::LogoStock | O::LogoSkate3 | O::LogoLocal => {
+                    self.logo_source = o;
                     let a = self.controller.push(M::GraphicThumbnails);
                     self.action(a, e)?;
                 }
@@ -1358,23 +1434,9 @@ impl EditSkaterFrontend {
         }))
     }
     fn switch_gender(&mut self) -> RecordResult<()> {
-        use EditSkaterOption as O;
-
         record_ops::switch_gender(&mut self.record, &self.db, &self.vault)?;
         self.undo = self.record.clone();
-
-        self.controller.set_options(if self.record.data.is_male {
-            vec![
-                O::Gender,
-                O::Skin,
-                O::BodyShape,
-                O::Hair,
-                O::FacialHair,
-                O::FaceMod,
-            ]
-        } else {
-            vec![O::Gender, O::Skin, O::BodyShape, O::Hair, O::FaceMod]
-        });
+        self.refresh_body_mods();
 
         Ok(())
     }
@@ -1652,6 +1714,18 @@ impl EditSkaterFrontend {
         }
         Ok(out)
     }
+    pub(crate) fn refresh_graphic_slot(&mut self) {
+        use EditSkaterOption as O;
+        if self.controller.menu() == EditSkaterMenu::GraphicSlot {
+            let rows = if self.graphics[self.graphic_slot].is_some() {
+                vec![O::GraphicReplace, O::GraphicDelete]
+            } else {
+                vec![O::GraphicAdd]
+            };
+            self.controller.set_options(rows);
+        }
+    }
+
     fn load_stamps(&mut self) -> RecordResult<()> {
         let zone = self
             .vault
@@ -1659,6 +1733,11 @@ impl EditSkaterFrontend {
         let index = word(&zone, 28)?;
         self.stamps = vec![None];
         if (6..=8).contains(&index) {
+            let logos = self.logo_choice_list();
+            if !logos.is_empty() {
+                self.stamps = logos;
+                return Ok(());
+            }
             for p in self.db.parts_in_slot(10) {
                 let path = self.db.attribute(p, 36)?;
                 // RemovePlaceholderStamps825931c8 default-enabled cvar.
@@ -1917,6 +1996,13 @@ impl EditSkaterFrontend {
                     ..Default::default()
                 });
             }
+            if tattoos::installed() {
+                rows.extend(tattoos::EXTRA_ZONES.into_iter().map(|title| EditSkaterRow {
+                    title: title.into(), kind: "list".into(), ..Default::default()
+                }));
+            }
+        } else if menu == EditSkaterMenu::TattooSources {
+            rows = Self::tattoo_sources_view();
         } else if matches!(
             menu,
             EditSkaterMenu::TattooThumbnails | EditSkaterMenu::GraphicThumbnails
@@ -2137,7 +2223,10 @@ impl EditSkaterFrontend {
         }
         // PC port: the colour picker's own title and buttons; a colour row of tints offers it.
         let picking = self.colour_picker.is_some();
-        let help_a = if picking {
+        let adjusting = matches!(menu, EditSkaterMenu::GraphicAdjust | EditSkaterMenu::TattooAdjust);
+        let help_a = if adjusting {
+            "ID_COMMON_ACCEPT"
+        } else if picking {
             "ID_COMMON_ACCEPT"
         } else if matches!(menu.movie_mode(), "list" | "thumbs")
             || self
@@ -2161,8 +2250,25 @@ impl EditSkaterFrontend {
         } else {
             "#"
         };
-        let title = if picking {
+        if adjusting {
+            let (move_label, scale_label) = if menu == EditSkaterMenu::TattooAdjust {
+                ("#   Move Tattoo", "#   Scale Tattoo")
+            } else {
+                ("#   Move Graphic", "#   Scale Graphic")
+            };
+            rows = [move_label, scale_label, "#   Rotate Left", "#   Rotate Right", "#   Reset"]
+                .into_iter().map(|title| EditSkaterRow { title: title.into(), ..Default::default() }).collect();
+        }
+        let title = if menu == EditSkaterMenu::GraphicSlot {
+            self.graphic_error.as_deref().unwrap_or(if self.graphic_importing {
+                "#Importing image..."
+            } else {
+                ["#Graphic 1", "#Graphic 2", "#Graphic 3", "#Graphic 4"][self.graphic_slot]
+            })
+        } else if picking {
             "#Pick Color"
+        } else if tattoos::installed() && menu.is_tattoo_menu() {
+            self.tattoo_gallery_title()
         } else if menu == EditSkaterMenu::PartThumbnails {
             self.controller
                 .category
@@ -2189,7 +2295,7 @@ impl EditSkaterFrontend {
             window_start: self.controller.window_start(),
             wallet: self.shop.balance(&self.db),
             help_a: help_a.into(),
-            help_b: if picking { "ID_COMMON_CANCEL" } else { "ID_COMMON_BACK" }.into(),
+            help_b: if menu == EditSkaterMenu::TattooAdjust { "#Change Tattoo" } else if adjusting { "#Change Graphic" } else if picking { "ID_COMMON_CANCEL" } else { "ID_COMMON_BACK" }.into(),
             help_start: if picking {
                 "#"
             } else if menu == EditSkaterMenu::EditSkaterMain {
@@ -2201,6 +2307,8 @@ impl EditSkaterFrontend {
             help_x: if picking { "ID_CAC_MORPHING_UNDO" } else { "#" }.into(),
             help_y: help_y.into(),
             grip_view: self.board_grip_view(),
+            face_preview: self.controller.selected_option() == Some(EditSkaterOption::FacialAnimation),
+            graphic_preview: (menu == EditSkaterMenu::GraphicSlot).then(|| self.graphics[self.graphic_slot].clone()).flatten(),
             colour_picker: self.colour_picker_view(),
             cash_popup: self.shop.not_enough_cash,
             receipt: self.receipt_view()?,

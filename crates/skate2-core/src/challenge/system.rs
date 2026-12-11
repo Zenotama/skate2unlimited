@@ -579,6 +579,7 @@ pub struct World {
     pub(crate) sequence_connector: super::sequence_connector::SequenceConnectorManager,
     /// `Sk8ChallengeSystem::CalloutManager`.
     pub callouts: CalloutManager,
+    pub(crate) beta_callouts: crate::beta_trick_callouts::Career,
     /// `Sk8ChallengeSystem::CrowdManager` and the `cCrowdPositionBuffer` it fills.
     pub crowds: crowd::CrowdManager,
     /// `Sk8ChallengeSystem::ServiceManager`.
@@ -897,6 +898,7 @@ impl ChallengeSystem {
                 living_world: LivingWorldManager::default(),
                 sequence_connector: super::sequence_connector::SequenceConnectorManager::default(),
                 callouts: CalloutManager::default(),
+                beta_callouts: crate::beta_trick_callouts::Career::default(),
                 crowds: crowd::CrowdManager::default(),
                 services: ServiceManager::default(),
                 films: super::film::FilmManager::default(),
@@ -1026,6 +1028,7 @@ impl ChallengeSystem {
         signup::update(&mut self.world);
         teleport::update(&mut self.world);
         timers::update(&mut self.world);
+        self.world.beta_callouts.update(self.world.tick, self.world.game_mode == 1);
         objectives::update(&mut self.objectives, &mut self.world);
         crowd::update(&mut self.world);
         super::hom::update(&mut self.world);
@@ -1561,6 +1564,7 @@ impl ChallengeSystem {
             audio_handlers::receive(&mut self.world, &event);
             services::receive(&mut self.world, &event);
             if let Some(message) = event.lua_message() {
+                self.world.beta_callouts.receive(&message, self.world.tick);
                 runtime::route_message(&mut self.challenge, &mut self.world, &message);
             }
         }

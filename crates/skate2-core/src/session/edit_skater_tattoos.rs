@@ -1,0 +1,159 @@
+//! Tattoo galleries and the native Edit Skater transaction for an individual slot.
+use super::{
+    CharacterCustomizations, EditSkaterAction, EditSkaterEffects, EditSkaterFrontend,
+    EditSkaterInput, EditSkaterMenu as Menu, EditSkaterOption as Row, EditSkaterRow, FeSoundRequest,
+    RecordResult, STAMP_ZONE, StampChoice, text, word,
+};
+use crate::unlimited_tattoos::{self as tattoos, Design, placement::Drag};
+
+#[derive(Default)]
+pub(super) struct Editor {
+    zone: u8,
+    source: usize,
+    name: String,
+    designs: Vec<tattoos::Choice>,
+    adjustment: Option<Adjustment>,
+}
+
+struct Adjustment {
+    worn: Design,
+    drag: Drag,
+    elapsed_ms: u32,
+}
+
+impl EditSkaterFrontend {
+    pub(super) fn refresh_body_mods(&mut self) {
+        let mut rows = Menu::BackAlleyPete.initial_options().to_vec();
+        rows.retain(|row| *row != Row::FacialHair || self.record.data.is_male);
+        if tattoos::installed() {
+            rows.push(Row::Tattoos);
+        }
+        self.controller.set_options(rows);
+    }
+
+    pub(super) fn enter_tattoo_region(&mut self, row: usize, effects: &mut EditSkaterEffects) -> RecordResult<()> {
+        if let Some(&key) = self.stamp_zones.get(row) {
+            let instance = self.vault.instance(STAMP_ZONE, key);
+            self.stamp_zone = Some(key);
+            self.tattoos.zone = u8::try_from(word(&instance, 28)?)?;
+            self.tattoos.name = text(&instance, 24)?;
+            self.camera = word_camera(&instance, self.tattoos.zone)?;
+        } else {
+            let index = row.checked_sub(self.stamp_zones.len()).ok_or("missing tattoo region")?;
+            self.tattoos.name = tattoos::EXTRA_ZONES.get(index).ok_or("missing tattoo region")?.to_string();
+            self.tattoos.zone = u8::try_from(tattoos::NATIVE_ZONES + index)?;
+            self.camera = match index {
+                0 => 0x613e_62f9_184d_d337,
+                1 => 0x3d35_b410_f999_f142,
+                _ => 0x1b01_2076_1b96_12cb,
+            };
+        }
+        let next = self.controller.push(Menu::TattooSources);
+        self.action(next, effects)
+    }
+
+    pub(super) fn tattoo_sources_view() -> Vec<EditSkaterRow> {
+        tattoos::SOURCES.into_iter().map(|title| EditSkaterRow {
+            title: title.into(), kind: "list".into(), ..Default::default()
+        }).collect()
+    }
+
+    pub(super) fn load_tattoo_designs(&mut self) -> RecordResult<()> {
+        let designs = tattoos::gallery(&self.db, &self.graphics, self.tattoos.source);
+        let custom = CharacterCustomizations::parse_prefix(self.record.customizations_bytes()?)?.0;
+        let artwork = tattoos::worn_logo(&custom, self.tattoos.zone).map(|design| design.artwork)
+            .or_else(|| {
+                custom.embedded.iter().find(|&&[zone, cell]| zone == self.tattoos.zone && cell < 8)
+                    .map(|cell| tattoos::STOCK_BASE + u64::from(cell[1]))
+            });
+        let selection = artwork.and_then(|id| designs.iter().position(|design| design.artwork == id))
+            .map_or(0, |index| index + 1);
+        self.stamps.clear();
+        self.stamps.push(None);
+        self.stamps.extend(designs.iter().map(|design| Some(StampChoice {
+            index: None,
+            path: String::new(),
+            description: tattoos::SOURCES[self.tattoos.source].into(),
+            material: 0,
+            thumbnail: design.thumbnail.clone(),
+        })));
+        self.tattoos.designs = designs;
+        self.controller.set_part_count(self.stamps.len(), Some(selection));
+        Ok(())
+    }
+
+    pub(super) fn choose_tattoo_source(&mut self, source: usize, effects: &mut EditSkaterEffects) -> RecordResult<()> {
+        self.tattoos.source = source;
+        let next = self.controller.push(Menu::TattooThumbnails);
+        self.action(next, effects)
+    }
+
+    pub(super) fn choose_tattoo(&mut self, row: usize, effects: &mut EditSkaterEffects) -> RecordResult<()> {
+        let mut custom = CharacterCustomizations::parse_prefix(self.record.customizations_bytes()?)?.0;
+        let placement = tattoos::worn_logo(&custom, self.tattoos.zone).map_or_else(Default::default, |design| design.placement);
+        let design = row.checked_sub(1).and_then(|index| self.tattoos.designs.get(index))
+            .map(|choice| Design { artwork: choice.artwork, placement });
+        tattoos::set_design(&mut custom, self.tattoos.zone, design);
+        self.record.replace_customizations(&custom.encode()?)?;
+        effects.recipe_changed = true;
+        if let Some(worn) = design {
+            self.tattoos.adjustment = Some(Adjustment { worn, drag: Drag::new(placement), elapsed_ms: 0 });
+            let next = self.controller.push(Menu::TattooAdjust);
+            self.action(next, effects)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn tattoo_gallery_title(&self) -> &str {
+        match self.controller.menu() {
+            Menu::TattooSources => &self.tattoos.name,
+            Menu::TattooThumbnails => tattoos::SOURCES[self.tattoos.source],
+            _ => self.controller.menu().title(),
+        }
+    }
+
+    pub(super) fn adjust_tattoo(&mut self, input: EditSkaterInput, elapsed_ms: u32, effects: &mut EditSkaterEffects) -> RecordResult<()> {
+        if !self.controller.visible || self.controller.busy {
+            return Ok(());
+        }
+        let Some(mut adjust) = self.tattoos.adjustment.take() else { return Ok(()) };
+        if input.option {
+            adjust.drag = Drag::new(Default::default());
+        }
+        let angle = i32::from(input.bumpers[1]) - i32::from(input.bumpers[0]);
+        let finish = input.select || input.start;
+        let [x, y] = input.right_stick;
+        let placement = adjust.drag.step([x, y, input.left_stick_y], angle, 1.0, 0.06 * elapsed_ms.min(50) as f32);
+        adjust.elapsed_ms = adjust.elapsed_ms.saturating_add(elapsed_ms);
+        if placement != adjust.worn.placement && (input.option || finish || input.back || adjust.elapsed_ms >= 80) {
+            adjust.worn.placement = placement;
+            adjust.elapsed_ms = 0;
+            let mut custom = CharacterCustomizations::parse_prefix(self.record.customizations_bytes()?)?.0;
+            tattoos::set_design(&mut custom, self.tattoos.zone, Some(adjust.worn));
+            self.record.replace_customizations(&custom.encode()?)?;
+            effects.recipe_changed = true;
+        }
+        if finish {
+            self.sounds.push(FeSoundRequest::Play("FE_SOUND_CORE_A_BUTTON"));
+            let next = self.controller.finish_tattoo();
+            self.action(next, effects)?;
+        } else if input.back {
+            let actions = self.controller.update(EditSkaterInput { back: true, ..Default::default() });
+            self.sounds.extend(self.controller.take_sounds().into_iter().map(FeSoundRequest::Play));
+            for action in actions {
+                self.action(action, effects)?;
+            }
+        } else {
+            self.tattoos.adjustment = Some(adjust);
+        }
+        Ok(())
+    }
+}
+
+fn word_camera(instance: &crate::attribute_runtime::AttributeRuntimeInstance, zone: u8) -> RecordResult<u64> {
+    if zone == 2 {
+        Ok(0x1cdb_c33d_837b_77bf)
+    } else {
+        super::qword(instance, 0)
+    }
+}

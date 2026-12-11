@@ -4,7 +4,7 @@ use std::path::Path;
 use skate2_formats::{
     attrib::AttributeVaultMetadata,
     mount::{MountSet, MountedBig},
-    stream::{CollectionMap, StreamFile},
+    stream::{AssetToc, CollectionMap, StreamFile},
 };
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -55,6 +55,33 @@ fn validate_pedestrian_streams(archive: &MountedBig) -> Result<()> {
         return Err("incomplete October pedestrian stream overlay".into());
     }
     Ok(())
+}
+
+/// Give the October remap and Sim indices the same names as the stock
+/// files they extend, before the world and its pedestrian graph start.
+pub fn overlay_october_pedestrians(mounts: &mut MountSet, custom: &Path) {
+    let path = custom.join(PEDESTRIAN_ARCHIVE);
+    if !path.is_file() {
+        return;
+    }
+    let result = (|| -> Result<()> {
+        let pack = MountedBig::open(path, false)?;
+        validate_pedestrian_streams(&pack)?;
+        let vault = pack.read_path(r"data\beta_pedestrians\skater.vlt")?;
+        let data = pack.read_path(r"data\beta_pedestrians\skater.bin")?;
+        let map = pack.read_path(r"data\beta_pedestrians\BAM_Sim.xsm")?;
+        let toc = pack.read_path(r"data\beta_pedestrians\BAM_Sim.xst")?;
+        AttributeVaultMetadata::parse(&vault)?.resolve_pointers(&[vault.len(), data.len()])?;
+        AssetToc::parse(&toc)?;
+        mounts.insert_virtual(r"data\db\skater.vlt", vault);
+        mounts.insert_virtual(r"data\db\skater.bin", data);
+        mounts.insert_virtual(r"data\content\world\stream\BAM\BAM_Sim.xsm", map);
+        mounts.insert_virtual(r"data\content\world\stream\BAM\BAM_Sim.xst", toc);
+        Ok(())
+    })();
+    if let Err(error) = result {
+        eprintln!("Beta Pedestrians: {error}");
+    }
 }
 
 /// Validate each supplied companion independently so one damaged optional archive does not

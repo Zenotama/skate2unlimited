@@ -482,9 +482,9 @@ impl<C> SelectedProductionInputOwner<C> {
         ).map_err(ProductionInputFrameError::Device)?;
         let pad = self.input.cache(SelectedInputGroup::Presentation).pad(self.controller)
             .map_err(|e| ProductionInputFrameError::Device(SelectedDeviceInputError::Cache(e)))?;
-        let mut values = [0.0; 27];
+        let mut values = [0.0; 29];
         for (result, state) in values.iter_mut().zip([134, 136, 137, 146, 147, 148, 149, 205, 35, 139, 144, 141, 138, 164, 165, 135, 188, 185, 150, 151,
-            152, 153, 207, 204, 206, 80, 81]) {
+            152, 153, 207, 204, 206, 80, 81, 82, 83]) {
             *result = self.input.map().try_value(state, &mut RetainedPadView(pad))
                 .map_err(ProductionInputFrameError::FrontendMap)?;
         }
@@ -497,6 +497,7 @@ impl<C> SelectedProductionInputOwner<C> {
             dpad_up: values[18] != 0.0, dpad_down: values[19] != 0.0,
             dpad_left: values[20] != 0.0, dpad_right: values[21] != 0.0, left_stick_y: values[22],
             right_stick: [values[23], values[24]], triggers: [values[25], values[26]],
+            bumpers: [values[27] != 0., values[28] != 0.],
         })
     }
 

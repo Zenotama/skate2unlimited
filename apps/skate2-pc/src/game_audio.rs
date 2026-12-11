@@ -919,6 +919,10 @@ impl GameAudio {
     }
 
     /// `IAudioInterface::PlayNISSfx`.
+    pub(crate) fn play_contest_voice(&self, samples: Arc<[f32]>) {
+        lock(&self.system).play_contest_voice(samples);
+    }
+
     pub(crate) fn play_nis_sfx(&self, id: i32) {
         lock(&self.system).play_nis_sfx(id);
     }

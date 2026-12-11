@@ -150,6 +150,7 @@ impl HandFaceStreamCommands for StreamCommands {
             .lock()
             .map_err(|_| ActorFaceError::Lock)?
             .max_frames;
+        let maximum = crate::unlimited_animations::stream_face_limit(maximum);
         if usize::try_from(pose).map_or(true, |pose| pose >= maximum) {
             self.discarded = true;
             return Ok(());

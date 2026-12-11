@@ -16,8 +16,20 @@ Hair and Hoodie use the ASIs' catalog mappings and existing customization marker
 
 Beta Audio keeps the existing two-switch settings file. Its menu and countdown cues enter the game mix as 48 kHz stereo PCM. The world switch is sampled on startup and selects the original seven replacement assets. The optional archives remain local.
 
-The Animations work connects the pro push styles, gesture submenu, trigger rotation, October idle, and off-board transitions. The face bank has a restart-based selector while the live facial preview and full pedestrian overlays are still being carried over. This port is absent from the Mods list pending that work.
+The Animations port connects the pro push styles, gesture submenu, trigger rotation, October idle, and off-board transitions. Its native facial animation bank places the 30 standard clips before 59 beta clips and selects the appropriate range at runtime. The extra October pedestrian wardrobe files come from the original Cut Activities companion.
 
 ## Skate It
 
 The locally supplied companion contains each map's stream banks, a location Vault, and a JSON list of fourteen names and launch transforms. The source port consumes the same list, registers a Skate It district in Free Skate and a Skate It page under Downloaded in the map, and uses the existing additional-world travel. Simulation and presentation query the imported world alone, using Skate 2's spatial selector. A release build check passed.
+
+## Edit Skater, lighting and October callouts
+
+Custom Graphics uses the original four SKATER.P slot records. The importer fits images inside a transparent 256×128 canvas without enlarging small originals. Animated images use their first frame. The adjustment view writes native decal textures and uses the older mod's save placements. These placements include the four independent slots on supported garments.
+
+Tattoos use the local archive's three design galleries, the original designs, the two logo libraries, and saved graphics. Each tattoo region uses an independent save marker and placement. The legacy tattoo atlas provides the four limb cells and back. The skin texture provides the front torso, face, neck, and hands. Edit Skater temporarily assembles the appropriate shorts and bare torso in a preview record.
+
+SkateLighting uses the companion's sun, ambient, sky textures, fog, bloom, exposure and color grades. Atmospheric and lens overrides are applied using the current world. The separate Skate 1 world owns its own rendering preferences.
+
+Beta Trick Callouts uses the October pack's contest definitions, trigger times and announcer PCM. Challenge script handlers and normal scoring events feed one callout state per career world. The original October layout draws as part of the native HUD.
+
+The Windows release Cargo check passed for this batch. In-game verification of the Mods list remains pending.

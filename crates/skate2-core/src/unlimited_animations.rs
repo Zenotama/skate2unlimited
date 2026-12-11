@@ -8,6 +8,7 @@ use std::{
 use skate2_formats::{andale::{AndaleDatabase, PackedFastString}, mount::MountedBig};
 
 mod banks;
+pub(crate) mod face_preview;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const BANKS: [&str; 5] = [
@@ -57,7 +58,7 @@ fn custom() -> Option<PathBuf> {
     Some(std::env::current_exe().ok()?.parent()?.join("custom"))
 }
 
-fn pack() -> Option<&'static MountedBig> {
+pub(crate) fn pack() -> Option<&'static MountedBig> {
     PACK.get_or_init(|| {
         let path = custom()?.join("Animations.big");
         if !path.is_file() {
@@ -146,6 +147,18 @@ pub(crate) fn step_push_style(stored: u32, selected: u8, forward: bool) -> u8 {
     3 + ((index + if forward { 1 } else { 6 }) % 7) as u8
 }
 
+pub(crate) fn fixed_face_frame(maximum: usize, id: u32) -> u32 {
+    if maximum == 89 && id < 59 && enabled(true) { id + 30 } else { id }
+}
+
+pub(crate) fn stream_face_limit(maximum: usize) -> usize {
+    if maximum == 89 {
+        if enabled(true) { 59 } else { 30 }
+    } else {
+        maximum
+    }
+}
+
 pub(crate) fn offboard_alias(name: &PackedFastString<6>) -> Option<PackedFastString<6>> {
     if !offboard_enabled() {
         return None;
@@ -164,7 +177,7 @@ fn merge(pack: &MountedBig, path: &str, stock: &[u8], bank: usize) -> Result<Vec
             bytes
         }
         1 | 2 => banks::editor(stock, &retail, &data, &prototype)?,
-        _ => banks::gameplay_face(stock, &retail, &data, &prototype, prototype.clips.first().ok_or("missing face clip")?)?,
+        _ => banks::live_face(stock, &retail, &prototype, prototype.clips.first().ok_or("missing face clip")?)?,
     };
     AndaleDatabase::parse(&bytes)?;
     Ok(bytes)
@@ -183,7 +196,7 @@ pub(crate) fn bank(path: &str, stock: Vec<u8>) -> Vec<u8> {
         }).clone().unwrap_or(stock);
     }
     let Some(index) = BANKS.iter().position(|name| canonical.eq_ignore_ascii_case(name)) else { return stock };
-    if index != 0 && !enabled(index >= 3) {
+    if matches!(index, 1 | 2) && !enabled(false) {
         return stock;
     }
     let Some(pack) = pack() else { return stock };
