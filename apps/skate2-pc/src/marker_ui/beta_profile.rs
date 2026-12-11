@@ -494,7 +494,7 @@ pub(super) fn project(
         && panel.clip.character == 60
     {
         panel.clip.children.remove(&2); // The October placeholder caption.
-        if portrait::ready() {
+        if assets.textures.contains_key(portrait::TEXTURE) {
             panel.clip = Clip::static_frame(assets, asset, 58, 0, 0)?; // Keep the authored portrait bounds.
             panel
                 .clip

@@ -131,6 +131,69 @@ pub fn locations(db: &AttribDb, unlockables: &Unlockables, game: Game, points: &
         .collect()
 }
 
+/// The additional map selector from San Vanelona's Party Play menus.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MapGame {
+    #[default]
+    All,
+    Skate1,
+    Skate2,
+    Skate3,
+}
+
+impl MapGame {
+    const ALL: [Self; 4] = [Self::All, Self::Skate1, Self::Skate2, Self::Skate3];
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::All => "#All",
+            Self::Skate1 => "#Skate 1",
+            Self::Skate2 => "#Skate 2",
+            Self::Skate3 => "#Skate 3",
+        }
+    }
+
+    fn accepts(self, location: &Location) -> bool {
+        self == Self::All || self == location.map_game()
+    }
+
+    fn first(self, locations: &[Location]) -> (usize, Self) {
+        locations.iter().position(|location| self.accepts(location))
+            .map_or((0, Self::All), |index| (index, self))
+    }
+
+    fn step(self, locations: &[Location], forward: bool) -> Self {
+        let count = Self::ALL.len();
+        let step = if forward { 1 } else { count - 1 };
+        (1..=count)
+            .map(|i| Self::ALL[(self as usize + i * step) % count])
+            .find(|game| locations.iter().any(|location| game.accepts(location)))
+            .unwrap_or_default()
+    }
+
+    fn step_location(self, locations: &[Location], index: usize, forward: bool) -> usize {
+        let count = locations.len();
+        let step = if forward { 1 } else { count.saturating_sub(1) };
+        (1..=count)
+            .map(|i| (index + i * step) % count)
+            .find(|&i| self.accepts(&locations[i]))
+            .unwrap_or(index)
+    }
+}
+
+impl Location {
+    fn map_game(&self) -> MapGame {
+        if crate::skate1_city::spots::is_party(self.key) {
+            MapGame::Skate1
+        } else if self.image == "any_location" && self.title.starts_with('#') {
+            MapGame::Skate3
+        } else {
+            MapGame::Skate2
+        }
+    }
+}
+
 /// `ePartyPlayState`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Mode {
@@ -193,6 +256,8 @@ pub struct BackEnd {
     pub location: usize,
     /// `mPartyPlayLocations` of each game.
     pub locations: [Vec<Location>; 3],
+    /// The map filter selected during San Vanelona's Party Play setup.
+    pub map_game: Option<MapGame>,
 }
 
 impl BackEnd {
@@ -212,13 +277,20 @@ impl BackEnd {
 
     /// `RefreshLocations` 0x82566ef0: the game's list from its first location.
     pub fn refresh_locations(&mut self) {
-        self.location = 0;
+        if let Some(game) = self.map_game {
+            let (index, game) = game.first(&self.locations[self.game as usize]);
+            self.location = index;
+            self.map_game = Some(game);
+        } else {
+            self.location = 0;
+        }
     }
 
     /// `NextLocation` 0x82566df8 / `PreviousLocation` 0x82566e78, wrapping.
     pub fn step_location(&mut self, forward: bool) {
-        let count = self.locations[self.game as usize].len().max(1);
-        self.location = if forward { (self.location + 1) % count } else { (self.location + count - 1) % count };
+        self.location = self.map_game.unwrap_or_default().step_location(
+            &self.locations[self.game as usize], self.location, forward,
+        );
     }
 
     /// The selected location: `GetChallengeKey` 0x82566fb0's activity, its title and image.
@@ -233,7 +305,21 @@ impl BackEnd {
 pub enum ChangeOption {
     #[default]
     SelectChallenge,
+    SelectMapGame,
     SelectLocation,
+}
+
+impl ChangeOption {
+    fn step(self, forward: bool, has_map_filter: bool) -> Self {
+        let rows = [Self::SelectChallenge, Self::SelectMapGame, Self::SelectLocation];
+        if has_map_filter {
+            rows[(self as usize + if forward { 1 } else { 2 }) % rows.len()]
+        } else if self == Self::SelectLocation {
+            Self::SelectChallenge
+        } else {
+            Self::SelectLocation
+        }
+    }
 }
 
 /// The change-game screen's `SetState` numbers (`partyplaychangegame.kState_*`).
@@ -243,11 +329,13 @@ pub mod change_state {
     pub const REFRESH_EVENT: u32 = 2;
     pub const REFRESH_LOCATION: u32 = 3;
     pub const REFRESH_LOCATION_IMAGE: u32 = 4;
+    pub const SELECT_MAP_GAME: u32 = 5;
 }
 
 /// What the change-game screen reads through `FEPartyPlay`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ChangeSnapshot {
+    pub map_game: Option<MapGame>,
     /// `GetPartyPlayChallenge` 0x82604e88.
     pub game: Game,
     /// `GetPartyPlayLocation` 0x82604ea0.
@@ -296,6 +384,7 @@ impl ChangeGame {
         let location = backend.current();
         ChangeSnapshot {
             game: backend.game,
+            map_game: backend.map_game,
             location: location.map_or_else(|| "#Invalid Title".into(), |l| l.title.clone()),
             image: location.map(|l| l.image.clone()).filter(|image| !image.is_empty()),
         }
@@ -319,6 +408,7 @@ impl ChangeGame {
         self.option = option;
         self.screen_states.push(match option {
             ChangeOption::SelectChallenge => change_state::SELECT_EVENT,
+            ChangeOption::SelectMapGame => change_state::SELECT_MAP_GAME,
             ChangeOption::SelectLocation => change_state::SELECT_LOCATION,
         });
     }
@@ -335,26 +425,24 @@ impl ChangeGame {
     /// back end's first location); A picks the location, B goes back. `running` is
     /// `sGameInfo.challengeKey`.
     pub fn update(&mut self, input: PauseMenuInput, backend: &mut BackEnd, running: u64) -> ChangeAction {
-        match self.option {
-            ChangeOption::SelectChallenge => {
-                if input.up || input.down {
-                    self.select_mode(ChangeOption::SelectLocation);
-                } else if input.left || input.right {
+        if input.up || input.down {
+            self.select_mode(self.option.step(input.down, backend.map_game.is_some()));
+        } else if input.left || input.right {
+            match self.option {
+                ChangeOption::SelectChallenge => {
                     backend.step_challenge(input.right);
                     self.screen_states.push(change_state::REFRESH_EVENT);
-                    backend.reset(true);
                     backend.refresh_locations();
-                    self.refresh_location();
                 }
-            }
-            ChangeOption::SelectLocation => {
-                if input.up || input.down {
-                    self.select_mode(ChangeOption::SelectChallenge);
-                } else if input.left || input.right {
-                    backend.step_location(input.right);
-                    self.refresh_location();
+                ChangeOption::SelectMapGame => {
+                    backend.map_game = backend.map_game.map(|game| game.step(
+                        &backend.locations[backend.game as usize], input.right,
+                    ));
+                    backend.refresh_locations();
                 }
+                ChangeOption::SelectLocation => backend.step_location(input.right),
             }
+            self.refresh_location();
         }
         if input.select {
             return match backend.current() {
@@ -383,6 +471,8 @@ pub enum Action {
 /// What `partyplay.swf` reads through `PartyPlayCmdTranslator`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Snapshot {
+    pub map_game: Option<MapGame>,
+    pub map_game_selected: bool,
     /// `GetPlayerCount` 0x826232b8.
     pub players: usize,
     /// `GetPlayerIndex` 0x82623318: `mActivePlayer`.
@@ -415,6 +505,8 @@ pub struct Controller {
     /// `PartyPlayBackEnd::mPartyPlayChallenge` and `mSelectedLocationIndex`.
     game: Game,
     location: usize,
+    map_game: Option<MapGame>,
+    map_game_choice: Option<MapGame>,
     /// `mLocalInputState == eInputState_Block` once A sends the game in.
     blocked: bool,
     /// `mbRequestNewImage`, `mLocationImageCounter` (seconds) and the shown image.
@@ -434,6 +526,8 @@ impl Controller {
     /// its first location, the first skater, then `OpenScreen(51)`.
     #[must_use]
     pub fn new(characters: Vec<Character>, locations: [Vec<Location>; 3]) -> Self {
+        let has_map_filter = locations[Game::SpotBattle as usize].iter()
+            .any(|location| location.map_game() == MapGame::Skate1);
         Self {
             characters,
             locations,
@@ -445,6 +539,8 @@ impl Controller {
             selected: 0,
             game: Game::SpotBattle,
             location: 0,
+            map_game: has_map_filter.then_some(MapGame::All),
+            map_game_choice: None,
             blocked: false,
             image_requested: false,
             image_time: 0.0,
@@ -476,6 +572,8 @@ impl Controller {
     #[must_use]
     pub fn snapshot(&self) -> Snapshot {
         Snapshot {
+            map_game: self.map_game_choice.or(self.map_game),
+            map_game_selected: self.map_game_choice.is_some(),
             players: self.players,
             active: self.active,
             character: self.characters.get(self.selected).map(|c| c.label.clone()).unwrap_or_default(),
@@ -501,7 +599,9 @@ impl Controller {
     /// `RefreshPartyPlayLocations` 0x826435d0: the list again from the first location, then the
     /// large image requested (every listed location has one, so `IsValidLargeImage` holds).
     fn refresh_locations(&mut self) {
-        self.location = 0;
+        let (index, game) = self.map_game.unwrap_or_default().first(&self.locations[self.game as usize]);
+        self.location = index;
+        self.map_game = self.map_game.map(|_| game);
         self.request_image();
     }
 
@@ -539,7 +639,11 @@ impl Controller {
         loop {
             self.mode = mode;
             match mode {
-                Mode::NumberOfPlayers => self.screen_states.push(screen_state::SELECT_PLAYERS),
+                Mode::NumberOfPlayers => {
+                    self.map_game = self.map_game.map(|_| MapGame::All);
+                    self.map_game_choice = None;
+                    self.screen_states.push(screen_state::SELECT_PLAYERS);
+                }
                 Mode::ControllerSelect => {
                     self.screen_states.push(screen_state::CONTROLLER_SELECT);
                     mode = Mode::PlayerJoin;
@@ -560,6 +664,7 @@ impl Controller {
                 }
                 Mode::LocationSelect => {
                     self.refresh_locations();
+                    self.map_game_choice = self.map_game;
                     self.screen_states.push(screen_state::SETUP_SELECT_LOCATION);
                 }
                 Mode::ToGame => {}
@@ -664,14 +769,38 @@ impl Controller {
                 }
             }
             Mode::LocationSelect => {
-                if input.cancel {
+                if let Some(choice) = self.map_game_choice {
+                    if !input.cancel && (input.select || input.down) {
+                        self.map_game_choice = None;
+                        if !self.current_location().is_some_and(|location| choice.accepts(location)) {
+                            self.map_game = Some(choice);
+                            self.refresh_locations();
+                        } else {
+                            self.map_game = Some(choice);
+                        }
+                    } else if input.cancel {
+                        self.map_game_choice = None;
+                        self.set_mode(Mode::GameSelect);
+                        self.sounds.push("FE_SOUND_CORE_B_BUTTON");
+                        return Action::None;
+                    } else if input.left || input.right {
+                        self.map_game_choice = Some(choice.step(&self.locations[self.game as usize], input.right));
+                        self.sounds.push(if input.right { "FE_SOUND_CORE_NAV_RIGHT" } else { "FE_SOUND_CORE_NAV_LEFT" });
+                    } else {
+                        return Action::None;
+                    }
+                    self.screen_states.push(screen_state::REFRESH_SELECT_LOCATION);
+                } else if self.map_game.is_some() && (input.up || input.cancel) {
+                    self.map_game_choice = self.map_game;
+                    self.screen_states.push(screen_state::REFRESH_SELECT_LOCATION);
+                } else if input.cancel {
                     self.set_mode(Mode::GameSelect);
                     self.sounds.push("FE_SOUND_CORE_B_BUTTON");
                 } else if input.right || input.left {
-                    let count = self.locations[self.game as usize].len().max(1);
-                    self.location = if input.right { (self.location + 1) % count } else { (self.location + count - 1) % count };
-                    self.image_time = 0.0;
-                    self.image_requested = true;
+                    self.location = self.map_game.unwrap_or_default().step_location(
+                        &self.locations[self.game as usize], self.location, input.right,
+                    );
+                    self.request_image();
                     self.sounds.push(if input.right { "FE_SOUND_CORE_NAV_RIGHT" } else { "FE_SOUND_CORE_NAV_LEFT" });
                     self.screen_states.push(screen_state::REFRESH_SELECT_LOCATION);
                 } else if input.select {
@@ -685,7 +814,10 @@ impl Controller {
                             controller: self.controllers[i],
                         })
                         .collect();
-                    let backend = BackEnd { game: self.game, location: self.location, locations: self.locations.clone() };
+                    let backend = BackEnd {
+                        game: self.game, location: self.location,
+                        locations: self.locations.clone(), map_game: self.map_game,
+                    };
                     return Action::EnterGame(PartyGame { players, game: self.game, location, backend });
                 }
             }
@@ -813,6 +945,7 @@ mod tests {
     fn change_game_steps_the_back_end_and_picks_a_location() {
         let location = |key: u64| Location { key, title: format!("T{key}"), image: format!("img{key}") };
         let mut backend = BackEnd {
+            map_game: None,
             game: Game::SpotBattle,
             location: 1,
             locations: [vec![location(1), location(2)], vec![location(3)], vec![location(4)]],
@@ -829,6 +962,38 @@ mod tests {
         assert_eq!(change.take_screen_states(), [change_state::SELECT_LOCATION]);
         assert_eq!(change.update(a(), &mut backend, 1), ChangeAction::Switch(location(3)));
         assert_eq!(change.update(b(), &mut backend, 1), ChangeAction::Back);
+    }
+
+    #[test]
+    fn san_vanelona_filters_setup_and_change_game() {
+        let native = Location { key: 1, title: "Native spot".into(), image: "native".into() };
+        let imported: Vec<_> = crate::skate1_city::spots::keys(true).take(2)
+            .map(|key| Location { key, title: format!("Skate 1 spot {key}"), image: "skate1".into() })
+            .collect();
+        let locations = [vec![native.clone(), imported[0].clone(), imported[1].clone()], Vec::new(), Vec::new()];
+        let mut setup = Controller::new(
+            vec![Character { marquee: None, label: "#Player".into() }], locations,
+        );
+        for _ in 0..6 {
+            assert_eq!(press(&mut setup, a()), Action::None);
+        }
+        assert!(setup.snapshot().map_game_selected);
+        press(&mut setup, right());
+        assert_eq!(setup.snapshot().map_game, Some(MapGame::Skate1));
+        assert_eq!(press(&mut setup, a()), Action::None);
+        assert_eq!(setup.snapshot().location, imported[0].title);
+        press(&mut setup, left());
+        assert_eq!(setup.snapshot().location, imported[1].title);
+        let Action::EnterGame(mut game) = press(&mut setup, a()) else { panic!("no game") };
+        assert_eq!(game.location, imported[1]);
+        let mut change = ChangeGame::open(&mut game.backend);
+        let down = PauseMenuInput { down: true, ..Default::default() };
+        change.update(down, &mut game.backend, game.location.key);
+        assert_eq!(change.take_screen_states(), [change_state::SELECT_MAP_GAME]);
+        change.update(right(), &mut game.backend, game.location.key);
+        assert_eq!(ChangeGame::snapshot(&game.backend).map_game, Some(MapGame::Skate2));
+        change.update(down, &mut game.backend, game.location.key);
+        assert_eq!(change.update(a(), &mut game.backend, game.location.key), ChangeAction::Switch(native));
     }
 
     #[test]

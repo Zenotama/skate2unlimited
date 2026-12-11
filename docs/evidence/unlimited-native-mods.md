@@ -45,3 +45,18 @@ San Vanelona mounts an additional world with exclusive simulation and presentati
 The source migration covers the installed modules. The Mods menu inventories activated native ports and their companions. Per-feature visual, challenge and runtime parity still requires gameplay. The isolated experimental Skate 1 paper map and Skate 3 menu preview builds remain a separate line of work.
 
 The installed Skate2New release displayed all 18 native mods in its scrollable Mods list on a scratch profile with both game data sets linked. The regular Skate2New directory contains no ASIs. The menu check did not exercise individual gameplay features.
+
+## Comparing the native build with the installed ASIs
+
+The reference was the preserved PC v0.3.7 installation with all 18 ASIs. Both sides used copies of the same career profile, configuration and mod settings. The 17 companion BIG files had matching SHA-256 hashes. Each Windows playtest used a separate scratch save directory.
+
+| Area | Observed behavior |
+| --- | --- |
+| Party Play | The ASI's Game row filters locations by All, Skate 1, Skate 2, or Skate 3 and also appears in Change Game. The native setup and Change Game now share that filter behavior. The rebuilt setup used the Skate 1 filter to launch The Walrus and Traffic Jam and reached the first player's turn for each. Full turn timing, scoring, and all 26 spots still need comparison. |
+| Challenge Map | Downloaded lists Skate 1, Skate 2, Skate 3 and Skate It when those groups have content. The Skate 1 and Skate 2 submenus follow the ASI grouping. The native Claustrophobia info panel selected Play OTS and streamed the Skate 1 city. |
+| Time Travel | The same sequence of phone inputs completed three round trips in both builds at Mega Compound, Mini-Mega, and Matrix Plaza. The route used an off-board approach at Mini-Mega and on-board approaches at the other two locations. This run did not measure frame presentation or compare individual landing transforms. |
+| Skate It | Both builds entered Oliver Elementary in Free Skate and streamed the same imported school world. |
+| Edit Skater | Both builds showed the four Custom Graphics slots and Replace/Delete for an occupied slot, the four Board sliders, and the same ten tattoo regions and seven sources. The Tattoo Categories heading now matches the ASI. These checks did not exercise a new import, saved tattoo placement, or deck scaling in motion. |
+| Beta Skate Profile | The original native release tried to resolve a portrait texture that was uploaded to the renderer but missing from the APT asset catalog. The rebuilt screen displayed the cached portrait beside the October stats without the texture error. The earlier ASI run showed the same wallet balance and moved-object count. |
+
+Two Party Play diagnostics with detailed career tracing hit a stack overflow after streaming San Vanelona. Both locations reached live turns in the shipping configuration with the diagnostic trace disabled. The earlier wardrobe and piercing checks above are separate from these comparisons. Audio behavior, animations, physics changes, October activities and callouts, and complete HUD, lighting, traffic, pedestrian and gate checks remain open.

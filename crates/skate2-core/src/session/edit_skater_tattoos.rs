@@ -2,7 +2,7 @@
 use super::{
     CharacterCustomizations, EditSkaterAction, EditSkaterEffects, EditSkaterFrontend,
     EditSkaterInput, EditSkaterMenu as Menu, EditSkaterOption as Row, EditSkaterRow, FeSoundRequest,
-    RecordResult, STAMP_ZONE, StampChoice, text, word,
+    RecordResult, STAMP_ZONE, StampChoice, word,
 };
 use crate::unlimited_tattoos::{self as tattoos, Design, placement::Drag};
 
@@ -10,7 +10,6 @@ use crate::unlimited_tattoos::{self as tattoos, Design, placement::Drag};
 pub(super) struct Editor {
     zone: u8,
     source: usize,
-    name: String,
     designs: Vec<tattoos::Choice>,
     adjustment: Option<Adjustment>,
 }
@@ -36,11 +35,9 @@ impl EditSkaterFrontend {
             let instance = self.vault.instance(STAMP_ZONE, key);
             self.stamp_zone = Some(key);
             self.tattoos.zone = u8::try_from(word(&instance, 28)?)?;
-            self.tattoos.name = text(&instance, 24)?;
             self.camera = word_camera(&instance, self.tattoos.zone)?;
         } else {
             let index = row.checked_sub(self.stamp_zones.len()).ok_or("missing tattoo region")?;
-            self.tattoos.name = tattoos::EXTRA_ZONES.get(index).ok_or("missing tattoo region")?.to_string();
             self.tattoos.zone = u8::try_from(tattoos::NATIVE_ZONES + index)?;
             self.camera = match index {
                 0 => 0x613e_62f9_184d_d337,
@@ -106,7 +103,7 @@ impl EditSkaterFrontend {
 
     pub(super) fn tattoo_gallery_title(&self) -> &str {
         match self.controller.menu() {
-            Menu::TattooSources => &self.tattoos.name,
+            Menu::TattooSources => "#Tattoo Categories",
             Menu::TattooThumbnails => tattoos::SOURCES[self.tattoos.source],
             _ => self.controller.menu().title(),
         }

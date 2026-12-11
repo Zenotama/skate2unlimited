@@ -1137,7 +1137,7 @@ impl Assets {
         }
     }
 
-    fn forget_texture_suffixes(&mut self) {
+    pub(super) fn forget_texture_suffixes(&mut self) {
         if let Ok(memo) = self.texture_suffixes.get_mut() {
             memo.clear();
         }

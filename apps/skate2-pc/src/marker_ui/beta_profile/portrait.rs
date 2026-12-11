@@ -30,12 +30,6 @@ enum State {
 
 static STATE: Mutex<State> = Mutex::new(State::Empty);
 
-pub(super) fn ready() -> bool {
-    STATE
-        .lock()
-        .is_ok_and(|state| matches!(*state, State::Ready(..)))
-}
-
 fn image() -> Option<(u64, NativeTexture)> {
     let state = STATE.lock().ok()?;
     let State::Ready(key, pixels) = &*state else {

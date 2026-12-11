@@ -57,7 +57,10 @@ pub mod category {
     pub const SKATE_IT: i32 = 38;
     pub const SKATE1: i32 = 39;
     pub const SKATE1_SPOTS: i32 = 40;
-    pub const MAX: i32 = 41;
+    pub const SKATE1_DOWNLOADS: i32 = 41;
+    pub const SKATE2_DOWNLOADS: i32 = 42;
+    pub const SKATE3_DOWNLOADS: i32 = 43;
+    pub const MAX: i32 = 44;
 }
 use category as cat;
 
@@ -81,7 +84,7 @@ const CATEGORIES: usize = cat::MAX as usize;
 /// `FEStuffMenu::gSubCategory` (`0x82079860`): each category's sub-categories up to its
 /// `eFEStuffMenuCategory_None` (-99). PC port: the downloaded content also holds linked Skate 3
 /// data's areas.
-const SUB_CATEGORIES: [&[i32]; CATEGORIES] = [
+const SUB_CATEGORIES: [&[i32]; cat::SKATE1_DOWNLOADS as usize] = [
     &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 11],
     &[13, 14, 15, 16, 17, 18],
     &[],
@@ -124,6 +127,25 @@ const SUB_CATEGORIES: [&[i32]; CATEGORIES] = [
     &[],
     &[],
 ];
+
+/// Keep the ASI's game groups when an imported city is available.
+fn grouped_downloads() -> bool {
+    crate::skate1_city::installed() || !crate::skate_it::destinations().is_empty()
+}
+
+fn sub_categories(category: i32) -> &'static [i32] {
+    if grouped_downloads() {
+        match category {
+            cat::DOWNLOADED => return &[cat::SKATE1_DOWNLOADS, cat::SKATE2_DOWNLOADS, cat::SKATE3_DOWNLOADS, cat::SKATE_IT],
+            cat::SKATE1_DOWNLOADS => return &[cat::SKATE1, cat::SKATE1_SPOTS],
+            cat::SKATE2_DOWNLOADS => return &[cat::DLC_SPAWN_POINTS, cat::DLC_CAREER],
+            _ => {}
+        }
+    }
+    usize::try_from(category).ok()
+        .and_then(|index| SUB_CATEGORIES.get(index).copied())
+        .unwrap_or_default()
+}
 
 /// `gStuffCategoryHAL` (`0x82fdb2f0`); the Skate 3 areas are named by
 /// `crate::skate3::DistrictSpec::title` instead.
@@ -169,6 +191,9 @@ pub const CATEGORY_HAL: [&str; CATEGORIES] = [
     "ID_COMMON_UNKNOWN",
     "#Skate 1 San Vanelona",
     "#Skate 1 Own the Spot",
+    "#Skate 1",
+    "#Skate 2",
+    "#Skate 3",
 ];
 
 /// `GetCategoryHAL` of the root, and the title the screen's constructor gives the Stuff panel.
@@ -386,7 +411,7 @@ impl Default for StuffMenu {
     /// The constructor (`0x82635720`): the root level, the available challenges.
     fn default() -> Self {
         Self {
-            lists: vec![Vec::new(); SUB_CATEGORIES.len()],
+            lists: vec![Vec::new(); CATEGORIES],
             mapping: [0; CATEGORIES],
             populate_active: true,
             has_completed: false,
@@ -503,6 +528,12 @@ impl StuffMenu {
         self.populate_dlc_spawn_points(world);
         self.populate_dlc_career(world);
         self.populate_skate3_districts();
+        self.clear(cat::SKATE3_DOWNLOADS);
+        if grouped_downloads() {
+            self.lists[cat::SKATE3_DOWNLOADS as usize] = SKATE3_DISTRICTS.iter()
+                .flat_map(|&district| self.items(district).iter().cloned())
+                .collect();
+        }
         self.clear(cat::SKATE_IT);
         for spot in crate::skate_it::destinations() {
             self.push(cat::SKATE_IT, spot.title.clone(), spot.key);
@@ -743,7 +774,7 @@ impl StuffMenu {
     /// `GetNumSubCategories` (`0x82607308`).
     #[must_use]
     pub fn num_sub_categories(category: i32) -> usize {
-        slot(category).map_or(0, |i| SUB_CATEGORIES[i].len())
+        sub_categories(category).len()
     }
 
     /// `GetNumSubMenuItems` (`0x8261c8c0`): the root sums its categories; the career counts with
@@ -762,6 +793,9 @@ impl StuffMenu {
                 } else {
                     0
                 }
+            }
+            cat::DOWNLOADED | cat::SKATE1_DOWNLOADS | cat::SKATE2_DOWNLOADS if grouped_downloads() => {
+                sub_categories(category).iter().filter(|&&child| self.num_sub_menu_items(world, child) > 0).count()
             }
             cat::DOWNLOADED => {
                 let skate3 = SKATE3_DISTRICTS.iter().filter(|&&district| !self.items(district).is_empty()).count();
@@ -796,11 +830,8 @@ impl StuffMenu {
     /// `gSubCategory` order, become `mCategoryMapping` (the rest -1); their count.
     pub fn filter_category(&mut self, world: &World, category: i32) -> usize {
         self.mapping = [-1; CATEGORIES];
-        let Some(subs) = slot(category).map(|i| SUB_CATEGORIES[i]) else {
-            return 0;
-        };
         let mut count = 0;
-        for &sub in subs {
+        for &sub in sub_categories(category) {
             if self.num_sub_menu_items(world, sub) > 0 {
                 self.mapping[count] = sub;
                 count += 1;
@@ -823,6 +854,21 @@ impl StuffMenu {
 
     /// `GetCategoryHAL` (`0x8261cb48`).
     pub fn category_hal(&mut self, world: &World, category: i32) -> MenuText {
+        if grouped_downloads() {
+            let name = match category {
+                cat::SKATE1_DOWNLOADS => Some("Skate 1"),
+                cat::SKATE2_DOWNLOADS => Some("Skate 2"),
+                cat::SKATE3_DOWNLOADS => Some("Skate 3"),
+                cat::SKATE_IT => Some("Skate It"),
+                cat::SKATE1 | cat::DLC_SPAWN_POINTS => Some("Spawns"),
+                cat::SKATE1_SPOTS => Some("Own the Spot"),
+                cat::DLC_CAREER => Some("Career"),
+                _ => None,
+            };
+            if let Some(name) = name {
+                return MenuText::Copied(name.into());
+            }
+        }
         let imported_title = match category {
             cat::SKATE_IT => Some(crate::skate_it::TITLE),
             cat::SKATE1 => Some(crate::skate1_city::TITLE),
@@ -855,7 +901,8 @@ impl StuffMenu {
         match self.level() {
             cat::LEAF | cat::ROOT | cat::MAX | cat::CREATE_A_SPOTS => MenuText::Empty,
             // A Skate 3 teleport's title is Skate 3's text itself.
-            level if matches!(level, cat::SKATE_IT | cat::SKATE1 | cat::SKATE1_SPOTS) || SKATE3_DISTRICTS.contains(&level) => {
+            level if matches!(level, cat::SKATE_IT | cat::SKATE1 | cat::SKATE1_SPOTS | cat::SKATE3_DOWNLOADS)
+                || SKATE3_DISTRICTS.contains(&level) => {
                 self.items(level).get(index).map_or(MenuText::Empty, |item| MenuText::Copied(item.hal_id.clone()))
             }
             level => self
@@ -894,7 +941,11 @@ impl StuffMenu {
             index
         };
         if (1..cat::MAX).contains(&category) {
-            let keys: Vec<u64> = self.items(category).iter().map(|item| item.key).collect();
+            let keys: Vec<_> = if matches!(category, cat::SKATE1_DOWNLOADS | cat::SKATE2_DOWNLOADS) {
+                sub_categories(category).iter().flat_map(|&child| self.items(child)).map(|item| item.key).collect()
+            } else {
+                self.items(category).iter().map(|item| item.key).collect()
+            };
             world.map_icons.stuff_menu_filter(&keys);
             self.filter_index = index;
         }
@@ -915,7 +966,7 @@ impl StuffMenu {
             || self.num_sub_menu_items(world, level) == 0
             || level == cat::HALL_OF_MEAT
             || SKATE3_DISTRICTS.contains(&level)
-            || matches!(level, cat::SKATE_IT | cat::SKATE1)
+            || matches!(level, cat::SKATE_IT | cat::SKATE1 | cat::SKATE3_DOWNLOADS)
         {
             return;
         }
@@ -956,6 +1007,7 @@ impl StuffMenu {
                 | cat::DLC_SPAWN_POINTS => Selection::Location(key),
                 cat::CREATE_A_SPOTS => Selection::Unported,
                 cat::SKATE_IT | cat::SKATE1 => Selection::ImportedLocation(key),
+                cat::SKATE3_DOWNLOADS => Selection::Skate3Location(key),
                 level if SKATE3_DISTRICTS.contains(&level) => Selection::Skate3Location(key),
                 cat::ROOT | cat::HALL_OF_MEAT => Selection::None,
                 _ if world.activities.find(key).is_none() => Selection::None,

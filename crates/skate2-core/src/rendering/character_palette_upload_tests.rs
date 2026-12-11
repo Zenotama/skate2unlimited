@@ -57,6 +57,7 @@ fn publication() -> CharacterPalette {
         deck_bone: None,
         deck_matrix: None,
         deck_world: None,
+        board_size_preview: false,
     }
 }
 #[test]

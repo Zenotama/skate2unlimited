@@ -7,7 +7,7 @@
 //! [`ChangeSnapshot`].
 use super::{
     assets::Assets,
-    clips::Clip,
+    clips::{Child, Clip},
     map_movie,
     objective_movie::{set_x, text_field_width},
     pause_movie::child,
@@ -111,6 +111,22 @@ fn construct(root: &mut Clip, assets: &Assets, view: &ChangeSnapshot, image: Opt
     root.playback.stop();
     selector_title(root.named(&["mMenu", "item0"])?, assets, "ID_PARTYPLAY_EVENT")?;
     selector_title(root.named(&["mMenu", "item1"])?, assets, "ID_PARTYPLAY_LOCATION")?;
+    if view.map_game.is_some() {
+        let menu = root.named(&["mMenu"])?;
+        let event = child(menu, "item0")?;
+        let mut entry = event.entry.clone();
+        let mut clip = Clip::new(assets, event.clip.asset, event.clip.character)?;
+        let location = child(menu, "item1")?;
+        let pitch = location.entry.matrix.ty - entry.matrix.ty;
+        location.entry.matrix.ty += pitch * 0.4;
+        location.clip.layout_offset[1] += pitch * 0.4;
+        entry.matrix.ty += pitch * 0.7;
+        clip.layout_offset[1] += pitch * 0.7;
+        entry.name = Some("itemGame".into());
+        selector_title(&mut clip, assets, "#Game")?;
+        let depth = menu.children.keys().next_back().copied().unwrap_or(0) + 1;
+        menu.children.insert(depth, Child { entry, clip });
+    }
     root.named(&["mIcon"])?.goto(assets, "spot")?;
     let buttons = root.named(&["mcBacker", "mButtons"])?;
     map_movie::configure_button_items(buttons, assets, &[("B", "ID_COMMON_BACK"), ("A", "ID_COMMON_CONTINUE")], 0xffff_ffec)?;
@@ -123,10 +139,13 @@ fn construct(root: &mut Clip, assets: &Assets, view: &ChangeSnapshot, image: Opt
 /// `SetState(state)`: the selected item, a refresh, or the location image.
 fn set_state(root: &mut Clip, assets: &Assets, view: &ChangeSnapshot, image: Option<&str>, state: u32) -> RenderResult<()> {
     match state {
-        change_state::SELECT_EVENT | change_state::SELECT_LOCATION => {
-            let event = state == change_state::SELECT_EVENT;
-            selector_state(root.named(&["mMenu", "item0"])?, assets, event)?;
-            selector_state(root.named(&["mMenu", "item1"])?, assets, !event)
+        change_state::SELECT_EVENT | change_state::SELECT_LOCATION | change_state::SELECT_MAP_GAME => {
+            selector_state(root.named(&["mMenu", "item0"])?, assets, state == change_state::SELECT_EVENT)?;
+            selector_state(root.named(&["mMenu", "item1"])?, assets, state == change_state::SELECT_LOCATION)?;
+            if view.map_game.is_some() {
+                selector_state(root.named(&["mMenu", "itemGame"])?, assets, state == change_state::SELECT_MAP_GAME)?;
+            }
+            Ok(())
         }
         change_state::REFRESH_EVENT => refresh_event(root, assets, view),
         change_state::REFRESH_LOCATION => refresh_location(root, assets, view),
@@ -157,6 +176,9 @@ fn refresh_event(root: &mut Clip, assets: &Assets, view: &ChangeSnapshot) -> Ren
 /// `RefreshLocation`: `mImage` hidden until its image loads, and the location's title.
 fn refresh_location(root: &mut Clip, assets: &Assets, view: &ChangeSnapshot) -> RenderResult<()> {
     root.named(&["mImage"])?.visible = false;
+    if let Some(game) = view.map_game {
+        selector_subtitle(root.named(&["mMenu", "itemGame"])?, assets, game.label())?;
+    }
     selector_subtitle(root.named(&["mMenu", "item1"])?, assets, &view.location)
 }
 

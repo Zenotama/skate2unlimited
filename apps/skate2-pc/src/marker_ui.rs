@@ -2272,6 +2272,8 @@ impl MarkerUi {
             && let Some((key, image)) = beta_profile::portrait_image(self.beta_profile_portrait)
         {
             self.textures.extend(renderer.upload_ui_textures(std::iter::once(&image))?);
+            self.assets.textures.insert(image.name.clone(), image);
+            self.assets.forget_texture_suffixes();
             self.beta_profile_portrait = Some(key);
         }
         if std::mem::take(&mut self.skate3_hud_textures) {

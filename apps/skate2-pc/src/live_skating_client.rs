@@ -2639,11 +2639,16 @@ impl LiveSkatingClient {
                     let wanted=std::env::var("SKATE2_DIAGNOSTIC_PARTY_PLAY_LOCATION").ok().map(|text|text.to_ascii_uppercase());
                     if !back && !self.party_location_started && tick>=1760
                         && let Some(party)=self.session.main_menu_frame()?.and_then(|frame|frame.party_play) {
-                        if wanted.as_ref().is_none_or(|text|party.location.to_ascii_uppercase().contains(text.as_str())) {
-                            self.party_location_started=true;
-                            sample.buttons=0x1000;
-                        } else if tick%20==0 {
-                            sample.buttons=0x0008;
+                        if tick % 20 == 0 {
+                            if party.map_game_selected {
+                                let game=std::env::var("SKATE2_DIAGNOSTIC_PARTY_PLAY_MAP_GAME").unwrap_or_else(|_| "#All".into());
+                                sample.buttons=if party.map_game.is_some_and(|selected| selected.label()==game) {0x1000} else {0x0008};
+                            } else if wanted.as_ref().is_none_or(|text|party.location.to_ascii_uppercase().contains(text.as_str())) {
+                                self.party_location_started=true;
+                                sample.buttons=0x1000;
+                            } else {
+                                sample.buttons=0x0008;
+                            }
                         }
                     }
                     // The first player sets a trick at the snakes spot (t_5b_01_skate_snakes): six

@@ -3,7 +3,7 @@
 //! `partyplay` wall. It imports `image_renderer` (`mImage`) and `highlight_category`
 //! (`mCharname`, `mLocationTitle`), drives the front end's letterbox, and every nested timeline
 //! script is a `Stop`.
-use super::{assets::Assets, clips::Clip, edit_skater_movie, letterbox::LetterBox, localizer, map_movie};
+use super::{assets::Assets, clips::{Child, Clip}, edit_skater_movie, letterbox::LetterBox, localizer, map_movie, objective_movie::text_field_width, pause_movie::child};
 use crate::gpu_renderer::RenderResult;
 use skate2_core::ui::{
     edit_skater::EditSkaterRow,
@@ -56,6 +56,11 @@ impl PartyPlayMovie {
         let Some(snapshot) = snapshot.filter(|_| self.open) else { return Ok(()) };
         for &state in states {
             self.set_state(assets, snapshot, state, letterbox, image)?;
+        }
+        if snapshot.map_game.is_some() && states.iter().any(|&state| {
+            (screen_state::SETUP_SELECT_LOCATION..=screen_state::REFRESH_IMAGE).contains(&state)
+        }) {
+            self.map_filter(assets, snapshot)?;
         }
         Ok(())
     }
@@ -126,6 +131,47 @@ impl PartyPlayMovie {
     fn category_title(control: &mut Clip, assets: &Assets, title: &str) -> RenderResult<()> {
         let row = EditSkaterRow { kind: "category".into(), subtitle: title.to_owned(), ..Default::default() };
         edit_skater_movie::category_title(control, assets, &row)
+    }
+
+    fn map_filter(&mut self, assets: &Assets, snapshot: &Snapshot) -> RenderResult<()> {
+        let menu = self.screen()?.named(&["mLocationselect"])?;
+        for (name, offset) in [("mMapGame", 84.0), ("mMapGameTitle", 123.0)] {
+            if child(menu, name).is_err() {
+                let source = child(menu, "mLocationTitle")?;
+                let clip = Clip::new(assets, source.clip.asset, source.clip.character)?;
+                let mut entry = source.entry.clone();
+                entry.name = Some(name.into());
+                entry.matrix.ty -= offset;
+                let depth = menu.children.keys().next_back().copied().unwrap_or(0) + 1;
+                menu.children.insert(depth, Child { entry, clip });
+            }
+        }
+        let game = snapshot.map_game.unwrap_or_default().label().trim_start_matches('#');
+        let location = assets.localize(&snapshot.location)?;
+        let choosing_game = snapshot.map_game_selected;
+        for (name, title, selected, arrows) in [
+            ("mMapGameTitle", "Game", choosing_game, false),
+            ("mMapGame", game, choosing_game, choosing_game),
+            ("mLocationTitle", &location, !choosing_game, !choosing_game),
+        ] {
+            let item = menu.named(&[name])?;
+            item.goto(assets, if selected { "selected" } else { "unselected" })?;
+            let colour = if selected { 0xffff_ffec_u32 } else { 0xff99_8b63 };
+            for label in ["mTitle", "mTitleglow"] {
+                let field = item.named(&[label, "TEXTLABEL"])?;
+                field.text = Some(title.encode_utf16().collect());
+                field.properties.insert("text_colour".into(), colour.to_string());
+            }
+            if arrows {
+                let start = child(item, "mTitle")?.entry.matrix.tx;
+                let width = text_field_width(item.named(&["mTitle", "TEXTLABEL"])?, assets)?;
+                child(item, "mArrowright")?.entry.matrix.tx = start + width;
+            }
+            for arrow in ["mArrowleft", "mArrowright"] {
+                item.named(&[arrow])?.visible = arrows;
+            }
+        }
+        Ok(())
     }
 
     /// `SetState` 006a02.
