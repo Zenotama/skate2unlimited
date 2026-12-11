@@ -350,6 +350,11 @@ pub(crate) fn run(root: &std::path::Path) -> RenderResult<()> {
     let dlc = crate::dlc_link::DlcLinks::mount_linked(&mounts);
     // PC: a linked Skate 3 folder's districts join after the downloadable content.
     let skate3 = crate::skate3_link::Skate3Link::mount_linked(&mounts);
+    if let Ok(exe) = std::env::current_exe()
+        && let Err(error) = skate2_core::beta_wardrobe::mount(&mounts, &exe.with_file_name("custom"))
+    {
+        eprintln!("Skate 2 Beta Wardrobe: {error}");
+    }
     let terrain_catalog = WorldStreamCatalog::new();
     // `SyncLoadProxyWorldStream`'s order and proxy map precede the world
     // stream, whose `AddHighCollection` calls fill the high-to-proxy map.

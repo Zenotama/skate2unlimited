@@ -175,7 +175,7 @@ impl Assets {
     /// data/fe/cas.big (original header has data\\fe\\cas\\...rx2 entries).
     pub(super) fn ensure_cac_textures(
         &mut self,
-        _mounts: &MountSet,
+        mounts: &MountSet,
         paths: &[String],
     ) -> RenderResult<bool> {
         let mut changed = false;
@@ -187,7 +187,12 @@ impl Assets {
             let file = format!("data\\{path}.rx2");
             // PC port: a linked Skate 3 data folder's clothing has its thumbnails in Skate 3's
             // `fedynamic.big` (`skate2_core::skate3`).
-            let bytes = match self.cac_archive.read_path(&file) {
+            let local = if path.starts_with(r"fe\cas\skate2_beta\") {
+                mounts.read_path(&file)
+            } else {
+                self.cac_archive.read_path(&file)
+            };
+            let bytes = match local {
                 Ok(bytes) => bytes,
                 Err(error) => match skate2_core::skate3::linked().and_then(|data| data.mounts.read_path(&file).ok()) {
                     Some(bytes) => bytes,

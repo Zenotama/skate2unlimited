@@ -148,6 +148,7 @@ pub enum EditSkaterOption {
     /// PC port: the Merchandise Pools rows.
     Skate2Merchandise = 97,
     Skate3Merchandise = 98,
+    Skate2BetaMerchandise = 108,
     /// PC port: Skate 2 or Skate 3 gestures, with linked Skate 3 data.
     GestureSet = 99,
     /// PC port: Skate 3's skate style and posture (FrontEndState_CaC options 54 and 53), with
@@ -819,6 +820,12 @@ impl EditSkaterOption {
                 submenu: Some(M::Slappys),
                 kind: "option",
             },
+            Self::Skate2BetaMerchandise => OptionDefinition {
+                title: "#Skate 2 Beta",
+                description: "ID_CAC_SLAPPYS_MERCH_DESC",
+                submenu: Some(M::Slappys),
+                kind: "option",
+            },
             Self::Skate2Hair => OptionDefinition {
                 title: "#Skate 2",
                 description: "0",
@@ -1122,6 +1129,8 @@ pub struct EditSkaterController {
     pub skate3_merchandise: bool,
     /// PC port: the Merchandise Pools row last chosen: Slappy's lists Skate 3's clothing.
     pub skate3_pool: bool,
+    pub skate2_beta_merchandise: bool,
+    pub skate2_beta_pool: bool,
     /// PC port: Skate 3 data is linked, so the style menu ends with the Gesture Set, Style and
     /// Posture rows.
     pub skate3_gestures: bool,
@@ -1151,6 +1160,8 @@ impl Default for EditSkaterController {
             receipt_pending: false,
             skate3_merchandise: false,
             skate3_pool: false,
+            skate2_beta_merchandise: false,
+            skate2_beta_pool: false,
             skate3_gestures: false,
             skate3_hair: false,
             skate3_hair_pool: false,
@@ -1238,6 +1249,24 @@ impl EditSkaterController {
         }
         self.stack.push(menu);
         self.options[menu as usize] = menu.initial_options().to_vec();
+        if menu == EditSkaterMenu::MerchandisePools {
+            let options = &mut self.options[menu as usize];
+            options.retain(|option| *option != EditSkaterOption::Skate3Merchandise || self.skate3_merchandise);
+            if self.skate2_beta_merchandise {
+                options.push(EditSkaterOption::Skate2BetaMerchandise);
+            }
+            self.indices[menu as usize] = self.indices[menu as usize].min(options.len() - 1);
+        }
+        if menu == EditSkaterMenu::Slappys && self.skate2_beta_pool {
+            use EditSkaterOption as O;
+            self.set_options(vec![
+                O::TShirts, O::ButtonShirts, O::Hoodies, O::Jackets, O::Sweaters,
+                O::Legs, O::Shoes, O::Hats, O::Skateboards,
+            ]);
+        }
+        if menu == EditSkaterMenu::Skateboards && self.skate2_beta_pool {
+            self.set_options(vec![EditSkaterOption::Boards]);
+        }
         if menu == EditSkaterMenu::EditSkaterStyle && self.skate3_gestures {
             // PC port: the gesture set after Stance, and Skate 3 Physics last, set apart.
             let options = &mut self.options[menu as usize];
@@ -1463,13 +1492,19 @@ impl EditSkaterController {
                     // PC port: with Skate 3 data linked, Merchandise asks which game's clothing
                     // Slappy's lists first.
                     let submenu = match option {
-                        EditSkaterOption::SlappysMerch if self.skate3_merchandise => Some(EditSkaterMenu::MerchandisePools),
+                        EditSkaterOption::SlappysMerch if self.skate3_merchandise || self.skate2_beta_merchandise => {
+                            Some(EditSkaterMenu::MerchandisePools)
+                        }
                         EditSkaterOption::SlappysMerch => {
                             self.skate3_pool = false;
+                            self.skate2_beta_pool = false;
                             option.definition().submenu
                         }
-                        EditSkaterOption::Skate2Merchandise | EditSkaterOption::Skate3Merchandise => {
+                        EditSkaterOption::Skate2Merchandise
+                        | EditSkaterOption::Skate3Merchandise
+                        | EditSkaterOption::Skate2BetaMerchandise => {
                             self.skate3_pool = option == EditSkaterOption::Skate3Merchandise;
+                            self.skate2_beta_pool = option == EditSkaterOption::Skate2BetaMerchandise;
                             option.definition().submenu
                         }
                         // PC port: with Skate 3's emo hair joined, Hair asks which game's hair

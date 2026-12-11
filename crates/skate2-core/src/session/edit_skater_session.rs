@@ -42,7 +42,7 @@ impl EditSkaterSession {
         new_unlock: &impl Fn(u32, &str) -> bool,
         new_career: bool,
     ) -> Result<Self> {
-        let db = CacPartDb::parse(&mounts.read_path(skate2_formats::cac_parts::DATABASE_PATH)?)?;
+        let (db, beta_wardrobe) = crate::beta_wardrobe::clothing_catalog(mounts)?;
         // PC port: a linked Skate 3 data folder's clothing joins Slappy's (`crate::skate3`).
         let skate3 = crate::skate3::linked().and_then(|data| data.clothing_for(&db));
         let skate3_merchandise = skate3.is_some();
@@ -64,6 +64,7 @@ impl EditSkaterSession {
             shop,
             new_career,
         )?;
+        frontend.set_beta_wardrobe(beta_wardrobe);
         frontend.controller.skate3_merchandise = skate3_merchandise;
         // PC port: Skate 3's emo hair joined too, so Back Alley Pete's Hair asks which game's.
         frontend.controller.skate3_hair = db.slot_range(2).any(|index| db.is_skate3(index));

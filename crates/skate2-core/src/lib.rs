@@ -15,6 +15,7 @@ pub(crate) mod ai;
 pub mod challenge;
 #[path = "dlc/dlc.rs"]
 pub mod dlc;
+pub mod beta_wardrobe;
 #[path = "skate3/skate3.rs"]
 pub mod skate3;
 pub mod nis;

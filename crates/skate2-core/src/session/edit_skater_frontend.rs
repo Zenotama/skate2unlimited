@@ -51,6 +51,7 @@ pub(crate) struct EditSkaterFrontend {
     stamp_zone: Option<u64>,
     stamps: Vec<Option<StampChoice>>,
     available_parts: Vec<bool>,
+    beta_wardrobe: crate::beta_wardrobe::Wardrobe,
     available_gestures: Vec<u32>,
     camera: u64,
     body: u64,
@@ -506,6 +507,7 @@ impl EditSkaterFrontend {
             policy,
             parts: Vec::new(),
             part_rows: Default::default(),
+            beta_wardrobe: Default::default(),
             wear_styles: Vec::new(),
             wear_style_index: 0,
             current_part: None,
@@ -528,6 +530,11 @@ impl EditSkaterFrontend {
         Ok(s)
     }
     /// DLC availability is separate from the temporary clothing unlock policy.
+    pub(crate) fn set_beta_wardrobe(&mut self, wardrobe: crate::beta_wardrobe::Wardrobe) {
+        self.controller.skate2_beta_merchandise = wardrobe.available();
+        self.beta_wardrobe = wardrobe;
+    }
+
     pub(crate) fn set_available_parts(&mut self, available: Vec<bool>) -> RecordResult<()> {
         if available.len() != self.db.parts.len() {
             return Err("CAC availability/catalog length mismatch".into());
@@ -618,7 +625,7 @@ impl EditSkaterFrontend {
         }
         self.wear_styles = Vec::new();
         if part.slot != SKATE_DECK {
-            self.wear_styles = shop::wear_style_alternates(&self.db, &self.available_parts, index);
+            self.wear_styles = self.wear_style_alternates(index);
             if self.wear_styles.len() > 1 {
                 self.wear_style_index = 0;
                 options.push(O::WearStylesStyle);
@@ -908,12 +915,20 @@ impl EditSkaterFrontend {
                 // game whose clothing the list holds.
                 let pooled = self.controller.skate3_merchandise;
                 let skate3 = self.controller.skate3_pool;
+                let beta = self.beta_wardrobe.available() && self.controller.skate2_beta_pool;
                 let indices = clothing_parts(&self.db, o, self.record.data.is_male, |p| {
                     self.db
                         .parts
                         .iter()
                         .position(|q| std::ptr::eq(p, q))
-                        .is_some_and(|i| self.available_parts[i] && (!pooled || self.db.is_skate3(i) == skate3))
+                        .is_some_and(|i| {
+                            self.available_parts[i]
+                                && (!pooled || self.db.is_skate3(i) == skate3)
+                                && match self.beta_wardrobe.display(p) {
+                                    Some(display) => beta && display.selectable,
+                                    None => !beta,
+                                }
+                        })
                 })?;
                 self.parts = indices.into_iter().map(Some).collect();
                 let slot = clothing_slot(o).ok_or("CAC category has no native part slot")?;
@@ -1082,7 +1097,7 @@ impl EditSkaterFrontend {
             let db = Arc::clone(&self.db);
             let part = &db.parts[i];
             let mut wear = Some(part);
-            let alternates = shop::wear_style_alternates(&db, &self.available_parts, i).len();
+            let alternates = self.wear_style_alternates(i).len();
             let colour = flag(part.colourizable) && category_has_colour(self.controller.category);
             if colour || alternates > 1 || flag(part.logoable) || self.colour_filter {
                 self.current_part = Some(i);
@@ -2038,6 +2053,18 @@ impl EditSkaterFrontend {
             receipt: self.receipt_view()?,
         })
     }
+    fn wear_style_alternates(&self, index: usize) -> Vec<usize> {
+        let mut alternates = shop::wear_style_alternates(&self.db, &self.available_parts, index);
+        let beta = self.beta_wardrobe.display(&self.db.parts[index]).is_some();
+        alternates.retain(|&candidate| {
+            candidate == index || match self.beta_wardrobe.display(&self.db.parts[candidate]) {
+                Some(entry) => beta && entry.selectable,
+                None => !beta,
+            }
+        });
+        alternates
+    }
+
     /// `GetPartStatus` (`0x82659be8`); every part is owned under the unlock policy.
     fn part_status(&self, index: usize) -> &'static str {
         if self.policy.unlock_all_clothing { "owned" } else { self.shop.status(&self.db, &self.record, index) }
@@ -2048,6 +2075,9 @@ impl EditSkaterFrontend {
     /// else the generic image.
     fn part_thumbnail(&self, index: usize) -> RecordResult<String> {
         let p = &self.db.parts[index];
+        if let Some(entry) = self.beta_wardrobe.display(p) {
+            return Ok(entry.thumbnail.as_deref().unwrap_or(GENERIC_THUMBNAIL).to_owned());
+        }
         let male = self.record.data.is_male;
         let own = clothing_thumbnail(&self.db, p, male)?;
         if !self.db.is_skate3(index) {
@@ -2070,6 +2100,9 @@ impl EditSkaterFrontend {
     }
     fn part_description(&self, index: usize) -> RecordResult<String> {
         let p = &self.db.parts[index];
+        if let Some(entry) = self.beta_wardrobe.display(p) {
+            return Ok(format!("#{}", entry.label));
+        }
         let id = format!(
             "ID_CAC_PART_{}_{}",
             self.db.attribute(p, 38)?,
