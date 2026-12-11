@@ -8,12 +8,16 @@ mod build_secret;
 fn main() {
     build_secret::emit(&["build.rs", "../build_secret.rs", "Cargo.toml", "src", "../../crates", "../../Cargo.toml", "../../Cargo.lock"]);
     let target = |key: &str, value: &str| std::env::var(key).is_ok_and(|actual| actual == value);
-    if target("CARGO_CFG_TARGET_OS", "windows") && target("CARGO_CFG_TARGET_ENV", "msvc") {
-        embed_icon("skate2.ico");
-        // The window thread loads the menus and builds the client by value, and with
-        // SKATE2_SERIAL_SIM it runs the simulation too: it gets the SIM thread's 16 MB, where
-        // Windows reserves 1 MB (Linux and macOS 8).
-        println!("cargo:rustc-link-arg-bins=/STACK:{}", 16 << 20);
+    if target("CARGO_CFG_TARGET_OS", "windows") {
+        // Match the simulation thread's stack reserve. The window thread builds the client
+        // and can also run the simulation under SKATE2_SERIAL_SIM.
+        const STACK_RESERVE: u32 = 16 << 20;
+        if target("CARGO_CFG_TARGET_ENV", "msvc") {
+            embed_icon("skate2.ico");
+            println!("cargo:rustc-link-arg-bins=/STACK:{STACK_RESERVE}");
+        } else if target("CARGO_CFG_TARGET_ENV", "gnu") {
+            println!("cargo:rustc-link-arg-bins=-Wl,--stack,{STACK_RESERVE}");
+        }
     }
     embed_pool_ground();
 }
