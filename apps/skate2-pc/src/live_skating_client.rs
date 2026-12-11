@@ -1155,8 +1155,18 @@ fn shop_step(view: &skate2_core::ui::edit_skater::EditSkaterView, row: usize) ->
         (0, M::EditSkaterMain) if view.selected < 1 => down,
         (0, M::EditSkaterMain) => a,
         // With Skate 3 data linked: SKATE2_DIAGNOSTIC_SHOP_POOL=3 picks the Skate 3 row.
-        (0, M::MerchandisePools) if std::env::var("SKATE2_DIAGNOSTIC_SHOP_POOL").is_ok_and(|pool| pool == "3") && view.selected < 1 => down,
-        (0, M::MerchandisePools) => a,
+        (0, M::MerchandisePools) => {
+            let pool = if std::env::var("SKATE2_DIAGNOSTIC_SHOP_POOL").is_ok_and(|pool| pool == "3") {
+                "#Skate 3"
+            } else {
+                "#Skate 2"
+            };
+            match view.rows.iter().position(|row| row.title == pool) {
+                Some(index) if view.selected < index => down,
+                Some(index) if view.selected > index => up,
+                _ => a,
+            }
+        },
         (0, M::Slappys) if !SHOP_ROWS.swap(true, Ordering::Relaxed) => {
             let rows: Vec<&str> = view.rows.iter().map(|r| r.title.as_str()).collect();
             eprintln!("diagnostic: shop categories {rows:?}");

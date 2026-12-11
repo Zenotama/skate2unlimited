@@ -254,13 +254,13 @@ impl EditSkaterOption {
                 title: "#Idle Animation",
                 description: "#Choose the standing idle in Edit Skater.",
                 submenu: None,
-                kind: "selector",
+                kind: "category",
             },
             Self::FacialAnimation => OptionDefinition {
                 title: "#Facial Animation",
                 description: "#Preview and choose the facial expressions used in gameplay.",
                 submenu: None,
-                kind: "selector",
+                kind: "category",
             },
             Self::GestureSet => OptionDefinition {
                 title: "#Gesture Set",
@@ -1010,7 +1010,8 @@ impl EditSkaterMenu {
             Self::TattooThumbnails => "thumbs",
             Self::GraphicThumbnails => "thumbs",
             Self::EditSkaterMain => "morph",
-            Self::EditSkaterStyle => "style",
+            Self::EditSkaterStyle => "morph",
+            Self::Gestures => "style",
             Self::BackAlleyPete => "list",
             Self::Skin => "morph",
             Self::BodyShape => "morph",
@@ -1028,7 +1029,7 @@ impl EditSkaterMenu {
             Self::Filters => "list",
             Self::BrandFilters => "list",
             Self::MerchandisePools => "list",
-            Self::Skate3Physics | Self::Board | Self::Gestures => "morph",
+            Self::Skate3Physics | Self::Board => "morph",
             Self::CustomGraphics | Self::GraphicSlot | Self::LogoSources | Self::LogoLocation | Self::GraphicAdjust => "list",
             Self::HairPools => "list",
         }
@@ -1412,7 +1413,7 @@ impl EditSkaterController {
             let options = &mut self.options[menu as usize];
             options.retain(|option| *option != EditSkaterOption::Skate3Merchandise || self.skate3_merchandise);
             if self.skate2_beta_merchandise {
-                options.push(EditSkaterOption::Skate2BetaMerchandise);
+                options.insert(1, EditSkaterOption::Skate2BetaMerchandise);
             }
             if self.skate3_beta_merchandise {
                 options.push(EditSkaterOption::Skate3BetaMerchandise);

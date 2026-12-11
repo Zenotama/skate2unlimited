@@ -2087,11 +2087,12 @@ impl EditSkaterFrontend {
                 match o {
                     EditSkaterOption::GestureSet => row.subtitle = format!("#{}", self.gesture_settings.selected.label()),
                     EditSkaterOption::IdleAnimation | EditSkaterOption::FacialAnimation => {
-                        row.subtitle = if crate::unlimited_animations::enabled(o == EditSkaterOption::FacialAnimation) {
-                            "#Beta".into()
+                        let bank = if crate::unlimited_animations::enabled(o == EditSkaterOption::FacialAnimation) {
+                            "Beta"
                         } else {
-                            "#Standard".into()
+                            "Standard"
                         };
+                        row.subtitle = format!("{}  {bank}", row.title);
                     }
                     EditSkaterOption::EditPosture => {
                         row.title = "#Push Style".into();

@@ -525,6 +525,15 @@ impl EditSkaterMovie {
             self.info_shifted = true;
         }
         let menu = self.root.named(&["mSelection", "mStylemenu"])?;
+        let gesture_set = view.menu == skate2_core::ui::edit_skater::EditSkaterMenu::Gestures
+            && view.rows.len() == 5;
+        let rotation = usize::from(gesture_set);
+        let heading = child(menu, "mGestureTitle")?;
+        heading.clip.visible = !gesture_set;
+        if gesture_set {
+            let heading_y = heading.entry.matrix.ty;
+            child(menu, "mItem4")?.entry.matrix.ty = heading_y - 9.;
+        }
         let items = menu
             .children
             .values()
@@ -533,12 +542,13 @@ impl EditSkaterMovie {
         for i in 0..items.max(authored) {
             let item = menu.named(&[&format!("mItem{i}")])?;
             item.visible = i < view.rows.len();
-            if let Some(row) = view.rows.get(i) {
-                highlight(item, assets, row, i == view.selected)?;
+            if i < view.rows.len() {
+                let source = (i + rotation) % view.rows.len();
+                highlight(item, assets, &view.rows[source], source == view.selected)?;
             }
         }
         for i in 0..4 {
-            child(menu, &format!("mButton{i}"))?.entry.colour_scale = if i == view.selected {
+            child(menu, &format!("mButton{i}"))?.entry.colour_scale = if i + rotation == view.selected {
                 u32::MAX
             } else {
                 0x7fffffff

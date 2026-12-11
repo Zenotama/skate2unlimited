@@ -900,6 +900,11 @@ impl StuffMenu {
     pub fn challenge_hal(&self, index: usize) -> MenuText {
         match self.level() {
             cat::LEAF | cat::ROOT | cat::MAX | cat::CREATE_A_SPOTS => MenuText::Empty,
+            level if grouped_downloads() && matches!(level, cat::SKATE_IT | cat::SKATE1 | cat::SKATE1_SPOTS | cat::SKATE3_DOWNLOADS) => {
+                self.items(level).get(index).map_or(MenuText::Empty, |item| {
+                    MenuText::Copied(item.hal_id.trim_start_matches('#').into())
+                })
+            }
             // A Skate 3 teleport's title is Skate 3's text itself.
             level if matches!(level, cat::SKATE_IT | cat::SKATE1 | cat::SKATE1_SPOTS | cat::SKATE3_DOWNLOADS)
                 || SKATE3_DISTRICTS.contains(&level) => {
@@ -1735,7 +1740,7 @@ mod tests {
         assert_eq!(SUB_CATEGORIES[0][11], cat::DOWNLOADED);
         assert_eq!(StuffMenu::num_sub_categories(cat::CAREER), 6);
         assert_eq!(StuffMenu::num_sub_categories(cat::LOCATIONS), 5);
-        assert_eq!(StuffMenu::num_sub_categories(cat::DOWNLOADED), 3 + crate::skate3::AREA_SLOTS);
+        assert_eq!(StuffMenu::num_sub_categories(cat::DOWNLOADED), 5 + crate::skate3::AREA_SLOTS);
         assert_eq!(StuffMenu::num_sub_categories(cat::TUTORIAL), 0);
         assert_eq!(StuffMenu::num_sub_categories(cat::LEAF), 0);
         assert_eq!(CATEGORY_HAL[5], "ID_STUFFMENU_CATEGORY_TUTORIAL");
