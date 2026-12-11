@@ -596,6 +596,10 @@ impl PostFx {
             assets.bloom_sample_offset / BLOOM_REFERENCE_HEIGHT as f32
                 - 0.5 / self.targets[0].height as f32,
         ];
+        let city = frame.city.filter(|_| !frame.cinematic);
+        if let Some(lens) = city {
+            c[25] = [lens.bloom_threshold, 0., 0., 1.];
+        }
         self.stages[0].record(queue, encoder, &self.targets[0].view, &c);
         // Subsequent downsample and Blur9 quads explicitly add half a
         // destination texel; that cancels the pixel-center conversion.
@@ -638,7 +642,13 @@ impl PostFx {
         // shift. Both destinations have the original quarter dimensions.
         c[24][2] = -0.5 / self.targets[6].width as f32;
         c[24][3] = -0.5 / self.targets[6].height as f32;
+        if let Some(lens) = city {
+            c[25] = [lens.bloom_scales[0], lens.bloom_scales[1], 0., 1.];
+        }
         self.stages[8].record(queue, encoder, &self.targets[6].view, &c);
+        if city.is_some() {
+            c[24][2..].fill(0.);
+        }
         // PC visual exception: omit the six colored reflections
         // from native 82130038. Keep its base-bloom resample so normal glow
         // reaches both gameplay and cinematic composition with the same phase.
@@ -710,6 +720,13 @@ impl PostFx {
         }
         c[15][0] = if frame.cinematic { 1.41412354 } else { 1.41 };
         c[25] = frame.final_mult;
+        if let Some(lens) = city.filter(|_| skate2_core::skate1_city::visuals::lens_enabled()) {
+            c[16] = [lens.far_ramp[0], 1. / (lens.far_ramp[1] - lens.far_ramp[0]), lens.circle_of_confusion, 1.];
+            c[17] = lens.vignette;
+            c[18] = lens.radial;
+            c[19][..2].copy_from_slice(&lens.radial_scale);
+            c[20] = lens.warp;
+        }
         // ApplyVisualFX 0x82846914 / ApplyFastUber 0x82846c74: RenderAOBoxes into the target
         // the pass just wrote, with this frame's `g_DOFCameraInfoX/Y`.
         let boxes = deck_ao.filter(|_| depth_inputs.is_some());

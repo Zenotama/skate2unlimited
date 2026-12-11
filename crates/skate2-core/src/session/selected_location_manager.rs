@@ -106,6 +106,16 @@ impl LocationManager {
         if let Some(more) = more {
             Self::collect_global_locations(more, &mut global)?;
         }
+        if !crate::skate1_city::destinations().is_empty() {
+            let city = crate::skate1_city::spots::locators(mounts)?;
+            let base: std::collections::HashSet<_> = global.iter().map(|location| location.hash).collect();
+            global.extend(city.into_iter().filter_map(|spot| {
+                let hash = crate::challenge::keys::hash_value32(&spot.name);
+                (!base.contains(&hash)).then_some(Location {
+                    sub_locations: spot.sub_locations, transform: spot.transform, hash,
+                })
+            }));
+        }
         Ok(Self::with_global(global))
     }
 

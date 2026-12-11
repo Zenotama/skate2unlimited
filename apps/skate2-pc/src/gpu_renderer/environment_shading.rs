@@ -931,7 +931,7 @@ impl EnvironmentPipelines {
             label: Some("defaultenvironment.fx"),
             source: wgpu::ShaderSource::Wgsl(
                 format!(
-                    "{common}{DEFAULT_ENVIRONMENT}{}",
+                    "{common}{SKATE1_WORLD_COLOUR}{DEFAULT_ENVIRONMENT}{}",
                     include_str!("simple_materials.wgsl")
                 )
                 .into(),
@@ -972,7 +972,7 @@ impl EnvironmentPipelines {
         let base_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("baseenvironment.fx"),
             source: wgpu::ShaderSource::Wgsl(
-                format!("{common}{BASE_BINDINGS}{SPECULAR}{ENVIRONMENT_VS}{BASE_ENVIRONMENT}")
+                format!("{common}{SKATE1_WORLD_COLOUR}{BASE_BINDINGS}{SPECULAR}{ENVIRONMENT_VS}{BASE_ENVIRONMENT}")
                     .into(),
             ),
         });
@@ -986,7 +986,7 @@ impl EnvironmentPipelines {
             label: Some("decalenvironment.fx"),
             source: wgpu::ShaderSource::Wgsl(
                 format!(
-                    "{common}{DECAL_BINDINGS}{SPECULAR}{ENVIRONMENT_VS}{BASE_ENVIRONMENT}{DECAL_ENVIRONMENT}"
+                    "{common}{SKATE1_WORLD_COLOUR}{DECAL_BINDINGS}{SPECULAR}{ENVIRONMENT_VS}{BASE_ENVIRONMENT}{DECAL_ENVIRONMENT}"
                 )
                 .into(),
             ),
@@ -2079,6 +2079,41 @@ fn environment_fresnel(view_dir: vec3<f32>,normal: vec3<f32>) -> f32 {
 }
 ";
 
+const SKATE1_WORLD_COLOUR: &str = r"fn skate1_lut_texel(column: f32) -> vec3<f32> {
+    let low = vec3<f32>(0.165, 0.2200659, 0.30) * 255.0;
+    let mid = vec3<f32>(0.9, 0.8748, 0.81) * 255.0;
+    let high = vec3<f32>(1.0, 0.9743589, 0.8974359) * 255.0;
+    if column <= 6.0 { return floor(low * (column / 6.0)); }
+    if column <= 24.0 { return floor(mix(low, mid, (column - 6.0) / 18.0)); }
+    return floor(mix(mid, high, (column - 24.0) / 7.0));
+}
+
+fn skate1_lightmap_colour(texel: vec4<f32>, selector: vec3<f32>, visibility: f32) -> vec3<f32> {
+    let level = dot(texel.rgb, selector);
+    let shadow_cap = 0.24593195; // half of retail material_model/default.shadow_color.r
+    let visible_level = mix(min(level, shadow_cap), level, visibility);
+    let column = clamp(visible_level * 32.0 - 0.5, 0.0, 31.0);
+    let a = skate1_lut_texel(floor(column));
+    let b = skate1_lut_texel(ceil(column));
+    return mix(a, b, fract(column)) * (1.7 / 255.0);
+}
+
+
+// The original material_model default fog uses horizontal distance.
+// Keep the uncompressed surface colour for the original bloom/luminance signal.
+fn skate1_surface_output(colour: vec4<f32>, world_xz: vec2<f32>) -> vec4<f32> {
+    let distance = length(world_xz - globals.view_position.xz);
+    let amount = min(pow(clamp((distance - 70.0) * 0.001, 0.0, 1.0), 0.7), 0.45);
+    let fog = vec3<f32>(0.7133464, 0.7666355, 0.8974359);
+    let display = mix(sqrt(max(colour.rgb, vec3<f32>(0.0))), fog, amount) * globals.envattributes2.x;
+    let brightness = clamp(dot(display, vec3<f32>(0.3, 0.6, 0.1)) / 8.0, 0.0, 1.0);
+    // The host gameplay grade applies 1.41 before the district colour cube.
+    let tone = min(display, vec3<f32>(1.0)) / 1.41;
+    return vec4<f32>(tone, brightness);
+}
+
+";
+
 const DEFAULT_ENVIRONMENT: &str = r"
 @group(1) @binding(0) var i_diffuse: texture_2d<f32>;
 @group(1) @binding(1) var i_lightmap: texture_2d<f32>;
@@ -2112,6 +2147,7 @@ struct PsIn {
     var output: PsIn;
     output.world = p.xyz;
     output.position = world_clip(position);
+    if lightmap_dot.w < 0.0 { output.position.z *= 1.0 + m_params.x; }
     output.uv = vec4<f32>(uv, lm.xy);
     output.fog = compute_fog_factor(p.xyz);
     output.lightmap_channel = lightmap_dot;
@@ -2124,6 +2160,32 @@ fn default_lit(input: PsIn) -> vec4<f32> {
     diffuse = vec4<f32>(diffuse.rgb * diffuse.rgb, diffuse.a);
     let shadow_inv_lerp = csm_shadow_map(vec4<f32>(input.world, 1.0), vec3<f32>(-0.005, 10.0, 25.0));
     if SHADOW_RECEIVER_VIEW!=0u {return shadow_receiver_view(shadow_inv_lerp,1.);}
+    if input.lightmap_channel.w < 0.0 {
+        if input.lightmap_channel.w < -1.5 {
+            diffuse.a = textureSample(i_chromaticity, wrap_sampler, input.uv.xy).a;
+        }
+        if input.material.w > 0.5 {
+            return diffuse;
+        }
+        let uv = input.uv.zw;
+        let half_texel = vec2<f32>(0.5) / vec2<f32>(textureDimensions(i_lightmap));
+        let a = textureSample(i_lightmap, clamp_sampler, uv - half_texel);
+        let b = textureSample(i_lightmap, clamp_sampler, uv + half_texel * vec2<f32>(1.0, -1.0));
+        let c = textureSample(i_lightmap, clamp_sampler, uv + half_texel * vec2<f32>(-1.0, 1.0));
+        let d = textureSample(i_lightmap, clamp_sampler, uv + half_texel);
+        let s1_shadow = csm_shadow_map(vec4<f32>(input.world, 1.0), vec3<f32>(-0.0005, 10.0, 25.0));
+        let shadow_fade = clamp((distance(input.world, globals.view_position.xyz) - 25.0) / 10.0, 0.0, 1.0);
+        let visibility = mix(s1_shadow, 1.0, shadow_fade);
+        var bake = skate1_lightmap_colour((a + b + c + d) * 0.25, input.lightmap_channel.xyz, visibility);
+        if input.material.z > 0.0 {
+            let n = textureSample(i_chromaticity, wrap_sampler, input.uv.xy / input.material.z).rgb * 2.0 - 1.0;
+            let tangent_light = normalize(vec3(167.0, 167.0, 1.0));
+            let tangent_normal = n * inverseSqrt(max(dot(n,n), 0.00001));
+            let bump = clamp((bake.x - 0.3) * 1.72, 0.0, 1.0) * 1.41 * dot(tangent_light, tangent_normal);
+            bake = max(bake + vec3<f32>(bump), vec3<f32>(0.0));
+        }
+        return vec4<f32>(diffuse.rgb * bake * bake, diffuse.a);
+    }
     let lightmap = shadowed_lightmap(
         textureSample(i_lightmap, clamp_sampler, input.uv.zw),
         textureSample(i_chromaticity, clamp_sampler, input.uv.zw),
@@ -2139,6 +2201,9 @@ fn default_lit(input: PsIn) -> vec4<f32> {
 // defaultenvironment.fx:21: final alpha is overwritten with 0.
 @fragment fn defaultPS(input: PsIn) -> @location(0) vec4<f32> {
     let out_colour = default_lit(input);
+    if input.lightmap_channel.w < 0.0 && SHADOW_RECEIVER_VIEW == 0u {
+        return skate1_surface_output(out_colour, input.world.xz);
+    }
     let tone = fog_bloom_tone(out_colour * input.material.y, input.fog, globals.envattributes2.x);
     return vec4<f32>(tone.rgb, 0.0);
 }
@@ -2147,8 +2212,11 @@ fn default_lit(input: PsIn) -> vec4<f32> {
 // pass alpha test (GREATEREQUAL 30) rejects before any depth write.
 @fragment fn alphatestPS(input: PsIn) -> @location(0) vec4<f32> {
     let out_colour = default_lit(input);
-    if (out_colour.a < 30.0 * 0.0039215689) {
+    if out_colour.a < select(30.0, 80.0, input.lightmap_channel.w < 0.0) / 255.0 {
         discard;
+    }
+    if input.lightmap_channel.w < 0.0 && SHADOW_RECEIVER_VIEW == 0u {
+        return skate1_surface_output(out_colour, input.world.xz);
     }
     let tone = fog_bloom_tone(out_colour * input.material.y, input.fog, globals.envattributes2.x);
     return vec4<f32>(tone.rgb, out_colour.a);
@@ -2305,6 +2373,43 @@ fn apply_overlay(overlay: vec3<f32>, base: vec3<f32>) -> vec3<f32> {
 // program's `half4` arguments to `ApplyOverlay`/`GetDiffuseTerm` truncate to
 // the same `half3` overloads, and its `TransformToWorldFromTangent` body is
 // `TransformToWorldFromTangent_normalize`'s.
+
+fn skate1_glass(input: PsIn, diffuse: vec3<f32>, decal_mask: f32) -> vec4<f32> {
+    let position = vec4<f32>(input.world, 1.0);
+    let simple = input.material.z > 0.5;
+    let face = normalize(input.normal);
+    let tangent_normal = normalize(textureSample(i_normal, wrap_sampler, input.uv.xy).rgb * 2.0 - 1.0);
+    let perturbed = normalize(tangent_normal.x * input.tangent + tangent_normal.y * input.binormal + tangent_normal.z * face);
+    let normal = select(perturbed, face, simple);
+    let sun = globals.light_direction.xyz;
+    let view = normalize(globals.view_position.xyz - input.world);
+    let csm = csm_shadow_map(position, vec3<f32>(-0.0005, 10.0, 25.0));
+    let fade = clamp((distance(input.world, globals.view_position.xyz) - 25.0) / 10.0, 0.0, 1.0);
+    let uv = input.uv.zw;
+    let half_texel = vec2<f32>(0.5) / vec2<f32>(textureDimensions(i_lightmap));
+    let sampled = (textureSample(i_lightmap, clamp_sampler, uv - half_texel)
+        + textureSample(i_lightmap, clamp_sampler, uv + half_texel * vec2<f32>(1.0, -1.0))
+        + textureSample(i_lightmap, clamp_sampler, uv + half_texel * vec2<f32>(-1.0, 1.0))
+        + textureSample(i_lightmap, clamp_sampler, uv + half_texel)) * 0.25;
+    let bake = skate1_lightmap_colour(sampled, input.lightmap_channel.xyz, mix(csm, 1.0, fade));
+    let mask = textureSample(i_specular, wrap_sampler, input.uv.xy).r;
+    let rough_bake = max(bake - vec3<f32>(mask / 3.0), vec3<f32>(0.0));
+    let fresnel = pow(max(0.0, 1.0 - abs(dot(normal, view))), 0.6);
+    let reflection = textureSample(i_environment, cube_sampler, -reflect(view, normal)).rgb * fresnel * mask * decal_mask;
+    let half_angle = normalize(sun + view);
+    let highlight = pow(max(0.0, dot(normal, half_angle)), select(120.0, 15.0, simple));
+    let specular = vec3<f32>(1.0, 0.8823529, 0.5641024) * clamp(bake, vec3<f32>(0.0), vec3<f32>(1.0)) * (2.0 * mask * highlight);
+    let tangent_sun = normalize(vec3<f32>(167.0, 167.0, 1.0));
+    let bump = clamp((bake.x - 0.3) * 1.72, 0.0, 1.0) * 1.41 * dot(tangent_sun, tangent_normal);
+    let colour = diffuse * select(max(rough_bake + vec3<f32>(bump), vec3<f32>(0.0)), bake, simple);
+    // Skate adds the reflection and specular to the sampled albedo before
+    // exposure. The host surface helper expects the square of that sum.
+    let combined = colour + reflection + specular;
+    var tone = skate1_surface_output(vec4<f32>(combined * combined, 0.0), input.world.xz);
+    tone.a = clamp(tone.a + 0.3 * highlight * mask, 0.0, 1.0);
+    return tone;
+}
+
 fn environment_tone(input: PsIn, surface: vec3<f32>) -> vec4<f32> {
     let overlay_sample = textureSample(i_macrooverlay, wrap_sampler, input.uv.xy * input.data_constants.x).rgb;
     let overlay = clamp((overlay_sample - vec3<f32>(0.5)) * input.data_constants.z + vec3<f32>(0.5), vec3<f32>(0.0), vec3<f32>(1.0));
@@ -2349,6 +2454,7 @@ fn environment_tone(input: PsIn, surface: vec3<f32>) -> vec4<f32> {
 // baseenvironment.fx:61 defaultPS; GetDiffuseTextureValue squares rgb only.
 @fragment fn defaultPS(input: PsIn) -> @location(0) vec4<f32> {
     let diffuse = textureSample(i_diffuse, wrap_sampler, input.uv.xy);
+    if input.lightmap_channel.w == -3.0 { return skate1_glass(input, diffuse.rgb, 1.0); }
     let tone = environment_tone(input, diffuse.rgb * diffuse.rgb);
     return vec4<f32>(tone.rgb, 1.0);
 }
@@ -2391,6 +2497,9 @@ const DECAL_ENVIRONMENT: &str = r"
     let diffuse = textureSample(i_diffuse, wrap_sampler, input.uv.xy);
     let decal = textureSample(i_decal, clamp_sampler, input.decal);
     let surface = mix(diffuse.rgb * diffuse.rgb, decal.rgb * decal.rgb, vec3<f32>(decal.a));
+    if input.lightmap_channel.w == -3.0 {
+        return skate1_glass(input, mix(diffuse.rgb, decal.rgb, decal.a), 1.0 - decal.a);
+    }
     let tone = environment_tone(input, surface);
     return vec4<f32>(tone.rgb, 0.0);
 }
@@ -2521,6 +2630,14 @@ struct PsIn {
 const SKY_PS: &str = r"
 // sky.fx defaultPS, then PS_Bloom_Tone (tonemap, MoveFromLinearSpace).
 @fragment fn defaultPS(input: PsIn) -> @location(0) vec4<f32> {
+    if input.params0.x < 0.0 {
+        let diffuse = textureSample(i_diffuse, sky_sampler, input.uv).rgb;
+        let sunward = max(dot(normalize(input.v_pos), globals.light_direction.xyz), 0.0);
+        let brightness = pow(sunward, input.params1.x) * input.params1.y + input.params1.z;
+        let colour = diffuse * brightness;
+        let tone = min(colour, vec3<f32>(1.0)) / 1.41;
+        return vec4<f32>(tone, clamp(dot(colour, input.params0.yzw), 0.0, 1.0));
+    }
     let sky_detail = textureSample(i_detail, sky_sampler, input.uv).rgb;
     var sky_gradient = textureSample(i_diffuse, sky_sampler, input.uv).rgb;
     let grey = dot(vec3<f32>(0.3, 0.59, 0.11), sky_gradient);

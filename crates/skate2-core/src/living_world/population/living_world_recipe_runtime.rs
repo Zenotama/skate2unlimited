@@ -141,6 +141,8 @@ pub(crate) struct RecipeMan {
     active_loads: u32,
     active_unloads: u32,
     limits: [u32; 5],
+    city_requested: [usize; 2],
+    city_ready: [Vec<u64>; 2],
 }
 #[derive(Debug)]
 pub(crate) enum RecipeSelectionError {
@@ -245,6 +247,8 @@ impl RecipeMan {
             active_loads: 0,
             active_unloads: 0,
             limits: [50, 2, 1, 25, 1],
+            city_requested: [0; 2],
+            city_ready: [Vec::new(), Vec::new()],
         }
     }
     /// GameModule::OneOffLoad8273add8 / GameLoad8273be50 wait for the
@@ -460,6 +464,39 @@ impl RecipeMan {
             self.load_key(key, services)?;
         }
     }
+    pub(crate) fn skate1_roster(&self, group: usize) -> &[u64] {
+        &self.city_ready[group]
+    }
+
+    fn update_skate1_roster<S: RecipeServices>(&mut self, services: &mut S) -> Result<(), RecipeRuntimeError<S::Error>> {
+        use crate::skate1_city::population::{roster, roster_choices};
+        let choices = roster_choices();
+        for (group, choice) in choices.into_iter().enumerate() {
+            if choice == 0 {
+                for item in &roster(group)[..std::mem::take(&mut self.city_requested[group])] {
+                    self.release(&item.name, services)?;
+                }
+                self.city_ready[group].clear();
+            } else if self.active_loads == 0 {
+                self.city_ready[group] = roster(group)[..self.city_requested[group]].iter()
+                    .filter(|item| self.is_loaded(&item.name)).map(|item| item.entity).collect();
+            }
+        }
+        if self.active_loads != 0 || !self.queues.required.is_empty() || !self.queues.initial.is_empty() {
+            return Ok(());
+        }
+        let first = self.city_requested.iter().sum::<usize>() % 2;
+        for group in [first, 1 - first] {
+            if choices[group] == 0 { continue; }
+            let Some(item) = roster(group).get(self.city_requested[group]) else { continue };
+            self.city_requested[group] += 1;
+            if self.load_key(item.model, services)? {
+                break;
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn update<S: RecipeServices>(
         &mut self,
         services: &mut S,
@@ -477,6 +514,9 @@ impl RecipeMan {
         }
         if self.initialization.initialized_raw == 0 {
             return Ok(());
+        }
+        if crate::skate1_city::active() || self.city_requested != [0; 2] {
+            self.update_skate1_roster(services)?;
         }
         // Native ordered map iteration; each unload may erase its own entry.
         let pending = self

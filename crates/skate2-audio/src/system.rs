@@ -295,6 +295,8 @@ pub struct WorldAudioState {
     /// PC port: the local skater stands in a linked Skate 3 district, whose painter's
     /// `ambience_key` names one of Skate 3's beds.
     pub skate3_district: bool,
+    pub skate1_city: bool,
+    pub skate1_emitters: bool,
     /// PC port: that district's name (`downtown`, `industrial`, `university`), whose own
     /// `reverb_<district>.ems` volumes TU3 loads there.
     pub skate3_district_name: Option<&'static str>,
@@ -550,6 +552,7 @@ pub struct AudioSystem {
     pending_skate3: Option<Option<Arc<Vault>>>,
     /// PC port: the linked Skate 3 attributes the players' contacts read (darkcatch sounds).
     skate3_vault: Option<Arc<Vault>>,
+    skate1_emitters: Option<(Vec<u8>, Arc<Vault>)>,
     traffic: Option<TrafficManager>,
     pedestrians: Option<PedestrianManager>,
     emitters: Option<EmitterManager>,
@@ -736,6 +739,7 @@ impl AudioSystem {
             environment: None,
             pending_skate3: None,
             skate3_vault: None,
+            skate1_emitters: None,
             traffic: None,
             pedestrians: None,
             emitters: None,
@@ -758,6 +762,10 @@ impl AudioSystem {
 
     /// PC port: a linked Skate 3 data folder's attributes, whose district ambience beds play in
     /// its districts; none unlinked. Data linked or unlinked while the game runs sets them again.
+    pub fn set_skate1_emitters(&mut self, volumes: Vec<u8>, vault: Vault) {
+        self.skate1_emitters = Some((volumes, Arc::new(vault)));
+    }
+
     pub fn set_skate3_attributes(&mut self, vault: Option<Vault>) {
         let vault = vault.map(Arc::new);
         self.skate3_vault.clone_from(&vault);
@@ -1107,6 +1115,10 @@ impl AudioSystem {
     /// The speech system's messages to the challenge system (`cMsgSpeechStarted`,
     /// `cMsgSpeechEnded`) and the front end (`cMsgCallSpeechStarted`, `cMsgCallSpeechEnded`)
     /// since the last call, in order.
+    pub fn speaking_pedestrians(&self) -> impl Iterator<Item = (u32, i32)> + '_ {
+        self.speech.speaking_pedestrians()
+    }
+
     pub fn take_speech_messages(&mut self) -> Vec<SpeechMessage> {
         self.speech.take_messages()
     }
@@ -2204,21 +2216,26 @@ impl AudioSystem {
     fn update_emitter_system(&mut self, t: f32) {
         let presentation_key = self.world.as_ref().filter(|_| self.state.presentation.is_some()).map(|world| world.emitter_key);
         let key = emitter_system::audio_emitter_key(presentation_key, self.state.challenge_type);
-        let district = self.world.as_ref().is_some_and(|world| world.skate3_district);
+        let city = self.world.as_ref().is_some_and(|world| world.skate1_city);
+        let district = city || self.world.as_ref().is_some_and(|world| world.skate3_district);
         // PC port: the district's own reverb volumes, read from Skate 3's `audiofiles.big` once
         // the district changes.
-        let file = self.world.as_ref().and_then(|world| world.skate3_district_name).map(|name| format!("reverb_{name}.ems"));
+        let file = if city {
+            self.world.as_ref().filter(|world| world.skate1_emitters).map(|_| "skate1:skate.ems".to_owned())
+        } else {
+            self.world.as_ref().and_then(|world| world.skate3_district_name).map(|name| format!("reverb_{name}.ems"))
+        };
         if self.emitter_system.skate3_district_file() != file.as_deref() {
-            let loaded = file.as_ref().and_then(|file| {
+            let loaded = if city {
+                file.as_ref().and(self.skate1_emitters.as_ref()).cloned()
+            } else { file.as_ref().and_then(|file| {
                 let vault = self.skate3_vault.clone()?;
                 let files = self.core.stream_pools.files()?;
                 let path = format!("{}data\\audio\\audiofiles.big|data\\audio\\{file}", crate::rwac::stream_pool::SKATE3_FILES);
                 let size = files.size(&path)?;
                 let mut bytes = vec![0u8; usize::try_from(size).ok()?];
                 files.read_at(&path, 0, &mut bytes).then_some((bytes, vault))
-            });
-            let count = loaded.as_ref().map(|(bytes, _)| crate::world::emitter_system::parse_data_file(bytes).len());
-            eprintln!("skate 3 district reverb: {file:?}, {count:?} volumes");
+            }) };
             self.emitter_system.set_skate3_district_volumes(file, loaded);
         }
         let Self { core, mixer, vault, rng, microphones, aems, emitters, emitter_system, .. } = self;

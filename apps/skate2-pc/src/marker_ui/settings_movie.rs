@@ -436,6 +436,10 @@ fn options_row(assets: &Assets, state: &Snapshot, row: Row) -> RenderResult<Edit
         (String::from_utf16_lossy(&percent), value)
     } else if row == Row::ResolutionScale {
         (format!("{}%", state.values.resolution_scale), 0)
+    } else if let Row::Theme(setting) = row {
+        (state.hud_theme.label(setting).to_owned(), 0)
+    } else if let Row::CityMap(setting) = row {
+        (setting.label().to_owned(), 0)
     } else if let Row::Lighting(setting) = row {
         (state.lighting.map_or_else(String::new, |prefs| setting.value(prefs)), 0)
     } else if row.kind() == "selector" {

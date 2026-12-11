@@ -1,6 +1,12 @@
 // Shipped transparentdefaultenvironment_defaultPS: diffuse alpha is restored
 // after fog/tone. Manifest uses SRCALPHA/INVSRCALPHA, alpha test GE1, depth write.
 @fragment fn transparentDefaultPS(input: PsIn) -> @location(0) vec4<f32> {
+    if input.lightmap_channel.w < 0.0 {
+        let colour = default_lit(input);
+        if colour.a < 1.0 / 255.0 { discard; }
+        return vec4<f32>(skate1_surface_output(colour, input.world.xz).rgb, colour.a);
+    }
+
     let colour = default_lit(input);
     if colour.a < 1.0/255.0 { discard; }
     let tone = fog_bloom_tone(colour*input.material.y,input.fog,globals.envattributes2.x);
@@ -87,6 +93,11 @@
 // tree_defaultPS.fpo pc6..14: square selected LM, multiply chromaticity*4.5,
 // MAX with g_ViewDotLight.y, then multiply .x and linear diffuse, m_params[0].y.
 fn foliage_colour(input: PsIn, minimum: f32) -> vec4<f32> {
+    if input.lightmap_channel.w < 0.0 {
+        let colour = default_lit(input);
+        if colour.a < 80.0 / 255.0 { discard; }
+        return skate1_surface_output(colour, input.world.xz);
+    }
     let diffuse=textureSample(i_diffuse,wrap_sampler,input.uv.xy);
     if diffuse.a < 30.0/255.0 { discard; }
     let lm=dot(textureSample(i_lightmap,clamp_sampler,input.uv.zw),input.lightmap_channel);
@@ -163,11 +174,23 @@ fn incandescent_colour(input: PsIn) -> vec4<f32> {
     return vec4<f32>(albedo,diffuse.a)*((lighting-vec4<f32>(1.))*input.material.x+vec4<f32>(1.));
 }
 @fragment fn incandescentPS(input: PsIn) -> @location(0) vec4<f32> {
+    if input.lightmap_channel.w < 0.0 {
+        return skate1_surface_output(default_lit(input), input.world.xz);
+    }
+
     let colour=incandescent_colour(input);
     let tone=fog_bloom_tone(colour*input.material.y,input.fog,globals.envattributes2.x);
     return vec4<f32>(tone.rgb,0.);
 }
 @fragment fn incandescentAlphaPS(input: PsIn) -> @location(0) vec4<f32> {
+    if input.lightmap_channel.w < 0.0 {
+        let diffuse = textureSample(i_diffuse, wrap_sampler, input.uv.xy);
+        let alpha = select(diffuse.a, textureSample(i_chromaticity, wrap_sampler, input.uv.xy).a,
+            input.lightmap_channel.w < -1.5);
+        if alpha < 1.0 / 255.0 { discard; }
+        return vec4<f32>(diffuse.rgb * alpha, 0.0);
+    }
+
     let colour=incandescent_colour(input);
     let tone=fog_bloom_tone(colour*input.material.y,input.fog,globals.envattributes2.x);
     return vec4<f32>(tone.rgb,colour.a);

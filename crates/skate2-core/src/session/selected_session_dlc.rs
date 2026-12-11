@@ -46,6 +46,15 @@ impl<T, C> SelectedLiveSession<T, C> {
         if crate::beta_trick_callouts::archive().is_some() {
             packs.push(Pack { title: "Beta Trick Callouts".into(), description: String::new() });
         }
+        if crate::beta_skate_profile::archive().is_some() {
+            packs.push(Pack { title: "Beta Skate Profile".into(), description: String::new() });
+        }
+        if crate::hud_theme::installed() {
+            packs.push(Pack { title: "HUD".into(), description: String::new() });
+        }
+        if crate::skate1_city::installed() {
+            packs.push(Pack { title: crate::skate1_city::TITLE.into(), description: String::new() });
+        }
         if crate::beta_audio::installed() {
             packs.push(Pack { title: "Beta Audio".into(), description: String::new() });
         }

@@ -417,11 +417,13 @@ pub struct GameStreamFiles {
     root: PathBuf,
     /// PC port: a linked Skate 3 data folder, whose files are named under [`SKATE3_FILES`].
     skate3_root: Mutex<Option<PathBuf>>,
+    skate1: Option<Arc<MountedBig>>,
     archives: Mutex<Vec<(String, Option<Arc<OpenArchive>>)>>,
 }
 
 /// PC port: the prefix of a path in a linked Skate 3 data folder.
 pub const SKATE3_FILES: &str = "skate3:";
+pub(crate) const SKATE1_FILES: &str = "skate1:";
 
 struct OpenArchive {
     file: Mutex<GameFile>,
@@ -431,7 +433,7 @@ struct OpenArchive {
 impl GameStreamFiles {
     #[must_use]
     pub fn new(root: PathBuf) -> Self {
-        Self { root, skate3_root: Mutex::new(None), archives: Mutex::new(Vec::new()) }
+        Self { root, skate3_root: Mutex::new(None), skate1: None, archives: Mutex::new(Vec::new()) }
     }
 
     /// PC port: these files with a linked Skate 3 data folder's under [`SKATE3_FILES`].
@@ -443,6 +445,11 @@ impl GameStreamFiles {
 
     /// PC port: the Skate 3 data folder linked (or unlinked) while the game runs. The archives
     /// opened under [`SKATE3_FILES`], or found missing there, are looked up again.
+    pub fn with_skate1(mut self, archive: Option<Arc<MountedBig>>) -> Self {
+        self.skate1 = archive;
+        self
+    }
+
     pub fn set_skate3(&self, root: Option<PathBuf>) {
         *lock(&self.skate3_root) = root;
         lock(&self.archives).retain(|(name, _)| !name.starts_with(SKATE3_FILES));
@@ -487,6 +494,11 @@ impl GameStreamFiles {
 
 impl StreamFiles for GameStreamFiles {
     fn size(&self, path: &str) -> Option<u64> {
+        if let Some(name) = path.strip_prefix(SKATE1_FILES) {
+            let archive = self.skate1.as_ref()?;
+            return archive.archive().find_path(&format!(r"data\skate1\audio\{name}"))
+                .map(|entry| entry.stored_size);
+        }
         if path.contains('|') {
             self.entry(path).map(|(_, _, size)| size)
         } else {
@@ -495,6 +507,15 @@ impl StreamFiles for GameStreamFiles {
     }
 
     fn read_at(&self, path: &str, offset: u64, buf: &mut [u8]) -> bool {
+        if let Some(name) = path.strip_prefix(SKATE1_FILES) {
+            let data = self.skate1.as_ref().and_then(|archive| {
+                let end = offset.checked_add(buf.len() as u64)?;
+                archive.read_path_range(&format!(r"data\skate1\audio\{name}"), offset..end).ok()
+            });
+            let Some(data) = data.filter(|data| data.bytes.len() == buf.len()) else { return false };
+            buf.copy_from_slice(&data.bytes);
+            return true;
+        }
         if path.contains('|') {
             let Some((archive, start, size)) = self.entry(path) else { return false };
             if offset.checked_add(buf.len() as u64).is_none_or(|end| end > size) {

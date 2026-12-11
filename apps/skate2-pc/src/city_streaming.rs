@@ -371,7 +371,9 @@ impl CityStreaming {
     /// where San Vanelona does: the selections take from it alone and BAM's proxies are not drawn.
     fn exclusive(&self) -> Option<&AdditionalSources> {
         self.selectable().filter(|world| {
-            skate2_core::skate3::is_district_world(&world.world) || skate2_core::skate_it::is_world(&world.world)
+            skate2_core::skate3::is_district_world(&world.world)
+                || skate2_core::skate_it::is_world(&world.world)
+                || skate2_core::skate1_city::is_world(&world.world)
         })
     }
 
@@ -674,6 +676,7 @@ impl CityStreaming {
         let proxy = Arc::clone(&self.proxy);
         let proxy_active = self.proxy_revision.is_some();
         let exclusive = self.exclusive().is_some();
+        let skate1 = self.exclusive().is_some_and(|world| skate2_core::skate1_city::is_world(&world.world));
         let loose_world = self.exclusive().and_then(|world| skate2_core::skate3::district_spec(&world.world));
         let district_proxies: Vec<SharedProxyWorld> = self.district_proxy.iter().map(|district| Arc::clone(&district.proxy)).collect();
         let selected_proxy = self.selected_district_proxy().map(|district| Arc::clone(&district.proxy));
@@ -716,7 +719,7 @@ impl CityStreaming {
                     }
                     mark("hulls", &mut step);
                     // PC port: a Skate 3 district's own sky and water stand for San Vanelona's.
-                    if crate::sync_loose_world(&mut scene_owner, &mounts, loose_world) {
+                    if crate::sync_loose_world(&mut scene_owner, &mounts, loose_world, skate1) {
                         crate::bind_runtime_material_attributes(&mounts, &mut scene_owner)?;
                         scene_owner.bind_resident_textures(&texture_owner);
                     }

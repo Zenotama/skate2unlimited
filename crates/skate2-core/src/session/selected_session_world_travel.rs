@@ -171,6 +171,9 @@ impl<T, C> SelectedLiveSession<T, C> {
                 }
                 eprintln!("travel: additional world {held} unloaded");
                 self.additional_location = None;
+                if crate::skate1_city::is_world(&held) {
+                    crate::skate1_city::set_active(false);
+                }
                 self.try_reset_living_world_for_travel()?;
             }
         }
@@ -184,6 +187,9 @@ impl<T, C> SelectedLiveSession<T, C> {
         }
         let terrain = self.inner.terrain.as_mut().ok_or_else(|| error("terrain absent"))?;
         if terrain.additional_world().is_none() {
+            if crate::skate1_city::is_world(&file) {
+                crate::skate1_city::gates::apply_outside_city();
+            }
             terrain.try_start_additional_world(&file).map_err(error)?;
             eprintln!("travel: additional world {file} loading");
         }
@@ -191,8 +197,10 @@ impl<T, C> SelectedLiveSession<T, C> {
         if loaded {
             let arrived = self.additional_location != Some(location);
             self.additional_location = Some(location);
+            crate::skate1_city::set_active(crate::skate1_city::is_world(&file));
             // A linked Skate 3 map stands where San Vanelona does, whose ground it takes.
-            if arrived && (crate::skate3::is_district_world(&file) || crate::skate_it::is_world(&file)) {
+            if arrived && (crate::skate3::is_district_world(&file)
+                || crate::skate_it::is_world(&file) || crate::skate1_city::is_world(&file)) {
                 self.try_reset_living_world_for_travel()?;
             }
         }

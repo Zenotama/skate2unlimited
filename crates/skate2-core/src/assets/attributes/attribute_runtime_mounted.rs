@@ -41,7 +41,9 @@ impl AttributeRuntimeVault {
         path: &str,
         selected_classes: &[u64],
     ) -> Result<Arc<Self>, MountedVaultError> {
-        let vlt: Arc<[u8]> = read(mounts, path)?.into();
+        let raw = read(mounts, path)?;
+        let vlt: Arc<[u8]> = crate::skate1_city::population_vault::expanded(mounts, path, &raw)
+            .unwrap_or(raw).into();
         let metadata = AttributeVaultMetadata::parse(&vlt)
             .map_err(AttributeRuntimeError::from)
             .map_err(MountedVaultError::Vault)?;

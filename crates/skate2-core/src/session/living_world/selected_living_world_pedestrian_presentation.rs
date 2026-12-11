@@ -24,6 +24,7 @@ pub(crate) struct PedestrianPresentationPose {
     marquee: Option<crate::selected_living_world_pedestrian_visual::marquee::MarqueeEntity>,
     commands: Arc<Mutex<FaceCommands>>,
     previous_post_adjust_bones:[i8;6],
+    skate1_playback: Option<crate::skate1_city::pedestrian::Actor>,
 }
 impl PedestrianPresentationPose {
     fn new(playback:&Arc<Mutex<FacePlaybackData>>,scene:Arc<CharacterScene>,
@@ -47,7 +48,7 @@ impl PedestrianPresentationPose {
         };hierarchy.parents.len()]).map_err(|e|format!("{e:?}"))?;
         post_adjust.complete_sync().map_err(|e|format!("{e:?}"))?;
         Ok(Self{palette:Arc::new(Mutex::new(palette)),pose,post_adjust,commands,marquee,
-            previous_post_adjust_bones:[-1;6]})
+            previous_post_adjust_bones:[-1;6], skate1_playback: None})
     }
 
     /// UpdateFromReplayData82809d98 clears previous rotations then decodes
@@ -214,7 +215,10 @@ impl super::super::SelectedRecipeFrame<'_>{
             let pose=presentation.pose.matrices().map_err(|e|format!("pedestrian PRES pose: {e:?}"))?
                 .ok_or("pedestrian PRES extraction not synchronized")?;
             let mut palette=presentation.palette.lock().map_err(|_|"pedestrian PRES palette lock")?;
-            palette.update_bone_transforms(&pose).map_err(|e|e.to_string())?;
+            let authored = crate::skate1_city::pedestrian::pose(
+                &mut presentation.skate1_playback, &palette.scene().schema_name, &transform, id,
+            ).filter(|matrices| matrices.len() == pose.len());
+            palette.update_bone_transforms(authored.as_deref().unwrap_or(&pose)).map_err(|e|e.to_string())?;
             palette.pack_for_upload(transform).map_err(|e|e.to_string())?;
         }
         Ok(())

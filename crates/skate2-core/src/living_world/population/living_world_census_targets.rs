@@ -86,7 +86,14 @@ impl CensusState {
         // unpainted point (key 0) has none, so nothing spawns there. The census's spawn minimum
         // stands; Skate 3's groups name Skate 3's people, so the default census's group stands
         // in for who spawns.
-        let skate3_minimum = if crate::skate3::district_active() {
+        let skate1_minimum = if crate::skate1_city::active() {
+            let region = painter.try_skate1_key(layer, [position[0], position[2]]).map_err(E::Painter)?;
+            let vanilla_slider = if cvars.try_ignore_fe_census_sliders().map_err(E::Cvar)? { 1. } else { slider };
+            Some(crate::skate1_city::settings::census_minimum(layer, region, vanilla_slider))
+        } else {
+            None
+        };
+        let skate3_minimum = if skate1_minimum.is_none() && crate::skate3::district_active() {
             let key = painter
                 .try_skate3_key(layer, [position[0], position[2]])
                 .map_err(E::Painter)?;
@@ -101,7 +108,7 @@ impl CensusState {
         } else {
             None
         };
-        let key = if skate3_minimum.is_some()
+        let key = if skate1_minimum.is_some() || skate3_minimum.is_some()
             || cvars
                 .try_ignore_world_painter_entity_categories()
                 .map_err(E::Cvar)?
@@ -128,7 +135,9 @@ impl CensusState {
         if let Some(minimum) = skate3_minimum {
             result.spawn_minimum = minimum;
         }
-        if !cvars.try_ignore_fe_census_sliders().map_err(E::Cvar)? {
+        if let Some(minimum) = skate1_minimum {
+            result.spawn_minimum = minimum;
+        } else if !cvars.try_ignore_fe_census_sliders().map_err(E::Cvar)? {
             result.spawn_minimum = (result.spawn_minimum as f32 * slider) as u32;
         }
         Ok(result)
@@ -142,6 +151,7 @@ impl CensusState {
         painter: &WorldPainterLayerMan,
         cvars: &InputCvarReferences,
         random: &mut R,
+        recipes: &crate::living_world_recipe_manager::runtime::RecipeMan,
     ) -> Result<Option<u64>, CensusTargetError<R::Error>> {
         use CensusTargetError as E;
         if position.iter().any(|x| x.is_nan()) {
@@ -186,10 +196,13 @@ impl CensusState {
         // This is intentionally percentage truncation followed by modulo,
         // not floor(fraction*length). Raw fmuls/fctiwz/divwu8271e9ec..ea04.
         let index = ((fraction * 100.) as u32) % entities.len();
-        Ok(Some(read_u64(
-            entities.get(index).expect("modulo nonempty"),
-            8,
-        )))
+        let original = read_u64(entities.get(index).expect("modulo nonempty"), 8);
+        if crate::skate1_city::active() {
+            let group = usize::from(matches!(kind, PopulationKind::Vehicle));
+            Ok(crate::skate1_city::population::select(group, position, captured_count, original, recipes))
+        } else {
+            Ok(Some(original))
+        }
     }
 }
 /// Math.DiscreteRandom82704880: integer draw1..100, no normalization or

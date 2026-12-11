@@ -304,6 +304,13 @@ impl AttribDb {
         let paths: Vec<&str> = CAREER_VAULTS.iter().copied().chain(dlc.iter().map(String::as_str)).collect();
         let mut db = Self::load(mounts, &paths)?;
         db.dlc_unlocks = crate::dlc::unlocks(mounts);
+        if !crate::skate1_city::destinations().is_empty() {
+            if let Err(error) = db.load_more(mounts, r"data\db\skate1_san_vanelona.vlt") {
+                eprintln!("Skate 1 San Vanelona locations: {error}");
+            } else if let Err(error) = crate::skate1_city::spots::graft(mounts, &mut db) {
+                eprintln!("Skate 1 Own the Spot: {error}");
+            }
+        }
         Ok(db)
     }
 
@@ -546,6 +553,13 @@ impl AttribDb {
         if let Err(at) = sorted.binary_search(&key) {
             sorted.insert(at, key);
         }
+        true
+    }
+
+    pub(crate) fn set_grafted_layout(&mut self, class: u64, key: u64, ForeignNode(node): ForeignNode) -> bool {
+        let Some(layout) = node.slot.and_then(|slot| self.pointer_at(slot)) else { return false };
+        let Some(collection) = self.collections.get_mut(&(class, key)) else { return false };
+        collection.layout = Some(layout);
         true
     }
 

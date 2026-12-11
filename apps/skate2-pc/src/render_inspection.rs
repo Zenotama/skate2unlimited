@@ -796,7 +796,23 @@ impl RenderWindowClient for Inspection {
                 .painter
                 .update(&self.environment, dt, keys, light_direction)
         };
-        let postfx = self.painter.postfx(&self.environment, dt, keys, now);
+        let mut postfx = self.painter.postfx(&self.environment, dt, keys, now);
+        if self.additional_world.as_deref().is_some_and(skate2_core::skate1_city::is_world)
+            && let Some(lens) = skate2_core::skate1_city::visuals::lens()
+        {
+            use skate2_core::skate1_city::visuals;
+            if let Some(cube) = keys.map(|keys| keys.colour_cube).filter(|&cube| cube != 0) {
+                postfx.cube = cube;
+            }
+            let x_games = visuals::cube_key(skate2_formats::attrib::string_hash64("cc_xgames"));
+            postfx.bloom = [lens.bloom_threshold, 0., 1., 1., 1.];
+            postfx.exposure = if visuals::exposure_enabled() {
+                if postfx.cube == x_games { lens.x_games_exposure } else { lens.exposure }
+            } else {
+                [1., 1., 1., 1.]
+            };
+            postfx.city = Some(lens);
+        }
         let assets = &self.environment.postfx;
         scene.postfx = Some(if let Some(prefs) = lighting {
             crate::unlimited_lighting::atmosphere(&mut self.frame_environment, prefs);
@@ -1373,6 +1389,11 @@ fn environment_material(
         .as_ref()
         .and_then(|e| e.attribute_class_id.zip(e.material_variant_id));
     if matches!(effect, EnvironmentEffect::Sky | EnvironmentEffect::S3Sky) {
+        if find("skate1SkyDiffuse").is_some() {
+            let params = [[-1.0, 0.09603061, 0.1156928, 0.1217949], [3., 0.6, 1., 0.]];
+            return Ok(material_binding(effect, identities, &textures, bindings)?
+                .map(|binding| (binding, InstanceMaterial::sky(params, false))));
+        }
         let Some((params, blended)) = class_variant.and_then(|(class, variant)| {
             if effect == EnvironmentEffect::S3Sky {
                 lighting.s3_sky_material_params(class, variant)
@@ -1448,7 +1469,7 @@ fn environment_material(
             _ => return Ok(Err(format!("{effect:?}: no {name} scalar"))),
         }
     }
-    let Some(m_params) =
+    let Some(mut m_params) =
         class_variant.and_then(|(class, variant)| lighting.material_params(class, variant))
     else {
         return Ok(Err(format!("{effect:?}: m_params unresolved")));
@@ -1508,6 +1529,31 @@ fn environment_material(
         };
         let third = if count == 3 { scalars[0] } else { params[3] };
         scalars = [params[1], params[2], third];
+    }
+    if matches!(effect, EnvironmentEffect::Base | EnvironmentEffect::Decal) && find("skate1FinancialGlass").is_some() {
+        let channel = find("skate1Lightmap").map_or(0, |channel| usize::from(channel.image_channel & 3));
+        lightmap_dot = [0.; 4];
+        lightmap_dot[channel.min(2)] = 1.;
+        lightmap_dot[3] = -3.;
+        m_params = [0., 1., f32::from(u8::from(find("skate1GlassSimple").is_some())), 0.];
+    }
+    if matches!(effect, EnvironmentEffect::Default | EnvironmentEffect::AlphaTest
+        | EnvironmentEffect::TransparentDefault | EnvironmentEffect::BaseIncandescent
+        | EnvironmentEffect::TransparentIncandescent | EnvironmentEffect::Tree | EnvironmentEffect::TreeAnimate)
+        && ["skate1Diffuse", "skate1TreeDiffuse", "skate1AdditiveDiffuse"].into_iter().any(|name| find(name).is_some())
+    {
+        let channel = find("skate1Lightmap").map_or(0, |channel| usize::from(channel.image_channel & 3));
+        lightmap_dot = [0.; 4];
+        lightmap_dot[channel.min(2)] = 1.;
+        lightmap_dot[3] = if find("skate1OpacityBound").is_some() { -2. } else { -1. };
+        if !matches!(effect, EnvironmentEffect::TreeAnimate) {
+            let scale = match find("skate1DetailScale").map(|channel| &channel.value) {
+                Some(PresentationMaterialValue::ScalarConstant(values)) => values[0],
+                _ => 0.,
+            };
+            m_params = [if find("skate1Decal").is_some() { -0.0001 } else { 0. }, 1., scale,
+                f32::from(u8::from(find("skate1Lightmap").is_none()))];
+        }
     }
     let binding = match material_binding(effect, identities, &textures, bindings)? {
         Ok(binding) => binding,

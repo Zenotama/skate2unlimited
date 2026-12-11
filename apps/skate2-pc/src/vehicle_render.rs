@@ -375,12 +375,15 @@ impl VehicleRender {
         };
         // The common material layout has two unused 2D slots. Alias an actual
         // texture for those slots; no substitute is sampled by vehicle shaders.
+        const CITY_FLAT_NORMAL: u64 = 0xa514_0000_0000_0001;
+        let imported = material.channels.iter().any(|channel|
+            matches!(channel.value, PresentationMaterialValue::Raster { guid, .. } if guid >> 48 == 0xa514));
         let normal = if effect == DynamicObjectEffect::VehicleLight {
             // vehiclelight.fpo samples diffuse only. Its optimized material
             // need not contain a normal channel; this binding is never read.
             channel("diffuse")?
         } else {
-            channel("normal")?
+            channel("normal").or_else(|error| if imported { Ok(CITY_FLAT_NORMAL) } else { Err(error) })?
         };
         let diffuse = if effect == DynamicObjectEffect::VehicleGlass {
             normal
@@ -405,6 +408,11 @@ impl VehicleRender {
         })?;
         for id in [diffuse, normal, environment] {
             if !self.textures.contains_key(&id) {
+                if id == CITY_FLAT_NORMAL && imported {
+                    let texture = crate::unlimited_lighting::solid_texture("Skate 1 vehicle flat normal", [255, 128, 128, 255]);
+                    self.textures.insert(id, renderer.upload_native_texture(&texture)?);
+                    continue;
+                }
                 let asset = scene
                     .textures
                     .iter()

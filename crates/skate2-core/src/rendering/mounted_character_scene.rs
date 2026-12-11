@@ -468,6 +468,33 @@ pub fn own_presentation_arena(
         ));
     }
     owned.visual_indicators = own_visual_indicators(arena, resources);
+    let mut unsupported_glass = std::collections::BTreeSet::new();
+    let mut glass_without_decal = std::collections::BTreeSet::new();
+    for mesh in &mut owned.meshes {
+        if mesh.material.and_then(|index| owned.materials.get(index)).is_some_and(|material| {
+            material.effect.as_ref().is_some_and(|effect| effect.serialized_name.starts_with("character.livingworld_vehicles"))
+                && crate::skate1_city::materials::vehicle(&material.channels)
+        }) {
+            crate::skate1_city::materials::prepare_vehicle_geometry(&mut mesh.geometry);
+        }
+        if let Some(index) = mesh.material
+            && let Some(material) = owned.materials.get(index)
+            && material.channels.iter().any(|channel| channel.shader_input == crate::skate1_city::glass::MARKER)
+        {
+            let decal = material.channels.iter().any(|channel| channel.shader_input == "skate1GlassDecal");
+            match crate::skate1_city::glass::prepare_geometry(&mut mesh.geometry, decal) {
+                None => { unsupported_glass.insert(index); }
+                Some(false) if decal => { glass_without_decal.insert(index); }
+                Some(_) => {}
+            }
+        }
+    }
+    for index in unsupported_glass {
+        owned.materials[index].channels.retain(|channel| channel.shader_input != crate::skate1_city::glass::MARKER);
+    }
+    for index in glass_without_decal {
+        owned.materials[index].channels.retain(|channel| channel.shader_input != "skate1GlassDecal");
+    }
     Ok(owned)
 }
 
@@ -511,7 +538,8 @@ fn own_presentation_materials(
         let bytes = arena
             .object_bytes(resources, entry)
             .ok_or_else(|| format!("arena {:08x} material range is invalid", arena.id))?;
-        let data = RenderMaterialData::parse(bytes)?;
+        let mut data = RenderMaterialData::parse(bytes)?;
+        crate::skate1_city::materials::adapt(&mut data);
         let dictionary_index = u32::try_from(entry_index)?;
         for (material_index, material) in data.materials.iter().copied().enumerate() {
             let object_offset = data

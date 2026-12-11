@@ -92,6 +92,7 @@ pub(crate) struct Frame {
     /// What `Tonemap` multiplies the measured luminance by: 1 in Skate 2, 2.515 in a linked
     /// Skate 3 district (TU3 0x827f0e08).
     pub luminance_scale: f32,
+    pub city: Option<skate2_core::skate1_city::visuals::Lens>,
     /// PC port: how far a white fade (a challenge fade, a NIS bloom to white) has gone, 0 to 1.
     pub white_fade: f32,
 }
@@ -289,6 +290,15 @@ impl Assets {
             } // ASyncLoad8284dad4 rejects empty filenames.
             let Some(rgba) = cube_rgba(mounts, name, &mut files)? else { continue };
             cubes.insert(key, rgba);
+        }
+        for district in ["danny", "financial", "oldtown", "outskirts", "park", "planb", "suburbs", "urbanrez", "xgames"] {
+            let name = format!("cc_{district}");
+            let path = format!(r"data\skate1\colourcubes\{name}.rgb");
+            if let Ok(bytes) = mounts.read_path(&path)
+                && let Some(rgba) = crate::render_postfx_math::decode_skate1_cube(&bytes)
+            {
+                cubes.insert(skate2_core::skate1_city::visuals::cube_key(string_hash64(&name)), rgba.into());
+            }
         }
         let mut blooms = BTreeMap::new();
         for key in vault.collection_keys(post) {

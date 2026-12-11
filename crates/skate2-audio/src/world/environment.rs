@@ -143,7 +143,12 @@ impl Ambience {
     /// (`mpAmbienceStreamPool` +0x1C). The object lives until `AudioSystem::Shutdown`, so the
     /// destructor 0x82529b60 that releases the voice and the pool never runs.
     fn new(io: Option<DMixIoId>, ctx: &mut SfxCtx<'_>) -> Self {
-        let infos = load_resident_data(ctx, RESIDENT_DATA);
+        let mut infos = load_resident_data(ctx, RESIDENT_DATA);
+        let city = format!("{}ambienceresident.big", crate::rwac::stream_pool::SKATE1_FILES);
+        infos.extend(load_resident_data(ctx, &city).into_iter().map(|mut info| {
+            info.id += 100;
+            info
+        }));
         ctx.core.stream_pools.create(STREAM_POOL, 1, STREAM_BUFFER_BYTES);
         Self {
             io,
@@ -326,7 +331,11 @@ impl Ambience {
         if *TRACE.get_or_init(|| std::env::var_os("SKATE2_TRACE_AMBIENCE").is_some()) {
             eprintln!("ambience: bed {id} ({}{}) for key {:016x}", prefix, info.filename, self.ambience_key);
         }
-        let stream = format!("{prefix}{STREAMS}{}", info.filename).replace('/', "\\");
+        let stream = if info.id >= 100 {
+            format!("{}{}", crate::rwac::stream_pool::SKATE1_FILES, info.filename)
+        } else {
+            format!("{prefix}{STREAMS}{}", info.filename).replace('/', "\\")
+        };
         let snr = info.snr.clone();
         let six = |kind: PlugInKind| PlugInConfig { kind, output_channels: 6 };
         self.voice = ctx.core.create_voice(

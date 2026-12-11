@@ -170,6 +170,7 @@ impl CameraShotDatabase {
         shot.blend_type = layout.integer(0xd8)?;
         shot.blend_smoothing = layout.float(0x68)?;
         shot.world_heading = layout.float(0x4c)? * DEGREES_TO_RADIANS;
+        crate::skate1_city::camera::tune(shot, name_text);
         Ok(())
     }
 }

@@ -355,9 +355,25 @@ fn load_system(mounts: &MountSet) -> Result<(AudioSystem, HashMap<String, u64>, 
     world_banks.extend(splicer_banks(&root, "splicercollision.big", &COLLISION_BANKS, world_beta)?);
     let mix_map = skate2_formats::host_path::read(&skate2_formats::host_path::on_disk(&root.join("data/audio/MixMapSK8.mxb"))).map_err(|e| format!("MixMapSK8.mxb: {e}"))?;
     let grains = grain_files(&root, world_beta)?;
-    let aems = aems_files(&root, world_beta)?;
+    let mut aems = aems_files(&root, world_beta)?;
     // `skater.vlt` and the challenge Vaults the contests' audio reads `challenges` from.
-    let db = AttribDb::load_career(mounts).map_err(|e| e.to_string())?;
+    let mut db = AttribDb::load_career(mounts).map_err(|e| e.to_string())?;
+    let city_archive = mounts.dlc_archives().into_iter().find(|archive| {
+        archive.archive().find_path(r"data\skate1\audio\ambienceresident.big").is_some()
+    });
+    let mut city_volumes = None;
+    if let Some(archive) = city_archive.as_ref() {
+        if let Err(error) = skate2_core::skate1_city::ambience::graft(mounts, &mut db) {
+            eprintln!("Skate 1 San Vanelona ambience: {error}");
+        }
+        match skate2_core::skate1_city::emitters::load(mounts, archive, &mut db) {
+            Ok(emitters) => {
+                aems.emitters.banks.extend(emitters.banks);
+                city_volumes = Some(emitters.volumes);
+            }
+            Err(error) => eprintln!("Skate 1 San Vanelona emitters: {error}"),
+        }
+    }
     let (sounds, mut globals) = fe_sounds(&db);
     let mut system = AudioSystem::new();
     if let Some(pack) = beta.as_ref() {
@@ -367,10 +383,15 @@ fn load_system(mounts: &MountSet) -> Result<(AudioSystem, HashMap<String, u64>, 
     // `rw::core::filesys` for the streamed ambience beds and `ambienceresident.big`; with Skate 3
     // data linked, its own ambience data for its districts.
     let skate3 = skate2_core::skate3::linked();
-    let files = Arc::new(GameStreamFiles::new(root).with_skate3(skate3.as_ref().map(|data| data.root.clone())));
+    let files = Arc::new(GameStreamFiles::new(root)
+        .with_skate3(skate3.as_ref().map(|data| data.root.clone())).with_skate1(city_archive));
     system.set_stream_files(files.clone());
     system.set_skate3_attributes(skate3.as_deref().map(skate3_vault));
-    system.enter_world(Vault::new(Some(Box::new(VaultSource(Arc::new(db))))), fe_bank, menu_bank, world_banks, mix_map, sounds, grains, aems)?;
+    let db = Arc::new(db);
+    if let Some(volumes) = city_volumes {
+        system.set_skate1_emitters(volumes, Vault::new(Some(Box::new(VaultSource(Arc::clone(&db))))));
+    }
+    system.enter_world(Vault::new(Some(Box::new(VaultSource(db)))), fe_bank, menu_bank, world_banks, mix_map, sounds, grains, aems)?;
     Ok((system, globals, files))
 }
 
@@ -536,6 +557,8 @@ pub(crate) struct AudioWorldInput {
     pub(crate) ambience_key: u64,
     /// PC port: the key is a linked Skate 3 district's (`audio_skate3_district`).
     pub(crate) skate3_district: bool,
+    pub(crate) skate1_city: bool,
+    pub(crate) skate1_emitters: bool,
     /// PC port: that district's name (`audio_skate3_district_name`).
     pub(crate) skate3_district_name: Option<&'static str>,
     /// `GlobalData.emitterKey` (`SelectedLiveSession::audio_emitter_key`): the location's random
@@ -1091,6 +1114,8 @@ impl GameAudio {
                 reverb_key: world.reverb_key,
                 ambience_key: world.ambience_key,
                 skate3_district: world.skate3_district,
+                skate1_city: world.skate1_city,
+                skate1_emitters: world.skate1_emitters,
                 skate3_district_name: world.skate3_district_name,
                 emitter_key: world.emitter_key,
                 pedestrians: world.pedestrians.iter().map(pedestrian_data).collect(),
@@ -1109,8 +1134,14 @@ impl GameAudio {
                 world.frame, system.state.presentation.is_some_and(|p|p.0), world.player.game_speed,
                 world.player.is_rewinding, world.bail, world.hom_bail, world.player.skaters.len());
         }
+        let skate1_city = world.as_ref().is_some_and(|world| world.skate1_city);
         system.world = world;
         system.update(dt);
+        if skate1_city {
+            for (id, volume) in system.speaking_pedestrians() {
+                skate2_core::skate1_city::pedestrian::speaking_pedestrian(id, volume);
+            }
+        }
         if let AudioOutput::Dump(dump) = &mut self.output && !self.exporting.load(Ordering::Acquire) {
             use std::io::Write;
             dump.simulated += f64::from(dt);

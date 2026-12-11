@@ -361,9 +361,13 @@ pub(crate) fn run(root: &std::path::Path) -> RenderResult<()> {
         }
         skate2_core::cut_activities::mount(&mounts, &custom);
         skate2_core::skate_it::mount(&mounts, &custom);
+        skate2_core::skate1_city::mount(&mounts, &custom);
         skate2_core::custom_graphics::mount(&mounts, &custom);
         skate2_core::unlimited_tattoos::mount(&mounts, &custom);
         skate2_core::beta_trick_callouts::load(&custom);
+        if std::env::var_os("SKATE2_BETA_PROFILE_CAPTURE_PROCESS").is_none() {
+            skate2_core::beta_skate_profile::load(&custom);
+        }
         if let Err(error) = skate2_core::gap_to_meat::mount(&mounts, &custom) {
             eprintln!("Gap to Meat: {error}");
         }
@@ -1557,6 +1561,8 @@ impl LiveSkatingClient {
                 reverb_key: front_end.reverb_key,
                 ambience_key: front_end.ambience_key,
                 skate3_district: false,
+                skate1_city: false,
+                skate1_emitters: false,
                 skate3_district_name: None,
                 emitter_key: front_end.emitter_key,
                 out_of_boundary_amount: None,
@@ -1578,6 +1584,8 @@ impl LiveSkatingClient {
             reverb_key: frame.reverb_key,
             ambience_key: frame.ambience_key,
             skate3_district: self.session.audio_skate3_district(),
+            skate1_city: self.session.audio_skate1_city(),
+            skate1_emitters: self.session.audio_skate1_emitters(),
             skate3_district_name: self.session.audio_skate3_district_name(),
             emitter_key: frame.emitter_key,
             out_of_boundary_amount: frame.out_of_boundary_amount,
@@ -4586,8 +4594,9 @@ impl LiveSkatingClient {
         } else {
             self.backlogged_redraws = 0;
         }
-        Ok(changed || scene.frontend_fade_alpha != fade || scene.nis_white_alpha.to_bits() != white.to_bits()
-            || scene.fade_black_alpha.to_bits() != black.to_bits())
+        Ok(!self.session.time_travel_in_progress()
+            && (changed || scene.frontend_fade_alpha != fade || scene.nis_white_alpha.to_bits() != white.to_bits()
+                || scene.fade_black_alpha.to_bits() != black.to_bits()))
     }
 }
 

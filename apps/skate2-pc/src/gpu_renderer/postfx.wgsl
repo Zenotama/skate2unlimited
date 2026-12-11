@@ -22,11 +22,31 @@ fn sample_at(uv: vec2<f32>) -> vec4<f32> { return textureSampleLevel(source,line
 fn matrix(value: vec4<f32>) -> vec3<f32> {
     return vec3(dot(p.v[10],value),dot(p.v[11],value),dot(p.v[12],value));
 }
+fn skate1_bloom_sample(uv: vec2<f32>) -> vec4<f32> {
+    let colour = sample_at(uv);
+    let dims = vec2<i32>(textureDimensions(stencil));
+    let pixel = clamp(vec2<i32>(uv * vec2<f32>(dims)), vec2<i32>(0), dims - vec2<i32>(1));
+    // The stock skater writes coverage rather than brightness to alpha.
+    let skater = textureLoad(stencil, pixel, 0).x == 255u;
+    let brightness = clamp(dot(colour.rgb, vec3<f32>(0.3, 0.6, 0.1)) / 8.0, 0.0, 1.0);
+    return vec4<f32>(colour.rgb, select(colour.a, brightness, skater));
+}
+
 @fragment fn extract(v: Vertex) -> @location(0) vec4<f32> {
     // RenderQuad's explicit UV offset plus the Xenos-to-WGPU pixel-center
     // conversion. Downsample/Blur9 already compensate their native centers.
     let uv=v.uv+p.v[24].zw;
     let d=p.v[24].xy;
+    if p.v[25].w != 0.0 {
+        let sum = skate1_bloom_sample(uv - d) + skate1_bloom_sample(uv + vec2(d.x, -d.y))
+            + skate1_bloom_sample(uv + vec2(-d.x, d.y)) + skate1_bloom_sample(uv + d);
+        let average = sum * 0.25;
+        let threshold = p.v[25].x;
+        let bloom = clamp((average.a - threshold) / (1.0000001 - threshold), 0.0, 1.0);
+        let luminance = dot(sum.rgb, vec3<f32>(0.0375, 0.0625, 0.025));
+        return clamp(vec4<f32>(average.rgb * bloom, (sum.a * 0.5 + 1.0) * luminance),
+            vec4<f32>(0.0), vec4<f32>(1.0));
+    }
     let a=sample_at(uv+vec2(-d.x,-d.y)).rgb;
     let b=sample_at(uv+vec2(d.x,-d.y)).rgb;
     let c=sample_at(uv+vec2(-d.x,d.y)).rgb;
@@ -55,6 +75,11 @@ fn blur(uv:vec2<f32>,direction:vec2<f32>) -> vec4<f32> {
 @fragment fn combined(v:Vertex) -> @location(0) vec4<f32> {
     // Shipped combined3 shader samples only tf0 and tf1. The third level
     // remains the exposure surface; inventing a tf2 contribution is incorrect.
+    if p.v[25].w != 0.0 {
+        let fine = blur(v.uv, vec2(0.0, 1.0));
+        let broad = textureSampleLevel(low, linear_clamp, v.uv, 0.0);
+        return clamp(fine * p.v[25].x + broad * p.v[25].y, vec4(0.0), vec4(1.0));
+    }
     let radial=p.v[14].w;
     let quad_uv=v.uv+p.v[24].zw;
     let direction=vec2((quad_uv.x-0.5)*5.*radial,1.-(quad_uv.y-0.5)*5.*radial);
@@ -72,13 +97,67 @@ fn blur(uv:vec2<f32>,direction:vec2<f32>) -> vec4<f32> {
     // reflection contribution keeps the normal sign/light bloom path intact.
     // PC port: the glow's scale (`GLARE` in postfx.rs).
     let base=sample_at(v.uv+p.v[24].zw);
-    return vec4(base.rgb*p.v[15].y,base.a);
+    return vec4(base.rgb*select(p.v[15].y,1.0,p.v[25].w != 0.0),base.a);
 }
+fn skate1_lens(uv: vec2<f32>) -> vec3<f32> {
+    let sharp = sample_at(uv).rgb;
+    if p.v[16].w == 0.0 || p.v[31].y <= 1.0 { return sharp; }
+    let depth_size = vec2<i32>(textureDimensions(depth));
+    let pixel = clamp(vec2<i32>(uv * vec2<f32>(depth_size)), vec2<i32>(0), depth_size - vec2<i32>(1));
+    let depth_value = textureLoad(depth, pixel, 0);
+    let view_depth = p.v[31].x / (depth_value - p.v[31].y);
+    let blur = clamp((view_depth - p.v[16].x) * p.v[16].y, 0.0, 1.0);
+    if blur == 0.0 { return sharp; }
+    // Original focus leaves the foreground sharp. Scale the far blur against
+    // the 720p presentation rather than changing its footprint with render size.
+    let aspect = f32(textureDimensions(source).x) / f32(textureDimensions(source).y);
+    let d = vec2(1.0 / aspect, 1.0) * (p.v[16].z * blur / 720.0);
+    let axial = sample_at(uv - vec2(d.x, 0.0)).rgb + sample_at(uv + vec2(d.x, 0.0)).rgb
+        + sample_at(uv - vec2(0.0, d.y)).rgb + sample_at(uv + vec2(0.0, d.y)).rgb;
+    let diag = sample_at(uv - d).rgb + sample_at(uv + d).rgb
+        + sample_at(uv - vec2(d.x, -d.y)).rgb + sample_at(uv + vec2(d.x, -d.y)).rgb;
+    return mix(sharp, (4.0 * sharp + 2.0 * axial + diag) / 16.0, blur);
+}
+
+fn skate1_screen_aspect() -> f32 {
+    let size = vec2<f32>(textureDimensions(source));
+    return (size.x / size.y) / (16.0 / 9.0);
+}
+
+fn skate1_lens_uv(uv: vec2<f32>) -> vec2<f32> {
+    if p.v[16].w == 0.0 { return uv; }
+    let point = (uv - vec2(0.5)) * p.v[19].xy;
+    let warp = pow(dot(point, point), p.v[18].z);
+    return point * (vec2(1.0) + p.v[20].xy * warp) * p.v[20].zw + vec2(0.5);
+}
+
+fn skate1_radial_vignette(uv: vec2<f32>) -> f32 {
+    if p.v[16].w == 0.0 { return 1.0; }
+    let aspect = skate1_screen_aspect();
+    let scale = p.v[19].xy;
+    let shape = scale * vec2(aspect, 1.0);
+    let delta = (uv - vec2(0.5)) * shape;
+    let radius_squared = dot(delta, delta) * dot(scale, scale) / max(0.0001, dot(shape, shape));
+    return max(0.0, 1.0 - pow(radius_squared, p.v[18].x) * p.v[18].y);
+}
+
+fn skate1_vignette(uv: vec2<f32>, grade: vec4<f32>) -> vec4<f32> {
+    if p.v[16].w == 0.0 { return grade; }
+    let aspect = skate1_screen_aspect();
+    let shape = vec2(aspect, 1.0) * sqrt(2.0 / (aspect * aspect + 1.0));
+    let cover = vec2(min(aspect, 1.0), min(1.0 / aspect, 1.0));
+    let radius = length((uv - p.v[17].zw) * 2.0 * shape);
+    let edge = clamp((radius - p.v[17].x) * p.v[17].y, 0.0, 1.0);
+    let grunge = vec3(0.72 * edge);
+    return vec4(grade.rgb * (vec3(1.0) - clamp(edge * grunge, vec3(0.0), vec3(1.0))), grade.a);
+}
+
 @fragment fn grade(v:Vertex) -> @location(0) vec4<f32> {
-    let bloom=textureSampleLevel(low,linear_clamp,v.uv,0.).rgb;
-    let value=matrix(vec4(sample_at(v.uv).rgb*p.v[15].x+bloom,1.));
+    let lens_uv=skate1_lens_uv(v.uv);
+    let bloom=textureSampleLevel(low,linear_clamp,lens_uv,0.).rgb;
+    let value=matrix(vec4(skate1_lens(lens_uv)*p.v[15].x+bloom,1.)) * skate1_radial_vignette(v.uv);
     let uv=vec3(value.g*0.96875+0.015625,-value.r*0.96875+0.984375,value.b*0.96875+0.015625);
-    return textureSampleLevel(cube,linear_clamp,uv,0.);
+    return skate1_vignette(v.uv, textureSampleLevel(cube,linear_clamp,uv,0.));
 }
 // ICE ApplyVisualFX82847610 (visualFX_PS8212e570) writes the near/far colour
 // transform into an A8R8G8B8 intermediate before ApplyUber828334d8 samples

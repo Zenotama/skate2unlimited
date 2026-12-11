@@ -64,7 +64,10 @@ impl AdditionalWorld {
     /// it is in, the focus selections take from it alone, and BAM's collections leave as any
     /// departing collection does.
     pub(super) fn exclusive(&self) -> Option<&CollectionSpace> {
-        self.selectable().filter(|_| crate::skate3::is_district_world(&self.file) || crate::skate_it::is_world(&self.file))
+        self.selectable().filter(|_| {
+            crate::skate3::is_district_world(&self.file) || crate::skate_it::is_world(&self.file)
+                || crate::skate1_city::is_world(&self.file)
+        })
     }
 
     /// PC port: that Skate 3 world's Sim space and records, as Skate 3's `FindCollections`

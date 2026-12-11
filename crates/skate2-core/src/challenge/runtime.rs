@@ -210,6 +210,14 @@ fn clear_vars(lua: &mut Lua<World>, world: &mut World, graph: usize) {
 
 /// `cEventChangeState` delivery (its destructor, `0x828b5a50`).
 pub fn change_state_event(lua: &mut Lua<World>, world: &mut World, graph: usize, state_hash: u32) {
+    let state_hash = if state_hash == super::keys::hash32("nis_flythrough")
+        && !crate::skate1_city::destinations().is_empty()
+        && world.activities.activities.get(graph).is_some_and(|activity| crate::skate1_city::spots::is_party(activity.key))
+    {
+        super::keys::hash32("reset")
+    } else {
+        state_hash
+    };
     if state_hash == 0 || graph >= world.activities.activities.len() {
         return;
     }

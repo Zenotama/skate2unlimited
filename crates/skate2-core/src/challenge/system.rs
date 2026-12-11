@@ -580,6 +580,8 @@ pub struct World {
     /// `Sk8ChallengeSystem::CalloutManager`.
     pub callouts: CalloutManager,
     pub(crate) beta_callouts: crate::beta_trick_callouts::Career,
+    pub(crate) beta_profile_awards: u32,
+    pub(crate) skate1_city: bool,
     /// `Sk8ChallengeSystem::CrowdManager` and the `cCrowdPositionBuffer` it fills.
     pub crowds: crowd::CrowdManager,
     /// `Sk8ChallengeSystem::ServiceManager`.
@@ -899,6 +901,8 @@ impl ChallengeSystem {
                 sequence_connector: super::sequence_connector::SequenceConnectorManager::default(),
                 callouts: CalloutManager::default(),
                 beta_callouts: crate::beta_trick_callouts::Career::default(),
+                beta_profile_awards: 0,
+                skate1_city: false,
                 crowds: crowd::CrowdManager::default(),
                 services: ServiceManager::default(),
                 films: super::film::FilmManager::default(),

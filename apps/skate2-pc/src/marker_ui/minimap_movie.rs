@@ -53,8 +53,20 @@ impl super::MarkerUi {
         let start=batches.len();
         // Flatten to original stage coordinates, then apply the screen's
         // FocusRight82608748 to ALL vertices, including native custom icons.
-        flatten_projected(&self.assets,&self.minimap.root,matrix,Colour::default(),
-            (1280,720),batches,true,None)?;
+        let map = skate2_core::hud_theme::current().map();
+        use skate2_core::hud_theme::Map;
+        let city_map = self.skate1_city && matches!(map, Map::Skate1 | Map::Square)
+            && self.theme_movies.draw_city_tiles(&self.assets, map, self.minimap_frame.position,
+                self.minimap_heading, (1280, 720), batches);
+        if !city_map {
+            let alternate = if map == Map::Skate3 {
+                self.theme_movies.skate3_radar.and_then(|asset| super::hud_themes::project(&self.assets, asset, 0, &self.minimap.root, 0).ok())
+            } else {
+                None
+            };
+            flatten_projected(&self.assets, alternate.as_ref().unwrap_or(&self.minimap.root),matrix,Colour::default(),
+                (1280,720),batches,true,None)?;
+        }
         let component=self.minimap.root.children.values().find(|child|
             child.clip.properties.get("_type").map(String::as_str)==Some("MiniMapComponent"))
             .ok_or("minimap custom component absent")?;

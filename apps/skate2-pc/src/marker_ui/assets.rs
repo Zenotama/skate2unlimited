@@ -91,7 +91,7 @@ enum SuffixMatch {
     Ambiguous,
 }
 
-fn textures(bytes: &[u8]) -> RenderResult<Vec<NativeTexture>> {
+pub(super) fn textures(bytes: &[u8]) -> RenderResult<Vec<NativeTexture>> {
     let resources = Arena::split_file_resources(bytes)?;
     let arena = Arena::parse(&resources)?;
     Ok(own_texture_arena(&arena, &resources)?.textures)

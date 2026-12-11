@@ -133,6 +133,30 @@ pub(crate) fn neutral_cube() -> Vec<u8> {
     out
 }
 
+pub(crate) fn decode_skate1_cube(bytes: &[u8]) -> Option<Vec<u8>> {
+    if bytes.len() != 32 * 32 * 32 * 3 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(32 * 32 * 32 * 4);
+    let bit = |value: usize, shift: usize| (value >> shift) & 1;
+    for blue in 0..32 {
+        for inverted_red in 0..32 {
+            for green in 0..32 {
+                let r = |shift| bit(31 - inverted_red, shift);
+                let g = |shift| bit(green, shift);
+                let b = |shift| bit(31 - blue, shift);
+                let index = (r(4) << 14) | (r(3) << 13) | (r(2) << 12) | (b(4) << 11)
+                    | (r(1) << 10) | ((r(2) ^ b(3)) << 9) | (r(0) << 8) | (b(2) << 7)
+                    | (b(1) << 6) | ((r(2) ^ b(3) ^ g(4)) << 5) | (g(3) << 4)
+                    | (g(2) << 3) | (b(0) << 2) | (g(1) << 1) | g(0);
+                let i = index * 3;
+                out.extend_from_slice(&[bytes[i + 2], bytes[i + 1], bytes[i], 255]);
+            }
+        }
+    }
+    Some(out)
+}
+
 pub(crate) fn decode_cube(bytes: &[u8]) -> Option<Vec<u8>> {
     if bytes.len() != 32 * 32 * 32 * 3 {
         return None;

@@ -24,7 +24,8 @@ use std::{error::Error, fmt};
 use wgpu::util::DeviceExt;
 
 const MAX_BONES: usize = 61;
-const ROW_BYTES: usize = (MAX_BONES * 3 + 5) * 16;
+const CITY_SHADOW_OFFSET: usize = (MAX_BONES * 3 + 5) * 16;
+const ROW_BYTES: usize = CITY_SHADOW_OFFSET + 3 * 16;
 #[path = "character_stamp.rs"]
 pub(crate) mod stamp;
 #[path = "character_surface.rs"]
@@ -561,6 +562,11 @@ fn row_bytes(
     } else if matches!(family,CharacterShaderFamily::LivingWorld|CharacterShaderFamily::LivingWorldStamp) {
         return Err(CharacterGpuError::NotCharacterObject);
     }
+    if let Some(mask) = skate2_core::skate1_city::character_shadows::palette_mask(pose.rows) {
+        for (destination, value) in bytes[CITY_SHADOW_OFFSET..].chunks_exact_mut(4).zip(mask) {
+            destination.copy_from_slice(&value.to_ne_bytes());
+        }
+    }
     Ok(bytes)
 }
 
@@ -794,7 +800,7 @@ fn character_pipeline(
 /// `OffsetPos(half4(0, 0.8, 0, 2), In.Pos)`); the including shader declares
 /// its own `palette` binding.
 pub(super) const SKINNING: &str = r"
-struct Palette { rows: array<vec4<f32>, 183>, living_world: array<vec4<f32>,5> }
+struct Palette { rows: array<vec4<f32>, 183>, living_world: array<vec4<f32>,5>, city_shadow: array<vec4<u32>,3> }
 fn blend_row(indices: vec4<u32>, weights: vec4<f32>, row: u32) -> vec4<f32> {
     var value = weights.x * palette.rows[indices.x + row];
     value += weights.y * palette.rows[indices.y + row];

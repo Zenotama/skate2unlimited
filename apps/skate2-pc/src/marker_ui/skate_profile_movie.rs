@@ -122,6 +122,7 @@ impl Slider {
 pub(super) struct SkateProfileMovie {
     pub root: Option<Clip>,
     shown: Option<View>,
+    outro_view: Option<View>,
     pending: bool,
     /// The screen's `IntroComplete` since the last take.
     pub intro: bool,
@@ -134,6 +135,10 @@ pub(super) struct SkateProfileMovie {
 }
 
 impl SkateProfileMovie {
+    pub(super) fn view(&self) -> Option<&View> {
+        self.shown.as_ref().or(self.outro_view.as_ref())
+    }
+
     pub const fn pending(&self) -> bool {
         self.pending
     }
@@ -151,14 +156,22 @@ impl SkateProfileMovie {
             (None, None) => {}
             (Some(old), Some(new)) if old.instance == new.instance => {
                 if !self.pending && old != *new {
-                    self.follow(assets, &old, new)?;
+                    let retail = |mut view: View| {
+                        if view.tab != 1 {
+                            view.tab = STATS_TAB;
+                        }
+                        view
+                    };
+                    self.follow(assets, &retail(old), &retail(new.clone()))?;
                 }
             }
             (_, Some(_)) => {
+                self.outro_view = None;
                 self.pending = true;
                 self.intro = false;
             }
-            (Some(_), None) => {
+            (Some(previous), None) => {
+                self.outro_view = Some(previous);
                 if !std::mem::take(&mut self.pending)
                     && let Some(root) = self.root.as_mut()
                 {
@@ -207,6 +220,7 @@ impl SkateProfileMovie {
                 "IntroComplete" => self.intro = true,
                 "OutroComplete" => {
                     self.root = None;
+                    self.outro_view = None;
                     self.destroyed = true;
                 }
                 _ => return Err(format!("untranslated skate.Profile callback {call}").into()),

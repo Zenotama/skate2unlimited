@@ -955,6 +955,9 @@ fn grant_award(_: &mut Lua<World>, world: &mut World, call: &NativeCall) -> R {
     let completion = &mut world.signpost.completion;
     completion.award_unlocked = true;
     completion.award = binding::get_int(call, 0);
+    if (0..crate::beta_skate_profile::AWARDS.len() as i32).contains(&completion.award) {
+        world.beta_profile_awards |= 1 << completion.award;
+    }
     Ok(Vec::new())
 }
 

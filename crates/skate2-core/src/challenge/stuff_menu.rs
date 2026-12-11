@@ -55,7 +55,9 @@ pub mod category {
     pub const SKATE3_FIRST_AREA: i32 = 26;
     /// `eFEStuffMenuCategory_Max`, past the port's Skate 3 areas.
     pub const SKATE_IT: i32 = 38;
-    pub const MAX: i32 = 39;
+    pub const SKATE1: i32 = 39;
+    pub const SKATE1_SPOTS: i32 = 40;
+    pub const MAX: i32 = 41;
 }
 use category as cat;
 
@@ -91,7 +93,9 @@ const SUB_CATEGORIES: [&[i32]; CATEGORIES] = [
     &[],
     &[],
     &[19, 20, 21, 22, 23],
-    &[24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, cat::SKATE_IT],
+    &[24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, cat::SKATE_IT, cat::SKATE1, cat::SKATE1_SPOTS],
+    &[],
+    &[],
     &[],
     &[],
     &[],
@@ -163,6 +167,8 @@ pub const CATEGORY_HAL: [&str; CATEGORIES] = [
     "ID_COMMON_UNKNOWN",
     "ID_COMMON_UNKNOWN",
     "ID_COMMON_UNKNOWN",
+    "#Skate 1 San Vanelona",
+    "#Skate 1 Own the Spot",
 ];
 
 /// `GetCategoryHAL` of the root, and the title the screen's constructor gives the Stuff panel.
@@ -353,7 +359,7 @@ pub enum Selection {
     /// PC port: a linked Skate 3 district's teleport (its `fe_locations` key in Skate 3's
     /// database).
     Skate3Location(u64),
-    SkateItLocation(u64),
+    ImportedLocation(u64),
 }
 
 /// `Sk8::FE::FEStuffMenu`.
@@ -500,6 +506,14 @@ impl StuffMenu {
         self.clear(cat::SKATE_IT);
         for spot in crate::skate_it::destinations() {
             self.push(cat::SKATE_IT, spot.title.clone(), spot.key);
+        }
+        self.clear(cat::SKATE1);
+        for spot in crate::skate1_city::destinations() {
+            self.push(cat::SKATE1, spot.label.clone(), spot.key);
+        }
+        self.clear(cat::SKATE1_SPOTS);
+        for key in crate::skate1_city::spots::keys(false).filter(|&key| world.activities.find(key).is_some()) {
+            self.push(cat::SKATE1_SPOTS, title(world, key), key);
         }
         self.populate_property(world);
     }
@@ -752,6 +766,8 @@ impl StuffMenu {
             cat::DOWNLOADED => {
                 let skate3 = SKATE3_DISTRICTS.iter().filter(|&&district| !self.items(district).is_empty()).count();
                 skate3 + usize::from(!self.items(cat::SKATE_IT).is_empty())
+                    + usize::from(!self.items(cat::SKATE1).is_empty())
+                    + usize::from(!self.items(cat::SKATE1_SPOTS).is_empty())
                     + if self.items(cat::DLC_SPAWN_POINTS).is_empty() {
                         0
                     } else if self.items(cat::DLC_CAREER).is_empty() {
@@ -807,8 +823,14 @@ impl StuffMenu {
 
     /// `GetCategoryHAL` (`0x8261cb48`).
     pub fn category_hal(&mut self, world: &World, category: i32) -> MenuText {
-        if category == cat::SKATE_IT {
-            return MenuText::Copied(format!("{} ({})", crate::skate_it::TITLE, self.items(category).len()));
+        let imported_title = match category {
+            cat::SKATE_IT => Some(crate::skate_it::TITLE),
+            cat::SKATE1 => Some(crate::skate1_city::TITLE),
+            cat::SKATE1_SPOTS => Some(crate::skate1_city::spots::TITLE),
+            _ => None,
+        };
+        if let Some(title) = imported_title {
+            return MenuText::Copied(format!("{title} ({})", self.items(category).len()));
         }
         if let Some(index) = SKATE3_DISTRICTS.iter().position(|&district| district == category) {
             let count = self.num_sub_menu_items(world, category);
@@ -833,7 +855,7 @@ impl StuffMenu {
         match self.level() {
             cat::LEAF | cat::ROOT | cat::MAX | cat::CREATE_A_SPOTS => MenuText::Empty,
             // A Skate 3 teleport's title is Skate 3's text itself.
-            level if level == cat::SKATE_IT || SKATE3_DISTRICTS.contains(&level) => {
+            level if matches!(level, cat::SKATE_IT | cat::SKATE1 | cat::SKATE1_SPOTS) || SKATE3_DISTRICTS.contains(&level) => {
                 self.items(level).get(index).map_or(MenuText::Empty, |item| MenuText::Copied(item.hal_id.clone()))
             }
             level => self
@@ -893,7 +915,7 @@ impl StuffMenu {
             || self.num_sub_menu_items(world, level) == 0
             || level == cat::HALL_OF_MEAT
             || SKATE3_DISTRICTS.contains(&level)
-            || level == cat::SKATE_IT
+            || matches!(level, cat::SKATE_IT | cat::SKATE1)
         {
             return;
         }
@@ -933,7 +955,7 @@ impl StuffMenu {
                 | cat::SPAWN_POINTS
                 | cat::DLC_SPAWN_POINTS => Selection::Location(key),
                 cat::CREATE_A_SPOTS => Selection::Unported,
-                cat::SKATE_IT => Selection::SkateItLocation(key),
+                cat::SKATE_IT | cat::SKATE1 => Selection::ImportedLocation(key),
                 level if SKATE3_DISTRICTS.contains(&level) => Selection::Skate3Location(key),
                 cat::ROOT | cat::HALL_OF_MEAT => Selection::None,
                 _ if world.activities.find(key).is_none() => Selection::None,
@@ -1015,7 +1037,7 @@ pub enum Info {
     Property(u64),
     /// PC port: a linked Skate 3 district's teleport.
     Skate3Location(u64),
-    SkateItLocation(u64),
+    ImportedLocation(u64),
 }
 
 /// A popup the map opens (`FrontEndManager::OpenPopup`, its `gPopupTemplate` `0x82fdbc58` row):
@@ -1074,7 +1096,7 @@ pub enum MapAction {
     /// PC port: a linked Skate 3 district's teleport (`crate::skate3::Skate3Data::spot`), into
     /// the district as an additional world.
     TeleportSkate3(u64),
-    TeleportSkateIt(u64),
+    TeleportImported(u64),
 }
 
 /// The map's input: the menu picker's up and down, A (keycode 2, `OnMenuSelect`), B (3) and
@@ -1359,7 +1381,7 @@ impl ChallengeMap {
                         Selection::Challenge(key) => self.trigger_info(Info::Challenge(key)),
                         Selection::Location(key) => self.trigger_info(Info::Location(key)),
                         Selection::Skate3Location(key) => self.trigger_info(Info::Skate3Location(key)),
-                        Selection::SkateItLocation(key) => self.trigger_info(Info::SkateItLocation(key)),
+                        Selection::ImportedLocation(key) => self.trigger_info(Info::ImportedLocation(key)),
                         Selection::Property(key) => self.trigger_info(Info::Property(key)),
                         Selection::HallOfMeat => {
                             // TriggerHomPanel8265f308: states70,40; APT
@@ -1472,7 +1494,7 @@ impl ChallengeMap {
         match self.info {
             Some(Info::Location(key)) => MapAction::TeleportLocation(key),
             Some(Info::Skate3Location(key)) => MapAction::TeleportSkate3(key),
-            Some(Info::SkateItLocation(key)) => MapAction::TeleportSkateIt(key),
+            Some(Info::ImportedLocation(key)) => MapAction::TeleportImported(key),
             Some(Info::Property(key)) => MapAction::TeleportChallenge(key),
             Some(Info::Challenge(key)) => {
                 if self.menu.populate_active {
@@ -1515,8 +1537,9 @@ impl ChallengeMap {
                 .db
                 .layout_text(class::FE_LOCATIONS, key, 2)
                 .map_or(MenuText::Empty, |name| MenuText::Copied(name.to_owned())),
-            Info::SkateItLocation(key) => crate::skate_it::destination(key)
-                .map_or(MenuText::Empty, |spot| MenuText::Copied(spot.title.clone())),
+            Info::ImportedLocation(key) => crate::skate_it::destination(key).map(|spot| spot.title.clone())
+                .or_else(|| crate::skate1_city::destination(key).map(|spot| spot.label.trim_start_matches('#').to_owned()))
+                .map_or(MenuText::Empty, MenuText::Copied),
             Info::Skate3Location(key) => crate::skate3::linked()
                 .and_then(|data| data.spot(key).map(|(_, spot)| spot.title.clone()))
                 .map_or(MenuText::Empty, MenuText::Copied),
@@ -1547,7 +1570,7 @@ impl ChallengeMap {
                 option: self.info_option(world),
                 property: match info {
                     Info::Property(key) => Some(property_view(world, key)),
-                    Info::Challenge(_) | Info::Location(_) | Info::Skate3Location(_) | Info::SkateItLocation(_) => None,
+                    Info::Challenge(_) | Info::Location(_) | Info::Skate3Location(_) | Info::ImportedLocation(_) => None,
                 },
             }),
             letterbox: self.letterbox,

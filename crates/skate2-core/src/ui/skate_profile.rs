@@ -81,6 +81,8 @@ const TABS: i32 = 2;
 /// What the screen shows.
 #[derive(Clone, Debug, PartialEq)]
 pub struct View {
+    pub beta: Option<crate::beta_skate_profile::Snapshot>,
+    pub award_column: usize,
     /// Each opening's own screen.
     pub instance: u32,
     /// `skateProfile.m_iCurrentTab`.
@@ -118,7 +120,13 @@ impl Controller {
     pub fn open(&mut self, lists: Lists) {
         self.instance = self.instance.wrapping_add(1);
         self.ready = false;
-        self.view = Some(View { instance: self.instance, tab: STATS_TAB, selected: 0, lists });
+        self.view = Some(View { beta: None, award_column: 0, instance: self.instance, tab: STATS_TAB, selected: 0, lists });
+    }
+
+    pub(crate) fn attach_beta(&mut self, snapshot: crate::beta_skate_profile::Snapshot) {
+        if let Some(view) = &mut self.view {
+            view.beta = Some(snapshot);
+        }
     }
 
     #[must_use]
@@ -159,12 +167,27 @@ impl Controller {
         // `NextTab` and `PreviousTab` wrap, and `RefreshTabs` repopulates from the first row.
         if input.right_shift_released || input.left_shift_released {
             self.sounds.push(TAB);
-            view.tab = if input.right_shift_released { (view.tab + 1) % TABS } else { (view.tab + TABS - 1) % TABS };
+            let tabs = if view.beta.is_some() { 4 } else { TABS };
+            view.tab = if input.right_shift_released { (view.tab + 1) % tabs } else { (view.tab + tabs - 1) % tabs };
             view.selected = 0;
+            view.award_column = 0;
             return false;
         }
         // `NextValue` and `PrevValue` sound even where the row stops.
-        let last = view.rows().len().saturating_sub(1);
+        let last = match view.tab {
+            2 => 12,
+            3 => {
+                if input.left {
+                    view.award_column = view.award_column.saturating_sub(1);
+                    self.sounds.push("FE_SOUND_CORE_NAV_LEFT");
+                } else if input.right {
+                    view.award_column = (view.award_column + 1).min(4);
+                    self.sounds.push("FE_SOUND_CORE_NAV_RIGHT");
+                }
+                2
+            }
+            _ => view.rows().len().saturating_sub(1),
+        };
         if input.up {
             self.sounds.push(NAV_UP);
             view.selected = view.selected.saturating_sub(1);

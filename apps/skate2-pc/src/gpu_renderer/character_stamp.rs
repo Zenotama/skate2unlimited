@@ -635,6 +635,18 @@ fn csm_shadow(world:vec4<f32>)->f32{
     return csm_shadow_parameters(world,stamp.attributes[0].x,stamp.attributes[0].z);
 }
 fn world_shadow_value(world:vec4<f32>)->f32{
+    if palette.city_shadow[2].w == 0x5331484du {
+        let sun = normalize(vec3<f32>(-0.79771, -0.443888, -0.408195));
+        let right = cross(sun, vec3<f32>(0.0, 1.0, 0.0));
+        let up = cross(sun, right);
+        let position = vec2<f32>(dot(right, world.xyz), dot(up, world.xyz));
+        let cell = vec2<i32>(floor((position - bitcast<vec2<f32>>(palette.city_shadow[1].zw)) * 5.0));
+        if all(cell >= vec2<i32>(0)) && all(cell < vec2<i32>(12, 16)) {
+            let index = u32(cell.y * 12 + cell.x);
+            let word = palette.city_shadow[index / 128u][(index / 32u) % 4u];
+            return f32(1u - ((word >> (index % 32u)) & 1u));
+        }
+    }
     let p=vec2<f32>(dot(world_shadow.rows[0],world),dot(world_shadow.rows[1],world));
     let depth=dot(world_shadow.rows[2],world);
     let moments=textureSample(shadow_world,world_sampler,p*vec2<f32>(.5,-.5)+vec2<f32>(.5)).xy;

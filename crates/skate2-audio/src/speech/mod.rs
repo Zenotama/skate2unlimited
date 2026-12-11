@@ -504,6 +504,10 @@ impl Sk8SpeechSystem {
     }
 
     /// `mSpeakingPedInfo[stream]`.
+    pub(crate) fn speaking_pedestrians(&self) -> impl Iterator<Item = (u32, i32)> + '_ {
+        self.speaking_ped_info.iter().map(|ped| (ped.pedestrian_id, ped.current_volume))
+    }
+
     pub fn speaking_ped_info_mut(&mut self, stream: usize) -> Option<&mut PedestrianSpeechInfo> {
         self.speaking_ped_info.get_mut(stream)
     }

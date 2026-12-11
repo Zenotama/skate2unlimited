@@ -78,6 +78,11 @@ pub(crate) fn destination(key: u64) -> Option<&'static Destination> {
     destinations().iter().find(|spot| spot.key == key)
 }
 
+pub(crate) fn travel_destination(key: u64) -> Option<(&'static str, [f32; 16])> {
+    destination(key).map(|spot| (spot.world.as_str(), spot.transform))
+        .or_else(|| crate::skate1_city::destination(key).map(|spot| (crate::skate1_city::WORLD, spot.transform)))
+}
+
 /// These worlds use Skate 2's spatial focus on their own stream data.
 pub fn is_world(world: &str) -> bool {
     DESTINATIONS.get().is_some()

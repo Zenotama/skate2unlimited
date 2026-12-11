@@ -92,6 +92,20 @@ fn skate3_layer(guid: u64) -> Option<usize> {
     words.iter().position(|&candidate| candidate == word)
 }
 
+fn skate1_layer(guid: u64) -> Option<usize> {
+    let [a, b, c, d, e, f, g, h] = guid.to_be_bytes();
+    if [e, f, g, h] != *b"S1LY" { return None; }
+    match u32::from_be_bytes([a, b, c, d]) {
+        2 => Some(2),
+        5 => Some(3),
+        15 => Some(7),
+        16 => Some(8),
+        18 => Some(10),
+        19 => Some(11),
+        _ => None,
+    }
+}
+
 /// `WorldPainter::eCameras_Race`.
 pub(crate) const CAMERAS_RACE: usize = 12;
 
@@ -104,6 +118,7 @@ struct TileHandle {
     layers: [Option<WorldPainterLayerAsset>; 32],
     /// PC port: a linked Skate 3 district's layers at the tile ([`SKATE3_LAYER_NAMES`]).
     skate3: [Option<WorldPainterLayerAsset>; 19],
+    skate1: [Option<WorldPainterLayerAsset>; 12],
     // Native pLayerMan identity is implicit in this owning map, no second owner.
 }
 struct KeyCache {
@@ -172,6 +187,7 @@ impl WorldPainterLayerMan {
                     offset,
                     layers: std::array::from_fn(|_| None),
                     skate3: std::array::from_fn(|_| None),
+                    skate1: std::array::from_fn(|_| None),
                 },
             );
         }
@@ -181,6 +197,10 @@ impl WorldPainterLayerMan {
                 .get_mut(&key)
                 .expect("existing or newly published tile")
                 .layers[layer] = Some(asset);
+        } else if let Some(layer) = skate1_layer(guid) {
+            if let Some(tile) = self.tiles.get_mut(&key) {
+                tile.skate1[layer] = Some(asset);
+            }
         } else if crate::skate3::linked().is_some() {
             static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
             let layer = skate3_layer(guid);
@@ -213,18 +233,18 @@ impl WorldPainterLayerMan {
             // PC port: a linked Skate 3 district's layer leaves its own slot; any other layer
             // Skate 2 does not know leaves its tile as it was. The tile goes with its last layer
             // of either game, or every district's tiles would stay.
-            if crate::skate3::linked().is_some() {
-                if let Some(layer) = skate3_layer(guid) {
-                    tile.skate3[layer] = None;
-                }
-                if tile.layers.iter().chain(&tile.skate3).all(Option::is_none) {
-                    self.tiles.remove(&key);
-                }
+            if let Some(layer) = skate1_layer(guid) {
+                tile.skate1[layer] = None;
+            } else if let Some(layer) = skate3_layer(guid) {
+                tile.skate3[layer] = None;
+            }
+            if tile.layers.iter().chain(&tile.skate3).chain(&tile.skate1).all(Option::is_none) {
+                self.tiles.remove(&key);
             }
             return Ok(());
         };
         tile.layers[layer] = None;
-        if tile.layers.iter().chain(&tile.skate3).all(Option::is_none) {
+        if tile.layers.iter().chain(&tile.skate3).chain(&tile.skate1).all(Option::is_none) {
             self.tiles.remove(&key);
         }
         Ok(())
@@ -268,6 +288,21 @@ impl WorldPainterLayerMan {
     /// Skate 3 layer, `DoQuadTreeLookup`, then the dictionary entry's whole 64-bit key, which
     /// names the region's collection directly (Skate 3 has no palette). 0 for a missing tile,
     /// layer or tree, or the -1 miss, as TU3 returns.
+    pub(crate) fn try_skate1_key(
+        &self, layer: usize, position: [f32; 2],
+    ) -> Result<u64, WorldPainterLayerError> {
+        let key = tile_id([position[0], position[1], position[0], position[1]], [128.0; 4])?;
+        let Some(asset) = self.tiles.get(&key).and_then(|tile| tile.skate1.get(layer))
+            .and_then(Option::as_ref) else { return Ok(0) };
+        let Some(index) = asset.dictionary_lookup(position).map_err(WorldPainterLayerError::Source)?
+            .filter(|&index| index != u16::MAX) else { return Ok(0) };
+        let id = asset.region_word(index).map_err(WorldPainterLayerError::Source)?;
+        static KEYS: std::sync::OnceLock<BTreeMap<u32, u64>> = std::sync::OnceLock::new();
+        let keys = KEYS.get_or_init(|| crate::skate1_city::palette::SKATE1_PALETTE.iter()
+            .map(|&(word, name)| (word, string_hash64(name))).collect());
+        Ok(keys.get(&id).copied().unwrap_or_default())
+    }
+
     pub(crate) fn try_skate3_key(
         &self,
         layer: usize,

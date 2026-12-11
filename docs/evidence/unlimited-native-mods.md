@@ -33,3 +33,13 @@ SkateLighting uses the companion's sun, ambient, sky textures, fog, bloom, expos
 Beta Trick Callouts uses the October pack's contest definitions, trigger times and announcer PCM. Challenge script handlers and normal scoring events feed one callout state per career world. The original October layout draws as part of the native HUD.
 
 The Windows release Cargo check passed for this batch. In-game verification of the Mods list remains pending.
+
+## Beta Skate Profile, HUD, and San Vanelona
+
+Beta Skate Profile uses the October movie and artwork with the Rust session's statistics, milestones, equipment awards and profile portrait.
+
+HUD exposes independent layout, map, menu and screen-edge preferences. The source port renders themes from their local companions, with the Minimalist layout in the gameplay HUD, main menu and pause screen, and the corresponding Edit Skater panel styling.
+
+San Vanelona mounts an additional world with exclusive simulation and presentation selection. The world switch resets the departing living-world population and retains the local stance on Time Travel. Twenty solo and twenty-six Party Play Own the Spot configurations read their original timers and starts through the mounted companion. Regional population counts and audio keys come from the city's streamed painter data. The pedestrian and traffic rosters use the typed recipe loader, and Skate pedestrian palettes use the original clip data with separate timing for each running pedestrian. The renderer consumes the local height maps, reflection cubemaps, camera profiles, colour cubes and bloom settings.
+
+The source migration covers the installed modules. The Mods menu inventories activated native ports and their companions. Per-feature visual, challenge and runtime parity still requires gameplay. The isolated experimental Skate 1 paper map and Skate 3 menu preview builds remain a separate line of work.

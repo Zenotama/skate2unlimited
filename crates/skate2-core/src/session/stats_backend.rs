@@ -413,6 +413,11 @@ impl StatsBackend {
 }
 
 impl LocalBackendOwner {
+    pub(crate) fn beta_profile_diy(&self) -> Option<crate::beta_skate_profile::Diy> {
+        let stats = self.statistics.lock().ok()?;
+        Some(crate::beta_skate_profile::Diy::from_stats(stats.dmo_statistics, &stats.movable_object_times))
+    }
+
     /// The skate.Profile rows: each visible statistic's `GetStatsValue` and each personal best's
     /// `GetPersonalBestsValue`, with `Stats.GetTotalCashEarned` (statistic 10). Statistic 8 takes
     /// the deck count first, as `GetStatsValue(8)` stores it.

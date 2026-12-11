@@ -271,6 +271,7 @@ impl PedestrianCensusFrame<'_> {
                     self.painter,
                     self.cvars,
                     &mut LiveCensusRandom(self.random),
+                    self.recipe_man,
                 )
                 .map_err(error)?;
             let Some(target) = target else {

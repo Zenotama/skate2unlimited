@@ -3643,21 +3643,22 @@ fn bind_runtime_material_attributes(
         .collect::<BTreeSet<_>>();
     let bindings = load_material_attribute_bindings(mounts, &keys)?;
     let mut bound = 0;
-    for effect in scene
-        .resident_collections_mut()
+    for material in scene.resident_collections_mut()
         .flat_map(|collection| &mut collection.arenas)
         .flat_map(|arena| &mut arena.materials)
-        .filter_map(|material| material.effect.as_mut())
     {
-        let Some(key) = effect.attribute_class_id.zip(effect.material_variant_id) else {
-            continue;
-        };
-        effect.binding = Some(
-            bindings
-                .get(&key)
-                .ok_or("runtime material has no attribute binding")?
-                .clone(),
-        );
+        let Some(effect) = material.effect.as_mut() else { continue };
+        let Some(key) = effect.attribute_class_id.zip(effect.material_variant_id) else { continue };
+        let mut binding = bindings.get(&key).ok_or("runtime material has no attribute binding")?.clone();
+        let has = |name| material.channels.iter().any(|channel| channel.shader_input == name);
+        if has("skate1FinancialGlass") {
+            binding.manifest_name = if has("skate1GlassDecal") { "decalenvironment" } else { "baseenvironment" }.into();
+        } else if has("skate1Diffuse") && matches!(effect.serialized_name.as_str(),
+            "incandescent.transparent" | "incandescent.incandescentzbias")
+        {
+            binding.manifest_name = "transparentdefaultenvironment".into();
+        }
+        effect.binding = Some(binding);
         bound += 1;
     }
     Ok(bound)
@@ -12843,6 +12844,13 @@ fn load_runtime_presentation_scene_at(mounts:&MountSet,location_name:&str,focus:
 /// and textures. AddRenderInstance827e4f00 gives these ordinary world entities;
 /// only the sky and occlusion test receive special entity types.
 /// `material_test.rx2` remains omitted: its only instance is never rendered.
+const SKATE1_LOOSE_PRESENTATION: &[&str] = &[
+    r"data\content\world\skate1\models\DIST_skybox_Textures.rx2",
+    r"data\content\world\skate1\models\DIST_skybox.rx2",
+    r"data\content\world\skate1\models\DIST_ProxyWorld_Textures.rx2",
+    r"data\content\world\skate1\models\DIST_ProxyWorld.rx2",
+];
+
 const LOOSE_PRESENTATION_ASSETS: [&str; 4] = [
     "data\\content\\world\\models\\DIST_skybox_Textures.rx2",
     "data\\content\\world\\models\\DIST_skybox.rx2",
@@ -12890,13 +12898,15 @@ pub(crate) fn sync_loose_world(
     scene: &mut PresentationScene,
     mounts: &MountSet,
     district: Option<&'static skate2_core::skate3::DistrictSpec>,
+    skate1: bool,
 ) -> bool {
-    let paths: &[&str] = district.map_or(&LOOSE_PRESENTATION_ASSETS[..], |spec| spec.loose);
+    let paths = if skate1 { SKATE1_LOOSE_PRESENTATION }
+        else { district.map_or(&LOOSE_PRESENTATION_ASSETS[..], |spec| spec.loose) };
     let wanted = loose_world_id(paths);
     if scene.loose.iter().any(|collection| collection.id == wanted) {
         return false;
     }
-    let worlds: Vec<u64> = std::iter::once(&LOOSE_PRESENTATION_ASSETS[..])
+    let worlds: Vec<u64> = [&LOOSE_PRESENTATION_ASSETS[..], SKATE1_LOOSE_PRESENTATION].into_iter()
         .chain(skate2_core::skate3::district_specs().into_iter().map(|spec| spec.loose))
         .map(loose_world_id)
         .collect();

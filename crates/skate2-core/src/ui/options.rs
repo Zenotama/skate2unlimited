@@ -68,6 +68,8 @@ pub enum Page {
     Options,
     Audio,
     Video,
+    Theme,
+    CityMap,
     /// `eSk8FEGameOptionsScreen_ControlSettings`.
     Control,
     /// PC port addition.
@@ -104,6 +106,10 @@ pub enum Row {
     MusicPlayer,
     AudioSettings,
     VideoSettings,
+    ThemeSettings,
+    CityMapSettings,
+    CityMap(crate::skate1_city::settings::Setting),
+    Theme(crate::hud_theme::Setting),
     /// `eSk8FEGameOption_ControlSettings`: the Control Settings page.
     ControlSettings,
     /// PC port addition: the Display Settings page.
@@ -199,7 +205,7 @@ impl Row {
             Self::MusicPlayer | Self::AudioSettings | Self::VideoSettings | Self::ControlSettings | Self::DisplaySettings
             | Self::OnlineSettings | Self::StickSettings | Self::LeftStick | Self::RightStick | Self::ResetSticks
             | Self::PhysicsSettings | Self::WeatherSettings | Self::PollingDelay
-            | Self::PostFxMenu | Self::LightingPage(_) => "option",
+            | Self::PostFxMenu | Self::LightingPage(_) | Self::ThemeSettings | Self::CityMapSettings => "option",
             Self::SfxVolume | Self::DialogueVolume | Self::MusicVolume | Self::RainVolume => "slider",
             Self::StickDeadzone | Self::StickAntiDeadzone | Self::TriggerThreshold | Self::InputDelay
             | Self::FieldOfView | Self::Brightness => "morph",
@@ -208,7 +214,7 @@ impl Row {
             | Self::MiniMap | Self::Hud | Self::OffboardYAxis | Self::Vibration | Self::ShowLobbyChat
             | Self::ShowGhostPlayers | Self::SkateDuringTurnWait | Self::StickMultiplier | Self::PhysicsMode | Self::Difficulty
             | Self::Weather | Self::PuddlePhysics | Self::OnlineSpeed | Self::ShuvBounce | Self::PollingRate
-            | Self::BackgroundInput | Self::BetaMenuAudio | Self::BetaWorldAudio | Self::BetaOffboard | Self::Lighting(_) => "selector",
+            | Self::BackgroundInput | Self::BetaMenuAudio | Self::BetaWorldAudio | Self::BetaOffboard | Self::Lighting(_) | Self::Theme(_) | Self::CityMap(_) => "selector",
         }
     }
     /// `gGameOptionsItems`' title id; the PC rows carry literal text.
@@ -218,6 +224,10 @@ impl Row {
             Self::MusicPlayer => "ID_GAMESETTINGS_MUSICPLAYER",
             Self::AudioSettings => "ID_GAMESETTINGS_AUDIO_SETTINGS",
             Self::VideoSettings => "Gameplay Settings",
+            Self::ThemeSettings => "Theme Settings",
+            Self::CityMapSettings => "Map Settings",
+            Self::CityMap(setting) => setting.title(),
+            Self::Theme(setting) => setting.title(),
             Self::ControlSettings => "ID_GAMESETTINGS_CONTROL_SETTINGS",
             Self::DisplaySettings => "Display Settings",
             Self::OnlineSettings => "Online Settings",
@@ -317,15 +327,14 @@ const BETA_AUDIO: &[Row] = &[
 ];
 /// `gGameOptionsScreens` rows 7, 3 and 5 without `eSk8FEGameOption_VideoCalibration`, whose
 /// FE state 0 calibration screen is not ported. The PC Field of View row is last, in a game only.
-const VIDEO_MAIN_MENU: &[Row] = &[Row::Subtitles, Row::WeatherSettings, Row::OnlineSpeed];
+const VIDEO_MAIN_MENU: &[Row] = &[Row::Subtitles, Row::ThemeSettings, Row::WeatherSettings, Row::OnlineSpeed];
 const VIDEO_GAME: &[Row] =
-    &[Row::CameraAngle, Row::GrindTransparency, Row::Subtitles, Row::WeatherSettings, Row::OnlineSpeed, Row::FieldOfView];
+    &[Row::CameraAngle, Row::GrindTransparency, Row::Subtitles, Row::ThemeSettings, Row::WeatherSettings, Row::OnlineSpeed, Row::FieldOfView];
 const VIDEO_FREESKATE: &[Row] = &[
     Row::CameraAngle,
     Row::GrindTransparency,
     Row::Subtitles,
-    Row::MiniMap,
-    Row::Hud,
+    Row::ThemeSettings,
     Row::WeatherSettings,
     Row::OnlineSpeed,
     Row::FieldOfView,
@@ -341,6 +350,28 @@ const CONTROL: &[Row] = &[
     Row::PollingDelay,
 ];
 /// PC port addition: when a tick's poll reads the pads, and how long before it.
+const THEME: &[Row] = &[
+    Row::Theme(crate::hud_theme::Setting::Layout),
+    Row::Theme(crate::hud_theme::Setting::Map),
+    Row::Theme(crate::hud_theme::Setting::Menu),
+    Row::Theme(crate::hud_theme::Setting::ScreenEdges),
+    Row::CityMapSettings,
+];
+const THEME_IN_GAME: &[Row] = &[
+    Row::MiniMap, Row::Hud, THEME[0], THEME[1], THEME[2], THEME[3], Row::CityMapSettings,
+];
+const CITY_MAP: &[Row] = &[
+    Row::CityMap(crate::skate1_city::settings::Setting::Pedestrians),
+    Row::CityMap(crate::skate1_city::settings::Setting::Traffic),
+    Row::CityMap(crate::skate1_city::settings::Setting::PedestrianRoster),
+    Row::CityMap(crate::skate1_city::settings::Setting::TrafficRoster),
+    Row::CityMap(crate::skate1_city::settings::Setting::PositionalAmbience),
+    Row::CityMap(crate::skate1_city::settings::Setting::FollowCamera),
+    Row::CityMap(crate::skate1_city::settings::Setting::Lens),
+    Row::CityMap(crate::skate1_city::settings::Setting::Exposure),
+    Row::CityMap(crate::skate1_city::settings::Setting::Gates),
+];
+
 const POLLING_DELAY: &[Row] = &[Row::PollingRate, Row::InputDelay];
 const STICK_SETTINGS: &[Row] = &[Row::LeftStick, Row::RightStick, Row::ResetSticks];
 const STICK: &[Row] = &[Row::StickMultiplier, Row::StickDeadzone, Row::StickAntiDeadzone];
@@ -435,10 +466,12 @@ pub struct Snapshot {
     pub beta_audio: Option<[bool; 2]>,
     pub beta_offboard: Option<bool>,
     pub lighting: Option<crate::skate_lighting::Preferences>,
+    pub hud_theme: crate::hud_theme::Preferences,
+    pub city_map_installed: bool,
 }
 impl Snapshot {
     #[must_use]
-    pub const fn rows(&self) -> &'static [Row] {
+    pub fn rows(&self) -> &'static [Row] {
         match self.page {
             Page::Hidden => &[],
             Page::Options => match (self.in_game, self.skate3_linked) {
@@ -454,6 +487,11 @@ impl Snapshot {
                 VideoScreen::Game => VIDEO_GAME,
                 VideoScreen::FreeSkate => VIDEO_FREESKATE,
             },
+            Page::Theme => {
+                let rows = if self.in_game { THEME_IN_GAME } else { THEME };
+                if self.city_map_installed { rows } else { &rows[..rows.len() - 1] }
+            }
+            Page::CityMap => CITY_MAP,
             Page::Control => CONTROL,
             Page::Display if self.lighting.is_some() => LIGHTING_DISPLAY,
             Page::Display => DISPLAY,
@@ -494,6 +532,8 @@ impl Snapshot {
         match self.page {
             Page::Audio => "ID_GAMESETTINGS_AUDIO_SETTINGS",
             Page::Video => "Gameplay Settings",
+            Page::Theme => "Theme Settings",
+            Page::CityMap => "Map Settings",
             Page::Control => "ID_GAMESETTINGS_CONTROL_SETTINGS",
             Page::Display => "Display Settings",
             Page::PostFx => "PostFX",
@@ -744,6 +784,8 @@ impl Controller {
         self.state.video = video;
         self.state.skate3_linked = crate::skate3::is_linked();
         self.state.lighting = crate::skate_lighting::available().then(crate::skate_lighting::current);
+        self.state.hud_theme = crate::hud_theme::current();
+        self.state.city_map_installed = crate::skate1_city::installed();
         self.state.page = Page::Options;
         self.state.selected = 0;
         self.held = None;
@@ -820,6 +862,14 @@ impl Controller {
                 Page::LeftStick => (Page::StickSettings, 0),
                 Page::RightStick => (Page::StickSettings, 1),
                 Page::PollingDelay => (Page::Control, CONTROL.iter().position(|&row| row == Row::PollingDelay).unwrap_or(0)),
+                Page::Theme => {
+                    let rows = Snapshot { page: Page::Video, ..self.state }.rows();
+                    (Page::Video, rows.iter().position(|&row| row == Row::ThemeSettings).unwrap_or(0))
+                }
+                Page::CityMap => {
+                    let rows = Snapshot { page: Page::Theme, ..self.state }.rows();
+                    (Page::Theme, rows.len() - 1)
+                }
                 Page::PostFx => (Page::Display, 0),
                 Page::Lighting(section) => (Page::PostFx, crate::skate_lighting::Section::ALL.iter().position(|&page| page == section).unwrap_or(0)),
                 Page::Physics => {
@@ -868,6 +918,8 @@ impl Controller {
                     self.state.beta_audio = crate::beta_audio::installed().then(crate::beta_audio::choices);
                     self.state.page = Page::Audio;
                 }
+                Row::ThemeSettings => self.state.page = Page::Theme,
+                Row::CityMapSettings => self.state.page = Page::CityMap,
                 Row::ControlSettings => self.state.page = Page::Control,
                 Row::StickSettings => self.state.page = Page::StickSettings,
                 Row::PollingDelay => self.state.page = Page::PollingDelay,
@@ -884,6 +936,27 @@ impl Controller {
                 _ => self.state.page = Page::Video,
             }
             self.state.selected = 0;
+            return Action::None;
+        }
+        if let Row::Theme(setting) = row {
+            if input.left != input.right || input.select {
+                match crate::hud_theme::adjust(setting, !input.left) {
+                    Ok(()) => {
+                        self.state.hud_theme = crate::hud_theme::current();
+                        self.sounds.push(if input.left { "FE_SOUND_CORE_NAV_LEFT" } else { "FE_SOUND_CORE_NAV_RIGHT" });
+                    }
+                    Err(error) => eprintln!("Theme Settings: {error}"),
+                }
+            }
+            return Action::None;
+        }
+        if let Row::CityMap(setting) = row {
+            if input.left != input.right || input.select {
+                match crate::skate1_city::settings::adjust(setting, !input.left) {
+                    Ok(()) => self.sounds.push(if input.left { "FE_SOUND_CORE_NAV_LEFT" } else { "FE_SOUND_CORE_NAV_RIGHT" }),
+                    Err(error) => eprintln!("Map Settings: {error}"),
+                }
+            }
             return Action::None;
         }
         if let Row::Lighting(setting) = row {

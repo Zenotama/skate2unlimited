@@ -1,0 +1,124 @@
+//! Per-city settings using the previous mod's keys.
+use std::{collections::BTreeMap, io, path::PathBuf, sync::{OnceLock, RwLock}};
+
+type Settings = BTreeMap<String, u8>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Setting {
+    Pedestrians,
+    Traffic,
+    Gates,
+    PositionalAmbience,
+    FollowCamera,
+    Lens,
+    Exposure,
+    PedestrianRoster,
+    TrafficRoster,
+}
+
+impl Setting {
+    fn key(self) -> &'static str {
+        match self {
+            Self::Pedestrians => "pedestrians",
+            Self::Traffic => "traffic",
+            Self::Gates => "gates",
+            Self::PositionalAmbience => "positioned_sounds",
+            Self::FollowCamera => "follow_camera",
+            Self::Lens => "camera",
+            Self::Exposure => "exposure",
+            Self::PedestrianRoster => "pedestrian_roster",
+            Self::TrafficRoster => "traffic_roster",
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Pedestrians => "Pedestrian Density",
+            Self::Traffic => "Traffic Density",
+            Self::Gates => "Gate Access (Re-enter City)",
+            Self::PositionalAmbience => "Positional Ambience",
+            Self::FollowCamera => "Follow Camera",
+            Self::Lens => "Skate 1 Camera Effects",
+            Self::Exposure => "Adaptive Exposure",
+            Self::PedestrianRoster => "Pedestrian Roster",
+            Self::TrafficRoster => "Traffic Roster",
+        }
+    }
+
+    fn choices(self) -> &'static [&'static str] {
+        match self {
+            Self::Pedestrians | Self::Traffic => &["Use Game Setting", "Off", "Low", "Medium", "High"],
+            Self::Gates => &["Open", "Closed"],
+            Self::PositionalAmbience | Self::Lens | Self::Exposure => &["On", "Off"],
+            Self::FollowCamera => &["Skate 1", "Skate 2"],
+            Self::PedestrianRoster | Self::TrafficRoster => &["Skate 2", "Skate 1", "Mixed"],
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        self.choices()[usize::from(value(self))]
+    }
+}
+
+fn path() -> PathBuf {
+    std::env::var_os("SKATE2_SAVE_ROOT")
+        .map_or_else(|| PathBuf::from("saves"), PathBuf::from)
+        .join("skate1-city-settings.txt")
+}
+
+fn values() -> &'static RwLock<Settings> {
+    static VALUES: OnceLock<RwLock<Settings>> = OnceLock::new();
+    VALUES.get_or_init(|| {
+        let text = std::fs::read_to_string(path()).unwrap_or_default();
+        RwLock::new(text.lines().filter_map(|line| {
+            let (key, val) = line.split_once('=')?;
+            Some((key.to_owned(), val.parse().ok()?))
+        }).collect())
+    })
+}
+
+fn selected(settings: &Settings, setting: Setting) -> u8 {
+    settings.get(setting.key()).copied()
+        .filter(|&index| usize::from(index) < setting.choices().len())
+        .unwrap_or_default()
+}
+
+pub(super) fn value(setting: Setting) -> u8 {
+    selected(&values().read().unwrap_or_else(std::sync::PoisonError::into_inner), setting)
+}
+
+pub(crate) fn adjust(setting: Setting, forward: bool) -> io::Result<()> {
+    let mut current = values().write().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut updated = current.clone();
+    let len = setting.choices().len();
+    let next = (usize::from(selected(&updated, setting)) + if forward { 1 } else { len - 1 }) % len;
+    updated.insert(setting.key().to_owned(), next as u8);
+    let text: String = updated.iter().map(|(key, value)| format!("{key}={value}\n")).collect();
+    let file = path();
+    if let Some(parent) = file.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(&file, text)?;
+    *current = updated;
+    drop(current);
+    if setting == Setting::Gates && !super::active() {
+        super::gates::apply_outside_city();
+    }
+    Ok(())
+}
+
+pub(crate) fn positional_ambience() -> bool {
+    value(Setting::PositionalAmbience) == 0
+}
+
+pub(crate) fn census_minimum(layer: usize, region: u64, vanilla_slider: f32) -> u32 {
+    let (setting, budget) = if layer == 2 { (Setting::Pedestrians, 12) } else { (Setting::Traffic, 15) };
+    let count = super::population::minimum(layer, region);
+    match value(setting) {
+        1 => 0,
+        2 => count.min(budget).div_ceil(3),
+        3 => count.min(budget).div_ceil(2),
+        4 => count,
+        _ => (count as f32 * vanilla_slider) as u32,
+    }
+}

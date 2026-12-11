@@ -594,6 +594,7 @@ pub struct SelectedLiveSession<T, C> {
     audio: music_player_session::ProfileAudio,
     /// The travel is a game start, whose skater stands on the board.
     map_travel_on_board: bool,
+    time_travel_stance: Option<u32>,
     /// `StateGameUnload` ran since the presentation last asked.
     game_unloaded: bool,
     /// The last HUD update of a challenge system that went outside a game unload, until the
@@ -734,6 +735,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             party_play: Default::default(),
             audio: Default::default(),
             map_travel_on_board: false,
+            time_travel_stance: None,
             game_unloaded: false,
             ended_career_hud: None,
             dynamic_hulls_unloading: false,
@@ -2374,7 +2376,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             (frontend_input, phone_requested, hud_dpad, spectate_cycle)
         };
         if let Some(transform) = self.map_travel.filter(|_| !self.map_travel_dispatched) {
-            if !self.frontend_fade.covered() {
+            if !self.frontend_fade.covered() && !self.time_travel_in_progress() {
                 trace_travel(&mut self.map_travel_gate, "the fade");
                 return Ok(SelectedQueuedFrameOutcome::Frontend);
             }
@@ -2429,7 +2431,9 @@ impl<T, C> SelectedLiveSession<T, C> {
             }
             if ready && self.map_travel_presentation_ready {
                 trace_travel(&mut self.map_travel_gate, "the teleport");
-                self.apply_spawn_character_attributes()?;
+                if !self.time_travel_in_progress() {
+                    self.apply_spawn_character_attributes()?;
+                }
                 let input = self.inner.bound_input.as_mut().expect("ready input");
                 let player = &self.inner.player.as_ref().expect("ready player").selected;
                 let regular = player.owners.services.settings.try_stance_byte(input.player_index())
@@ -2442,7 +2446,7 @@ impl<T, C> SelectedLiveSession<T, C> {
                 if let Some(marker) = marker.marker.as_mut() { marker.clear_for_world_travel(); }
                 marker.teleport.send_flow(crate::session_marker::player_ui::TeleportToPosition {
                     transform: crate::skeleton_root_transforms::SkeletonRootMatrix::known(transform),
-                    foot_forward: u32::from(regular != 0),
+                    foot_forward: self.time_travel_stance.unwrap_or_else(|| u32::from(regular != 0)),
                     on_board: self.map_travel_on_board,
                     session_marker: false,
                 });
@@ -2451,7 +2455,7 @@ impl<T, C> SelectedLiveSession<T, C> {
                 // board) puts it at the spawn and cMsgSetMarker goes out for the UI's player. Party
                 // Play's PartyPlayUI (0x828aeae0) is made without a marker.
                 let mut spawn_marker = false;
-                if self.map_travel_on_board
+                if self.map_travel_on_board && self.time_travel_stance.is_none()
                     && let Some(session) = marker.marker.as_mut()
                     && session.get().is_none()
                 {
@@ -2489,7 +2493,11 @@ impl<T, C> SelectedLiveSession<T, C> {
         // PC port: a loaded Skate 3 district stands where San Vanelona does; while it is held its
         // regions are unpainted and its living world takes the default census
         // (`crate::skate3::district_active`).
-        crate::skate3::set_district_active(self.inner.terrain.as_ref().is_some_and(|terrain| terrain.exclusive_world_loaded()));
+        let terrain = self.inner.terrain.as_ref();
+        let city = terrain.is_some_and(|terrain| terrain.additional_world_loaded()
+            && terrain.additional_world().is_some_and(crate::skate1_city::is_world));
+        crate::skate1_city::set_active(city);
+        crate::skate3::set_district_active(!city && terrain.is_some_and(|terrain| terrain.exclusive_world_loaded()));
         let round_syncing = self.online_round_syncing();
         let online_loading_screen = self.online_loading_screen();
         let nis_on_round_ticks = self.online_round_ticking();
@@ -2507,7 +2515,7 @@ impl<T, C> SelectedLiveSession<T, C> {
                     switch_list: frontend_input.misc,
                 });
                 let action = career.update_challenge_map(map_input);
-                if matches!(action, MapAction::TeleportChallenge(_) | MapAction::RetryChallenge(_) | MapAction::TeleportLocation(_) | MapAction::TeleportSkate3(_) | MapAction::TeleportSkateIt(_)) {
+                if matches!(action, MapAction::TeleportChallenge(_) | MapAction::RetryChallenge(_) | MapAction::TeleportLocation(_) | MapAction::TeleportSkate3(_) | MapAction::TeleportImported(_)) {
                     // DismissAndTeleportCallback826750f0 sends the service's
                     // unspawn before fading/moving stream focus. The map is
                     // paused, so do not defer its physical cull to a SIM tick
@@ -2519,10 +2527,10 @@ impl<T, C> SelectedLiveSession<T, C> {
                 // additional world standing in San Vanelona's place) at the spot's global locator;
                 // its world location is the district's `render_locations` key in Skate 3's
                 // database, which the presentation lights the district with.
-                if let MapAction::TeleportSkateIt(key) = action {
-                    if let Some(spot) = crate::skate_it::destination(key) {
-                        let world = self.world_operation(spot.key, Some(&spot.world)).unwrap_or_default();
-                        self.start_world_travel(world, spot.transform, false);
+                if let MapAction::TeleportImported(key) = action {
+                    if let Some((stream, transform)) = crate::skate_it::travel_destination(key) {
+                        let world = self.world_operation(key, Some(stream)).unwrap_or_default();
+                        self.start_world_travel(world, transform, false);
                     } else {
                         career.close_challenge_map();
                         self.map_menu.close();
@@ -2551,11 +2559,11 @@ impl<T, C> SelectedLiveSession<T, C> {
                         crate::challenge::stuff_menu::challenge_world_location(career.system.world(), key)
                     }
                     MapAction::TeleportLocation(key) => Some(key),
-                    MapAction::None | MapAction::Close | MapAction::TeleportSkate3(_) | MapAction::TeleportSkateIt(_) => None,
+                    MapAction::None | MapAction::Close | MapAction::TeleportSkate3(_) | MapAction::TeleportImported(_) => None,
                 };
                 let world_file = world_location.and_then(|location| crate::challenge::stuff_menu::location_world_file(career.system.world(), location));
                 let destination = match action {
-                    MapAction::None | MapAction::TeleportSkate3(_) | MapAction::TeleportSkateIt(_) => return Ok(SelectedQueuedFrameOutcome::Frontend),
+                    MapAction::None | MapAction::TeleportSkate3(_) | MapAction::TeleportImported(_) => return Ok(SelectedQueuedFrameOutcome::Frontend),
                     MapAction::Close => {
                         career.close_challenge_map();
                         self.map_menu.close();
@@ -2604,9 +2612,9 @@ impl<T, C> SelectedLiveSession<T, C> {
                         self.pause_menu.reenter();
                     }
                     crate::ui::map_menu::MapMenuAction::Teleport(key) => {
-                        if let Some(spot) = crate::skate_it::destination(key) {
-                            let world = self.world_operation(spot.key, Some(&spot.world)).unwrap_or_default();
-                            self.start_world_travel(world, spot.transform, false);
+                        if let Some((stream, transform)) = crate::skate_it::travel_destination(key) {
+                            let world = self.world_operation(key, Some(stream)).unwrap_or_default();
+                            self.start_world_travel(world, transform, false);
                             return Ok(SelectedQueuedFrameOutcome::Frontend);
                         }
                         // PC port: a linked Skate 3 district's teleport travels into its district
@@ -2869,6 +2877,7 @@ impl<T, C> SelectedLiveSession<T, C> {
                 if skate3 {
                     locations.extend(crate::ui::map_menu::skate3_locations());
                     locations.extend(crate::ui::map_menu::skate_it_locations());
+                    locations.extend(crate::ui::map_menu::skate1_locations());
                 }
                 locations
             });
@@ -2909,6 +2918,14 @@ impl<T, C> SelectedLiveSession<T, C> {
             let lists = player.selected.owners.services.skaters.backend().skate_profile_rows(decks)
                 .map_err(|e| SelectedLiveError::failed(Stage::PreupdateInput, e))?;
             self.skate_profile.open(lists);
+            if crate::beta_skate_profile::archive().is_some()
+                && let Some(diy) = player.selected.owners.services.skaters.backend().beta_profile_diy()
+            {
+                let world = self.career.as_ref().map(|career| career.system.world());
+                let awards = crate::beta_skate_profile::saved_awards() | world.map_or(0, |world| world.beta_profile_awards);
+                let cash = world.map(crate::challenge::signpost_progress::cash);
+                self.skate_profile.attach_beta(crate::beta_skate_profile::Snapshot { diy, awards, cash });
+            }
         }
         if was_paused != pause.visible {
             input.try_set_frontend_pause(pause.visible)
@@ -3004,6 +3021,15 @@ impl<T, C> SelectedLiveSession<T, C> {
             self.online_spectate_input(frontend_input, spectate_cycle)?;
             // PC port addition (user request): Party Play's Instant Restart.
             if spectate_cycle {
+                if let Some((world, transform, on_board, stance)) = self.time_travel_target() {
+                    self.map_travel_world = world;
+                    self.map_travel = Some(transform);
+                    self.map_travel_presentation_ready = false;
+                    self.map_travel_dispatched = false;
+                    self.map_travel_on_board = on_board;
+                    self.time_travel_stance = Some(stance);
+                    return Ok(SelectedQueuedFrameOutcome::Frontend);
+                }
                 self.career_instant_restart();
             }
             // The activity overlay's D-pad up comes before the other HUD components'.
@@ -3738,8 +3764,10 @@ impl<T, C> SelectedLiveSession<T, C> {
                         self.map_travel_dispatched = false;
                         self.map_travel_generation = None;
                         self.map_travel_ready_seen = false;
-                        self.frontend_reveal_pending = !self.career.as_mut()
-                            .is_some_and(career::CareerSession::map_challenge_teleport_complete);
+                        if self.time_travel_stance.take().is_none() {
+                            self.frontend_reveal_pending = !self.career.as_mut()
+                                .is_some_and(career::CareerSession::map_challenge_teleport_complete);
+                        }
                         self.career_spawn_pending = false;
                     } else {
                         let actor = self.inner.player.as_ref().expect("ready player").selected.actor
@@ -3756,7 +3784,7 @@ impl<T, C> SelectedLiveSession<T, C> {
                             && published.is_some_and(|transform| transform.columns() == reset.columns());
                         // A game start's skater has landed where SkaterManager::OnCommand case 3
                         // spawns a new Actor, whose breadcrumbs start over at the spawn.
-                        if self.map_travel_ready_seen && self.map_travel_on_board {
+                        if self.map_travel_ready_seen && self.map_travel_on_board && self.time_travel_stance.is_none() {
                             let right = actor.try_current_foot_forward_with_fakie()
                                 .map_err(|e| SelectedLiveError::failed(Stage::SessionMarker, format!("{e:?}")))?;
                             let crumbs = actor.retained_breadcrumbs()
@@ -4074,9 +4102,49 @@ impl<T, C> SelectedLiveSession<T, C> {
     }
     #[must_use]
     pub fn map_travel_position(&self) -> Option<[f32; 3]> {
-        self.map_travel.filter(|_| !self.map_travel_dispatched && self.frontend_fade.covered())
+        self.map_travel.filter(|_| !self.map_travel_dispatched && (self.frontend_fade.covered() || self.time_travel_in_progress()))
             .map(|m| [m[12], m[13], m[14]])
     }
+    pub fn time_travel_in_progress(&self) -> bool {
+        self.time_travel_stance.is_some()
+    }
+
+    fn time_travel_target(&self) -> Option<(world_travel::TravelWorld, [f32; 16], bool, u32)> {
+        if self.map_travel.is_some() || self.online.game.is_some() || self.pause_menu.snapshot().visible
+            || self.career.as_ref().is_some_and(career::CareerSession::main_challenge_active)
+            || crate::skate1_city::destinations().is_empty()
+        {
+            return None;
+        }
+        let held = self.inner.terrain.as_ref()?.additional_world();
+        let skate1 = held.is_some_and(crate::skate1_city::is_world);
+        if held.is_some() && !skate1 {
+            return None;
+        }
+        let actor = self.inner.player.as_ref()?.selected.actor.as_ref()?;
+        let stance = u32::from(!actor.try_current_foot_forward_with_fakie().ok()?);
+        let physical = actor.cached_physical_allocation().ok()?;
+        let output = physical.owner().phys_out().lock().ok()?;
+        let state = output.try_state_output().ok()?;
+        let skeleton = output.try_skeleton_output().ok()?;
+        let [x, y, z] = skeleton.skeleton_root_matrix.columns()[3].xyz;
+        let [fx, _, fz] = skeleton.effective_skeleton_root_matrix.columns()[2].xyz;
+        let length = fx.hypot(fz);
+        if length < 0.001 || state.physics_state_category == crate::physics_state_ids::PHYSICS_CATEGORY_WIPEOUT {
+            return None;
+        }
+        let [x, y, z, fx, fz] = crate::skate1_city::time_travel::landing([x, y, z, fx / length, fz / length], skate1)?;
+        let transform = [fz, 0., -fx, 0., 0., 1., 0., 0., fx, 0., fz, 0., x, y, z, 1.];
+        let world = if skate1 {
+            world_travel::TravelWorld::Main
+        } else {
+            world_travel::TravelWorld::of_location(
+                crate::skate1_city::WORLD, skate2_formats::attrib::string_hash64("s1_city_matrix"),
+            )
+        };
+        Some((world, transform, !state.is_offboard, stance))
+    }
+
     /// The presentation streamed the travel's destination; `world` is the additional world it
     /// selected from, which must be the travel's.
     pub fn acknowledge_map_travel_presentation_ready(&mut self, world: Option<&str>) {
@@ -4346,6 +4414,9 @@ impl<T, C> SelectedLiveSession<T, C> {
     pub fn audio_reverb_key(&self) -> Option<u64> {
         // PC port: a linked Skate 3 district paints its own `aud_reverb` by key; TU3
         // `SFXObj_Reverb::UpdateParams` 0x824de548 takes 0xA2782D75A971CC8C where none is painted.
+        if self.audio_skate1_city() {
+            return self.audio_layer_key(10, self.audio_layer_point());
+        }
         if crate::skate3::district_active() {
             let world = self.inner.world.as_ref()?;
             let terrain = self.inner.terrain.as_ref()?.terrain_for(&world.world).ok()?;
@@ -4363,6 +4434,9 @@ impl<T, C> SelectedLiveSession<T, C> {
     pub fn audio_ambience_key(&self) -> Option<u64> {
         // PC port: a linked Skate 3 district paints its own `aud_wp_ambiences` by key (TU3
         // 0x82c0eac0).
+        if self.audio_skate1_city() {
+            return self.audio_layer_key(7, self.audio_layer_point());
+        }
         if crate::skate3::district_active() {
             let world = self.inner.world.as_ref()?;
             let terrain = self.inner.terrain.as_ref()?.terrain_for(&world.world).ok()?;
@@ -4376,7 +4450,16 @@ impl<T, C> SelectedLiveSession<T, C> {
     /// [`Self::audio_ambience_key`] names one of Skate 3's beds.
     #[must_use]
     pub fn audio_skate3_district(&self) -> bool {
-        crate::skate3::district_active()
+        crate::skate3::district_active() && !self.audio_skate1_city()
+    }
+
+    pub fn audio_skate1_city(&self) -> bool {
+        self.inner.terrain.as_ref().is_some_and(|terrain| terrain.additional_world_loaded()
+            && terrain.additional_world().is_some_and(crate::skate1_city::is_world))
+    }
+
+    pub fn audio_skate1_emitters(&self) -> bool {
+        self.audio_skate1_city() && crate::skate1_city::settings::positional_ambience()
     }
 
     /// PC port: the linked Skate 3 district the world shows, by its key less `dist_`
@@ -4479,6 +4562,15 @@ impl<T, C> SelectedLiveSession<T, C> {
         let world = self.inner.world.as_ref()?;
         let terrain = self.inner.terrain.as_ref()?.terrain_for(&world.world).ok()?;
         let layers = terrain.layers.lock().ok()?;
+        if self.audio_skate1_city() {
+            let region = layers.try_skate1_key(layer, point).ok()?;
+            return Some(match layer {
+                7 if region != 0 => crate::skate1_city::ambience::city_key(region),
+                8 if region != 0 && self.audio_skate1_emitters() => crate::skate1_city::emitters::emitter_set_key(region),
+                10 if region != 0 => crate::skate1_city::ambience::reverb_key(region),
+                _ => 0,
+            });
+        }
         layers.try_attrib_key(layer, point).ok()
     }
 
@@ -4924,7 +5016,8 @@ impl<T, C> SelectedLiveSession<T, C> {
                         ..hud
                     }
                 } else {
-                    crate::ui::phonelist::MarkerHudSnapshot { spectate, instant_restart, ..hud }
+                    let time_travel = hud.visible && hud.bumper_held && !hud.phone_hidden && self.time_travel_target().is_some();
+                    crate::ui::phonelist::MarkerHudSnapshot { spectate, instant_restart, time_travel, ..hud }
                 }
             },
             simulation_tick: self.completed_frames,
@@ -5076,7 +5169,10 @@ impl<T, C> SelectedLiveSession<T, C> {
         };
         Ok(WorldPainterKeys {
             fog: key(15)?,
-            colour_cube: key(11)?,
+            colour_cube: if self.audio_skate1_city() {
+                let region = layers.try_skate1_key(11, position).map_err(|error| error.to_string())?;
+                if region == 0 { 0 } else { crate::skate1_city::visuals::cube_key(region) }
+            } else { key(11)? },
             sky: key(16)?,
             exposure: key(17)?,
             bloom: key(18)?,

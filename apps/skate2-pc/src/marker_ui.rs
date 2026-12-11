@@ -2,6 +2,9 @@
 //! timelines, translated screen controllers and completed facts have separate owners.
 mod assets;
 mod beta_callout;
+mod beta_profile;
+mod hud_frames;
+mod hud_themes;
 mod clips;
 mod score_movie;
 mod hom_movie;
@@ -270,6 +273,10 @@ pub(crate) struct MarkerUi {
     skate3_throwdown_message: Option<hud_throwmes_movie::ThrowDownMessageMovie>,
     skate3_hud_textures: bool,
     beta_callout_movie: Option<usize>,
+    beta_profile_movie: Option<usize>,
+    beta_profile_portrait: Option<u64>,
+    theme_movies: hud_themes::Movies,
+    skate1_city: bool,
     beta_callout: Option<(skate2_core::beta_trick_callouts::View, Clip)>,
     abd: hud_abd_movie::AbdMovie,
     leaderboard: hud_leaderboard_movie::LeaderboardMovie,
@@ -414,7 +421,18 @@ impl MarkerUi {
         Ok(())
     }
     /// FE state 45, skate.Profile: Career over the StartHub: its screen and input.
+    pub(crate) fn set_hud_world(&mut self, world: Option<&str>) {
+        self.skate1_city = world.is_some_and(skate2_core::skate1_city::is_world);
+    }
+
     pub(crate) fn set_skate_profile(&mut self, state: Option<&skate2_core::ui::skate_profile::View>) -> RenderResult<()> {
+        if self.beta_profile_movie.is_some()
+            && !self.skate_profile.open()
+            && state.is_some_and(|view| view.beta.is_some())
+            && let Err(error) = beta_profile::refresh_portrait()
+        {
+            eprintln!("Beta Skate Profile portrait: {error}");
+        }
         let pending = self.skate_profile.pending();
         self.skate_profile.update(&self.assets, state)?;
         self.screens.track(Screen::SkateProfile, pending, self.skate_profile.pending());
@@ -839,6 +857,8 @@ impl MarkerUi {
             self.online_match_intro=true;
         }
         let intro=main.intro_complete;
+        let minimalist_main = frame.menu_visible && intro && !self.settings.on_stack()
+            && skate2_core::hud_theme::current().minimalist_menu();
         let freeskate_intro=self.freeskate.take_intro_complete();
         let party_play_intro=self.party_play.take_intro_complete();
         let mut batches=Vec::new();
@@ -850,7 +870,8 @@ impl MarkerUi {
             // above the old main menu when entering it.
             let mut menus=[(Screen::MainMenu,&main.root),(Screen::Extras,&self.extras.root),(Screen::OnlineOptions,&self.skate_reel[0].root)];
             menus.sort_by(|(a,_),(b,_)|if self.screens.over(*a,*b) {std::cmp::Ordering::Greater} else if self.screens.over(*b,*a) {std::cmp::Ordering::Less} else {std::cmp::Ordering::Equal});
-            for (_,clip) in menus {
+            for (screen,clip) in menus {
+                if minimalist_main && screen == Screen::MainMenu { continue; }
                 flatten_projected(&self.assets,clip,IDENTITY,Colour::default(),(1280,720),&mut batches,true,None)?;
             }
             flatten_projected(&self.assets,&self.freeskate.root,IDENTITY,Colour::default(),(1280,720),&mut batches,true,None)?;
@@ -879,6 +900,9 @@ impl MarkerUi {
         // then gLetterBox (14) and gChyron (15). The DLC screen's template entry (0x82fdb3f8) is
         // placement 0 as Options' is, not the wall's 1.
         let mut overlay=Vec::new();
+        if minimalist_main {
+            hud_frames::main(&self.assets, renderer.dimensions(), frame, &mut overlay)?;
+        }
         if self.movie_open {
             // main.swf's gSubtitle precedes loaded screen layers.
             flatten_projected(&self.assets,&self.subtitle.root,IDENTITY,Colour::default(),renderer.dimensions(),&mut overlay,true,None)?;
@@ -901,9 +925,10 @@ impl MarkerUi {
             flatten_projected(&self.assets,popup,IDENTITY,Colour::default(),renderer.dimensions(),&mut overlay,true,None)?;
         }
         if let Some(popup)=&self.skate_reel[0].popup.popup {flatten_projected(&self.assets,popup,IDENTITY,Colour::default(),renderer.dimensions(),&mut overlay,true,None)?;}
-        for clip in [&main.letterbox.clip,&self.chyron.root] {
-            flatten_projected(&self.assets,clip,IDENTITY,Colour::default(),renderer.dimensions(),&mut overlay,true,None)?;
+        if !minimalist_main {
+            flatten_projected(&self.assets,&main.letterbox.clip,IDENTITY,Colour::default(),renderer.dimensions(),&mut overlay,true,None)?;
         }
+        flatten_projected(&self.assets,&self.chyron.root,IDENTITY,Colour::default(),renderer.dimensions(),&mut overlay,true,None)?;
         flatten_projected(&self.assets,&self.extras.credits.root,IDENTITY,Colour::default(),renderer.dimensions(),&mut overlay,true,None)?;
         if let Some(tutorial) = &self.fmv.tutorial {
             flatten_projected(&self.assets,tutorial,fmv_tutorial_movie::PLACEMENT,Colour::default(),renderer.dimensions(),&mut overlay,true,None)?;
@@ -1016,6 +1041,9 @@ impl MarkerUi {
         let mut assets = Assets::load(mounts)?;
         let beta_callout_movie = assets.load_beta_callout()
             .inspect_err(|error| eprintln!("Beta Trick Callouts HUD: {error}")).ok().flatten();
+        let beta_profile_movie = beta_profile::load(&mut assets)
+            .inspect_err(|error| eprintln!("Beta Skate Profile: {error}")).ok().flatten();
+        let theme_movies = hud_themes::Movies::load(&mut assets);
         let root = Clip::new(&assets, 0, 0)?;
         let mut score = score_movie::ScoreMovie::new(&assets)?;
         let hom = hom_movie::HomMovie::new(&assets)?;
@@ -1119,6 +1147,10 @@ impl MarkerUi {
             skate3_hud_textures: false,
             beta_callout_movie,
             beta_callout: None,
+            beta_profile_movie,
+            beta_profile_portrait: None,
+            theme_movies,
+            skate1_city: false,
             abd,
             leaderboard,
             dpo,
@@ -1323,6 +1355,7 @@ impl MarkerUi {
         // An online game's B Spectate, or Party Play's B Instant Restart, takes the options row
         // the career's Contacts has (PC port addition); Party Play's menu opens for it alone.
         let b_row = quick_menu_b_row(&facts);
+        time_travel_prompt(&mut self.root, facts.time_travel && facts.bumper_held, self.can_show_phone_options);
         let context = HudContext {
             can_show_marker: facts.permissions.is_some() || facts.instant_restart,
             can_show_options: self.can_show_phone_options || b_row.is_some(),
@@ -1760,6 +1793,9 @@ impl MarkerUi {
         if view.visible {
         flatten_projected(&self.assets,&self.editor.root,self.editor.screen_transform(),Colour::default(),
             renderer.dimensions(),&mut batches,true,None)?;
+        if skate2_core::hud_theme::current().minimalist_menu() {
+            hud_frames::edit_skater(&mut batches);
+        }
         flatten_projected(&self.assets,&self.editor.letterbox,IDENTITY,Colour::default(),
             renderer.dimensions(),&mut batches,true,None)?;
         flatten_projected(&self.assets,&self.chyron.root,IDENTITY,Colour::default(),
@@ -2232,6 +2268,12 @@ impl MarkerUi {
         Ok(())
     }
     fn draw(&mut self, renderer: &GpuRenderer, scene: &mut GpuScene) -> RenderResult<()> {
+        if self.skate_profile.open()
+            && let Some((key, image)) = beta_profile::portrait_image(self.beta_profile_portrait)
+        {
+            self.textures.extend(renderer.upload_ui_textures(std::iter::once(&image))?);
+            self.beta_profile_portrait = Some(key);
+        }
         if std::mem::take(&mut self.skate3_hud_textures) {
             let uploaded = renderer.upload_ui_textures(self.assets.textures.iter()
                 .filter(|(key, _)| !self.textures.contains_key(*key)).map(|(_, texture)| texture))?;
@@ -2319,7 +2361,10 @@ impl MarkerUi {
         let hud_matrix = Matrix { ty: self.jolt.offset(), ..IDENTITY };
         let hud_hidden = self.hud_hidden();
         if !hud_hidden {
+        let start_radar = batches.len();
+        let theme = skate2_core::hud_theme::current();
         self.draw_minimap(renderer.dimensions(),hud_matrix,&mut batches)?;
+        hud_themes::edge(&mut batches[start_radar..], renderer.dimensions(), 1., theme.layout() == skate2_core::hud_theme::Layout::Compact);
         // ObjectiveHUD's template places hudobjective2 in g3dHUDRight.
         let start = batches.len();
         flatten_projected(&self.assets, &self.objective.root, hud_matrix, Colour::default(),
@@ -2338,8 +2383,19 @@ impl MarkerUi {
             project_focus_right(renderer.dimensions(), &mut batches[start..]);
         }
         if self.hud_binding.trick_display == Some(true) {
-            flatten(&self.assets, &self.score.root, hud_matrix, Colour::default(),
-                renderer.dimensions(), &mut batches)?;
+            let start = batches.len();
+            if theme.layout() == skate2_core::hud_theme::Layout::Minimalist {
+                hud_themes::minimalist(&self.assets, &self.score, renderer.dimensions(), &mut batches);
+            } else {
+                let themed = self.theme_movies.score(theme.layout()).is_some_and(|movie| {
+                    hud_themes::themed_score(&self.assets, movie, &self.score, hud_matrix, renderer.dimensions(), &mut batches).is_ok()
+                });
+                if !themed {
+                    batches.truncate(start);
+                    flatten(&self.assets, &self.score.root, hud_matrix, Colour::default(), renderer.dimensions(), &mut batches)?;
+                }
+                hud_themes::edge(&mut batches[start..], renderer.dimensions(), -1., theme.layout() == skate2_core::hud_theme::Layout::Compact);
+            }
         }
         // ABDHUD's template (0x82fdb878) places hudabd in HUD layer 5, as the score.
         flatten(&self.assets, &self.abd.root, hud_matrix, Colour::default(), renderer.dimensions(), &mut batches)?;
@@ -2386,8 +2442,17 @@ impl MarkerUi {
         // screens draw over it.
         // FrontEndManager::ShowScreen(false) hides the hub's screen during its quit's save.
         if !self.pause_state.screen_hidden {
-            flatten(&self.assets, &self.pause.root, hud_matrix, Colour::default(),
-                renderer.dimensions(), &mut batches)?;
+            let minimalist_pause = skate2_core::hud_theme::current().minimalist_menu()
+                && self.pause_state.visible && self.pause_state.screen_state() == 0 && self.pause.root.visible;
+            if minimalist_pause {
+                let (new_challenges, new_blogs) = self.career.as_ref()
+                    .map(|career| &career.start_hub)
+                    .map_or((0, 0), |view| (view.new_challenges, view.new_blogs));
+                hud_frames::pause(&self.assets, renderer.dimensions(), self.pause_state, new_challenges, new_blogs, &mut batches)?;
+            } else {
+                flatten(&self.assets, &self.pause.root, hud_matrix, Colour::default(),
+                    renderer.dimensions(), &mut batches)?;
+            }
         }
         // OnlineHubMenu's template entry (0x82fdb918) is placement 2, as the StartHub.
         flatten(&self.assets, &self.online_hub.root, hud_matrix, Colour::default(), renderer.dimensions(), &mut batches)?;
@@ -2403,8 +2468,10 @@ impl MarkerUi {
         }
         // PhoneList template13 (82fdb428) is type2/g3dFocusLeft, just like
         // StartHub. The authored menu and its intro/outro retain their APT matrices.
+        let phone_start = batches.len();
         flatten_projected(&self.assets, &self.contacts.root, hud_matrix, Colour::default(),
             renderer.dimensions(), &mut batches, false, None)?;
+        hud_themes::edge(&mut batches[phone_start..], renderer.dimensions(), -1., false);
         // PartyPlayChangeGame's template entry (0x82fdb768) is placement 0.
         if let Some(root) = &self.change_game.root {
             flatten(&self.assets, root, IDENTITY, Colour::default(), renderer.dimensions(), &mut batches)?;
@@ -2416,8 +2483,21 @@ impl MarkerUi {
         // later draws over the others; gLetterBox (14) and gChyron (15) are above.
 
         if let Some(popup)=&self.contacts.popup.popup {flatten_projected(&self.assets,popup,IDENTITY,Colour::default(),renderer.dimensions(),&mut batches,true,None)?;}
+        let mut projected_profile = None;
+        if let Some(asset) = self.beta_profile_movie
+            && let (Some(root), Some(view)) = (self.skate_profile.root.as_ref(), self.skate_profile.view())
+            && let Some(snapshot) = view.beta
+        {
+            match beta_profile::project(&self.assets, asset, root, view, snapshot) {
+                Ok(clip) => projected_profile = Some(clip),
+                Err(error) => {
+                    static REPORTED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+                    REPORTED.get_or_init(|| eprintln!("Beta Skate Profile: {error}"));
+                }
+            }
+        }
         let mut screens = vec![(Screen::Options, Some(&self.settings.root)), (Screen::MusicPlayer, Some(&self.music_player.root)),
-            (Screen::SkateProfile, self.skate_profile.root.as_ref())];
+            (Screen::SkateProfile, projected_profile.as_ref().or(self.skate_profile.root.as_ref()))];
         screens.sort_by(|(a, _), (b, _)| if self.screens.over(*a, *b) {std::cmp::Ordering::Greater}
             else if self.screens.over(*b, *a) {std::cmp::Ordering::Less} else {std::cmp::Ordering::Equal});
         for clip in screens.into_iter().filter_map(|(_, clip)| clip) {
@@ -2650,12 +2730,41 @@ impl MarkerUi {
     }
 }
 
+fn time_travel_prompt(root: &mut Clip, visible: bool, contacts: bool) {
+    let Ok(menu) = root.named(&["mcQuickMenu", "mQuickOpen"]) else { return };
+    const TEXT: i32 = i32::MAX - 1;
+    const BUTTON: i32 = i32::MAX;
+    if !visible || !contacts {
+        menu.children.remove(&TEXT);
+        menu.children.remove(&BUTTON);
+        return;
+    }
+    if menu.children.contains_key(&BUTTON) {
+        return;
+    }
+    let Some(mut text) = menu.children.values().find(|child| child.entry.name.as_deref() == Some("mTextHelp2")).cloned() else { return };
+    let Some(mut button) = menu.children.get(&28).cloned() else { return };
+    let Ok(label) = text.clip.named(&["mText", "labelText"]) else { return };
+    let Ok(icon) = button.clip.named(&["mButtonRender"]) else { return };
+    label.text = Some("Time Travel".encode_utf16().collect());
+    icon.properties.insert("_test".into(), "B".into());
+    for row in [&mut text, &mut button] {
+        row.entry.name = None;
+        row.entry.events.clear();
+        row.entry.matrix.tx += 160.;
+    }
+    menu.children.insert(TEXT, text);
+    menu.children.insert(BUTTON, button);
+}
+
 /// LB's quick menu's B command in its options row (PC port addition), by its label.
 fn quick_menu_b_row(facts: &MarkerHudSnapshot) -> Option<&'static str> {
     if facts.spectate {
         Some("Spectate")
     } else if facts.instant_restart {
         Some("Instant Restart")
+    } else if facts.time_travel {
+        Some("Time Travel")
     } else {
         None
     }

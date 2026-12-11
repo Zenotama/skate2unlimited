@@ -19,6 +19,7 @@ pub struct MarkerHudSnapshot {
     /// Play Spot Battle that takes a restart now. Party Play has no session marker: the menu
     /// opens for it with its marker rows unusable.
     pub instant_restart: bool,
+    pub time_travel: bool,
 }
 
 /// SignUpData::mExtraData and DMO_GetParams (0x826b88c8).

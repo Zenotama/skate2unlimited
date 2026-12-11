@@ -320,6 +320,7 @@ impl VehicleCensusFrame<'_> {
                     self.painter,
                     self.cvars,
                     &mut LiveCensusRandom(random),
+                    self.recipe_man,
                 )
                 .map_err(E::Target)?;
             let Some(key) = key else { continue };

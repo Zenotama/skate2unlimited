@@ -104,7 +104,7 @@ impl Pack {
     }
 }
 
-fn solid_texture(name: &str, pixel: [u8; 4]) -> skate2_core::texture::NativeTexture {
+pub(crate) fn solid_texture(name: &str, pixel: [u8; 4]) -> skate2_core::texture::NativeTexture {
     use skate2_core::texture::NativeTexture;
     use skate2_formats::material::{LinearTextureLevel, TextureEndian, TextureType, PIXEL_FORMAT_A8R8G8B8};
     NativeTexture {

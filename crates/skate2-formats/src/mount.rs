@@ -226,6 +226,18 @@ pub struct MountedBig {
 }
 
 impl MountedBig {
+    /// View named entries under alternate paths while keeping their original storage.
+    pub fn mapped_names(&self, map: impl Fn(&str) -> Option<String>) -> Self {
+        let mut view = self.clone();
+        view.archive.entries.retain_mut(|entry| {
+            let BigEntryKey::Name(name) = &mut entry.key else { return true; };
+            let Some(mapped) = map(name) else { return false; };
+            *name = mapped;
+            true
+        });
+        view
+    }
+
     /// Opens an archive table without reading the archive payload into memory.
     ///
     /// When `use_external_header` is true, the reference game first tries the
@@ -407,6 +419,14 @@ pub struct MountSet {
 }
 
 impl MountSet {
+    /// Replace one DLC view while preserving mount precedence.
+    pub fn replace_dlc(&self, prior: &Arc<MountedBig>, replacement: Arc<MountedBig>) -> bool {
+        let mut archives = self.dlc.write().unwrap_or_else(PoisonError::into_inner);
+        let Some(slot) = archives.iter_mut().find(|entry| Arc::ptr_eq(entry, prior)) else { return false; };
+        *slot = replacement;
+        true
+    }
+
     #[must_use]
     pub fn new() -> Self {
         Self::default()
