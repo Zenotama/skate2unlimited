@@ -356,6 +356,7 @@ pub(crate) fn run(root: &std::path::Path) -> RenderResult<()> {
             eprintln!("Skate 2 Beta Wardrobe: {error}");
         }
         skate2_core::cut_activities::mount(&mounts, &custom);
+        skate2_core::skate_it::mount(&mounts, &custom);
         if let Err(error) = skate2_core::gap_to_meat::mount(&mounts, &custom) {
             eprintln!("Gap to Meat: {error}");
         }

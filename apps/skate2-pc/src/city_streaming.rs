@@ -370,7 +370,9 @@ impl CityStreaming {
     /// PC port: the selected additional world when it is a linked Skate 3 district, which stands
     /// where San Vanelona does: the selections take from it alone and BAM's proxies are not drawn.
     fn exclusive(&self) -> Option<&AdditionalSources> {
-        self.selectable().filter(|world| skate2_core::skate3::is_district_world(&world.world))
+        self.selectable().filter(|world| {
+            skate2_core::skate3::is_district_world(&world.world) || skate2_core::skate_it::is_world(&world.world)
+        })
     }
 
     /// PC port: the Pres and Tex collections of a linked Skate 3 district streaming in or still

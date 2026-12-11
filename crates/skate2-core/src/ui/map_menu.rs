@@ -30,6 +30,7 @@ pub enum MapCategory {
     Skate3Area9 = 35,
     Skate3Area10 = 36,
     Skate3Area11 = 37,
+    SkateIt = 38,
 }
 
 impl MapCategory {
@@ -66,6 +67,7 @@ impl MapCategory {
             Self::Plazas => "ID_STUFFMENU_CATEGORY_LANDMARK_PLAZAS",
             Self::Skateparks => "ID_STUFFMENU_CATEGORY_LANDMARK_PARKS",
             Self::SpawnPoints => "ID_STUFFMENU_CATEGORY_SPAWNPOINTS",
+            Self::SkateIt => "#Skate It",
             _ => "ID_COMMON_UNKNOWN",
         }
     }
@@ -76,7 +78,11 @@ impl MapCategory {
         match self {
             Self::Root => &[Self::Locations, Self::Downloaded],
             Self::Locations => &[Self::Landmarks, Self::Plazas, Self::Skateparks, Self::SpawnPoints],
-            Self::Downloaded => &Self::SKATE3_AREAS,
+            Self::Downloaded => &[
+                Self::Skate3Area0, Self::Skate3Area1, Self::Skate3Area2, Self::Skate3Area3,
+                Self::Skate3Area4, Self::Skate3Area5, Self::Skate3Area6, Self::Skate3Area7,
+                Self::Skate3Area8, Self::Skate3Area9, Self::Skate3Area10, Self::Skate3Area11, Self::SkateIt,
+            ],
             _ => &[],
         }
     }
@@ -141,9 +147,9 @@ impl MapMenuSnapshot {
     pub fn count(category: MapCategory, locations: &[MapLocation]) -> usize {
         match category {
             MapCategory::Root | MapCategory::Locations => {
-                locations.iter().filter(|location| !location.category.is_skate3()).count()
+                locations.iter().filter(|location| !location.category.is_skate3() && location.category != MapCategory::SkateIt).count()
             }
-            MapCategory::Downloaded => MapCategory::SKATE3_AREAS
+            MapCategory::Downloaded => category.sub_categories()
                 .iter()
                 .filter(|&&area| locations.iter().any(|location| location.category == area))
                 .count(),
@@ -314,6 +320,17 @@ pub fn skate3_locations() -> Vec<MapLocation> {
         }));
     }
     locations
+}
+
+pub(crate) fn skate_it_locations() -> impl Iterator<Item = MapLocation> {
+    crate::skate_it::destinations().iter().map(|spot| MapLocation {
+        key: spot.key,
+        localization_key: format!("#{}", spot.title),
+        category: MapCategory::SkateIt,
+        world_position: [0.0; 2],
+        image: crate::skate_it::IMAGE.into(),
+        icon: String::new(),
+    })
 }
 
 #[cfg(test)]

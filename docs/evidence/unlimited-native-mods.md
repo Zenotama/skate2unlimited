@@ -17,3 +17,7 @@ Hair and Hoodie use the ASIs' catalog mappings and existing customization marker
 Beta Audio keeps the existing two-switch settings file. Its menu and countdown cues enter the game mix as 48 kHz stereo PCM. The world switch is sampled on startup and selects the original seven replacement assets. The optional archives remain local.
 
 The Animations work connects the pro push styles, gesture submenu, trigger rotation, October idle, and off-board transitions. The face bank has a restart-based selector while the live facial preview and full pedestrian overlays are still being carried over. This port is absent from the Mods list pending that work.
+
+## Skate It
+
+The locally supplied companion contains each map's stream banks, a location Vault, and a JSON list of fourteen names and launch transforms. The source port consumes the same list, registers a Skate It district in Free Skate and a Skate It page under Downloaded in the map, and uses the existing additional-world travel. Simulation and presentation query the imported world alone, using Skate 2's spatial selector. A release build check passed.

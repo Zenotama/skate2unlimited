@@ -2507,7 +2507,7 @@ impl<T, C> SelectedLiveSession<T, C> {
                     switch_list: frontend_input.misc,
                 });
                 let action = career.update_challenge_map(map_input);
-                if matches!(action, MapAction::TeleportChallenge(_) | MapAction::RetryChallenge(_) | MapAction::TeleportLocation(_) | MapAction::TeleportSkate3(_)) {
+                if matches!(action, MapAction::TeleportChallenge(_) | MapAction::RetryChallenge(_) | MapAction::TeleportLocation(_) | MapAction::TeleportSkate3(_) | MapAction::TeleportSkateIt(_)) {
                     // DismissAndTeleportCallback826750f0 sends the service's
                     // unspawn before fading/moving stream focus. The map is
                     // paused, so do not defer its physical cull to a SIM tick
@@ -2519,6 +2519,17 @@ impl<T, C> SelectedLiveSession<T, C> {
                 // additional world standing in San Vanelona's place) at the spot's global locator;
                 // its world location is the district's `render_locations` key in Skate 3's
                 // database, which the presentation lights the district with.
+                if let MapAction::TeleportSkateIt(key) = action {
+                    if let Some(spot) = crate::skate_it::destination(key) {
+                        let world = self.world_operation(spot.key, Some(&spot.world)).unwrap_or_default();
+                        self.start_world_travel(world, spot.transform, false);
+                    } else {
+                        career.close_challenge_map();
+                        self.map_menu.close();
+                        self.pause_menu.reenter();
+                    }
+                    return Ok(SelectedQueuedFrameOutcome::Frontend);
+                }
                 if let MapAction::TeleportSkate3(key) = action {
                     let target = crate::skate3::linked()
                         .and_then(|data| data.spot(key).map(|(district, spot)| (district.spec.stream, district.render_location, spot.transform)));
@@ -2540,11 +2551,11 @@ impl<T, C> SelectedLiveSession<T, C> {
                         crate::challenge::stuff_menu::challenge_world_location(career.system.world(), key)
                     }
                     MapAction::TeleportLocation(key) => Some(key),
-                    MapAction::None | MapAction::Close | MapAction::TeleportSkate3(_) => None,
+                    MapAction::None | MapAction::Close | MapAction::TeleportSkate3(_) | MapAction::TeleportSkateIt(_) => None,
                 };
                 let world_file = world_location.and_then(|location| crate::challenge::stuff_menu::location_world_file(career.system.world(), location));
                 let destination = match action {
-                    MapAction::None | MapAction::TeleportSkate3(_) => return Ok(SelectedQueuedFrameOutcome::Frontend),
+                    MapAction::None | MapAction::TeleportSkate3(_) | MapAction::TeleportSkateIt(_) => return Ok(SelectedQueuedFrameOutcome::Frontend),
                     MapAction::Close => {
                         career.close_challenge_map();
                         self.map_menu.close();
@@ -2593,6 +2604,11 @@ impl<T, C> SelectedLiveSession<T, C> {
                         self.pause_menu.reenter();
                     }
                     crate::ui::map_menu::MapMenuAction::Teleport(key) => {
+                        if let Some(spot) = crate::skate_it::destination(key) {
+                            let world = self.world_operation(spot.key, Some(&spot.world)).unwrap_or_default();
+                            self.start_world_travel(world, spot.transform, false);
+                            return Ok(SelectedQueuedFrameOutcome::Frontend);
+                        }
                         // PC port: a linked Skate 3 district's teleport travels into its district
                         // at the spot's global locator, lit by its render location, as the
                         // career's map's does.
@@ -2852,6 +2868,7 @@ impl<T, C> SelectedLiveSession<T, C> {
                 let mut locations = assets.map_catalog.locations.clone();
                 if skate3 {
                     locations.extend(crate::ui::map_menu::skate3_locations());
+                    locations.extend(crate::ui::map_menu::skate_it_locations());
                 }
                 locations
             });

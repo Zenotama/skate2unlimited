@@ -18,6 +18,7 @@ pub mod dlc;
 pub mod beta_wardrobe;
 pub mod beta_audio;
 pub mod cut_activities;
+pub mod skate_it;
 pub mod gap_to_meat;
 mod hoodie;
 mod hair_choices;

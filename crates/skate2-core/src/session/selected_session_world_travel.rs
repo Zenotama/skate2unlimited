@@ -192,7 +192,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             let arrived = self.additional_location != Some(location);
             self.additional_location = Some(location);
             // A linked Skate 3 map stands where San Vanelona does, whose ground it takes.
-            if arrived && crate::skate3::is_district_world(&file) {
+            if arrived && (crate::skate3::is_district_world(&file) || crate::skate_it::is_world(&file)) {
                 self.try_reset_living_world_for_travel()?;
             }
         }
