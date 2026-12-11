@@ -112,8 +112,14 @@ impl DlcMovie {
 
     /// `RefreshDLCContent` and `SetState(1)` for the highlighted row.
     fn populate(&mut self, assets: &Assets, state: &Snapshot) -> RenderResult<()> {
-        let rows: Vec<(&str, bool)> = state.labels().into_iter().map(|label| (label, true)).collect();
+        let mut rows: Vec<(&str, bool)> = state.labels().into_iter().map(|label| (label, true)).collect();
+        if state.mods && rows.is_empty() {
+            rows.push(("No mods installed", false));
+        }
         let dlc = self.root.named(&["mDLC"])?;
+        if state.mods {
+            dlc.named(&["mTitle", "labelText"])?.text = Some("Mods".encode_utf16().collect());
+        }
         let picker = dlc.named(&["mMenuPicker", "mMenuPicker"])?;
         picker.properties.insert("picker_item_offset".into(), ITEM_OFFSET.into());
         map_movie::update_picker(picker, assets, &rows, state.selected, state.top, VISIBLE, false)?;
@@ -132,10 +138,12 @@ impl DlcMovie {
             text.text = Some(assets.localize(label)?.encode_utf16().collect());
         }
         let mut buttons = vec![("B", "ID_COMMON_BACK")];
-        if installed.is_none() {
-            buttons.push(("A", "ID_COMMON_SELECT"));
-        } else {
-            buttons.push(("X", "#Unlink"));
+        if !state.mods {
+            if installed.is_none() {
+                buttons.push(("A", "ID_COMMON_SELECT"));
+            } else {
+                buttons.push(("X", "#Unlink"));
+            }
         }
         map_movie::configure_button_items(dlc.named(&["mButtonmenu"])?, assets, &buttons, BUTTON_COLOUR)
     }
@@ -245,7 +253,7 @@ mod tests {
         let mut movie = DlcMovie::new(&assets).unwrap();
         assert!(!movie.root.visible);
         let pack = |title: &str| Pack { title: title.into(), description: format!("{title} for the test") };
-        let mut state = Snapshot { packs: vec![pack("Filmer Pack"), pack("Training Facility")], selected: 2, top: 0, page: Page::List };
+        let mut state = Snapshot { packs: vec![pack("Filmer Pack"), pack("Training Facility")], mods: false, selected: 2, top: 0, page: Page::List };
         movie.update(&assets, Some(&state)).unwrap();
         assert!(movie.pending());
         movie.link(&assets, &mut letterbox).unwrap();

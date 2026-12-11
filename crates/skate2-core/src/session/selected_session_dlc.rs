@@ -11,6 +11,13 @@ impl<T, C> SelectedLiveSession<T, C> {
         self.linked_dlc = packs;
     }
 
+    pub(super) fn open_mods(&mut self) {
+        if let Some(menu) = self.main_menu.as_mut() {
+            // Add entries here once their native implementations are complete.
+            menu.dlc = Some(dlc_menu::Controller::new_mods(Vec::new()));
+        }
+    }
+
     /// Main menu row 4: FE state 25's screen with the linked packs.
     pub(super) fn open_dlc(&mut self) {
         let packs = self.linked_dlc.clone();

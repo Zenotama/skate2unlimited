@@ -29,14 +29,16 @@ const PARTY_PLAY_QUAD: u64 = 0x40424a7d0c50aef8;
 // into PressStartToMainMenu. This is an intentional presentation preference,
 // not an original-game timing value. Remaining ICE samples/speed are unchanged.
 const STARTUP_ALLEY_TIME: f32 = 45.0 / 60.0;
-/// The original's seven rows, then the PC's Exit to Desktop in menu_picker's eighth authored
-/// slot (`dummy7`).
-pub const LABELS: [&str; 8] = [
+/// Main menu row indices shared with the options and Mods entry points.
+pub const MODS_ROW: usize = 5;
+pub const OPTIONS_ROW: usize = 6;
+pub const LABELS: [&str; 9] = [
     "ID_MAINMENU_CONTINUECAREER",
     "ID_SCREEN_GAME_MODE_ONLINE",
     "ID_SCREEN_GAME_MODE_FREESKATE",
     "ID_SCREEN_GAME_MODE_PARTY_PLAY",
     "ID_MAIN_MENU_DOWNLOADABLE_CONTENT",
+    "#Mods",
     "ID_MAIN_MENU_OPTIONS",
     "ID_MAIN_MENU_EXTRAS",
     "#Exit to Desktop",
@@ -45,7 +47,7 @@ pub const LABELS: [&str; 8] = [
 /// mainmenu.apt asks `ProfileCmdTranslator::sMethod_IsNewProfile`82604118
 /// for row 0: New Career while `ProfileBackEnd.mNewProfile` is set.
 #[must_use]
-pub fn labels(new_profile: bool) -> [&'static str; 8] {
+pub fn labels(new_profile: bool) -> [&'static str; LABELS.len()] {
     let mut labels = LABELS;
     if new_profile {
         labels[0] = "ID_MAINMENU_NEWCAREER";
@@ -96,6 +98,7 @@ pub enum Selection {
     /// `OnMenuSelectGame` 0x82681338 sets that state, the Marketplace, only for a signed-in Xbox
     /// LIVE user.
     OpenDlc,
+    OpenMods,
     /// PC: its Link DLCs; the owner opens the file picker.
     LinkDlc,
     /// PC: its Link Skate 3 Data; the owner opens the file picker for Skate 3's `default.xex`.
@@ -615,8 +618,8 @@ impl Controller {
                 // OnUpdate 0x8265b990's SetState(22): the main menu again, its picker at row 0.
                 super::dlc_menu::Action::Back => {
                     self.sounds.extend(dlc.take_sounds());
+                    self.selected = if dlc.state.mods { MODS_ROW } else { 0 };
                     self.dlc = None;
-                    self.selected = 0;
                     self.intro_complete = false;
                     Selection::None
                 }
@@ -655,8 +658,9 @@ impl Controller {
                 Selection::PartyPlay
             }
             4 => Selection::OpenDlc,
-            6 => Selection::OpenExtras,
-            7 => Selection::ExitToDesktop,
+            MODS_ROW => Selection::OpenMods,
+            7 => Selection::OpenExtras,
+            8 => Selection::ExitToDesktop,
             _ => Selection::None,
         }
     }
@@ -704,15 +708,26 @@ mod tests {
     #[test]
     fn exit_to_desktop_is_the_last_row_and_the_rows_wrap_through_it() {
         let mut menu = settled_menu();
-        for _ in 0..7 {
+        let last = LABELS.len() - 1;
+        for _ in 0..last {
             press(&mut menu, down());
         }
-        assert_eq!((menu.selected, LABELS[menu.selected]), (7, "#Exit to Desktop"));
+        assert_eq!((menu.selected, LABELS[menu.selected]), (last, "#Exit to Desktop"));
         press(&mut menu, down());
         assert_eq!(menu.selected, 0);
         press(&mut menu, up());
-        assert_eq!(menu.selected, 7);
+        assert_eq!(menu.selected, last);
         assert_eq!(press(&mut menu, select()), Selection::ExitToDesktop);
+    }
+
+    #[test]
+    fn mods_route_follows_downloadable_content() {
+        let mut menu = settled_menu();
+        for _ in 0..MODS_ROW {
+            press(&mut menu, down());
+        }
+        assert_eq!(LABELS[MODS_ROW - 1], "ID_MAIN_MENU_DOWNLOADABLE_CONTENT");
+        assert_eq!(press(&mut menu, select()), Selection::OpenMods);
     }
 
     #[test]

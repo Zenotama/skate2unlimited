@@ -2279,7 +2279,7 @@ impl<T, C> SelectedLiveSession<T, C> {
                 if policy.has_focus && menu.settled && menu.intro_complete && !menu.leaving
                     && menu.extras.is_none() && menu.dlc.is_none() && menu.name_prompt.is_none()
                     && menu.screen == crate::ui::main_menu::Screen::MainMenu
-                    && frontend_input.select && menu.selected == 5 {
+                    && frontend_input.select && menu.selected == crate::ui::main_menu::OPTIONS_ROW {
                     self.options_menu.open(false, crate::ui::options::VideoScreen::MainMenu, &self.audio.settings);
                 }
                 match selection {
@@ -2305,6 +2305,7 @@ impl<T, C> SelectedLiveSession<T, C> {
                     crate::ui::main_menu::Selection::None => {}
                     crate::ui::main_menu::Selection::OpenExtras => self.open_extras()?,
                     crate::ui::main_menu::Selection::OpenDlc => self.open_dlc(),
+                    crate::ui::main_menu::Selection::OpenMods => self.open_mods(),
                     crate::ui::main_menu::Selection::LinkDlc => self.dlc_link_request = true,
                     crate::ui::main_menu::Selection::LinkSkate3 => self.skate3_link_request = true,
                     crate::ui::main_menu::Selection::UnlinkDlc(row) => self.dlc_unlink_request = Some(row),

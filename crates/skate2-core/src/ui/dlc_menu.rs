@@ -43,6 +43,7 @@ pub enum Page {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Snapshot {
     pub packs: Vec<Pack>,
+    pub mods: bool,
     /// The highlighted row: 0 for Link DLCs, 1 for Link Skate 3 Data, then the packs'.
     pub selected: usize,
     /// The first row in view.
@@ -54,25 +55,30 @@ impl Snapshot {
     /// The rows: Link DLCs and Link Skate 3 Data, then each pack's title.
     #[must_use]
     pub fn rows(&self) -> usize {
-        ACTION_LABELS.len() + self.packs.len()
+        self.actions().len() + self.packs.len()
     }
 
-    /// Every row's text: the action rows', then the packs' titles.
+    fn actions(&self) -> &[&'static str] {
+        if self.mods { &[] } else { &ACTION_LABELS }
+    }
+
+    /// The rows in the current list, in display order.
     #[must_use]
     pub fn labels(&self) -> Vec<&str> {
-        ACTION_LABELS.into_iter().chain(self.packs.iter().map(|pack| pack.title.as_str())).collect()
+        self.actions().iter().copied().chain(self.packs.iter().map(|pack| pack.title.as_str())).collect()
     }
 
     /// The pack of the highlighted row; none on an action row.
     #[must_use]
     pub fn selected_pack(&self) -> Option<usize> {
-        self.selected.checked_sub(ACTION_LABELS.len()).filter(|&pack| pack < self.packs.len())
+        self.selected.checked_sub(self.actions().len()).filter(|&pack| pack < self.packs.len())
     }
 
     /// The highlighted row's description and whether it is installed; the action rows have
     /// neither.
     #[must_use]
     pub fn highlighted(&self) -> (Option<&str>, Option<bool>) {
+        if self.mods { return (None, None); }
         match self.selected_pack().map(|pack| &self.packs[pack]) {
             Some(pack) => (Some(pack.description.as_str()), Some(true)),
             None => (None, None),
@@ -103,7 +109,14 @@ pub struct Controller {
 impl Controller {
     #[must_use]
     pub fn new(packs: Vec<Pack>) -> Self {
-        Self { state: Snapshot { packs, selected: 0, top: 0, page: Page::List }, intro_complete: false, sounds: Vec::new() }
+        Self { state: Snapshot { packs, mods: false, selected: 0, top: 0, page: Page::List }, intro_complete: false, sounds: Vec::new() }
+    }
+
+    #[must_use]
+    pub fn new_mods(packs: Vec<Pack>) -> Self {
+        let mut controller = Self::new(packs);
+        controller.state.mods = true;
+        controller
     }
 
     #[must_use]
@@ -126,6 +139,7 @@ impl Controller {
     /// The host linked what it could: the list as it now stands and sk8popup's text
     /// (`FrontEndState_Popup::OnEnter` `0x826583d0` sounds `core_popup`).
     pub fn linked(&mut self, packs: Vec<Pack>, text: String) {
+        if self.state.mods { return; }
         self.state.packs = packs;
         self.state.selected = self.state.selected.min(self.state.rows() - 1);
         self.clamp_window();
@@ -167,6 +181,7 @@ impl Controller {
         }
         // menu_picker's Prev and Next wrap and sound the move.
         let rows = self.state.rows();
+        if rows == 0 { return Action::None; }
         if input.up {
             self.state.selected = (self.state.selected + rows - 1) % rows;
             self.sounds.push("FE_SOUND_CORE_NAV_UP");
@@ -176,6 +191,7 @@ impl Controller {
             self.sounds.push("FE_SOUND_CORE_NAV_DOWN");
         }
         self.clamp_window();
+        if self.state.mods { return Action::None; }
         if input.misc
             && let Some(pack) = self.state.selected_pack()
         {
@@ -191,6 +207,33 @@ impl Controller {
             return if self.state.selected == 0 { Action::Link } else { Action::LinkSkate3 };
         }
         Action::None
+    }
+}
+
+#[cfg(test)]
+mod mods_tests {
+    use super::*;
+
+    #[test]
+    fn mods_scroll_and_only_back_leaves_the_list() {
+        let packs = (0..8).map(|number| Pack {
+            title: format!("Mod {number}"),
+            description: String::new(),
+        }).collect();
+        let mut controller = Controller::new_mods(packs);
+        controller.intro_complete = true;
+        for _ in 0..6 {
+            let down = PauseMenuInput { down: true, ..Default::default() };
+            assert_eq!(controller.update(down, true), Action::None);
+        }
+        assert_eq!(controller.state.selected, 6);
+        assert_eq!(controller.state.top, 1);
+        assert_eq!(controller.state.labels()[0], "Mod 0");
+        let actions = PauseMenuInput { select: true, misc: true, ..Default::default() };
+        assert_eq!(controller.update(actions, true), Action::None);
+        assert_eq!(controller.state.page, Page::List);
+        let back = PauseMenuInput { cancel: true, ..Default::default() };
+        assert_eq!(controller.update(back, true), Action::Back);
     }
 }
 
