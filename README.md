@@ -1,5 +1,47 @@
 <div align="center">
 
+# Skate 2 Unlimited
+
+**My fork of the Skate 2 Rust Port with some personal tweaks and additions**
+
+</div>
+
+Skate 2 Unlimited is based on the [Skate 2 Rust Port](https://github.com/skate6743/skate2-rust-port). I made this fork to keep my modifications up to date with the main repo as well as share my ideas with others. I also wanted an online backup of my stuff so it doesn't rot on my hard drive.
+
+## What's Different
+
+### Mods from my previous build
+
+These features were mods I made for the rust port. I used an ASI loader and had each of these as separate modules in ASI format that could plug into the game and add to the code without touching the exe directly. This fork is doing direct exe editing instead, so that when the port gets updated it's easier to compare and I don't have a million individual modules to update and test if they broke or not.
+
+Some mods require companion `.big` files that I can’t host directly on GitHub.
+
+| Mod | What it adds |
+| --- | --- |
+| **Skate 1 San Vanelona** | The first game's city with its Own the Spot challenges, Party Play, map settings and selectable Skate 1, Skate 2 or mixed pedestrians and traffic. In supported areas, **Time Travel** in the cell phone swaps cities without a loading screen and keeps you on or off the board. |
+| **Skate It** | 14 maps in their own Free Skate district and in the Career challenge map. |
+| **HUD** | Widescreen HUD positioning, selectable Skate 1, Skate 2, Skate 3, Compact and Minimalist layouts, independent radar or map selection, and alternate menu themes. |
+| **Skate Lighting** | In-game controls for lighting and post-processing. |
+| **Custom Graphics** | Four local image slots for compatible decks, apparel and tattoos. **Graphic Adjust** moves, scales and rotates logos. Compatible clothing can carry one graphic per placement. Skate 2 logos, Skate 3 logos and custom graphics have separate lists. |
+| **Tattoos** | A Body Mods editor with move, scale and rotate controls, one design per placement, and separate face, neck and hand slots. Design pools include Skate 2 and Skate 3 art, logos and custom graphics. |
+| **Hair** | Shared male and female hairstyles and a switch for their hat variants. |
+| **Hoodie** | Open hoodies use the equipped shirt’s texture on the inner layer, and hats stay on under raised hoods. |
+| **Animations** | Selectable gestures, pro push styles, beta idle and facial animations, and beta off-board transitions. Also adds skater and board rotation in Edit Skater. |
+| **Board Size** | Board length and width sliders grouped with truck and wheel settings in Edit Skater. |
+| **Skate 2 Beta Wardrobe** | October beta apparel and gear, plus independently equipped piercings. |
+| **Skate 3 Beta Wardrobe** | Seven beta shirt designs and their fits in a separate merchandise pool. |
+| **Beta Audio** | Independent switches for October beta menu and challenge audio and world sounds. |
+| **Beta Skate Profile** | An alternate Skate Profile based on the October beta. |
+| **Beta Trick Callouts** | The October beta's trick-name callouts. |
+| **Cut Activities** | Restored activities including Slick Sewer Skating and Lighthouse Rally. |
+| **Gap to Meat** | A restored October beta challenge. |
+| **Revert Pop Glitch** | Timing prompts and height feedback for the manual revert pop in Skate 2 physics. |
+
+<details>
+<summary>Original Readme File</summary>
+
+<div align="center">
+
 # Skate 2 | Rust Port 🦀
 
 **Skate 2, rebuilt as a native PC game in Rust.**
@@ -262,3 +304,5 @@ the licenses in the notices beside them.
 This is an unofficial fan project, not affiliated with or endorsed by Electronic Arts. Skate and
 Skate 2 are trademarks of Electronic Arts Inc. The repository holds no game executables, symbols
 or assets: you need your own legally obtained copy of the game.
+
+</details>
