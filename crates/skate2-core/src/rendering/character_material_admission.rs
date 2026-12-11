@@ -548,7 +548,8 @@ impl CharacterMaterialAdmission {
             {
                 // PC port: the griptape's colour, bound to its deck, is no colour of the part's.
                 if let Some(colour) = custom_colours.iter().find(|c| {
-                    c.key != GRIP_COLOUR_KEY && c.model_id == recipe_model.asset_id && c.material_id == material.asset_id
+                    c.key != GRIP_COLOUR_KEY && !crate::beta_piercings::is_marker(c)
+                        && c.model_id == recipe_model.asset_id && c.material_id == material.asset_id
                 }) {
                     for axis in 0..3 {
                         colours[0][axis] = f32::from_bits(colour.base_rgb_bits[axis]);

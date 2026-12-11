@@ -128,7 +128,12 @@ impl EditSkaterSession {
     /// PC port: whether `now` differs from `then` in its colours alone, which the built skater's
     /// materials take without loading it again (`set_colours`).
     fn colours_alone(then: &Worn, now: &Worn) -> bool {
-        then.0 == now.0 && CharacterCustomizations { colours: now.1.colours.clone(), ..then.1.clone() } == now.1
+        let markings = |custom: &CharacterCustomizations| -> Vec<_> {
+            custom.colours.iter().filter(|c| crate::beta_piercings::is_marker(c)).cloned().collect()
+        };
+        then.0 == now.0
+            && markings(&then.1) == markings(&now.1)
+            && CharacterCustomizations { colours: now.1.colours.clone(), ..then.1.clone() } == now.1
     }
     // Recipe binding needs only the authored hierarchy names. Keep one for
     // each sex; the room presentation remains the sole full animation owner.

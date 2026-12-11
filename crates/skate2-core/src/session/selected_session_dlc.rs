@@ -12,9 +12,12 @@ impl<T, C> SelectedLiveSession<T, C> {
     }
 
     pub(super) fn open_mods(&mut self) {
+        let mut packs = Vec::new();
+        if self.inner.assets.as_ref().is_some_and(|assets| crate::beta_wardrobe::installed(&assets.mounts)) {
+            packs.push(Pack { title: "Skate 2 Beta Wardrobe".into(), description: String::new() });
+        }
         if let Some(menu) = self.main_menu.as_mut() {
-            // Add entries here once their native implementations are complete.
-            menu.dlc = Some(dlc_menu::Controller::new_mods(Vec::new()));
+            menu.dlc = Some(dlc_menu::Controller::new_mods(packs));
         }
     }
 

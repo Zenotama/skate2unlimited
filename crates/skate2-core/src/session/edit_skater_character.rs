@@ -11,34 +11,61 @@ pub fn compose_recipe(db:&CacPartDb,parts:&[CacPartId;26],
     let mut recipe=db.master.clone();
     recipe.components.clear();recipe.clone_type=2;recipe.packed_size=0;
     recipe.has_customizations=true;recipe.customizations=Some(customizations);
-    let invalid=CacPartId::invalid();
-    for (slot,id) in parts.iter().enumerate() {
-        let Some(component)=db.master.components.iter().find(|p|p.name==SLOT_NAMES[slot]) else {continue};
-        if *id==invalid {continue;}
-        let mut selected=component.clone();
-        let model=component.models.iter().find(|m|m.asset_id==id.model)
-            .ok_or_else(||format!("CAS {} model {:016x} absent from master",component.name,id.model))?;
-        let mut model=model.clone();
-        for lod in &mut model.lods {
-            for instance in &mut lod.material_instances {
-                // Native uses the selected material if present, otherwise the
-                // first original ordered material (parts can share geometry).
-                let selected_material=instance.materials.iter().any(|m|m.asset_id==id.material);
-                let mut material=instance.materials.iter().find(|m|m.asset_id==id.material)
-                    .or_else(||instance.materials.iter().min_by_key(|m|m.asset_id)).cloned();
-                if selected_material {
-                    if let (Some(material),Some(custom))=(&mut material,&recipe.customizations){
-                        apply_texture_customizations(&db.master,material,id,custom)?;
-                    }
-                }
-                instance.materials=material.into_iter().collect();
+    let custom = recipe.customizations.as_ref().expect("recipe includes customizations");
+    let mut piercings: Vec<_> = crate::beta_piercings::saved_models(db, custom).collect();
+    for (slot, id) in parts.iter().copied().enumerate() {
+        let Some(component) = db.master.components.iter().find(|p| p.name == SLOT_NAMES[slot]) else { continue };
+        let mut selected = component.clone();
+        selected.models.clear();
+        let mut add = |id| -> EditSkaterCharacterResult<()> {
+            selected.models.push(compose_model(db, component, id, custom)?);
+            Ok(())
+        };
+        if slot == usize::from(crate::beta_piercings::SLOT) {
+            let legacy = db.find(crate::beta_piercings::SLOT, id.model, id.material)
+                .and_then(|part| crate::beta_piercings::Placement::authored(db, part));
+            if id != CacPartId::invalid()
+                && !piercings.iter().any(|(placement, _)| Some(*placement) == legacy)
+            {
+                add(id)?;
             }
+            for (_, id) in piercings.drain(..) {
+                add(id)?;
+            }
+        } else if id != CacPartId::invalid() {
+            add(id)?;
         }
-        selected.models=vec![model];recipe.components.push(selected);
+        if !selected.models.is_empty() {
+            recipe.components.push(selected);
+        }
     }
     recipe.components.sort_by_key(|p|skate2_formats::hash::rw_hash32_string(&p.name));
     if recipe.components.is_empty(){return Err("CAS assembled recipe contains no components".into());}
     Ok(recipe)
+}
+
+fn compose_model(
+    db: &CacPartDb,
+    component: &skate2_formats::recipe::CharacterComponent,
+    id: CacPartId,
+    custom: &skate2_formats::recipe::CharacterCustomizations,
+) -> EditSkaterCharacterResult<skate2_formats::recipe::CharacterModel> {
+    let mut model = component.models.iter().find(|model| model.asset_id == id.model).cloned()
+        .ok_or_else(|| format!("CAS {} model {:016x} absent from master", component.name, id.model))?;
+    for lod in &mut model.lods {
+        for instance in &mut lod.material_instances {
+            // Native selects the requested material or the first original ordered material.
+            let mut material = instance.materials.iter().find(|m| m.asset_id == id.material)
+                .or_else(|| instance.materials.iter().min_by_key(|m| m.asset_id)).cloned();
+            if let Some(material) = &mut material
+                && material.asset_id == id.material
+            {
+                apply_texture_customizations(&db.master, material, &id, custom)?;
+            }
+            instance.materials = material.into_iter().collect();
+        }
+    }
+    Ok(model)
 }
 
 /// PC port: a saved skater can wear parts whose files are absent, as Skate 3 clothes are once the

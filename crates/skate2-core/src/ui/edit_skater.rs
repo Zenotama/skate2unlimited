@@ -1261,11 +1261,17 @@ impl EditSkaterController {
             use EditSkaterOption as O;
             self.set_options(vec![
                 O::TShirts, O::ButtonShirts, O::Hoodies, O::Jackets, O::Sweaters,
-                O::Legs, O::Shoes, O::Hats, O::Skateboards,
+                O::Legs, O::Shoes, O::Hats, O::Skateboards, O::Piercings,
             ]);
         }
         if menu == EditSkaterMenu::Skateboards && self.skate2_beta_pool {
-            self.set_options(vec![EditSkaterOption::Boards]);
+            self.set_options(vec![EditSkaterOption::Boards, EditSkaterOption::Wheels]);
+        }
+        if menu == EditSkaterMenu::Piercings && self.skate2_beta_pool {
+            let options = self.options().iter().copied()
+                .filter(|&option| crate::beta_piercings::Placement::from_option(option).is_some())
+                .collect();
+            self.set_options(options);
         }
         if menu == EditSkaterMenu::EditSkaterStyle && self.skate3_gestures {
             // PC port: the gesture set after Stance, and Skate 3 Physics last, set apart.

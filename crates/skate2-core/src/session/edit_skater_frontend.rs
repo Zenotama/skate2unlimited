@@ -4,11 +4,12 @@ use super::edit_skater_record::{self as record_ops, MORPH_CLASS, RecordResult};
 use super::edit_skater_shop::{self as shop, EditSkaterShop, ReceiptState, ShopSelection};
 use crate::{
     attribute_runtime::{AttributeRuntimeInstance, AttributeRuntimeVault},
+    beta_piercings::{self, Placement},
     ui::{edit_skater::*, FeSoundRequest},
 };
 use skate2_formats::{
     cac_parts::CacPartDb, recipe::customizations::CharacterCustomizations,
-    skater_profile::{CacRecord, GestureSet, PcGestureSettings, PcSkate3Style},
+    skater_profile::{CacPartId, CacRecord, GestureSet, PcGestureSettings, PcSkate3Style},
 };
 use std::sync::Arc;
 
@@ -911,6 +912,9 @@ impl EditSkaterFrontend {
                 }
             }
             A::LoadParts(o) => {
+                if let Some(placement) = self.piercing_location() {
+                    return self.load_piercings(o, placement);
+                }
                 // PC port: with Skate 3 data linked, the Merchandise Pools row chosen picks the
                 // game whose clothing the list holds.
                 let pooled = self.controller.skate3_merchandise;
@@ -961,7 +965,12 @@ impl EditSkaterFrontend {
                 }
             }
             A::PreviewPart(row) => {
-                if let Some(i) = *self.parts.get(row).ok_or("CAC preview row out of range")? {
+                if let Some(placement) = self.piercing_location() {
+                    let choice = self.piercing_choice(row)?;
+                    let mut preview = self.record.clone();
+                    placement.apply(&self.db, &mut preview, choice)?;
+                    self.preview = Some(preview);
+                } else if let Some(i) = *self.parts.get(row).ok_or("CAC preview row out of range")? {
                     let mut preview = self.record.clone();
                     record_ops::wear_part(&mut preview, &self.db, &self.db.parts[i])?;
                     self.preview = Some(preview);
@@ -979,8 +988,16 @@ impl EditSkaterFrontend {
                     e.recipe_changed = true;
                     return Ok(());
                 }
-                self.colour_filter = false;
-                self.select_part(row, e)?;
+                if let Some(placement) = self.piercing_location() {
+                    let choice = self.piercing_choice(row)?;
+                    placement.apply(&self.db, &mut self.record, choice)?;
+                    self.preview = None;
+                    self.sounds.push(FeSoundRequest::Play("FE_SOUND_CORE_A_BUTTON"));
+                    e.recipe_changed = true;
+                } else {
+                    self.colour_filter = false;
+                    self.select_part(row, e)?;
+                }
             }
             // PC port: Apply Color on a row of a shirt or pants list. A part with a colour of its
             // own opens its colour row, as A does; any other opens the colour filter's. The
@@ -1062,6 +1079,46 @@ impl EditSkaterFrontend {
         }
         Ok(())
     }
+    fn piercing_location(&self) -> Option<Placement> {
+        if self.controller.skate2_beta_pool && self.controller.menu() == EditSkaterMenu::PartThumbnails {
+            self.controller.category.and_then(Placement::from_option)
+        } else {
+            None
+        }
+    }
+
+    fn piercing_choice(&self, row: usize) -> RecordResult<Option<CacPartId>> {
+        Ok(self.parts.get(row).ok_or("CAC piercing row out of range")?.map(|index| {
+            let part = &self.db.parts[index];
+            CacPartId { model: part.model_id, material: part.material_id }
+        }))
+    }
+
+    fn load_piercings(&mut self, option: EditSkaterOption, placement: Placement) -> RecordResult<()> {
+        let installed = placement.installed(&self.db, &self.record)?;
+        let mut selected = 0;
+        let gender = if self.record.data.is_male { "male" } else { "female" };
+        self.parts.clear();
+        self.parts.push(None);
+        for index in self.db.slot_range(beta_piercings::SLOT) {
+            let part = &self.db.parts[index];
+            if self.beta_wardrobe.display(part).is_some_and(|display| display.selectable)
+                && Placement::authored(&self.db, part) == Some(placement)
+                && self.db.attribute(part, 15)? == gender
+            {
+                if installed.model == part.model_id && installed.material == part.material_id {
+                    selected = self.parts.len();
+                }
+                self.parts.push(Some(index));
+            }
+        }
+        self.controller.set_part_count(self.parts.len(), Some(selected));
+        if let Some(camera) = option.camera_key() {
+            self.camera = camera;
+        }
+        Ok(())
+    }
+
     /// `OnThumbnailSelect`'s (`0x8268aee0`) part rows, A's and Apply Color's (`colour_filter`).
     fn select_part(&mut self, row: usize, e: &mut EditSkaterEffects) -> RecordResult<()> {
         use EditSkaterMenu as M;

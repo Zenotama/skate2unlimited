@@ -461,7 +461,9 @@ pub(crate) fn switch_gender(
             CharacterCustomizations::parse_prefix(record.customizations_bytes()?)?;
         let (defaults, _) = CharacterCustomizations::parse_prefix(fresh.customizations_bytes()?)?;
         custom.is_male = defaults.is_male;
-        custom.colours = defaults.colours;
+        custom.colours.retain(crate::beta_piercings::is_marker);
+        custom.colours.extend(defaults.colours);
+        custom.colour_capacity = custom.colour_capacity.max(custom.colours.len() as u32);
         custom.morph_bits = defaults.morph_bits;
         record.data.is_male = fresh.data.is_male;
         record.data.tuning_bits = fresh.data.tuning_bits;

@@ -66,15 +66,25 @@ pub fn mount(mounts: &MountSet, custom_dir: &Path) -> Result<()> {
     if archive.read_path(BASE_SIGNATURE)? != signature {
         return Err("the wardrobe pack expects a different Skate 2 clothing catalog".into());
     }
-    packed_catalog(&archive)?;
+    if !packed_catalog(&archive)?.1.available() {
+        return Err("the wardrobe catalog has no display entries".into());
+    }
     mounts.push_dlc(archive);
     Ok(())
 }
 
-pub(crate) fn clothing_catalog(mounts: &MountSet) -> Result<(CacPartDb, Wardrobe)> {
-    if let Some(archive) = mounts.dlc_archives().into_iter().find(|archive| {
+fn mounted_archive(mounts: &MountSet) -> Option<std::sync::Arc<MountedBig>> {
+    mounts.dlc_archives().into_iter().find(|archive| {
         archive.data_path().file_name().is_some_and(|name| name.eq_ignore_ascii_case(ARCHIVE))
-    }) {
+    })
+}
+
+pub(crate) fn installed(mounts: &MountSet) -> bool {
+    mounted_archive(mounts).is_some()
+}
+
+pub(crate) fn clothing_catalog(mounts: &MountSet) -> Result<(CacPartDb, Wardrobe)> {
+    if let Some(archive) = mounted_archive(mounts) {
         return packed_catalog(&archive);
     }
     Ok((CacPartDb::parse(&mounts.read_path(DATABASE_PATH)?)?, Wardrobe::default()))
