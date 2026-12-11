@@ -1484,6 +1484,10 @@ impl EditSkaterController {
         let m = self.menu() as usize;
         self.indices[m] = self.indices[m].min(count.saturating_sub(1));
     }
+    pub(crate) fn select_dynamic_row(&mut self, index: usize) {
+        self.indices[self.menu() as usize] = index.min(self.dynamic_count.saturating_sub(1));
+    }
+
     /// Part identifiers stay in the backend catalog; UI retains only row ordinals.
     pub fn set_part_count(&mut self, count: usize, worn_index: Option<usize>) {
         self.part_count = count;

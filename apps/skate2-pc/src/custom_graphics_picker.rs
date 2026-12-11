@@ -20,7 +20,12 @@ impl GraphicPicker {
         let worker_state = Arc::clone(&importing);
         self.work = Some((slot, receiver, importing));
         let work = move || {
-            let file = rfd::FileDialog::new().set_title("Import Custom Graphic").pick_file();
+            // The legacy importer also accepts a fixture path for isolated editor playtests.
+            let fixture = std::env::var_os("SKATE2_SAVE_ROOT")
+                .and_then(|_| std::env::var_os("SKATE2_DIAGNOSTIC_CUSTOM_GRAPHICS_IMAGE"));
+            let file = fixture.map(std::path::PathBuf::from).or_else(|| {
+                rfd::FileDialog::new().set_title("Import Custom Graphic").pick_file()
+            });
             let result = file.map(|path| {
                 worker_state.store(true, Relaxed);
                 decode(&path).map_err(|error| error.to_string())
@@ -64,10 +69,37 @@ fn decode(path: &Path) -> Result<Image, Box<dyn std::error::Error>> {
     if width == 0 || height == 0 {
         return Err("Image has no pixels".into());
     }
-    let scale = (WIDTH as f64 / f64::from(width)).min(HEIGHT as f64 / f64::from(height)).min(1.0);
-    let width = (f64::from(width) * scale).round().max(1.0) as u32;
-    let height = (f64::from(height) * scale).round().max(1.0) as u32;
-    let resized = imageops::resize(&source, width, height, FilterType::Lanczos3);
+    let (canvas_width, canvas_height) = (WIDTH as u32, HEIGHT as u32);
+    let resized = if width <= canvas_width && height <= canvas_height {
+        source
+    } else {
+        // Follow the legacy canvas fit and filter premultiplied colour to keep transparent edges clean.
+        let (width, height) = if width * canvas_height >= height * canvas_width {
+            (canvas_width, (height * canvas_width / width).max(1))
+        } else {
+            ((width * canvas_height / height).max(1), canvas_height)
+        };
+        let mut source = source;
+        for pixel in source.pixels_mut() {
+            let alpha = u16::from(pixel.0[3]);
+            for channel in &mut pixel.0[..3] {
+                *channel = ((u16::from(*channel) * alpha + 127) / 255) as u8;
+            }
+        }
+        let mut resized = imageops::resize(&source, width, height, FilterType::Triangle);
+        for pixel in resized.pixels_mut() {
+            let alpha = u16::from(pixel.0[3]);
+            for channel in &mut pixel.0[..3] {
+                *channel = if alpha == 0 {
+                    0
+                } else {
+                    ((u16::from(*channel) * 255 + alpha / 2) / alpha).min(255) as u8
+                };
+            }
+        }
+        resized
+    };
+    let (width, height) = resized.dimensions();
     let mut canvas = RgbaImage::new(WIDTH as u32, HEIGHT as u32);
     imageops::replace(&mut canvas, &resized, i64::from((WIDTH as u32 - width) / 2), i64::from((HEIGHT as u32 - height) / 2));
     let pixels = canvas.pixels().map(|pixel| {

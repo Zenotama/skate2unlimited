@@ -45,8 +45,15 @@ impl EditSkaterFrontend {
                 _ => 0x1b01_2076_1b96_12cb,
             };
         }
+        let worn_source = self.selected_tattoo_artwork()?.and_then(|artwork| {
+            (0..tattoos::SOURCES.len()).find(|&source| {
+                tattoos::gallery(&self.db, &self.graphics, source).iter().any(|design| design.artwork == artwork)
+            })
+        });
         let next = self.controller.push(Menu::TattooSources);
-        self.action(next, effects)
+        self.action(next, effects)?;
+        self.controller.select_dynamic_row(worn_source.unwrap_or(0));
+        Ok(())
     }
 
     pub(super) fn tattoo_sources_view() -> Vec<EditSkaterRow> {
@@ -55,14 +62,17 @@ impl EditSkaterFrontend {
         }).collect()
     }
 
+    fn selected_tattoo_artwork(&self) -> RecordResult<Option<u64>> {
+        let custom = CharacterCustomizations::parse_prefix(self.record.customizations_bytes()?)?.0;
+        Ok(tattoos::worn_logo(&custom, self.tattoos.zone).map(|design| design.artwork).or_else(|| {
+            custom.embedded.iter().find(|&&[zone, cell]| zone == self.tattoos.zone && cell < 8)
+                .map(|cell| tattoos::STOCK_BASE + u64::from(cell[1]))
+        }))
+    }
+
     pub(super) fn load_tattoo_designs(&mut self) -> RecordResult<()> {
         let designs = tattoos::gallery(&self.db, &self.graphics, self.tattoos.source);
-        let custom = CharacterCustomizations::parse_prefix(self.record.customizations_bytes()?)?.0;
-        let artwork = tattoos::worn_logo(&custom, self.tattoos.zone).map(|design| design.artwork)
-            .or_else(|| {
-                custom.embedded.iter().find(|&&[zone, cell]| zone == self.tattoos.zone && cell < 8)
-                    .map(|cell| tattoos::STOCK_BASE + u64::from(cell[1]))
-            });
+        let artwork = self.selected_tattoo_artwork()?;
         let selection = artwork.and_then(|id| designs.iter().position(|design| design.artwork == id))
             .map_or(0, |index| index + 1);
         self.stamps.clear();
