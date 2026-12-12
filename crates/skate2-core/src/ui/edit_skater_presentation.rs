@@ -208,7 +208,7 @@ impl EditSkaterPresentationAttributes {
         body: &EditSkaterBody,
         palette: &mut crate::character::palette::CharacterPalette,
         grip_view: bool,
-        rotation: EditorRotation,
+        board_rotation: f32,
     ) -> EditSkaterResult<[f32; 16]> {
         use crate::actor_animation_construction::initialization::body_dispatch::tree_commands::numeric::add_sqt;
         if bind.len() != hierarchy.bone_names.len() || delta.len() != bind.len() {
@@ -219,11 +219,11 @@ impl EditSkaterPresentationAttributes {
             .zip(bind)
             .map(|(a, b)| add_sqt(*a, *b, true))
             .collect();
-        self.publish_local_pose(hierarchy,bind,pose,body,palette,grip_view,rotation)
+        self.publish_local_pose(hierarchy,bind,pose,body,palette,grip_view,board_rotation)
     }
     fn publish_local_pose(&self,hierarchy:&skate2_formats::andale::AndaleHierarchy,
         bind:&[skate2_formats::andale::AndaleSqt],mut pose:Vec<skate2_formats::andale::AndaleSqt>,
-        body:&EditSkaterBody,palette:&mut crate::character::palette::CharacterPalette,grip_view:bool,rotation: EditorRotation)->EditSkaterResult<[f32;16]> {
+        body:&EditSkaterBody,palette:&mut crate::character::palette::CharacterPalette,grip_view:bool,board_rotation: f32)->EditSkaterResult<[f32;16]> {
         use crate::{actor_face_playback::presentation::{move_root,twist::try_twist_channels},
             animation::{AnimationSkeleton,LocalPose,apply_inverse_bind},reckoning_numeric::HostReckoningNumeric,
             reckoning_sin_cos::HostReckoningSinCosNumeric};
@@ -264,18 +264,13 @@ impl EditSkaterPresentationAttributes {
         let global = skeleton.global_matrices(&LocalPose::from_andale(&pose))?;
         let mut matrices =
             apply_inverse_bind(&global, &palette.skinning().hierarchy_inverse_bind_pose)?;
-        let board_angle = if grip_view { std::f32::consts::PI } else { 0.0 } + rotation.board;
-        if board_angle != 0.0 {
-            turn_board(hierarchy, palette, &mut matrices, board_angle);
+        if grip_view || board_rotation != 0.0 {
+            turn_board(hierarchy, palette, &mut matrices, grip_view, board_rotation);
         }
-        let mut root = move_root::multiply(
+        let root = move_root::multiply(
             move_root::multiply(body.local_to_world()?, matrices[trajectory]),
             saved_hips,
         );
-        if rotation.skater != 0.0 {
-            let (s, c) = rotation.skater.sin_cos();
-            root = move_root::multiply(root, [c, 0., -s, 0., 0., 1., 0., 0., s, 0., c, 0., 0., 0., 0., 1.]);
-        }
         matrices[trajectory] = saved_hips;
         palette.update_bone_transforms(&matrices)?;
         palette.pack_for_upload(root)?;
@@ -283,21 +278,66 @@ impl EditSkaterPresentationAttributes {
     }
 }
 
-/// PC port: Edit Griptape's view of the board. Every bone from `skateboard_root` down takes half
-/// a turn about the board's long axis (z in its meshes' bind space) through the middle of the
-/// deck, trucks and wheels as they are drawn, so the board rests where it did with its top face
-/// out. The bones' matrices take a vertex as the character programs skin it (`skin_world`): at
-/// twice its stored position, 0.8 higher.
+/// A trigger turn follows Animations.asi and uses the deck bone's bind-space pivot.
+/// Edit Griptape first uses the stock half-turn around the drawn board's midpoint.
 fn turn_board(
     hierarchy: &skate2_formats::andale::AndaleHierarchy,
     palette: &crate::character::palette::CharacterPalette,
     matrices: &mut [crate::animation::AnimationMatrix],
+    grip_view: bool,
     angle: f32,
 ) {
-    use skate2_formats::cac_parts::SLOT_NAMES;
-    /// What `skin_world` adds to twice a stored position's height.
-    const SKINNED_HEIGHT: f32 = 0.8;
     let Some(root) = hierarchy.bone_names.iter().position(|bone| bone.eq_ignore_ascii_case("skateboard_root")) else { return };
+    let grip_turn = if grip_view {
+        board_grip_pivot(palette).map(|pivot| board_turn_matrix(pivot, 0.0, -1.0))
+    } else {
+        None
+    };
+    let trigger_turn = if angle == 0.0 {
+        None
+    } else {
+        let (s, c) = angle.sin_cos();
+        palette.skinning().hierarchy_inverse_bind_pose.get(root)
+            .and_then(board_bind_pivot).map(|pivot| board_turn_matrix(pivot, s, c))
+    };
+    for bone in 0..matrices.len().min(hierarchy.parents.len()) {
+        let mut ancestor = Some(bone);
+        for _ in 0..hierarchy.parents.len() {
+            if ancestor.is_none_or(|ancestor| ancestor == root) {
+                break;
+            }
+            ancestor = ancestor.and_then(|ancestor| usize::try_from(hierarchy.parents[ancestor]).ok()).filter(|ancestor| *ancestor < hierarchy.parents.len());
+        }
+        if ancestor == Some(root) {
+            for turn in [grip_turn, trigger_turn].into_iter().flatten() {
+                matrices[bone] = crate::animation::multiply_matrices(matrices[bone], turn);
+            }
+        }
+    }
+}
+
+fn board_bind_pivot(matrix: &[f32; 16]) -> Option<[f32; 2]> {
+    let x = [matrix[0], matrix[1], matrix[2]];
+    let y = [matrix[4], matrix[5], matrix[6]];
+    let z = [matrix[8], matrix[9], matrix[10]];
+    let cross = |[a, b, c]: [f32; 3], [d, e, f]: [f32; 3]| [b * f - c * e, c * d - a * f, a * e - b * d];
+    let dot = |a: [f32; 3], b: [f32; 3]| a.into_iter().zip(b).map(|(a, b)| a * b).sum::<f32>();
+    let rows = [cross(y, z), cross(z, x)];
+    let determinant = dot(x, rows[0]);
+    if !determinant.is_finite() || determinant.abs() < 0.000_001 {
+        return None;
+    }
+    let translation = [matrix[12], matrix[13], matrix[14]];
+    Some(rows.map(|row| -dot(row, translation) / determinant))
+}
+
+fn board_turn_matrix([x, y]: [f32; 2], s: f32, c: f32) -> [f32; 16] {
+    [c, s, 0., 0., -s, c, 0., 0., 0., 0., 1., 0., (1. - c) * x + s * y, (1. - c) * y - s * x, 0., 1.]
+}
+
+fn board_grip_pivot(palette: &crate::character::palette::CharacterPalette) -> Option<[f32; 2]> {
+    use skate2_formats::cac_parts::SLOT_NAMES;
+    const SKINNED_HEIGHT: f32 = 0.8;
     let scene = palette.scene();
     let (mut least, mut greatest) = ([f32::INFINITY; 2], [f32::NEG_INFINITY; 2]);
     for part in &palette.skinning().parts {
@@ -316,28 +356,8 @@ fn turn_board(
             }
         }
     }
-    if least[0] > greatest[0] {
-        return;
-    }
-    // The middle as skinned is the stored least plus greatest (twice their mean), 0.8 higher in
-    // y. A skinned (x, y, z) goes to (twice the middle's x - x, twice its y - y, z); the turn's
-    // columns in turn, as `multiply_matrices` reads them.
-    let middle = [least[0] + greatest[0], least[1] + greatest[1] + SKINNED_HEIGHT];
-    let (s, c) = if angle == std::f32::consts::PI { (0., -1.) } else { angle.sin_cos() };
-    let [x, y] = middle;
-    let turn = [c, s, 0., 0., -s, c, 0., 0., 0., 0., 1., 0., (1. - c) * x + s * y, (1. - c) * y - s * x, 0., 1.];
-    for bone in 0..matrices.len().min(hierarchy.parents.len()) {
-        let mut ancestor = Some(bone);
-        for _ in 0..hierarchy.parents.len() {
-            if ancestor.is_none_or(|ancestor| ancestor == root) {
-                break;
-            }
-            ancestor = ancestor.and_then(|ancestor| usize::try_from(hierarchy.parents[ancestor]).ok()).filter(|ancestor| *ancestor < hierarchy.parents.len());
-        }
-        if ancestor == Some(root) {
-            matrices[bone] = crate::animation::multiply_matrices(matrices[bone], turn);
-        }
-    }
+    // skin_world doubles stored positions and adds 0.8 to their height.
+    (least[0] <= greatest[0]).then(|| [least[0] + greatest[0], least[1] + greatest[1] + SKINNED_HEIGHT])
 }
 
 struct CasChannels<'a> {
@@ -423,7 +443,7 @@ pub struct EditSkaterAnimation {
     /// PC port: Edit Griptape's view, the board turned its top face out (`turn_board`).
     board_grip_view: bool,
     beta_idle: bool,
-    rotation: EditorRotation,
+    board_rotation: f32,
     face_preview: Option<Option<crate::unlimited_animations::face_preview::Preview>>,
     face_clock: Option<(bool, f32)>,
     face_focused: bool,
@@ -434,12 +454,6 @@ pub struct EditSkaterAnimation {
     #[cfg(feature="skate3-runtime")]
     skate3_preview_hands:Option<PreviewHands>,
 }
-#[derive(Clone, Copy, Debug, Default)]
-pub struct EditorRotation {
-    pub skater: f32,
-    pub board: f32,
-}
-
 impl EditSkaterAnimation {
     /// LoadBaseAnims8259be98 / CASAnimationLibrary.Load82596fa0.
     /// Init82597140 selects the bind pose by the hierarchy header's own name,
@@ -472,7 +486,7 @@ impl EditSkaterAnimation {
             previous: 0.0,
             board_grip_view: false,
             beta_idle: crate::unlimited_animations::enabled(false),
-            rotation: EditorRotation::default(),
+            board_rotation: 0.0,
             face_preview: None,
             face_clock: None,
             face_focused: false,
@@ -494,8 +508,8 @@ impl EditSkaterAnimation {
         self.beta_idle != crate::unlimited_animations::enabled(false)
     }
 
-    pub fn set_rotation(&mut self, rotation: EditorRotation) {
-        self.rotation = rotation;
+    pub fn set_board_rotation(&mut self, board_rotation: f32) {
+        self.board_rotation = board_rotation;
     }
 
     pub fn set_face_preview(&mut self, focused: bool) {
@@ -803,19 +817,19 @@ impl EditSkaterAnimation {
                 for &(source,target) in &self.skate3_preview_map {pose[target]=body[source];}
             }
             if let Some(hands)=&self.skate3_preview_hands {hands.apply(runtime,&mut pose)?;}
-            attributes.publish_local_pose(&database.hierarchy,bind,pose,body,palette,grip_view,self.rotation)?
+            attributes.publish_local_pose(&database.hierarchy,bind,pose,body,palette,grip_view,self.board_rotation)?
         }else if let (Some(Some(preview)), Some((beta, elapsed))) = (&self.face_preview, self.face_clock) {
             let mut pose: Vec<_> = delta.iter().zip(bind).map(|(a, b)| numeric::add_sqt(*a, *b, true)).collect();
             preview.apply(bind, &mut pose, beta, elapsed);
-            attributes.publish_local_pose(&database.hierarchy, bind, pose, body, palette, grip_view, self.rotation)?
-        }else{attributes.publish_pose(&database.hierarchy,bind,&delta,body,palette,grip_view,self.rotation)?};
+            attributes.publish_local_pose(&database.hierarchy, bind, pose, body, palette, grip_view, self.board_rotation)?
+        }else{attributes.publish_pose(&database.hierarchy,bind,&delta,body,palette,grip_view,self.board_rotation)?};
         #[cfg(not(feature="skate3-runtime"))]
         let root=if let (Some(Some(preview)), Some((beta, elapsed))) = (&self.face_preview, self.face_clock) {
             let mut pose: Vec<_> = delta.iter().zip(bind).map(|(a, b)| numeric::add_sqt(*a, *b, true)).collect();
             preview.apply(bind, &mut pose, beta, elapsed);
-            attributes.publish_local_pose(&database.hierarchy, bind, pose, body, palette, grip_view, self.rotation)?
+            attributes.publish_local_pose(&database.hierarchy, bind, pose, body, palette, grip_view, self.board_rotation)?
         } else {
-            attributes.publish_pose(&database.hierarchy,bind,&delta,body,palette,grip_view,self.rotation)?
+            attributes.publish_pose(&database.hierarchy,bind,&delta,body,palette,grip_view,self.board_rotation)?
         };
         self.previous = self.time;
         Ok(root)

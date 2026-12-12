@@ -14,7 +14,7 @@ use skate2_core::{
     edit_skater_character::EditSkaterCharacter,
     ui::{
         edit_skater::{EditSkaterView, TattooPreviewCamera},
-        edit_skater_presentation::{EditSkaterAnimation, EditSkaterCamera, EditSkaterPresentationAttributes, EditorRotation},
+        edit_skater_presentation::{EditSkaterAnimation, EditSkaterCamera, EditSkaterPresentationAttributes},
     },
 };
 use skate2_core::{
@@ -99,14 +99,14 @@ impl EditSkaterRoomView {
         self.animation.set_board_grip_view(editor_view.grip_view);
         self.animation.set_face_preview(editor_view.face_preview);
         let board = editor_view.grip_view || camera_key == 0xa9a4_a1c4_34a3_e055;
-        self.animation.set_rotation(if board {
-            EditorRotation { skater: 0.0, board: turn }
-        } else {
-            EditorRotation { skater: turn, board: 0.0 }
-        });
+        self.animation.set_board_rotation(if board { turn } else { 0.0 });
         const STANDING: u64 = 0xad45_4a0e_cd0e_2edf;
         let standing = !board && matches!(body_key, 0xb5c3_cac4_b3dc_0165 | 0xe986_20ed_39c8_3b7a);
-        let body = self.attributes.body(if standing { STANDING } else { body_key })?;
+        let mut body = self.attributes.body(if standing { STANDING } else { body_key })?;
+        if !board {
+            // Animations.asi adds preview yaw before composing the clip's trajectory and hips.
+            body.rotation_radians += turn;
+        }
         let shot = if board { None } else {
             standing_shot(camera_key, editor_view.face_preview, editor_view.tattoo_camera)
         };

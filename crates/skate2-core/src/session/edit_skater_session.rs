@@ -9,7 +9,7 @@ use skate2_formats::{
     cac_parts::CacPartDb, mount::MountSet, recipe::CharacterCustomizations,
     skater_profile::CacRecord,
 };
-use std::sync::Arc;
+use std::{sync::Arc, time::Instant};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 /// What a record wears: its assembled parts and its customizations.
 type Worn = ([skate2_formats::skater_profile::CacPartId; 26], CharacterCustomizations);
@@ -28,6 +28,7 @@ pub(crate) struct EditSkaterSession {
     elapsed_millisecond_fraction:f64,
     pub(crate) turn_angle: f32,
     turn_scope: Vec<EditSkaterMenu>,
+    last_turn_update: Option<Instant>,
     /// What `character` was built wearing.
     worn: Worn,
 }
@@ -101,6 +102,7 @@ impl EditSkaterSession {
             elapsed_millisecond_fraction:0.,
             turn_angle: 0.0,
             turn_scope: Vec::new(),
+            last_turn_update: None,
             worn,
         })
     }
@@ -189,16 +191,20 @@ impl EditSkaterSession {
         if let Some(slot) = self.frontend.graphic_delete.take() {
             self.receive_graphic(mounts, slot, None);
         }
+        // Animations.asi measures the trigger turn from this input update's wall time.
+        let now = Instant::now();
+        let turn_seconds = self.last_turn_update.replace(now)
+            .map_or(0.0, |last| now.duration_since(last).as_secs_f32().min(0.05));
         let scope = self.frontend.controller.turn_scope();
-        if self.turn_scope != scope {
+        if !self.frontend.controller.visible || self.turn_scope != scope {
             self.turn_scope.clear();
             self.turn_scope.extend_from_slice(scope);
             self.turn_angle = 0.0;
-        } else if self.frontend.controller.visible && !self.frontend.controller.busy {
+        } else if !self.frontend.controller.busy {
             let axis = input.triggers[1] - input.triggers[0];
             let strength = ((axis.abs() - 0.22) / 0.78).clamp(0.0, 1.0);
-            if strength > 0.0 {
-                self.turn_angle = (self.turn_angle + axis.signum() * strength * 2.7 * elapsed_seconds.min(0.05))
+            if axis.is_finite() && strength > 0.0 {
+                self.turn_angle = (self.turn_angle + axis.signum() * strength * 2.7 * turn_seconds)
                     % std::f32::consts::TAU;
             }
         }

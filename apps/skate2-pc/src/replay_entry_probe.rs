@@ -100,7 +100,7 @@ impl Probe {
                         self.camera_edited=true;self.camera_before=Some(camera(session)?);self.zoom_before=editor.zoom;
                         eprintln!("REPLAY_TEST Freecam active: {:?}",self.camera_before);
                     }
-                    466..=480=>sample.buttons=0x0001, // D-pad Up translates camera and target.
+                    466..=490=>sample.buttons=0x0001, // D-pad Up translates camera and target before the 495 check.
                     495=>{
                         let next=camera(session)?;let prior=self.camera_before.expect("baseline");
                         if next[0][1]-prior[0][1]<0.8 || distance(next[1],prior[1])>0.03 {
@@ -116,7 +116,7 @@ impl Probe {
                         }
                         self.camera_before=Some(next);eprintln!("REPLAY_TEST Freecam yaw: {next:?}");
                     }
-                    550..=565=>sample.left_x=8000,
+                    550..=565=>sample.left_x=16000, // Move past the mapped stick dead zone.
                     575=>{
                         let next=camera(session)?;let prior=self.camera_before.expect("yaw");
                         if distance(next[0],prior[0])<0.05 || distance(next[1],prior[1])>0.03 {
@@ -152,7 +152,7 @@ impl Probe {
                         if editor.mode!=Mode::Free {return Err(format!("Replay test failed to enter Advanced Freecam: {:?}",editor.mode).into());}
                         self.advanced_camera_edited=true;eprintln!("REPLAY_TEST Advanced Freecam active");
                     }
-                    955..=985=>{sample.left_x=6000;sample.right_x=12000;}
+                    955..=985=>{sample.left_x=16000;sample.right_x=12000;}
                     1005=>sample.buttons=0x1000,
                     1035=>{
                         if editor.mode!=Mode::Timeline || editor.intervals.len()<2 {return Err(format!("Replay test camera key missing: mode={:?} intervals={}",editor.mode,editor.intervals.len()).into());}
