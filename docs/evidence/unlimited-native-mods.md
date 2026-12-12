@@ -14,6 +14,8 @@ Cut Activities and Gap to Meat load the same companion archive records as the in
 
 Hair and Hoodie use the ASIs' catalog mappings and existing customization markers. Board Size keeps the existing length-width preference and scales the selected deck, trucks, and wheels in the editor and gameplay palettes. Revert Pop Glitch uses the same scoring and landing state machine with the native simulation and HUD.
 
+The Hoodie ASI reads the two private shirt records (colour keys -3320 and -3321) from the profile and removes them before composing the rendered character. The native code now does the same for gameplay and the editor's colour-only refresh. A corpus probe composed matching open hoodies and fitted linings from the retail catalog for male and female skaters. Both generations of the saved shirt record selected the expected diffuse texture, left the profile input intact, and left only the ordinary colour record in the composed recipe.
+
 Beta Audio keeps the existing two-switch settings file. Its menu and countdown cues enter the game mix as 48 kHz stereo PCM. The world switch is sampled on startup and selects the original seven replacement assets. The optional archives remain local.
 
 The Animations port connects the pro push styles, gesture submenu, trigger rotation, October idle, and off-board transitions. Its native facial animation bank places the 30 standard clips before 59 beta clips and selects the appropriate range at runtime. The extra October pedestrian wardrobe files come from the original Cut Activities companion.

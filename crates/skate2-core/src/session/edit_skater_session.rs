@@ -215,7 +215,10 @@ impl EditSkaterSession {
             // scene's every model and texture from the archives each frame.
             let active_tattoo = self.frontend.active_tattoo_adjustment();
             if active_tattoo == self.character.active_tattoo && Self::colours_alone(&self.worn, &worn) {
-                self.character.materials.set_colours(worn.1.colours.clone());
+                let colours = worn.1.colours.iter()
+                    .filter(|colour| !crate::hoodie::is_shirt_note(colour))
+                    .cloned().collect();
+                self.character.materials.set_colours(colours);
             } else {
                 let hierarchy = Self::cached_hierarchy(
                     mounts,

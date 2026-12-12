@@ -98,16 +98,22 @@ pub(crate) fn remember_shirt(db: &CacPartDb, custom: &mut CharacterCustomization
     }
 }
 
-pub(crate) fn transfer_shirt(db: &CacPartDb, parts: &[CacPartId; 26], recipe: &mut CharacterRecipe) {
+// The Hoodie ASI reads its save records before composing the character recipe.
+pub(crate) fn take_lining_texture(
+    db: &CacPartDb,
+    parts: &[CacPartId; 26],
+    custom: &mut CharacterCustomizations,
+) -> Option<u64> {
+    let key = shirt_key(custom.is_male);
+    let shirt = custom.colours.iter().find(|c| c.key == key).map(noted_shirt);
+    custom.colours.retain(|colour| !is_shirt_note(colour));
     if !part(db, OUTER, parts[OUTER]).is_some_and(|p| is_open(db, p)) {
-        return;
+        return None;
     }
-    let Some(texture) = recipe.customizations.as_ref().and_then(|custom| {
-        custom.colours.iter().find(|c| c.key == shirt_key(custom.is_male))
-            .and_then(|c| shirt_texture(db, noted_shirt(c)))
-    }) else {
-        return;
-    };
+    shirt.and_then(|shirt| shirt_texture(db, shirt))
+}
+
+pub(crate) fn transfer_shirt(recipe: &mut CharacterRecipe, texture: u64) {
     for channel in recipe.components.iter_mut()
         .filter(|c| c.name == SLOT_NAMES[22])
         .flat_map(|c| &mut c.models)

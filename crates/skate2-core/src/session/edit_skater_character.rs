@@ -18,6 +18,7 @@ pub fn compose_recipe(db:&CacPartDb,parts:&[CacPartId;26],
             hair.highlight_rgb_bits = old.highlight_rgb_bits;
         }
     }
+    let lining = crate::hoodie::take_lining_texture(db, parts, &mut customizations);
     let mut recipe=db.master.clone();
     recipe.components.clear();recipe.clone_type=2;recipe.packed_size=0;
     recipe.has_customizations=true;recipe.customizations=Some(customizations);
@@ -51,7 +52,9 @@ pub fn compose_recipe(db:&CacPartDb,parts:&[CacPartId;26],
             recipe.components.push(selected);
         }
     }
-    crate::hoodie::transfer_shirt(db, parts, &mut recipe);
+    if let Some(texture) = lining {
+        crate::hoodie::transfer_shirt(&mut recipe, texture);
+    }
     recipe.components.sort_by_key(|p|skate2_formats::hash::rw_hash32_string(&p.name));
     if recipe.components.is_empty(){return Err("CAS assembled recipe contains no components".into());}
     Ok(recipe)
