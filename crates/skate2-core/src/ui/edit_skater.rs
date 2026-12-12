@@ -1789,6 +1789,7 @@ pub struct EditSkaterView {
     /// PC port: Edit Griptape's menu is up: the deck shows its top face.
     pub grip_view: bool,
     pub face_preview: bool,
+    pub push_preview: Option<usize>,
     pub tattoo_camera: Option<TattooPreviewCamera>,
     pub graphic_preview: Option<std::sync::Arc<crate::custom_graphics::Image>>,
     /// PC port: the open colour picker.
@@ -2058,8 +2059,8 @@ impl EditSkaterOption {
             Self::Glasses => Some(0x613E62F9184DD337),
             Self::Wrist => Some(0x1B0120761B9612CB),
             Self::Boards => Some(0xA9A4A1C434A3E055),
-            Self::Trucks => Some(0xE0256CC5C0334E22),
-            Self::Wheels => Some(0xCC37C25A08447470),
+            Self::Trucks | Self::Wheels => Some(0xA9A4A1C434A3E055),
+
             Self::PiercingsDEBUG => Some(0x613E62F9184DD337),
             Self::PiercingsLE => Some(0x1D2BD97F603C84CE),
             Self::PiercingsRE => Some(0x3D4379D38E4E834E),

@@ -18,6 +18,7 @@ pub fn compose_recipe(db:&CacPartDb,parts:&[CacPartId;26],
             hair.highlight_rgb_bits = old.highlight_rgb_bits;
         }
     }
+    crate::unlimited_tattoos::remove_closet_stamps(&mut customizations);
     let lining = crate::hoodie::take_lining_texture(db, parts, &mut customizations);
     let mut recipe=db.master.clone();
     recipe.components.clear();recipe.clone_type=2;recipe.packed_size=0;

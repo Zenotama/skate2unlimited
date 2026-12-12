@@ -8,7 +8,7 @@ use super::{
 };
 use crate::gpu_renderer::RenderResult;
 use skate2_core::ui::{
-    apt_timeline::{DisplayEntry, IDENTITY, PlacementIdentity},
+    apt_timeline::{DisplayEntry, IDENTITY, PlacementIdentity, concatenate},
     edit_skater::{EditSkaterRow, EditSkaterView},
 };
 
@@ -326,8 +326,27 @@ impl EditSkaterMovie {
             text(clip.named(&["mTextglow", "itemText"])?, &row.title);
             attach(group, i, clip, 0., (i - first) as f32 * height);
         }
-        child(picker, "mIndicator")?.entry.matrix.ty = (view.selected - first) as f32 * height;
+        let indicator = child(picker, "mIndicator")?;
+        indicator.clip.visible = !matches!(view.menu, skate2_core::ui::edit_skater::EditSkaterMenu::GraphicAdjust | skate2_core::ui::edit_skater::EditSkaterMenu::TattooAdjust);
+        indicator.entry.matrix.ty = (view.selected - first) as f32 * height;
         Ok(())
+    }
+    pub(super) fn adjustment_glyph(
+        &mut self,
+        assets: &Assets,
+        row: usize,
+    ) -> Option<(skate2_formats::apt::Matrix, [f32; 4])> {
+        let mut transform = self.screen_transform();
+        let mut clip = &mut self.root;
+        for name in ["mSelection", "mMenuPicker", "mMenuPicker", "mItemGroup", &format!("item{row}"), "itemText"] {
+            let item = child(clip, name).ok()?;
+            transform = concatenate(transform, item.entry.matrix);
+            clip = &mut item.clip;
+        }
+        let text = bounds(clip, assets).ok()??;
+        let size = 24.0;
+        let center = (text.top + text.bottom) * 0.5;
+        Some((transform, [text.left - size - 8.0, center - size * 0.5, text.left - 8.0, center + size * 0.5]))
     }
     fn thumbnails(&mut self, assets: &Assets, view: &EditSkaterView) -> RenderResult<()> {
         // InitThumbBrowser00f242..f255 computes floor((items-1)/3)+1
@@ -701,7 +720,7 @@ mod tests {
                 title: "Body Mods".into(), ..Default::default() }, slider_row],
             selected: 0, window_start: 0, wallet: 0, help_a: "Select".into(),
             help_b: "Back".into(), help_start: "Finished".into(), help_x: String::new(), help_y: String::new(),
-            grip_view: false, face_preview: false, tattoo_camera: None, graphic_preview: None, colour_picker: None, cash_popup: false, receipt: None };
+            grip_view: false, face_preview: false, push_preview: None, tattoo_camera: None, graphic_preview: None, colour_picker: None, cash_popup: false, receipt: None };
         for visible in [true, false, true] {
             view.visible = visible;
             movie.update(&assets, &view).unwrap();

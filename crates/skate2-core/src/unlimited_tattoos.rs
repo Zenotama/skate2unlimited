@@ -20,6 +20,7 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 const FIRST_KEY: i32 = -3316;
 const FIRST_STAMP: u8 = 0x80;
+const CLOSET_STAMPS: [u8; 2] = [0xa0, 0xb0];
 pub(crate) const NATIVE_ZONES: usize = 6;
 const FRONT_TORSO: usize = 2;
 const ZONES: usize = 10;
@@ -136,6 +137,40 @@ pub(crate) fn preview_parts(db: &CacPartDb, male: bool, parts: &mut [CacPartId; 
 pub(crate) fn local_slot(stamp: &TextureStamp) -> Option<usize> {
     logo_zone(stamp)?;
     stamp.stamp_material_id.checked_sub(LOCAL_BASE).filter(|&slot| slot < 4).map(|slot| slot as usize)
+}
+
+fn closet_stamp(stamp: &TextureStamp, male: bool) -> Option<u8> {
+    let zone = stamp.key.checked_sub(CLOSET_STAMPS[usize::from(!male)])?;
+    (usize::from(zone) < ZONES && stamp.model_id == MARKER).then_some(zone)
+}
+
+pub(crate) fn remove_closet_stamps(custom: &mut CharacterCustomizations) {
+    custom.stamps.retain(|stamp| closet_stamp(stamp, true).is_none() && closet_stamp(stamp, false).is_none());
+}
+
+pub(crate) fn store_gender(custom: &mut CharacterCustomizations) {
+    let male = custom.is_male;
+    let start = CLOSET_STAMPS[usize::from(!male)];
+    let designs: [Option<Design>; ZONES] = std::array::from_fn(|zone| worn_logo(custom, zone as u8));
+    custom.stamps.retain(|stamp| closet_stamp(stamp, male).is_none() && logo_zone(stamp).is_none());
+    custom.colours.retain(|colour| !is_legacy_logo(colour));
+    for (zone, design) in designs.into_iter().enumerate() {
+        if let Some(design) = design {
+            let mut stamp = logo_stamp(zone as u8, design);
+            stamp.key = start + zone as u8;
+            custom.stamps.push(stamp);
+        }
+    }
+    custom.stamp_capacity = custom.stamp_capacity.max(custom.stamps.len() as u32);
+}
+
+pub(crate) fn restore_gender(custom: &mut CharacterCustomizations) {
+    let male = custom.is_male;
+    for stamp in &mut custom.stamps {
+        if let Some(zone) = closet_stamp(stamp, male) {
+            stamp.key = FIRST_STAMP + zone;
+        }
+    }
 }
 
 pub(crate) fn is_placement_stamp(stamp: &TextureStamp) -> bool {

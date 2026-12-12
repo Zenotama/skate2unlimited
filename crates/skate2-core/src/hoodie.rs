@@ -1,4 +1,4 @@
-//! Use the last equipped shirt's diffuse texture on an open hoodie's fitted lining.
+//! Use the last equipped T-shirt’s diffuse texture on fitted linings.
 use skate2_formats::{
     cac_parts::{CacPart, CacPartDb, SLOT_NAMES},
     recipe::{CharacterRecipe, CharacterCustomizations, customizations::Colour},
@@ -18,14 +18,12 @@ pub(crate) fn is_hoodie(db: &CacPartDb, p: &CacPart) -> bool {
 }
 
 fn is_shirt(db: &CacPartDb, p: &CacPart) -> bool {
-    matches!(
-        db.attribute(p, CATEGORY).ok(),
-        Some("tshirt" | "ls_tshirt" | "buttonshirt")
-    )
+    matches!(db.attribute(p, CATEGORY).ok(), Some("tshirt" | "ls_tshirt"))
 }
 
-pub(crate) fn is_open(db: &CacPartDb, p: &CacPart) -> bool {
-    is_hoodie(db, p) && p.attributes[REQUIRED_INNER] != u16::MAX
+pub(crate) fn has_fitted_lining(db: &CacPartDb, p: &CacPart) -> bool {
+    p.attributes[REQUIRED_INNER] != u16::MAX
+        && matches!(db.attribute(p, CATEGORY).ok(), Some("hoody" | "buttonshirt" | "jacket"))
 }
 
 fn shirt_key(male: bool) -> i32 {
@@ -107,10 +105,11 @@ pub(crate) fn take_lining_texture(
     let key = shirt_key(custom.is_male);
     let shirt = custom.colours.iter().find(|c| c.key == key).map(noted_shirt);
     custom.colours.retain(|colour| !is_shirt_note(colour));
-    if !part(db, OUTER, parts[OUTER]).is_some_and(|p| is_open(db, p)) {
+    if !part(db, OUTER, parts[OUTER]).is_some_and(|p| has_fitted_lining(db, p)) {
         return None;
     }
-    shirt.and_then(|shirt| shirt_texture(db, shirt))
+    let shirt = shirt.filter(|&shirt| part(db, OUTER, shirt).is_some_and(|p| is_shirt(db, p)))?;
+    shirt_texture(db, shirt)
 }
 
 pub(crate) fn transfer_shirt(recipe: &mut CharacterRecipe, texture: u64) {

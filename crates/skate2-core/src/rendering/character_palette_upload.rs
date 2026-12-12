@@ -273,7 +273,11 @@ impl CharacterPalette {
         let mut uses = vec![0; self.skinning.hierarchy_inverse_bind_pose.len()];
         for part in &self.skinning.parts {
             let component = &self.scene.components[part.component_index];
-            let bit = if crate::board_size::board_component(&component.name) { 1 } else { 2 };
+            let bit = match component.name.as_str() {
+                "SkateWheel" => 1,
+                "SkateBoard" | "SkateTruck" => 2,
+                _ => 4,
+            };
             for &bone in &part.bone_remap {
                 if let Some(used) = uses.get_mut(bone) {
                     *used |= bit;
@@ -281,8 +285,14 @@ impl CharacterPalette {
             }
         }
         for (matrix, used) in Arc::make_mut(&mut self.skinning.hierarchy_inverse_bind_pose).iter_mut().zip(uses) {
-            if used == 1 {
-                scale.apply(matrix);
+            if used & 4 == 0 {
+                if used & 1 != 0 {
+                    if let Some(center) = crate::board_size::bind_origin(matrix) {
+                        scale.apply_wheel(matrix, center);
+                    }
+                } else if used & 2 != 0 {
+                    scale.apply(matrix);
+                }
             }
         }
     }
@@ -316,8 +326,16 @@ impl CharacterPalette {
             if let Some(scale) = &preview
                 && crate::board_size::board_component(&component.name)
             {
-                for matrix in &mut packed {
-                    scale.apply(matrix);
+                for (matrix, bone) in packed.iter_mut().zip(&self.skinning.parts[index].bone_remap) {
+                    if component.name == "SkateWheel" {
+                        if let Some(center) = self.skinning.hierarchy_inverse_bind_pose.get(*bone)
+                            .and_then(crate::board_size::bind_origin)
+                        {
+                            scale.apply_wheel(matrix, center);
+                        }
+                    } else {
+                        scale.apply(matrix);
+                    }
                 }
             }
             part.matrices = Some(packed);

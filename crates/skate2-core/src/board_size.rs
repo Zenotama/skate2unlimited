@@ -90,6 +90,16 @@ fn direction(matrix: &Matrix, v: Point) -> Point {
 fn translation(matrix: &Matrix) -> Point {
     [matrix[12], matrix[13], matrix[14]]
 }
+pub(crate) fn bind_origin(inverse: &Matrix) -> Option<Point> {
+    let x = [inverse[0], inverse[1], inverse[2]];
+    let y = [inverse[4], inverse[5], inverse[6]];
+    let z = [inverse[8], inverse[9], inverse[10]];
+    let rows = [cross(y, z), cross(z, x), cross(x, y)];
+    let determinant = dot(x, rows[0]);
+    (determinant.is_finite() && determinant.abs() >= 0.000_001)
+        .then(|| rows.map(|row| -dot(row, translation(inverse)) / determinant))
+}
+
 pub(crate) fn board_component(name: &str) -> bool {
     matches!(name, "SkateBoard" | "SkateTruck" | "SkateWheel")
 }
@@ -101,22 +111,25 @@ pub(crate) struct BoardScale {
 
 impl BoardScale {
     pub(crate) fn new(inverse: &Matrix, steps: [u8; 2]) -> Option<Self> {
-        let x = [inverse[0], inverse[1], inverse[2]];
-        let y = [inverse[4], inverse[5], inverse[6]];
-        let z = [inverse[8], inverse[9], inverse[10]];
-        let (a, b, c) = (cross(y, z), cross(z, x), cross(x, y));
-        let determinant = dot(x, a);
-        if !determinant.is_finite() || determinant.abs() < 0.000_001 {
-            return None;
-        }
-        let rows = [a, b, c].map(|row| row.map(|n| n / determinant));
+        let pivot = bind_origin(inverse)?;
         let [length, width] = steps.map(|step| f32::from(percent(step)) * 0.01);
         Some(Self {
-            pivot: rows.map(|row| -dot(row, translation(inverse))),
+            pivot,
             // Mesh bind space has X across the deck, Y up, and Z along the deck.
             // The board's animated bone can be rotated relative to those axes.
             factors: [width, 1., length],
         })
+    }
+
+    // Reposition each wheel with the scaled deck while preserving the shape
+    // of the spinning tread. Nonuniform vertex scaling rotates with the wheel.
+    pub(crate) fn apply_wheel(&self, matrix: &mut Matrix, center: Point) {
+        let offset = direction(matrix, std::array::from_fn(|i| {
+            (center[i] - self.pivot[i]) * (self.factors[i] - 1.0)
+        }));
+        for (lane, offset) in matrix[12..15].iter_mut().zip(offset) {
+            *lane += offset;
+        }
     }
 
     // Postmultiply a bind-space skin deformation. This is the same transform

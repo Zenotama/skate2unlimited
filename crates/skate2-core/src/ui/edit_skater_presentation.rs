@@ -447,6 +447,9 @@ pub struct EditSkaterAnimation {
     face_preview: Option<Option<crate::unlimited_animations::face_preview::Preview>>,
     face_clock: Option<(bool, f32)>,
     face_focused: bool,
+    push: Option<PushPreview>,
+    push_style: Option<usize>,
+    push_bank_checked: bool,
     #[cfg(feature="skate3-runtime")]
     skate3_preview:Option<(u32,crate::skate3_gesture_playback::Playback)>,
     #[cfg(feature="skate3-runtime")]
@@ -490,6 +493,9 @@ impl EditSkaterAnimation {
             face_preview: None,
             face_clock: None,
             face_focused: false,
+            push: None,
+            push_style: None,
+            push_bank_checked: false,
             #[cfg(feature="skate3-runtime")]
             skate3_preview:None,
             #[cfg(feature="skate3-runtime")]
@@ -502,6 +508,18 @@ impl EditSkaterAnimation {
     /// PC port: whether the board shows its top face (Edit Griptape's menu).
     pub fn set_board_grip_view(&mut self, on: bool) {
         self.board_grip_view = on;
+    }
+
+    pub fn set_push_preview(&mut self, style: Option<usize>) {
+        if style.is_some() && !self.push_bank_checked {
+            self.push_bank_checked = true;
+            self.push = PushPreview::load(&self.mounts, &self.database.hierarchy)
+                .inspect_err(|error| eprintln!("Push style preview: {error}")).ok();
+        }
+        if style != self.push_style && let Some(push) = &mut self.push {
+            push.time = 0.0;
+        }
+        self.push_style = style;
     }
 
     pub fn idle_bank_changed(&self) -> bool {
@@ -590,6 +608,12 @@ impl EditSkaterAnimation {
                 BufferedFetchTiming, frame_pair,
             },
         };
+        if let (Some(push), Some(style)) = (&mut self.push, self.push_style) {
+            let pose = push.pose(style, dt, &self.bind)?;
+            return attributes.publish_local_pose(
+                &self.database.hierarchy, &self.bind, pose, body, palette, false, 0.0,
+            );
+        }
         let previous_gesture = self.active_gesture;
         let grip_view = self.board_grip_view;
         if self.face_focused {
@@ -692,7 +716,7 @@ impl EditSkaterAnimation {
             return Err("CAS clip length is invalid".into());
         }
         let mut loops = 0u32;
-        if clip.looping() {
+        if clip.looping() || (self.beta_idle && !body.gesture && clip.name.eq_ignore_ascii_case("cas_stand")) {
             while self.time > length {
                 let previous = self.time;
                 self.time -= length;
@@ -833,6 +857,101 @@ impl EditSkaterAnimation {
         };
         self.previous = self.time;
         Ok(root)
+    }
+}
+
+/// Play the authored low-speed strong push cycles in place. The gameplay
+/// bank's body and board bones map to the room's full body, hands and face rig.
+struct PushPreview {
+    bank: skate2_formats::andale::AndaleDatabase,
+    bind: Vec<skate2_formats::andale::AndaleSqt>,
+    bone_map: Vec<(usize, usize)>,
+    clips: [[usize; 2]; 7],
+    hips: usize,
+    deck: usize,
+    time: f32,
+}
+
+impl PushPreview {
+    fn load(mounts: &MountSet, room: &skate2_formats::andale::AndaleHierarchy) -> EditSkaterResult<Self> {
+        use skate2_formats::andale::AndaleDatabase;
+        let bank = AndaleDatabase::parse(&mounts.read_path("data/anim/OnBoard.abin")?)?;
+        let bind = named_pose(&bank, "rig_tpose")?.ok_or("push bank has no bind pose")?;
+        let mut clips = [[0; 2]; 7];
+        for (cycle, prefix) in clips.iter_mut().zip([
+            "pro_gonz_pushlsp_hstr", "pro_dill_pushlsp_hstr_n_0", "pro_hsu_pushlsp_hstr_n_0",
+            "pro_mcarroll_pushlsp_hstr", "pro_pj_push_lspd_hstr", "pro_dyrdek_push_lspd_hstr",
+            "r_pushlsp_hstr_n_0",
+        ]) {
+            for (index, clip_slot) in cycle.iter_mut().enumerate() {
+                let name = format!("{prefix}_cyc{}", index + 1);
+                *clip_slot = bank.clips.iter().position(|clip| clip.name.eq_ignore_ascii_case(&name))
+                    .ok_or_else(|| format!("push preview clip {name} is missing"))?;
+            }
+        }
+        let bone_map: Vec<_> = bank.hierarchy.bone_names.iter().enumerate().skip(1)
+            .filter_map(|(source, bone)| room.bone_names.iter()
+                .position(|name| name.eq_ignore_ascii_case(bone)).map(|target| (source, target)))
+            .collect();
+        let bone = |name: &str| bank.hierarchy.bone_names.iter()
+            .position(|bone| bone.eq_ignore_ascii_case(name))
+            .ok_or_else(|| format!("push bank has no {name} bone"));
+        let hips = bone("hips")?;
+        let deck = bone("skateboard_root")?;
+        Ok(Self { bank, bind, bone_map, clips, hips, deck, time: 0.0 })
+    }
+
+    fn pose(
+        &mut self,
+        style: usize,
+        dt: f32,
+        room: &[skate2_formats::andale::AndaleSqt],
+    ) -> EditSkaterResult<Vec<skate2_formats::andale::AndaleSqt>> {
+        use crate::{
+            actor_animation_construction::initialization::body_dispatch::tree_commands::{numeric, sample},
+            actor_face_playback::tree_database::clip_fetch::timing::frame_pair,
+        };
+        let clips = self.clips[style - 3].map(|index| &self.bank.clips[index]);
+        let durations = clips.map(|clip| clip.duration_seconds() / clip.base_speed);
+        let duration = durations.iter().sum::<f32>();
+        self.time = (self.time + dt.clamp(0.0, 0.1)).rem_euclid(duration);
+        let (clip, time) = if self.time < durations[0] {
+            (clips[0], self.time)
+        } else {
+            (clips[1], self.time - durations[0])
+        };
+        let pair = frame_pair(time * clip.base_speed, clip.frames_per_second, clip.frame_count, true, 0.5)
+            .map_err(|error| error.to_string())?;
+        let mut body = self.bind.clone();
+        for part in &clip.parts {
+            let part_index = ((part.header >> 1) & 31) as usize;
+            let range = self.bank.hierarchy.parts.get(part_index).ok_or("push clip part is outside its rig")?;
+            let start = range.bone_offset as usize;
+            let end = start + range.bone_count as usize;
+            let target = body.get_mut(start..end).ok_or("push clip part is outside the bind pose")?;
+            for (bone, delta) in target.iter_mut().zip(sample(part, pair).map_err(|error| format!("push sample: {error:?}"))?) {
+                *bone = numeric::add_sqt(delta, *bone, true);
+            }
+        }
+        // Gameplay parents the board to the trajectory. The room parents it
+        // to the hips, so first express its transform relative to the hips.
+        let hips = body[self.hips];
+        let mut deck = body[self.deck];
+        for (coordinate, origin) in deck.translation[..3].iter_mut().zip(hips.translation) {
+            *coordinate -= origin;
+        }
+        let [x, y, z, w] = hips.rotation;
+        let inverse = skate2_formats::andale::AndaleSqt {
+            scale: [1.0; 4],
+            rotation: [-x, -y, -z, w],
+            translation: [0.0; 4],
+        };
+        body[self.deck] = numeric::add_sqt(deck, inverse, true);
+        let mut pose = room.to_vec();
+        for &(source, target) in &self.bone_map {
+            pose[target] = body[source];
+        }
+        Ok(pose)
     }
 }
 

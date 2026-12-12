@@ -83,6 +83,7 @@ pub(crate) struct EditSkaterFrontend {
     sounds: Vec<FeSoundRequest>,
     /// `+0x12EE`: the morph slider's looping cas_slider is playing.
     slider: bool,
+    body_size_pending: bool,
     /// The shop and its receipt (`mpReceiptState`).
     pub(crate) shop: EditSkaterShop,
     /// PC port: the open colour picker (`edit_skater_colour_picker.rs`).
@@ -559,6 +560,7 @@ impl EditSkaterFrontend {
             exit_confirmation: None,
             sounds: Vec::new(),
             slider: false,
+            body_size_pending: false,
             shop,
             colour_picker: None,
             colour_filter: false,
@@ -814,6 +816,7 @@ impl EditSkaterFrontend {
         {
             self.action(a, &mut e)?;
         }
+        let mut resizing = false;
         if self.controller.visible && !self.controller.busy {
             if let Some(o) = self
                 .controller
@@ -845,17 +848,28 @@ impl EditSkaterFrontend {
                 // OnUpdate82670400 loops cas_slider while the stick moves the morph, and stops
                 // it at a clamped bound or once the stick is back inside the threshold.
                 if direction != 0.0 {
-                    if self.adjust_morph(o, step * direction)? {
+                    let (changed, clamped) = self.adjust_morph(o, step * direction)?;
+                    if clamped {
                         self.stop_slider();
                     } else if !self.slider {
                         self.slider = true;
                         self.sounds.push(FeSoundRequest::Loop("FE_SOUND_CAS_SLIDER"));
                     }
-                    e.recipe_changed = true;
+                    if o == EditSkaterOption::BodyShapeSize {
+                        // Body size morphs the outfit and body together. Keep the slider
+                        // responsive and rebuild the complete preview once it settles.
+                        resizing = !clamped;
+                        self.body_size_pending |= changed;
+                    } else {
+                        e.recipe_changed |= changed;
+                    }
                 } else {
                     self.stop_slider();
                 }
             }
+        }
+        if (!resizing || e.recipe_changed) && std::mem::take(&mut self.body_size_pending) {
+            e.recipe_changed = true;
         }
         Ok(e)
     }
@@ -965,7 +979,7 @@ impl EditSkaterFrontend {
                     }
                     M::GraphicSlot => self.refresh_graphic_slot(),
                     M::LogoSources => self.logo_sources(),
-                    M::Board => {
+                    M::Board | M::Skateboards => {
                         self.body = SHOP;
                         self.camera = 0xa9a4_a1c4_34a3_e055;
                     }
@@ -1447,8 +1461,8 @@ impl EditSkaterFrontend {
         let key = o.morph_key().ok_or("CAC morph collection missing")?;
         Ok(word(&self.vault.instance(MORPH_CLASS, key), 8)? as usize)
     }
-    /// True when the step passed a bound and was clamped.
-    fn adjust_morph(&mut self, o: EditSkaterOption, delta: f32) -> RecordResult<bool> {
+    /// Whether the stored value changed and whether the step passed a bound.
+    fn adjust_morph(&mut self, o: EditSkaterOption, delta: f32) -> RecordResult<(bool, bool)> {
         let zone = self.morph_zone(o)?;
         let (min, max) = self.morph_limits(zone)?;
         let (mut c, _) =
@@ -1459,9 +1473,13 @@ impl EditSkaterFrontend {
             .ok_or("CAC morph zone out of range")?;
         let stepped = (f32::from_bits(*value).clamp(min, max) - min) / (max - min) + delta;
         let normalized = stepped.clamp(0.0, 1.0);
-        *value = ((max - min) * normalized + min).to_bits();
-        self.record.replace_customizations(&c.encode()?)?;
-        Ok(stepped > 1.0 || stepped < 0.0)
+        let updated = ((max - min) * normalized + min).to_bits();
+        let changed = *value != updated;
+        if changed {
+            *value = updated;
+            self.record.replace_customizations(&c.encode()?)?;
+        }
+        Ok((changed, !(0.0..=1.0).contains(&stepped)))
     }
     // CASMorphParams::Init825916c8; frontend controls normalized values while
     // CACRecord stores the interpolated authored male/female morph range.
@@ -2321,6 +2339,10 @@ impl EditSkaterFrontend {
             help_y: help_y.into(),
             grip_view: self.board_grip_view(),
             face_preview: self.controller.selected_option() == Some(EditSkaterOption::FacialAnimation),
+            push_preview: (self.controller.selected_option() == Some(EditSkaterOption::EditPosture))
+                .then(|| crate::unlimited_animations::displayed_push_style(
+                    self.record.data.style, self.push_styles[usize::from(!self.record.data.is_male)],
+                )),
             tattoo_camera: self.tattoo_camera(),
             graphic_preview: (menu == EditSkaterMenu::GraphicSlot).then(|| self.graphics[self.graphic_slot].clone()).flatten(),
             colour_picker: self.colour_picker_view(),
@@ -2482,6 +2504,7 @@ fn menu_option(m: EditSkaterMenu) -> Option<EditSkaterOption> {
         M::BodyShape => O::BodyShape,
         M::Hair | M::HairPools => O::Hair,
         M::FacialHair => O::FacialHair,
+        M::FaceMod => O::FaceMod,
         M::Eyes => O::Eyes,
         M::Brow => O::Brow,
         M::Nose => O::Nose,

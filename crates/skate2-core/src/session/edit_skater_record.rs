@@ -445,6 +445,9 @@ pub(crate) fn switch_gender(
 ) -> RecordResult<()> {
     let old = usize::from(!record.data.is_male);
     store_outfit(record, old)?;
+    let mut previous = CharacterCustomizations::parse_prefix(record.customizations_bytes()?)?.0;
+    crate::unlimited_tattoos::store_gender(&mut previous);
+    record.replace_customizations(&previous.encode()?)?;
     let next = 1 - old;
     let start = 16 + next * 17060;
     let outfit = record
@@ -467,6 +470,11 @@ pub(crate) fn switch_gender(
         custom.colours.extend(defaults.colours);
         custom.colour_capacity = custom.colour_capacity.max(custom.colours.len() as u32);
         custom.morph_bits = defaults.morph_bits;
+        custom.embedded = defaults.embedded;
+        custom.embedded_capacity = custom.embedded_capacity.max(custom.embedded.len() as u32);
+        custom.stamps.retain(|stamp| stamp.key > 2);
+        custom.stamps.extend(defaults.stamps);
+        custom.stamp_capacity = custom.stamp_capacity.max(custom.stamps.len() as u32);
         record.data.is_male = fresh.data.is_male;
         record.data.tuning_bits = fresh.data.tuning_bits;
         for (slot, &id) in fresh.installed_parts.iter().enumerate() {
@@ -481,6 +489,9 @@ pub(crate) fn switch_gender(
         record.replace_customizations(&custom.encode()?)?;
         store_outfit(record, next)?;
     }
+    let mut restored = CharacterCustomizations::parse_prefix(record.customizations_bytes()?)?.0;
+    crate::unlimited_tattoos::restore_gender(&mut restored);
+    record.replace_customizations(&restored.encode()?)?;
     let offset = if record.data.is_male { 4 } else { 8 };
     record.closet_and_customizations[offset..offset + 4]
         .copy_from_slice(&(next as u32).to_be_bytes());
@@ -624,7 +635,7 @@ fn restore_outfit(record: &mut CacRecord, b: &[u8]) -> RecordResult<()> {
     c.morph_bits = (0..21)
         .map(|slot| outfit_word(b, 16025 + slot * 4))
         .collect();
-    c.stamps.clear();
+    c.stamps.retain(|stamp| stamp.key > 2);
     for slot in 0..3 {
         let n = 16109 + slot * 293;
         let key = outfit_word(b, n + 1);
@@ -760,8 +771,8 @@ pub(crate) fn assemble_parts(
         }
     }
     let outer = outer.ok_or("CAS assembly requires outer torso")?;
-    let open_hoodie = crate::hoodie::is_open(db, outer);
-    if open_hoodie && !inner.is_some_and(|p| p.attributes[INNER_CUT] == outer.attributes[INNER_REQUIRED]
+    let fitted_lining = crate::hoodie::has_fitted_lining(db, outer);
+    if fitted_lining && !inner.is_some_and(|p| p.attributes[INNER_CUT] == outer.attributes[INNER_REQUIRED]
         && p.attributes[GENDER] == outer.attributes[GENDER])
     {
         inner = db.parts_in_slot(22).find(|p| p.attributes[INNER_CUT] == outer.attributes[INNER_REQUIRED]
@@ -864,6 +875,15 @@ pub(crate) fn assemble_parts(
         ids[18] = record.installed_parts[18];
         apply_colour(&mut custom, 0, ids[18]);
     }
+    if crate::hoodie::is_hoodie(db, outer) {
+        let model = db.string(outer.attributes[MODEL_NAME])?;
+        let hood_up = model.contains("hood_up") || model.contains("hoodup");
+        let fitted_hat_hair = fitted_lining && part(db, &ids, 2)
+            .is_some_and(|hair| hair.attributes[HAIR_TYPE] == index(db, "hat"));
+        if hood_up || fitted_hat_hair {
+            ids[2] = invalid;
+        }
+    }
     crate::hoodie::remember_shirt(db, &mut custom, id(outer));
     for slot in [0, 1, 3] {
         record.installed_parts[slot] = ids[slot];
@@ -880,7 +900,7 @@ pub(crate) fn assemble_parts(
             record.installed_parts[23] = ids[23];
         } else if part(db, &ids, 22).is_some_and(|p| truth(p.skinned)) {
             apply_colour(&mut custom, 5, ids[22]);
-            if !open_hoodie {
+            if !fitted_lining {
                 record.installed_parts[22] = ids[22];
             }
         }

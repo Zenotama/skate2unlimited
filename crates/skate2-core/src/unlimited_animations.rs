@@ -130,7 +130,7 @@ pub(crate) fn pro_style_name(style: u32) -> Option<&'static [u8]> {
     (3..10).contains(&style).then(|| STYLES[style as usize].1)
 }
 
-fn displayed_push_style(stored: u32, selected: u8) -> usize {
+pub(crate) fn displayed_push_style(stored: u32, selected: u8) -> usize {
     match style(stored, selected) {
         0 | 2 => 9,
         1 => 6,

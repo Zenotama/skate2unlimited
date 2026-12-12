@@ -365,9 +365,10 @@ const THEME: &[Row] = &[
     Row::Theme(crate::hud_theme::Setting::Map),
     Row::Theme(crate::hud_theme::Setting::Menu),
     Row::Theme(crate::hud_theme::Setting::ScreenEdges),
+    Row::Theme(crate::hud_theme::Setting::RevertPop),
 ];
 const THEME_IN_GAME: &[Row] = &[
-    Row::Hud, Row::MiniMap, THEME[0], THEME[1], THEME[2], THEME[3],
+    Row::Hud, Row::MiniMap, THEME[0], THEME[1], THEME[2], THEME[3], THEME[4],
 ];
 const CITY_MAP: &[Row] = &[
     Row::CityMap(crate::skate1_city::settings::Setting::Pedestrians),

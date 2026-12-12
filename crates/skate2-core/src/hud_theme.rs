@@ -7,6 +7,7 @@ pub enum Setting {
     Map,
     Menu,
     ScreenEdges,
+    RevertPop,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,6 +39,7 @@ impl Setting {
             Self::Map => "Map Style",
             Self::Menu => "Menu Theme",
             Self::ScreenEdges => "HUD at Screen Edges",
+            Self::RevertPop => "Revert Pop Helper",
         }
     }
 
@@ -53,6 +55,7 @@ impl Setting {
             ],
             Self::Menu => &[("layout", "Follow Layout"), ("original", "Original"), ("minimalist", "Minimalist")],
             Self::ScreenEdges => &[("off", "Off"), ("on", "On")],
+            Self::RevertPop => &[("on", "On"), ("off", "Off")],
         }
     }
 
@@ -62,12 +65,13 @@ impl Setting {
             Self::Map => "skate2-hud-map-style.txt",
             Self::Menu => "skate2-menu-theme.txt",
             Self::ScreenEdges => "skate2-hud-screen-edges.txt",
+            Self::RevertPop => "skate2-revert-pop.txt",
         }
     }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Preferences([usize; 4]);
+pub struct Preferences([usize; 5]);
 
 impl Preferences {
     pub fn layout(self) -> Layout {
@@ -100,6 +104,10 @@ impl Preferences {
         self.0[Setting::ScreenEdges as usize] != 0
     }
 
+    pub fn revert_pop(self) -> bool {
+        self.0[Setting::RevertPop as usize] == 0
+    }
+
     pub fn label(self, setting: Setting) -> &'static str {
         setting.choices()[self.0[setting as usize]].1
     }
@@ -120,7 +128,7 @@ fn preferences() -> &'static RwLock<Preferences> {
     static CURRENT: OnceLock<RwLock<Preferences>> = OnceLock::new();
     CURRENT.get_or_init(|| {
         let root = save_root();
-        let settings = [Setting::Layout, Setting::Map, Setting::Menu, Setting::ScreenEdges];
+        let settings = [Setting::Layout, Setting::Map, Setting::Menu, Setting::ScreenEdges, Setting::RevertPop];
         RwLock::new(Preferences(settings.map(|setting| {
             std::fs::read_to_string(root.join(setting.file())).ok()
                 .and_then(|saved| {

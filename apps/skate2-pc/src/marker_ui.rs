@@ -1830,9 +1830,14 @@ impl MarkerUi {
             } else {
                 for (row, key) in ["button_stick_right.texture", "button_stick_left.texture",
                     "button_l_bumper.texture", "button_r_bumper.texture", "button_y.texture"].into_iter().enumerate() {
-                    if self.textures.contains_key(key) {
-                        let y = 179. + row as f32 * 35.;
-                        batches.push(graphic([76., y, 101., y + 25.], [1.; 4], Some(key)));
+                    if self.textures.contains_key(key)
+                        && let Some((transform, rect)) = self.editor.adjustment_glyph(&self.assets, row)
+                    {
+                        batches.push(Batch {
+                            texture: Some(key.to_owned()),
+                            wrapped: false,
+                            vertices: quad(transform, rect, [0., 0., 1., 1.], [1.; 4], size, true),
+                        });
                     }
                 }
             }
@@ -2330,7 +2335,11 @@ impl MarkerUi {
     }
     pub(crate) fn sample_revert_pop(&mut self, state: &skate2_audio::system::GameAudioState,
         world: Option<&crate::game_audio::AudioWorldInput>) {
-        self.revert_pop.sample(state, world);
+        if skate2_core::hud_theme::current().revert_pop() {
+            self.revert_pop.sample(state, world);
+        } else {
+            self.revert_pop = Default::default();
+        }
     }
 
     fn draw_geometry(&mut self, renderer: &GpuRenderer, scene: &mut GpuScene) -> RenderResult<()> {
@@ -2619,7 +2628,9 @@ impl MarkerUi {
         if let Some(font) = self.assets.fonts.values().find(|font| font.file.eq_ignore_ascii_case("helvetica_presto"))
             .or_else(|| self.assets.fonts.get(&self.fps_font))
         {
-            self.revert_pop.draw(&self.assets, font, renderer.dimensions(), &mut batches);
+            if skate2_core::hud_theme::current().revert_pop() {
+                self.revert_pop.draw(&self.assets, font, renderer.dimensions(), &mut batches);
+            }
         }
         renderer.update_marker_ui(scene, &self.textures, batches)
     }
