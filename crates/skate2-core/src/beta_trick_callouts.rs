@@ -318,15 +318,20 @@ impl Career {
                 && round.active.as_ref().is_some_and(|active| active.result.is_none() && active.trick.keys.contains(key))
             {
                 round.seen_trick[player] = true;
+                if trace() { eprintln!("Beta Trick Callouts: matched trick {key:#018x} (player {player}, tick {tick})"); }
             }
         } else if message.kind == hash32("cMsgSequenceComplete") {
             let matched = std::mem::take(&mut round.seen_trick[player]);
-            if matches!(get("Wipedout"), Some(Field::Bool(true))) || matches!(get("UsedSessionMarker"), Some(Field::Bool(true))) {
-                return;
+            let clean = !matches!(get("Wipedout"), Some(Field::Bool(true)))
+                && !matches!(get("UsedSessionMarker"), Some(Field::Bool(true)));
+            if matched && trace() {
+                eprintln!("Beta Trick Callouts: matched sequence banked={clean} (player {player}, tick {tick})");
             }
+            if !clean { return; }
             if matched && let Some(active) = &mut round.active && active.result.is_none() {
                 let won = player == LOCAL;
                 active.result = Some((won, tick));
+                if trace() { eprintln!("Beta Trick Callouts: completed {} (player {player})", active.trick.label); }
                 let result = format!("{}_{}", round.settings.announcer, if won { "win" } else { "ai" });
                 self.voice = PACK.get().and_then(|pack| pack.results.get(&result)).and_then(|name| voice(name)).or(self.voice.take());
             } else if player == LOCAL && matches!(get("SequenceScore"),

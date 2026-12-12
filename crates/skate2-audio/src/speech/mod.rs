@@ -337,6 +337,7 @@ pub struct Sk8SpeechSystem {
     current_tuning: [[SpeechTuning; STREAMS]; 4],
     /// `mSpeakingPedInfo`.
     speaking_ped_info: [PedestrianSpeechInfo; STREAMS],
+    pedestrian_voice_updates: [Option<(u32, i32)>; STREAMS],
     game: SpeechGameState,
     /// The resident NIS samples and the scenes' playing ones.
     nis_samples: nis::NisSpeech,
@@ -394,6 +395,7 @@ impl Sk8SpeechSystem {
             incoming_call: false,
             current_tuning: [[SpeechTuning::default(); STREAMS]; 4],
             speaking_ped_info: [PedestrianSpeechInfo::default(); STREAMS],
+            pedestrian_voice_updates: [None; STREAMS],
             game: SpeechGameState::default(),
             nis_samples: nis::NisSpeech::default(),
             mission: mission::MissionSpeech::default(),
@@ -503,9 +505,20 @@ impl Sk8SpeechSystem {
         }
     }
 
-    /// `mSpeakingPedInfo[stream]`.
+    pub(crate) fn clear_pedestrian_voice_updates(&mut self) {
+        self.pedestrian_voice_updates.fill(None);
+    }
+
+    /// The San Vanelona ASI reads `mSpeakingPedInfo[stream]` after an attached
+    /// pedestrian's voice update (PC v0.3.7 RVA 0xc4a330).
+    pub(crate) fn record_pedestrian_voice_update(&mut self, stream: usize) {
+        if let Some(info) = self.speaking_ped_info.get(stream) {
+            self.pedestrian_voice_updates[stream] = Some((info.pedestrian_id, info.current_volume));
+        }
+    }
+
     pub(crate) fn speaking_pedestrians(&self) -> impl Iterator<Item = (u32, i32)> + '_ {
-        self.speaking_ped_info.iter().map(|ped| (ped.pedestrian_id, ped.current_volume))
+        self.pedestrian_voice_updates.iter().flatten().copied()
     }
 
     pub fn speaking_ped_info_mut(&mut self, stream: usize) -> Option<&mut PedestrianSpeechInfo> {
@@ -1267,6 +1280,27 @@ mod tests {
         assert_eq!(parse_event_file_name("101_41_adtm1_SpecPos_f.dat"), (41, 101, false, true));
         assert_eq!(parse_event_file_name("101_41_adtm1_SpecPos_n.dat"), (41, 101, false, false));
         assert_eq!(parse_event_file_name("04_5003_3b_01_dway_big.sns"), (4, 5003, true, false));
+    }
+
+    #[test]
+    fn speaking_pedestrians_only_reports_current_voice_updates() {
+        let mut core = AudioCore::new();
+        let voice = core.create_voice(
+            255, "Test Base",
+            &[PlugInConfig { kind: PlugInKind::SubMix { name: "Test Base".into() }, output_channels: 6 }],
+        ).unwrap();
+        let bus = PluginRef { voice, index: 0 };
+        let mut speech = Sk8SpeechSystem::new(&mut core, bus, bus, 0);
+        let stream = speech.speaking_ped_info_mut(0).unwrap();
+        stream.pedestrian_id = 0x0100_0001;
+        stream.current_volume = 120;
+        assert_eq!(speech.speaking_pedestrians().next(), None);
+
+        speech.record_pedestrian_voice_update(0);
+        assert_eq!(speech.speaking_pedestrians().collect::<Vec<_>>(), [(0x0100_0001, 120)]);
+
+        speech.clear_pedestrian_voice_updates();
+        assert_eq!(speech.speaking_pedestrians().next(), None);
     }
 
     #[test]

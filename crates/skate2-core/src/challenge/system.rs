@@ -1032,7 +1032,6 @@ impl ChallengeSystem {
         signup::update(&mut self.world);
         teleport::update(&mut self.world);
         timers::update(&mut self.world);
-        self.world.beta_callouts.update(self.world.tick, self.world.game_mode == 1);
         objectives::update(&mut self.objectives, &mut self.world);
         crowd::update(&mut self.world);
         super::hom::update(&mut self.world);
@@ -1543,6 +1542,8 @@ impl ChallengeSystem {
     /// handlers in construction order (teleport manager, progression manager,
     /// presentation director, objectives manager), then the Lua post office.
     pub fn flush(&mut self) {
+        // Beta Trick Callouts advances at the ASI's v0.3.7 queue-flush hook (RVA 0x1ec6320).
+        self.world.beta_callouts.update(self.world.tick, self.world.game_mode == 1);
         loop {
             self.deliver_terminations();
             let Some(event) = self.world.queue.pop_front() else { break };
@@ -1558,6 +1559,10 @@ impl ChallengeSystem {
             presentation::receive(&mut self.world, &event);
             super::sequence_connector::receive(&mut self.world, &event);
             objectives::receive(&mut self.objectives, &mut self.world, &event);
+            // The ASI's objectives hook (RVA 0x22293c0) reads the Hermes event after the handler.
+            if self.world.game_mode == 1 && let Event::Challenge(message) = &event {
+                self.world.beta_callouts.receive(message, self.world.tick);
+            }
             callouts::receive(&mut self.world, &event);
             super::ots_discovery::receive(&mut self.world, &event);
             super::hom::receive(&mut self.world, &event);
@@ -1568,7 +1573,6 @@ impl ChallengeSystem {
             audio_handlers::receive(&mut self.world, &event);
             services::receive(&mut self.world, &event);
             if let Some(message) = event.lua_message() {
-                self.world.beta_callouts.receive(&message, self.world.tick);
                 runtime::route_message(&mut self.challenge, &mut self.world, &message);
             }
         }

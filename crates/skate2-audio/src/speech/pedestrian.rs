@@ -242,6 +242,10 @@ impl PedestrianSpeech {
     pub fn process_update(&mut self, attached: bool, delta_time: f32, input: &PedestrianSpeechInput, speech: &mut Sk8SpeechSystem, splicer: &mut SpliceManager, map: &MixMap, ctx: &mut SpeechCtx<'_>) {
         if attached {
             self.update_ped_voice_info(delta_time, input, speech, splicer, map, ctx);
+            let info = speech.voice_info(self.voice_info());
+            if info.is_actually_playing && let Ok(stream) = usize::try_from(info.instance_stream) {
+                speech.record_pedestrian_voice_update(stream);
+            }
         }
     }
 

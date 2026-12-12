@@ -1979,6 +1979,7 @@ impl AudioSystem {
     /// (`ProcessMixMap`, the state managers' `ProcessUpdate`) alternate per frame with their
     /// accumulated time; both run every frame below 50 fps (`kCompensateForSlowFrameRate`).
     pub fn update(&mut self, dt: f32) {
+        self.speech.clear_pedestrian_voice_updates();
         if !self.initialized {
             return;
         }
