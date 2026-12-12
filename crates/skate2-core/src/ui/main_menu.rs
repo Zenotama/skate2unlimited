@@ -1,6 +1,6 @@
 //! FENISManager82615470 / StateMainMenu82778340 / MainMenu82678c20.
-//! This frontend retains the running free-skate session. The original offline
-//! Skate.Reel route is available from Online Options beside Free Skate/Extras.
+//! This frontend retains the running free-skate session. Unlimited opens local
+//! Skate.Reel footage from the row that normally opens Online Options.
 //! PC additions: the Exit to Desktop row, and the Downloadable Content screen listing the linked
 //! downloadable content in place of the Marketplace (`dlc_menu`).
 use super::{freeskate_option, party_play};
@@ -34,7 +34,7 @@ pub const MODS_ROW: usize = 5;
 pub const OPTIONS_ROW: usize = 6;
 pub const LABELS: [&str; 9] = [
     "ID_MAINMENU_CONTINUECAREER",
-    "ID_SCREEN_GAME_MODE_ONLINE",
+    if skate2_net::ONLINE_PLAY_ENABLED { "ID_SCREEN_GAME_MODE_ONLINE" } else { "#Skate.Reel" },
     "ID_SCREEN_GAME_MODE_FREESKATE",
     "ID_SCREEN_GAME_MODE_PARTY_PLAY",
     "ID_MAIN_MENU_DOWNLOADABLE_CONTENT",
@@ -459,6 +459,9 @@ impl Controller {
                         Screen::ToFreeSkate => Screen::FreeSkate,
                         Screen::ToPartyPlay => Screen::PartyPlay,
                         Screen::ToOnline=>{
+                            if !skate2_net::ONLINE_PLAY_ENABLED {
+                                self.skate_reel = Some(super::skate_reel::Controller::new_local());
+                            }
                             if std::mem::take(&mut self.nickname_needed) {
                                 self.nickname_prompt=Some(super::profile_name::Prompt::nickname_replacing(&super::online_config::OnlineConfig::load().nickname));
                             }
@@ -648,7 +651,15 @@ impl Controller {
         // RunNIS(eFENIS_FromMainMenuToFreeSkate / ToPartyPlay) and PopState.
         match self.selected {
             0 => Selection::ContinueCareer,
-            1=>{self.skate_reel=Some(super::skate_reel::Controller::new());self.run_nis(TO_ONLINE,Screen::ToOnline);Selection::Online}
+            1 => {
+                self.run_nis(TO_ONLINE, Screen::ToOnline);
+                if skate2_net::ONLINE_PLAY_ENABLED {
+                    self.skate_reel = Some(super::skate_reel::Controller::new());
+                    Selection::Online
+                } else {
+                    Selection::None
+                }
+            }
             2 => {
                 self.run_nis(TO_FREESKATE, Screen::ToFreeSkate);
                 Selection::FreeSkate

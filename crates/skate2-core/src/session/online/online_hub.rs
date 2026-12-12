@@ -134,6 +134,9 @@ impl<T, C> SelectedLiveSession<T, C> {
     /// HUD; then the hub, or a screen over it, takes the input, after an open popup. The input
     /// the game should still see.
     pub(in super::super) fn update_online_hub(&mut self, input: PauseMenuInput, focused: bool, can_open: bool) -> Result<PauseMenuInput, SelectedLiveError> {
+        if !skate2_net::ONLINE_PLAY_ENABLED {
+            return Ok(input);
+        }
         let (input, focused) = self.online_diagnostic_hub_input(input, focused);
         let playing = self.online.network_resumed && self.online.game.as_ref().is_some_and(|game| game.entered) && self.map_travel.is_none();
         let input = self.update_online_popup(input, focused)?;

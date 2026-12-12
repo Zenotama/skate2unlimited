@@ -298,6 +298,10 @@ fn main() -> ExitCode {
         return if game_update::update_from_command_line() { ExitCode::SUCCESS } else { ExitCode::FAILURE };
     }
     if let Some(position) = env::args().position(|argument| argument == "--server") {
+        if !skate2_net::ONLINE_PLAY_ENABLED {
+            eprintln!("{}", skate2_net::ONLINE_PLAY_DISABLED);
+            return ExitCode::FAILURE;
+        }
         let bind = env::args().nth(position + 1).filter(|argument| !argument.starts_with("--"));
         let Some(bind) = skate2_net::server::parse_bind(bind.as_deref()) else {
             eprintln!("--server takes ip:port, ip or :port");

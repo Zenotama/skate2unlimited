@@ -449,7 +449,7 @@ impl<T, C> SelectedLiveSession<T, C> {
     /// Signs in with `online-config.json`'s nickname and server, unless already signed in or
     /// signing in. The Online screen asks whenever it opens.
     pub(super) fn online_sign_in(&mut self) {
-        if matches!(self.online.sign_in, SignIn::Connecting | SignIn::SignedIn) {
+        if !skate2_net::ONLINE_PLAY_ENABLED || matches!(self.online.sign_in, SignIn::Connecting | SignIn::SignedIn) {
             return;
         }
         let config = OnlineConfig::load();
@@ -859,6 +859,11 @@ impl<T, C> SelectedLiveSession<T, C> {
                     eprintln!("online challenge type {net_type} {name} at {}: {}", listed.location, listed.title);
                 }
             }
+            return Ok(());
+        }
+        if !skate2_net::ONLINE_PLAY_ENABLED {
+            self.online.diagnostic_requested = true;
+            eprintln!("{}", skate2_net::ONLINE_PLAY_DISABLED);
             return Ok(());
         }
         match self.online.sign_in {

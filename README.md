@@ -10,6 +10,8 @@ Skate 2 Unlimited is based on the [Skate 2 Rust Port](https://github.com/skate67
 
 ## What's Different
 
+Online play is disabled until Unlimited has its own server. Open **Skate.Reel** from the main menu to browse local replays and photos.
+
 ### Mods from my previous build
 
 These features were mods I made for the rust port. I used an ASI loader and had each of these as separate modules in ASI format that could plug into the game and add to the code without touching the exe directly. This fork is doing direct exe editing instead, so that when the port gets updated it's easier to compare and I don't have a million individual modules to update and test if they broke or not.

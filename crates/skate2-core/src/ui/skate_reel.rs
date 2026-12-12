@@ -37,6 +37,14 @@ pub struct Controller {
 impl Controller {
     pub fn new()->Self {Self {page:Page::Online,ready:false,pending:Action::None,selected:2,online_selected:2,
         footage:None,popup:None,sounds:Vec::new(),busy:false,rating:false,stars:5,signed_in:false,online:None}}
+    pub(super) fn new_local() -> Self {
+        let mut reel = Self { page: Page::Footage, pending: Action::Browse(true), selected: 0, ..Self::new() };
+        // Keep the browser available to show an error and go back if the first read fails.
+        reel.loaded(true, Vec::new());
+        reel.busy = true;
+        reel
+    }
+
     pub fn snapshot(&self)->Snapshot {Snapshot {page:self.page,selected:self.selected,rating:self.rating,stars:self.stars,
         footage:if self.page==Page::Footage {self.footage.clone()} else {None},popup:self.popup.as_ref().map(|(_,p)|p.clone()),
         enabled:std::array::from_fn(|row|self.enabled(row))}}
@@ -107,7 +115,9 @@ impl Controller {
             match self.page {
                 Page::Online=>return Action::Back,
                 Page::General=>{self.selected=self.online_selected;self.page(Page::Online);}
+                Page::Footage if !skate2_net::ONLINE_PLAY_ENABLED => return Action::Back,
                 Page::Footage=>{self.selected=0;self.page(Page::General);}
+                Page::Photo(_) if !skate2_net::ONLINE_PLAY_ENABLED => self.page(Page::Footage),
                 // IsCurrentMyPhoto8268f470 returns false with no FESL user;
                 // the original offline B path still enters the rating panel.
                 Page::Photo(_)=>{self.rating=true;self.stars=5;},Page::Replay=>()
