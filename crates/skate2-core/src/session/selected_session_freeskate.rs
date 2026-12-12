@@ -109,9 +109,8 @@ impl<T, C> SelectedLiveSession<T, C> {
         // "Skate 3 <district>".
         let mut areas = Vec::new();
         let skate3 = crate::skate3::linked();
-        let skate_it = crate::skate_it::destinations();
         let skate1 = crate::skate1_city::destinations();
-        if skate3.is_some() || !skate_it.is_empty() || !skate1.is_empty() {
+        if skate3.is_some() || !skate1.is_empty() {
             areas.push(freeskate_option::Area { label: "#San Vanelona".into(), locations: locations.clone() });
         }
         if !skate1.is_empty() {
@@ -137,15 +136,6 @@ impl<T, C> SelectedLiveSession<T, C> {
                 let name = district.spec.title.trim_end_matches(" District");
                 areas.push(freeskate_option::Area { label: format!("#Skate 3 {name}"), locations });
             }
-        }
-        if !skate_it.is_empty() {
-            let locations = skate_it.iter().map(|spot| freeskate_option::Location {
-                key: spot.key,
-                spawn: spot.spawn.clone(),
-                label: format!("#{}", spot.title),
-                image: crate::skate_it::IMAGE.to_owned(),
-            }).collect();
-            areas.push(freeskate_option::Area { label: "#Skate It".into(), locations });
         }
         let menu = self.main_menu.as_mut().ok_or_else(|| error("main menu absent"))?;
         menu.freeskate = Some(freeskate_option::Controller::new(characters, locations, self.freeskate.settings).with_areas(areas));
@@ -229,8 +219,6 @@ impl<T, C> SelectedLiveSession<T, C> {
             .filter(|_| freeskate_option::location_world(db, game.location.key).is_none())
             .and_then(|data| data.spot(game.location.key))
             .map(|(district, spot)| (district.spec.stream, district.render_location, spot.transform))
-            .or_else(|| crate::skate_it::destination(game.location.key)
-                .map(|spot| (spot.world.as_str(), spot.key, spot.transform)))
             .or_else(|| crate::skate1_city::destination(game.location.key)
                 .map(|spot| (crate::skate1_city::WORLD, spot.key, spot.transform)));
         if let Some((stream, location, start)) = district {

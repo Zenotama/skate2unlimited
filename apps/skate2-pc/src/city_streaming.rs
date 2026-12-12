@@ -372,7 +372,6 @@ impl CityStreaming {
     fn exclusive(&self) -> Option<&AdditionalSources> {
         self.selectable().filter(|world| {
             skate2_core::skate3::is_district_world(&world.world)
-                || skate2_core::skate_it::is_world(&world.world)
                 || skate2_core::skate1_city::is_world(&world.world)
         })
     }

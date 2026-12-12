@@ -65,7 +65,7 @@ impl AdditionalWorld {
     /// departing collection does.
     pub(super) fn exclusive(&self) -> Option<&CollectionSpace> {
         self.selectable().filter(|_| {
-            crate::skate3::is_district_world(&self.file) || crate::skate_it::is_world(&self.file)
+            crate::skate3::is_district_world(&self.file)
                 || crate::skate1_city::is_world(&self.file)
         })
     }

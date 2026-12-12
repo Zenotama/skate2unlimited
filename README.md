@@ -21,7 +21,6 @@ Some mods require companion `.big` files that I can’t host directly on GitHub.
 | Mod | What it adds |
 | --- | --- |
 | **Skate 1 San Vanelona** | The first game's city with its Own the Spot challenges, Party Play, map settings and selectable Skate 1, Skate 2 or mixed pedestrians and traffic. In supported areas, **Time Travel** in the cell phone swaps cities without a loading screen and keeps you on or off the board. |
-| **Skate It** | 14 maps in their own Free Skate district and in the Career challenge map. |
 | **HUD** | Widescreen HUD positioning, selectable Skate 1, Skate 2, Skate 3, Compact and Minimalist layouts, independent radar or map selection, and alternate menu themes. |
 | **Skate Lighting** | In-game controls for lighting and post-processing. |
 | **Custom Graphics** | Four local image slots for compatible decks, apparel and tattoos. **Graphic Adjust** moves, scales and rotates logos. Compatible clothing can carry one graphic per placement. Skate 2 logos, Skate 3 logos and custom graphics have separate lists. |

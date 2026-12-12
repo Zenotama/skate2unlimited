@@ -200,7 +200,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             crate::skate1_city::set_active(crate::skate1_city::is_world(&file));
             // A linked Skate 3 map stands where San Vanelona does, whose ground it takes.
             if arrived && (crate::skate3::is_district_world(&file)
-                || crate::skate_it::is_world(&file) || crate::skate1_city::is_world(&file)) {
+                || crate::skate1_city::is_world(&file)) {
                 self.try_reset_living_world_for_travel()?;
             }
         }

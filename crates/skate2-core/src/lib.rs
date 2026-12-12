@@ -22,7 +22,6 @@ pub mod beta_skate_profile;
 pub mod cut_activities;
 pub mod custom_graphics;
 pub mod hud_theme;
-pub mod skate_it;
 pub mod skate1_city;
 pub mod skate_lighting;
 pub mod gap_to_meat;

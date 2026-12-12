@@ -2531,9 +2531,9 @@ impl<T, C> SelectedLiveSession<T, C> {
                 // its world location is the district's `render_locations` key in Skate 3's
                 // database, which the presentation lights the district with.
                 if let MapAction::TeleportImported(key) = action {
-                    if let Some((stream, transform)) = crate::skate_it::travel_destination(key) {
-                        let world = self.world_operation(key, Some(stream)).unwrap_or_default();
-                        self.start_world_travel(world, transform, false);
+                    if let Some(spot) = crate::skate1_city::destination(key) {
+                        let world = self.world_operation(key, Some(crate::skate1_city::WORLD)).unwrap_or_default();
+                        self.start_world_travel(world, spot.transform, false);
                     } else {
                         career.close_challenge_map();
                         self.map_menu.close();
@@ -2615,11 +2615,6 @@ impl<T, C> SelectedLiveSession<T, C> {
                         self.pause_menu.reenter();
                     }
                     crate::ui::map_menu::MapMenuAction::Teleport(key) => {
-                        if let Some((stream, transform)) = crate::skate_it::travel_destination(key) {
-                            let world = self.world_operation(key, Some(stream)).unwrap_or_default();
-                            self.start_world_travel(world, transform, false);
-                            return Ok(SelectedQueuedFrameOutcome::Frontend);
-                        }
                         // PC port: a linked Skate 3 district's teleport travels into its district
                         // at the spot's global locator, lit by its render location, as the
                         // career's map's does.
@@ -2879,7 +2874,6 @@ impl<T, C> SelectedLiveSession<T, C> {
                 let mut locations = assets.map_catalog.locations.clone();
                 if skate3 {
                     locations.extend(crate::ui::map_menu::skate3_locations());
-                    locations.extend(crate::ui::map_menu::skate_it_locations());
                     locations.extend(crate::ui::map_menu::skate1_locations());
                 }
                 locations

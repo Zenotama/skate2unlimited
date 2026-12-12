@@ -31,9 +31,6 @@ impl<T, C> SelectedLiveSession<T, C> {
         if self.inner.assets.as_ref().is_some_and(|assets| crate::gap_to_meat::installed(&assets.mounts)) {
             packs.push(Pack { title: "Gap to Meat".into(), description: String::new() });
         }
-        if !crate::skate_it::destinations().is_empty() {
-            packs.push(Pack { title: crate::skate_it::TITLE.to_owned(), description: String::new() });
-        }
         if crate::unlimited_animations::installed() {
             packs.push(Pack { title: "Animations".into(), description: String::new() });
         }

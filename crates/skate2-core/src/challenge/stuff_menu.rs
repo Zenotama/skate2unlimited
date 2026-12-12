@@ -54,7 +54,6 @@ pub mod category {
     /// listing its challenge map teleports: `crate::skate3::AREA_SLOTS` categories from this one.
     pub const SKATE3_FIRST_AREA: i32 = 26;
     /// `eFEStuffMenuCategory_Max`, past the port's Skate 3 areas.
-    pub const SKATE_IT: i32 = 38;
     pub const SKATE1: i32 = 39;
     pub const SKATE1_SPOTS: i32 = 40;
     pub const SKATE1_DOWNLOADS: i32 = 41;
@@ -96,7 +95,7 @@ const SUB_CATEGORIES: [&[i32]; cat::SKATE1_DOWNLOADS as usize] = [
     &[],
     &[],
     &[19, 20, 21, 22, 23],
-    &[24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, cat::SKATE_IT, cat::SKATE1, cat::SKATE1_SPOTS],
+    &[24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, cat::SKATE1, cat::SKATE1_SPOTS],
     &[],
     &[],
     &[],
@@ -130,13 +129,13 @@ const SUB_CATEGORIES: [&[i32]; cat::SKATE1_DOWNLOADS as usize] = [
 
 /// Keep the ASI's game groups when an imported city is available.
 fn grouped_downloads() -> bool {
-    crate::skate1_city::installed() || !crate::skate_it::destinations().is_empty()
+    crate::skate1_city::installed()
 }
 
 fn sub_categories(category: i32) -> &'static [i32] {
     if grouped_downloads() {
         match category {
-            cat::DOWNLOADED => return &[cat::SKATE1_DOWNLOADS, cat::SKATE2_DOWNLOADS, cat::SKATE3_DOWNLOADS, cat::SKATE_IT],
+            cat::DOWNLOADED => return &[cat::SKATE1_DOWNLOADS, cat::SKATE2_DOWNLOADS, cat::SKATE3_DOWNLOADS],
             cat::SKATE1_DOWNLOADS => return &[cat::SKATE1, cat::SKATE1_SPOTS],
             cat::SKATE2_DOWNLOADS => return &[cat::DLC_SPAWN_POINTS, cat::DLC_CAREER],
             _ => {}
@@ -534,10 +533,6 @@ impl StuffMenu {
                 .flat_map(|&district| self.items(district).iter().cloned())
                 .collect();
         }
-        self.clear(cat::SKATE_IT);
-        for spot in crate::skate_it::destinations() {
-            self.push(cat::SKATE_IT, spot.title.clone(), spot.key);
-        }
         self.clear(cat::SKATE1);
         for spot in crate::skate1_city::destinations() {
             self.push(cat::SKATE1, spot.label.clone(), spot.key);
@@ -799,7 +794,7 @@ impl StuffMenu {
             }
             cat::DOWNLOADED => {
                 let skate3 = SKATE3_DISTRICTS.iter().filter(|&&district| !self.items(district).is_empty()).count();
-                skate3 + usize::from(!self.items(cat::SKATE_IT).is_empty())
+                skate3
                     + usize::from(!self.items(cat::SKATE1).is_empty())
                     + usize::from(!self.items(cat::SKATE1_SPOTS).is_empty())
                     + if self.items(cat::DLC_SPAWN_POINTS).is_empty() {
@@ -859,7 +854,6 @@ impl StuffMenu {
                 cat::SKATE1_DOWNLOADS => Some("Skate 1"),
                 cat::SKATE2_DOWNLOADS => Some("Skate 2"),
                 cat::SKATE3_DOWNLOADS => Some("Skate 3"),
-                cat::SKATE_IT => Some("Skate It"),
                 cat::SKATE1 | cat::DLC_SPAWN_POINTS => Some("Spawns"),
                 cat::SKATE1_SPOTS => Some("Own the Spot"),
                 cat::DLC_CAREER => Some("Career"),
@@ -870,7 +864,6 @@ impl StuffMenu {
             }
         }
         let imported_title = match category {
-            cat::SKATE_IT => Some(crate::skate_it::TITLE),
             cat::SKATE1 => Some(crate::skate1_city::TITLE),
             cat::SKATE1_SPOTS => Some(crate::skate1_city::spots::TITLE),
             _ => None,
@@ -900,13 +893,13 @@ impl StuffMenu {
     pub fn challenge_hal(&self, index: usize) -> MenuText {
         match self.level() {
             cat::LEAF | cat::ROOT | cat::MAX | cat::CREATE_A_SPOTS => MenuText::Empty,
-            level if grouped_downloads() && matches!(level, cat::SKATE_IT | cat::SKATE1 | cat::SKATE1_SPOTS | cat::SKATE3_DOWNLOADS) => {
+            level if grouped_downloads() && matches!(level, cat::SKATE1 | cat::SKATE1_SPOTS | cat::SKATE3_DOWNLOADS) => {
                 self.items(level).get(index).map_or(MenuText::Empty, |item| {
                     MenuText::Copied(item.hal_id.trim_start_matches('#').into())
                 })
             }
             // A Skate 3 teleport's title is Skate 3's text itself.
-            level if matches!(level, cat::SKATE_IT | cat::SKATE1 | cat::SKATE1_SPOTS | cat::SKATE3_DOWNLOADS)
+            level if matches!(level, cat::SKATE1 | cat::SKATE1_SPOTS | cat::SKATE3_DOWNLOADS)
                 || SKATE3_DISTRICTS.contains(&level) => {
                 self.items(level).get(index).map_or(MenuText::Empty, |item| MenuText::Copied(item.hal_id.clone()))
             }
@@ -971,7 +964,7 @@ impl StuffMenu {
             || self.num_sub_menu_items(world, level) == 0
             || level == cat::HALL_OF_MEAT
             || SKATE3_DISTRICTS.contains(&level)
-            || matches!(level, cat::SKATE_IT | cat::SKATE1 | cat::SKATE3_DOWNLOADS)
+            || matches!(level, cat::SKATE1 | cat::SKATE3_DOWNLOADS)
         {
             return;
         }
@@ -1011,7 +1004,7 @@ impl StuffMenu {
                 | cat::SPAWN_POINTS
                 | cat::DLC_SPAWN_POINTS => Selection::Location(key),
                 cat::CREATE_A_SPOTS => Selection::Unported,
-                cat::SKATE_IT | cat::SKATE1 => Selection::ImportedLocation(key),
+                cat::SKATE1 => Selection::ImportedLocation(key),
                 cat::SKATE3_DOWNLOADS => Selection::Skate3Location(key),
                 level if SKATE3_DISTRICTS.contains(&level) => Selection::Skate3Location(key),
                 cat::ROOT | cat::HALL_OF_MEAT => Selection::None,
@@ -1594,8 +1587,8 @@ impl ChallengeMap {
                 .db
                 .layout_text(class::FE_LOCATIONS, key, 2)
                 .map_or(MenuText::Empty, |name| MenuText::Copied(name.to_owned())),
-            Info::ImportedLocation(key) => crate::skate_it::destination(key).map(|spot| spot.title.clone())
-                .or_else(|| crate::skate1_city::destination(key).map(|spot| spot.label.trim_start_matches('#').to_owned()))
+            Info::ImportedLocation(key) => crate::skate1_city::destination(key)
+                .map(|spot| spot.label.trim_start_matches('#').to_owned())
                 .map_or(MenuText::Empty, MenuText::Copied),
             Info::Skate3Location(key) => crate::skate3::linked()
                 .and_then(|data| data.spot(key).map(|(_, spot)| spot.title.clone()))
