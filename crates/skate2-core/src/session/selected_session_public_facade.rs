@@ -3022,6 +3022,10 @@ impl<T, C> SelectedLiveSession<T, C> {
             // PC port addition (user request): Party Play's Instant Restart.
             if spectate_cycle {
                 if let Some((world, transform, on_board, stance)) = self.time_travel_target() {
+                    if std::env::var_os("SKATE2_TRACE_TIME_TRAVEL").is_some() {
+                        eprintln!("Time Travel landing {:?}, heading {:?}, on_board={on_board}, stance={stance}",
+                            &transform[12..15], [transform[8], transform[10]]);
+                    }
                     self.map_travel_world = world;
                     self.map_travel = Some(transform);
                     self.map_travel_presentation_ready = false;
@@ -4110,7 +4114,8 @@ impl<T, C> SelectedLiveSession<T, C> {
     }
 
     fn time_travel_target(&self) -> Option<(world_travel::TravelWorld, [f32; 16], bool, u32)> {
-        if self.map_travel.is_some() || self.online.game.is_some() || self.pause_menu.snapshot().visible
+        if self.map_travel.is_some() || self.online.game.is_some() || self.party_play.game.is_some()
+            || self.pause_menu.snapshot().visible
             || self.career.as_ref().is_some_and(career::CareerSession::main_challenge_active)
             || crate::skate1_city::destinations().is_empty()
         {
@@ -4121,16 +4126,25 @@ impl<T, C> SelectedLiveSession<T, C> {
         if held.is_some() && !skate1 {
             return None;
         }
+        // Skate1CityReadPhone uses the stream focus and the radar's heading
+        // from the displayed skater. The hips must be within two metres of that focus.
+        let [x, y, z] = self.inner.local_index_presentation().ok().flatten()?.published_root_position()?;
+        let [hips_x, _, hips_z] = self.inner.presentation_runtime.as_ref()?.published_hips_position()?;
+        if (hips_x - x).hypot(hips_z - z) >= 2.0 {
+            return None;
+        }
         let actor = self.inner.player.as_ref()?.selected.actor.as_ref()?;
         let stance = u32::from(!actor.try_current_foot_forward_with_fakie().ok()?);
         let physical = actor.cached_physical_allocation().ok()?;
         let output = physical.owner().phys_out().lock().ok()?;
         let state = output.try_state_output().ok()?;
-        let skeleton = output.try_skeleton_output().ok()?;
-        let [x, y, z] = skeleton.skeleton_root_matrix.columns()[3].xyz;
-        let [fx, _, fz] = skeleton.effective_skeleton_root_matrix.columns()[2].xyz;
+        let [fx, _, fz] = if state.physics_state_category == crate::physics_state_ids::PHYSICS_CATEGORY_OFFBOARD {
+            output.try_skeleton_output().ok()?.skeleton_hips_mat_y.xyz
+        } else {
+            output.try_camera_board_output().ok()?.deck_nose_dir.xyz
+        };
         let length = fx.hypot(fz);
-        if length < 0.001 || state.physics_state_category == crate::physics_state_ids::PHYSICS_CATEGORY_WIPEOUT {
+        if length <= 0.1 || state.is_wiping_out {
             return None;
         }
         let [x, y, z, fx, fz] = crate::skate1_city::time_travel::landing([x, y, z, fx / length, fz / length], skate1)?;
