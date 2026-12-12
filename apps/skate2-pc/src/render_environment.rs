@@ -1165,7 +1165,8 @@ mod tests {
     fn lighting(envattributes: [[f32; 4]; 7]) -> EnvironmentLighting {
         EnvironmentLighting {
             postfx: std::sync::Arc::new(crate::render_postfx::Assets {
-                cubes: BTreeMap::new(), blooms: BTreeMap::new(), exposures: BTreeMap::new(),
+                cubes: BTreeMap::new(), city_cubes: BTreeMap::new(),
+                blooms: BTreeMap::new(), exposures: BTreeMap::new(),
                 location: [0;3], matrix: [[0.;4];3],
                 bloom_sample_offset: 0., hom: Default::default(), watermark_position: [0.;2], deck_ao: [0.; 4],
             }),

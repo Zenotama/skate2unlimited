@@ -50,6 +50,7 @@ fn gpu_native_cube_channels_and_bloom_composition() {
     }
     let mut assets = Assets {
         cubes: BTreeMap::from([(DEFAULT_CUBE, neutral.into())]),
+        city_cubes: BTreeMap::new(),
         blooms: BTreeMap::new(),
         exposures: BTreeMap::new(),
         location: [0; 3],

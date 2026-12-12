@@ -447,10 +447,20 @@ impl PostFx {
         assets: &Assets,
         requested_cube: u64,
         dt: f32,
-        lighting_active: bool,
+        frame: &Frame,
         lighting_preview: bool,
     ) -> RenderResult<()> {
-        let key = if assets.cubes.contains_key(&requested_cube) {
+        // PC v0.3.7 RVA 0x6de82f supplies the requested authored cube only
+        // on gameplay frames. Transitions already started own both textures.
+        let city_cube = if frame.city.is_some() && !frame.cinematic {
+            assets.city_cubes.get(&requested_cube)
+        } else {
+            None
+        };
+        let cube = |key| assets.cubes.get(&key)
+            .or_else(|| city_cube.filter(|_| key == requested_cube));
+        let lighting_active = frame.lighting.is_some();
+        let key = if cube(requested_cube).is_some() {
             requested_cube
         } else if lighting_active
             && self.current_cube & !0xff == crate::unlimited_lighting::GRADE_BASE
@@ -464,16 +474,16 @@ impl PostFx {
         // SkateLighting reloads the cube immediately while its live preview is open.
         let preview_reload = lighting_preview && lighting_active
             && (self.current_cube != key || self.target_cube != key)
-            && assets.cubes.contains_key(&key);
+            && cube(key).is_some();
         if self.current_cube == 0 || preview_reload {
-            let texels = assets.cubes.get(&key).ok_or("PostFX initial cube absent")?;
+            let texels = cube(key).ok_or("PostFX initial cube absent")?;
             self.current_cube = key;
             self.target_cube = key;
             self.current_texels = Some(std::sync::Arc::clone(texels));
             self.target_texels = Some(std::sync::Arc::clone(texels));
             self.cube_blend = 1.;
         } else if self.cube_blend >= 1. && key != self.current_cube {
-            self.target_texels = Some(std::sync::Arc::clone(assets.cubes.get(&key).ok_or("PostFX target cube absent")?));
+            self.target_texels = Some(std::sync::Arc::clone(cube(key).ok_or("PostFX target cube absent")?));
             self.target_cube = key;
             self.cube_blend = 0.;
         } else if self.cube_blend >= 1. {
@@ -643,7 +653,7 @@ impl PostFx {
         // request in the normal blend queue when an override had hidden it.
         let requested_cube = if city.is_some() {
             self.host_cube.take()
-                .filter(|_| self.target_cube & !0xff == crate::unlimited_lighting::GRADE_BASE)
+                .filter(|_| !frame.cinematic && self.target_cube & !0xff == crate::unlimited_lighting::GRADE_BASE)
                 .unwrap_or(frame.cube)
         } else {
             if let Some(cube) = host_cube {
@@ -651,7 +661,7 @@ impl PostFx {
             }
             frame.cube
         };
-        self.update_cube(queue, assets, requested_cube, dt, frame.lighting.is_some(), lighting_preview)?;
+        self.update_cube(queue, assets, requested_cube, dt, frame, lighting_preview)?;
         if self.serial % 240 == 0 && std::env::var_os("SKATE2_TRACE_POSTFX").is_some() {
             eprintln!("postfx frame={} exposure={} luminance={:?} input={frame:?} current_cube={:016x} target_cube={:016x} blend={} matrix={:?}",
                 self.serial, self.exposure, self.luminance, self.current_cube,

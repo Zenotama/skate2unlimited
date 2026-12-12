@@ -46,6 +46,8 @@ fn cube_rgba(mounts: &MountSet, name: String, files: &mut BTreeMap<String, Arc<[
 #[derive(Clone, Debug)]
 pub(crate) struct Assets {
     pub cubes: BTreeMap<u64, Arc<[u8]>>,
+    /// The San Vanelona ASI exposes these cubes only during gameplay.
+    pub city_cubes: BTreeMap<u64, Arc<[u8]>>,
     /// threshold, saturation, coarse/medium/fine intensity (native layout).
     pub blooms: BTreeMap<u64, [f32; 5]>,
     pub exposures: BTreeMap<u64, [f32; 4]>,
@@ -292,13 +294,14 @@ impl Assets {
             let Some(rgba) = cube_rgba(mounts, name, &mut files)? else { continue };
             cubes.insert(key, rgba);
         }
+        let mut city_cubes = BTreeMap::new();
         for district in ["danny", "financial", "oldtown", "outskirts", "park", "planb", "suburbs", "urbanrez", "xgames"] {
             let name = format!("cc_{district}");
             let path = format!(r"data\skate1\colourcubes\{name}.rgb");
             if let Ok(bytes) = mounts.read_path(&path)
                 && let Some(rgba) = crate::render_postfx_math::decode_skate1_cube(&bytes)
             {
-                cubes.insert(skate2_core::skate1_city::visuals::cube_key(string_hash64(&name)), rgba.into());
+                city_cubes.insert(skate2_core::skate1_city::visuals::cube_key(string_hash64(&name)), rgba.into());
             }
         }
         let mut blooms = BTreeMap::new();
@@ -339,6 +342,7 @@ impl Assets {
         }
         Ok(Self {
             cubes,
+            city_cubes,
             blooms,
             exposures,
             location,
