@@ -125,6 +125,8 @@ pub(super) struct PostFx {
     luminance: Option<f32>,
     current_cube: u64,
     target_cube: u64,
+    /// The render location's own cube before SkateLighting replaces it.
+    host_cube: Option<u64>,
     /// The current and target cubes' texels, held while they blend: `UpdateColourCube` keeps the
     /// cube resources it blends whatever the next scene's assets hold (a downloadable content
     /// world's cube stays current over the front end's).
@@ -415,6 +417,7 @@ impl PostFx {
             luminance: None,
             current_cube: 0,
             target_cube: 0,
+            host_cube: None,
             current_texels: None,
             target_texels: None,
             cube_blend: 1.,
@@ -442,13 +445,14 @@ impl PostFx {
         &mut self,
         queue: &wgpu::Queue,
         assets: &Assets,
-        frame: &Frame,
+        requested_cube: u64,
         dt: f32,
+        lighting_active: bool,
         lighting_preview: bool,
     ) -> RenderResult<()> {
-        let key = if assets.cubes.contains_key(&frame.cube) {
-            frame.cube
-        } else if frame.lighting.is_some()
+        let key = if assets.cubes.contains_key(&requested_cube) {
+            requested_cube
+        } else if lighting_active
             && self.current_cube & !0xff == crate::unlimited_lighting::GRADE_BASE
         {
             DEFAULT_CUBE
@@ -458,7 +462,7 @@ impl PostFx {
             DEFAULT_CUBE
         };
         // SkateLighting reloads the cube immediately while its live preview is open.
-        let preview_reload = lighting_preview && frame.lighting.is_some()
+        let preview_reload = lighting_preview && lighting_active
             && (self.current_cube != key || self.target_cube != key)
             && assets.cubes.contains_key(&key);
         if self.current_cube == 0 || preview_reload {
@@ -550,6 +554,7 @@ impl PostFx {
         use skate2_core::skate1_city::visuals;
         // SkateLighting's record hook (PC v0.3.7 RVA 0xb1a200) selects the
         // saved cube even for cinematic frames, after ICE chooses its inputs.
+        let host_cube = assets.cubes.contains_key(&frame.cube).then_some(frame.cube);
         let mut lighting_frame = *frame;
         let lighting_assets = frame.lighting
             .and_then(|prefs| crate::unlimited_lighting::postfx(assets, &mut lighting_frame, prefs));
@@ -633,7 +638,20 @@ impl PostFx {
         } else {
             self.online_exposure = Some(self.exposure);
         }
-        self.update_cube(queue, assets, frame, dt, lighting_preview)?;
+        // The ASI stops overriding the host grade as the city joins the
+        // stream, before its first painted grade reaches PostFX. Keep that
+        // request in the normal blend queue when an override had hidden it.
+        let requested_cube = if city.is_some() {
+            self.host_cube.take()
+                .filter(|_| self.target_cube & !0xff == crate::unlimited_lighting::GRADE_BASE)
+                .unwrap_or(frame.cube)
+        } else {
+            if let Some(cube) = host_cube {
+                self.host_cube = Some(cube);
+            }
+            frame.cube
+        };
+        self.update_cube(queue, assets, requested_cube, dt, frame.lighting.is_some(), lighting_preview)?;
         if self.serial % 240 == 0 && std::env::var_os("SKATE2_TRACE_POSTFX").is_some() {
             eprintln!("postfx frame={} exposure={} luminance={:?} input={frame:?} current_cube={:016x} target_cube={:016x} blend={} matrix={:?}",
                 self.serial, self.exposure, self.luminance, self.current_cube,
