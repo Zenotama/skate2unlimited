@@ -538,6 +538,25 @@ impl PostFx {
         deck_ao: Option<&super::deck_ao::DeckAoFrame>,
         eye: Option<&super::stereoscopy::Eye>,
     ) -> RenderResult<()> {
+        use skate2_core::skate1_city::visuals;
+        // The ASI's frame hook (PC v0.3.7 RVA 0x6de82f) runs after ICE and
+        // challenge effects are resolved. Its stage hooks still run for the
+        // shared bloom passes when the frame uses a cinematic grade.
+        let city = frame.city;
+        let mut city_frame;
+        let frame = if let Some(lens) = city.filter(|_| !frame.cinematic) {
+            city_frame = *frame;
+            city_frame.bloom = [lens.bloom_threshold, 0., 1., 1., 1.];
+            if visuals::exposure_enabled() {
+                let x_games = visuals::cube_key(skate2_formats::attrib::string_hash64("cc_xgames"));
+                city_frame.exposure = if frame.cube == x_games { lens.x_games_exposure } else { lens.exposure };
+            } else {
+                city_frame.exposure[1..3].fill(1.);
+            }
+            &city_frame
+        } else {
+            frame
+        };
         // Each submit's device maintenance maps the readbacks the GPU has finished.
         let mut newest = None;
         for read in &mut self.readbacks {
@@ -623,7 +642,6 @@ impl PostFx {
             assets.bloom_sample_offset / BLOOM_REFERENCE_HEIGHT as f32
                 - 0.5 / self.targets[0].height as f32,
         ];
-        let city = frame.city.filter(|_| !frame.cinematic);
         if let Some(lens) = city {
             c[25] = [lens.bloom_threshold, 0., 0., 1.];
         }
@@ -747,7 +765,7 @@ impl PostFx {
         }
         c[15][0] = if frame.cinematic { 1.41412354 } else { 1.41 };
         c[25] = frame.final_mult;
-        if let Some(lens) = city.filter(|_| skate2_core::skate1_city::visuals::lens_enabled()) {
+        if let Some(lens) = city.filter(|_| !frame.cinematic && visuals::lens_enabled()) {
             c[16] = [lens.far_ramp[0], 1. / (lens.far_ramp[1] - lens.far_ramp[0]), lens.circle_of_confusion, 1.];
             c[17] = lens.vignette;
             c[18] = lens.radial;

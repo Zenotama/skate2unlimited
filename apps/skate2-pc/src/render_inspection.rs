@@ -798,17 +798,9 @@ impl RenderWindowClient for Inspection {
         if self.additional_world.as_deref().is_some_and(skate2_core::skate1_city::is_world)
             && let Some(lens) = skate2_core::skate1_city::visuals::lens()
         {
-            use skate2_core::skate1_city::visuals;
             if let Some(cube) = keys.map(|keys| keys.colour_cube).filter(|&cube| cube != 0) {
                 postfx.cube = cube;
             }
-            let x_games = visuals::cube_key(skate2_formats::attrib::string_hash64("cc_xgames"));
-            postfx.bloom = [lens.bloom_threshold, 0., 1., 1., 1.];
-            postfx.exposure = if visuals::exposure_enabled() {
-                if postfx.cube == x_games { lens.x_games_exposure } else { lens.exposure }
-            } else {
-                [1., 1., 1., 1.]
-            };
             postfx.city = Some(lens);
         }
         let assets = &self.environment.postfx;
