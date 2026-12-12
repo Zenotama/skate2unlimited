@@ -87,17 +87,32 @@ fn apply_character_data(
         Some(name) => Some(std::str::from_utf8(name).expect("native ASCII literal")),
         None if character == u64::MAX => {
             gestures = settings.try_gestures(player).map_err(|e| e.to_string())?;
-            match settings.try_style(player).map_err(|e| e.to_string())? {
+            let stored = settings.try_style(player).map_err(|e| e.to_string())?;
+            // The v0.3.7 Animations ASI applies the same preference on
+            // the stock reload and spawn paths for the first created skater.
+            let style = if player == 0 && stored == 1 {
+                let male = settings.try_character_is_male(player).map_err(|e| e.to_string())?;
+                crate::unlimited_animations::runtime_style(stored, male)
+            } else {
+                stored
+            };
+            match style {
+                0 if player == 0 => Some("Default"),
                 0 => None,
                 1 => Some("Loose"),
                 2 => Some("Aggressive"),
-                _ => return Err("invalid CAC animation style".into()),
+                style => Some(std::str::from_utf8(
+                    crate::unlimited_animations::pro_style_name(style).ok_or("invalid CAC animation style")?,
+                ).expect("native style name is ASCII")),
             }
         }
         _ => None,
     };
-    let pro = pro.or_else(|| spawning.then_some("Default"))
-        .map(FastString30::encode)
+    let pro = pro.or_else(|| spawning.then_some("Default"));
+    if std::env::var_os("SKATE2_TRACE_ANIMATION_STYLE").is_some() {
+        eprintln!("skater animation style: player {player}, spawning {spawning}, name {pro:?}");
+    }
+    let pro = pro.map(FastString30::encode)
         .transpose()
         .map_err(|e| format!("CAC style string: {e:?}"))?;
     let animation = actor
