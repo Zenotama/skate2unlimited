@@ -34,6 +34,8 @@ pub struct PresentationStreamArea {
     /// PC port: that district's Pres records, which Skate 3's `FindCollections` (0x8247b3a0 in its
     /// title update 3) selects from.
     pub records: Option<Arc<TileRecords>>,
+    /// San Vanelona uses its ASI's high-detail grid and lower-detail ring.
+    pub skate1: bool,
 }
 
 impl PresentationStreamArea {
@@ -51,6 +53,7 @@ impl PresentationStreamArea {
             let wanted = |at: [f32; 3]| {
                 let picked = match self.records.as_deref() {
                     Some(records) => records.focus_collections(district, at),
+                    None if self.skate1 => crate::skate1_city::streaming::focus_collections(district, at),
                     None => {
                         let mut picked = district.focus_collections(at, self.radius, MAX_FOCUS_ENTRIES);
                         picked.truncate(DEFAULT_PRESENTATION_FOCUS_COLLECTIONS);
@@ -59,7 +62,7 @@ impl PresentationStreamArea {
                 };
                 Ok(picked.iter().map(|collection| collection.id).collect())
             };
-            return match is_area_loaded_tiled(position, radius, StreamKind::Presentation, true, loaded, wanted) {
+            return match is_area_loaded_tiled(position, radius, StreamKind::Presentation, !self.skate1, loaded, wanted) {
                 Ok(loaded) => loaded,
                 Err(never) => match never {},
             };

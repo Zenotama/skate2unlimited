@@ -29,6 +29,7 @@ pub struct VisualFocus {
     /// PC port: a linked Skate 3 world's records, which its selection takes from (Skate 3's
     /// `FindCollections` 0x8247b3a0).
     pub records:Option<Arc<TileRecords>>,
+    pub skate1:bool,
     pub radius:f32,
     pub resident:Vec<u64>,
     pub texture:bool,
@@ -36,6 +37,7 @@ pub struct VisualFocus {
 impl VisualFocus {
     pub fn status(&self,position:[f32;3],xml_enabled:bool)->Result<Status,&'static str> {
         let mut selected=match (&self.records,self.xml.as_ref().filter(|_|xml_enabled)) {
+            _ if self.skate1 => crate::skate1_city::streaming::focus_collections(&self.space, position),
             (Some(records),_)=>records.focus_collections(&self.space,position),
             (None,Some(xml))=>xml.focus_collections(&self.space,position,self.radius,16),
             (None,None)=>self.space.focus_collections(position,self.radius,16),

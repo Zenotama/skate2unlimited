@@ -406,6 +406,13 @@ impl CityStreaming {
     fn select(&self, position: [f32; 3], xml_enabled: bool) -> Option<(Vec<FocusCollection>, Vec<FocusCollection>)> {
         let (pres, tex) = self.sources.as_ref()?;
         if let Some(district) = self.exclusive() {
+            if skate2_core::skate1_city::is_world(&district.world) {
+                use skate2_core::skate1_city::streaming::focus_collections;
+                return Some((
+                    focus_collections(&district.pres.space, position),
+                    district.tex.as_ref().map_or_else(Vec::new, |tex| focus_collections(&tex.space, position)),
+                ));
+            }
             let mut selected = district.pres.select(position, xml_enabled);
             // Skate 3's records hold at most 64, which it keeps whole.
             if district.pres.records.is_none() {
@@ -488,6 +495,7 @@ impl CityStreaming {
             resident: scene.collections.iter().map(|collection| collection.id).collect(),
             exclusive: self.exclusive().is_some(),
             records: self.exclusive().and_then(|world| world.pres.records.clone()),
+            skate1: self.exclusive().is_some_and(|world| skate2_core::skate1_city::is_world(&world.world)),
         })
     }
 
@@ -501,16 +509,17 @@ impl CityStreaming {
             Some(district)=>(&district.pres,district.tex.as_ref(),None),
             None=>(pres,Some(tex),self.selectable()),
         };
+        let skate1 = self.exclusive().is_some_and(|world| skate2_core::skate1_city::is_world(&world.world));
         let additional=|source:&FocusSource|(Arc::clone(&source.space),Arc::clone(&source.file.map));
         let texture_focus=match tex {
             Some(tex)=>VisualFocus {space:Arc::clone(&tex.space),map:Arc::clone(&tex.file.map),xml:tex.xml.clone(),
-                additional:more.and_then(|world|world.tex.as_ref()).map(additional),records:tex.records.clone(),radius:tex.radius,
+                additional:more.and_then(|world|world.tex.as_ref()).map(additional),records:tex.records.clone(),skate1,radius:tex.radius,
                 resident:textures.collections.iter().map(|c|c.id).collect(),texture:true},
-            None=>VisualFocus {space:Arc::default(),map:Arc::default(),xml:None,additional:None,records:None,radius:0.,resident:Vec::new(),texture:true},
+            None=>VisualFocus {space:Arc::default(),map:Arc::default(),xml:None,additional:None,records:None,skate1,radius:0.,resident:Vec::new(),texture:true},
         };
         Some([
             VisualFocus {space:Arc::clone(&pres.space),map:Arc::clone(&pres.file.map),xml:pres.xml.clone(),
-                additional:more.map(|world|additional(&world.pres)),records:pres.records.clone(),radius:pres.radius,
+                additional:more.map(|world|additional(&world.pres)),records:pres.records.clone(),skate1,radius:pres.radius,
                 resident:scene.collections.iter().map(|c|c.id).collect(),texture:false},
             texture_focus,
         ])

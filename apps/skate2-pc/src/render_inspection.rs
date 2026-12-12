@@ -169,9 +169,7 @@ impl Inspection {
     pub(crate) fn light_probe_at(&mut self, position: [f32;3]) -> skate2_formats::irradiance::Coefficients {
         // kbRenderEnableWorldSHProbes82f6f840 has native enabled default.
         let mut probe = self.world_probes.sample(position, self.environment.use_world_sh_probes, self.environment.default_irradiance);
-        if self.additional_world.as_deref() != Some("S1_BAM")
-            && let Some(prefs) = crate::unlimited_lighting::settings()
-        {
+        if let Some(prefs) = crate::unlimited_lighting::settings() {
             crate::unlimited_lighting::ambient(&mut probe[0], self.environment.default_irradiance[0], prefs);
         }
         probe

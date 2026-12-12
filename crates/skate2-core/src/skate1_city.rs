@@ -12,6 +12,7 @@ pub mod ambience;
 pub mod emitters;
 pub mod visuals;
 pub mod character_shadows;
+pub mod streaming;
 pub mod pedestrian;
 mod heightmap;
 pub(crate) mod gates;
