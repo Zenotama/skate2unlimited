@@ -760,12 +760,13 @@ impl AudioSystem {
         self.core.stream_pools.set_files(files);
     }
 
-    /// PC port: a linked Skate 3 data folder's attributes, whose district ambience beds play in
-    /// its districts; none unlinked. Data linked or unlinked while the game runs sets them again.
+    /// Skate 1 San Vanelona ASI set-district hook, PC v0.3.7 RVA 0xc2df09.
+    /// A converted EMS with no volumes leaves the stock position-based mixer in place.
     pub fn set_skate1_emitters(&mut self, volumes: Vec<u8>, vault: Vault) {
-        self.skate1_emitters = Some((volumes, Arc::new(vault)));
+        self.skate1_emitters = (volumes.len() > 4).then(|| (volumes, Arc::new(vault)));
     }
 
+    /// PC port: the linked Skate 3 data's district ambience and reverb attributes.
     pub fn set_skate3_attributes(&mut self, vault: Option<Vault>) {
         let vault = vault.map(Arc::new);
         self.skate3_vault.clone_from(&vault);
@@ -2217,14 +2218,17 @@ impl AudioSystem {
     fn update_emitter_system(&mut self, t: f32) {
         let presentation_key = self.world.as_ref().filter(|_| self.state.presentation.is_some()).map(|world| world.emitter_key);
         let key = emitter_system::audio_emitter_key(presentation_key, self.state.challenge_type);
-        let city = self.world.as_ref().is_some_and(|world| world.skate1_city);
-        let district = city || self.world.as_ref().is_some_and(|world| world.skate3_district);
-        // PC port: the district's own reverb volumes, read from Skate 3's `audiofiles.big` once
-        // the district changes.
+        let world = self.world.as_ref();
+        let city = world.is_some_and(|world| world.skate1_city);
+        let city_volumes = city && self.skate1_emitters.is_some()
+            && world.is_some_and(|world| world.skate1_emitters);
+        // The ASI selects its district tree only while the imported volumes are active.
+        // Positional Ambience Off restores the host's stock volume search.
+        let district = city_volumes || world.is_some_and(|world| world.skate3_district);
         let file = if city {
-            self.world.as_ref().filter(|world| world.skate1_emitters).map(|_| "skate1:skate.ems".to_owned())
+            city_volumes.then(|| "skate1:skate.ems".to_owned())
         } else {
-            self.world.as_ref().and_then(|world| world.skate3_district_name).map(|name| format!("reverb_{name}.ems"))
+            world.and_then(|world| world.skate3_district_name).map(|name| format!("reverb_{name}.ems"))
         };
         if self.emitter_system.skate3_district_file() != file.as_deref() {
             let loaded = if city {
