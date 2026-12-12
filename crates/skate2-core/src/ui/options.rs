@@ -287,7 +287,7 @@ impl Row {
 /// Control Settings and the PC Online Settings page last; row 0's
 /// `eSk8FEGameOption_DeviceSelection` (a storage device) is left out.
 const FRONT_END: &[Row] =
-    &[Row::AudioSettings, Row::VideoSettings, Row::ControlSettings, Row::DisplaySettings, Row::OnlineSettings];
+    &[Row::AudioSettings, Row::VideoSettings, Row::ControlSettings, Row::DisplaySettings, Row::OnlineSettings, Row::ThemeSettings];
 const IN_GAME: &[Row] = &[
     Row::MusicPlayer,
     Row::AudioSettings,
@@ -295,6 +295,8 @@ const IN_GAME: &[Row] = &[
     Row::ControlSettings,
     Row::DisplaySettings,
     Row::OnlineSettings,
+    Row::ThemeSettings,
+    Row::CityMapSettings,
 ];
 /// The same with Skate 3 data linked: Physics Settings after Gameplay Settings.
 const FRONT_END_LINKED: &[Row] = &[
@@ -304,6 +306,7 @@ const FRONT_END_LINKED: &[Row] = &[
     Row::ControlSettings,
     Row::DisplaySettings,
     Row::OnlineSettings,
+    Row::ThemeSettings,
 ];
 const IN_GAME_LINKED: &[Row] = &[
     Row::MusicPlayer,
@@ -313,6 +316,8 @@ const IN_GAME_LINKED: &[Row] = &[
     Row::ControlSettings,
     Row::DisplaySettings,
     Row::OnlineSettings,
+    Row::ThemeSettings,
+    Row::CityMapSettings,
 ];
 /// Physics Settings: Skate 3's difficulty and Pre-patch Shuvit Bounce only under Skate 3's physics.
 const PHYSICS_SKATE2: &[Row] = &[Row::PhysicsMode];
@@ -327,14 +332,13 @@ const BETA_AUDIO: &[Row] = &[
 ];
 /// `gGameOptionsScreens` rows 7, 3 and 5 without `eSk8FEGameOption_VideoCalibration`, whose
 /// FE state 0 calibration screen is not ported. The PC Field of View row is last, in a game only.
-const VIDEO_MAIN_MENU: &[Row] = &[Row::Subtitles, Row::ThemeSettings, Row::WeatherSettings, Row::OnlineSpeed];
+const VIDEO_MAIN_MENU: &[Row] = &[Row::Subtitles, Row::WeatherSettings, Row::OnlineSpeed];
 const VIDEO_GAME: &[Row] =
-    &[Row::CameraAngle, Row::GrindTransparency, Row::Subtitles, Row::ThemeSettings, Row::WeatherSettings, Row::OnlineSpeed, Row::FieldOfView];
+    &[Row::CameraAngle, Row::GrindTransparency, Row::Subtitles, Row::WeatherSettings, Row::OnlineSpeed, Row::FieldOfView];
 const VIDEO_FREESKATE: &[Row] = &[
     Row::CameraAngle,
     Row::GrindTransparency,
     Row::Subtitles,
-    Row::ThemeSettings,
     Row::WeatherSettings,
     Row::OnlineSpeed,
     Row::FieldOfView,
@@ -355,21 +359,20 @@ const THEME: &[Row] = &[
     Row::Theme(crate::hud_theme::Setting::Map),
     Row::Theme(crate::hud_theme::Setting::Menu),
     Row::Theme(crate::hud_theme::Setting::ScreenEdges),
-    Row::CityMapSettings,
 ];
 const THEME_IN_GAME: &[Row] = &[
-    Row::MiniMap, Row::Hud, THEME[0], THEME[1], THEME[2], THEME[3], Row::CityMapSettings,
+    Row::Hud, Row::MiniMap, THEME[0], THEME[1], THEME[2], THEME[3],
 ];
 const CITY_MAP: &[Row] = &[
     Row::CityMap(crate::skate1_city::settings::Setting::Pedestrians),
     Row::CityMap(crate::skate1_city::settings::Setting::Traffic),
-    Row::CityMap(crate::skate1_city::settings::Setting::PedestrianRoster),
-    Row::CityMap(crate::skate1_city::settings::Setting::TrafficRoster),
-    Row::CityMap(crate::skate1_city::settings::Setting::PositionalAmbience),
-    Row::CityMap(crate::skate1_city::settings::Setting::FollowCamera),
     Row::CityMap(crate::skate1_city::settings::Setting::Lens),
     Row::CityMap(crate::skate1_city::settings::Setting::Exposure),
+    Row::CityMap(crate::skate1_city::settings::Setting::PositionalAmbience),
+    Row::CityMap(crate::skate1_city::settings::Setting::FollowCamera),
     Row::CityMap(crate::skate1_city::settings::Setting::Gates),
+    Row::CityMap(crate::skate1_city::settings::Setting::PedestrianRoster),
+    Row::CityMap(crate::skate1_city::settings::Setting::TrafficRoster),
 ];
 
 const POLLING_DELAY: &[Row] = &[Row::PollingRate, Row::InputDelay];
@@ -474,12 +477,12 @@ impl Snapshot {
     pub fn rows(&self) -> &'static [Row] {
         match self.page {
             Page::Hidden => &[],
-            Page::Options => match (self.in_game, self.skate3_linked) {
-                (true, true) => IN_GAME_LINKED,
-                (true, false) => IN_GAME,
-                (false, true) => FRONT_END_LINKED,
-                (false, false) => FRONT_END,
-            },
+            Page::Options if self.in_game => {
+                let rows = if self.skate3_linked { IN_GAME_LINKED } else { IN_GAME };
+                if self.city_map_installed { rows } else { &rows[..rows.len() - 1] }
+            }
+            Page::Options if self.skate3_linked => FRONT_END_LINKED,
+            Page::Options => FRONT_END,
             Page::Audio if self.beta_audio.is_some() => BETA_AUDIO,
             Page::Audio => AUDIO,
             Page::Video => match self.video {
@@ -487,10 +490,8 @@ impl Snapshot {
                 VideoScreen::Game => VIDEO_GAME,
                 VideoScreen::FreeSkate => VIDEO_FREESKATE,
             },
-            Page::Theme => {
-                let rows = if self.in_game { THEME_IN_GAME } else { THEME };
-                if self.city_map_installed { rows } else { &rows[..rows.len() - 1] }
-            }
+            Page::Theme if self.in_game => THEME_IN_GAME,
+            Page::Theme => THEME,
             Page::CityMap => CITY_MAP,
             Page::Control => CONTROL,
             Page::Display if self.lighting.is_some() => LIGHTING_DISPLAY,
@@ -862,13 +863,10 @@ impl Controller {
                 Page::LeftStick => (Page::StickSettings, 0),
                 Page::RightStick => (Page::StickSettings, 1),
                 Page::PollingDelay => (Page::Control, CONTROL.iter().position(|&row| row == Row::PollingDelay).unwrap_or(0)),
-                Page::Theme => {
-                    let rows = Snapshot { page: Page::Video, ..self.state }.rows();
-                    (Page::Video, rows.iter().position(|&row| row == Row::ThemeSettings).unwrap_or(0))
-                }
-                Page::CityMap => {
-                    let rows = Snapshot { page: Page::Theme, ..self.state }.rows();
-                    (Page::Theme, rows.len() - 1)
+                Page::Theme | Page::CityMap => {
+                    let row = if self.state.page == Page::Theme { Row::ThemeSettings } else { Row::CityMapSettings };
+                    let rows = Snapshot { page: Page::Options, ..self.state }.rows();
+                    (Page::Options, rows.iter().position(|&entry| entry == row).unwrap_or(0))
                 }
                 Page::PostFx => (Page::Display, 0),
                 Page::Lighting(section) => (Page::PostFx, crate::skate_lighting::Section::ALL.iter().position(|&page| page == section).unwrap_or(0)),
