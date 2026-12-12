@@ -75,6 +75,7 @@ pub struct CharacterPalette {
     /// The deck's world matrix the last publication placed it at.
     deck_world: Option<AnimationMatrix>,
     board_size_preview: bool,
+    bail_appearance: BailAppearance,
 }
 /// Host publication ownership; distinct palettes may share the same asset scene.
 #[derive(Clone, Debug)]
@@ -90,7 +91,75 @@ pub struct PublishedCharacterRows<'a> {
     pub rows: &'a [[f32; 4]],
     pub generation: u64,
 }
+/// Gameplay-only stains and the seven independently fading native damage areas.
+#[derive(Clone, Copy, Default)]
+pub struct BailAppearance {
+    dirt: u8,
+    areas: [u16; 7],
+}
+
+impl BailAppearance {
+    pub(crate) fn from_frame(header: &[u8; 208], dirt: u8) -> Self {
+        let areas = std::array::from_fn(|area| {
+            let level = header[168 + area * 2] as i8;
+            let intensity = header[169 + area * 2];
+            if level < 0 { 0 } else { u16::from_be_bytes([level as u8, intensity]) }
+        });
+        Self { dirt, areas }
+    }
+
+    pub(crate) fn peak(self) -> u8 {
+        self.areas.iter().map(|area| *area as u8).max().unwrap_or(0)
+    }
+
+    pub(crate) fn dirt_byte(self) -> u8 {
+        self.dirt
+    }
+
+    #[must_use]
+    pub fn dirt(self) -> f32 {
+        f32::from(self.dirt) * (1.0 / 255.0)
+    }
+
+    /// Retail SetDamageIntensity (0x823d64c0) routes the seven physics pairs
+    /// to decal-index and enable lanes. Pack index/opacity into exact u16s
+    /// for the shader. The unused lanes retain zero intensity.
+    #[must_use]
+    pub fn skin_rows(self) -> [[f32; 4]; 2] {
+        let [a, b, c, d, e, f, _] = self.areas.map(f32::from);
+        [[d, a, b, c], [f, e, 0.0, 0.0]]
+    }
+
+    #[must_use]
+    pub fn face_row(self) -> [f32; 4] {
+        [0.0, f32::from(self.areas[6]), 0.0, 0.0]
+    }
+}
+
 impl CharacterPalette {
+    #[must_use]
+    pub fn bail_appearance(&self) -> BailAppearance {
+        self.bail_appearance
+    }
+
+    pub(crate) fn update_bail_appearance(&mut self, header: &[u8; 208]) {
+        let mut appearance = BailAppearance::from_frame(header, self.bail_appearance.dirt);
+        appearance.dirt = appearance.dirt.max(appearance.peak());
+        if crate::diagnostics::lean_trace::enabled()
+            && (appearance.areas != self.bail_appearance.areas
+                || appearance.dirt != self.bail_appearance.dirt)
+        {
+            let [a, b, c, d, e, f, g] = appearance.areas.map(f32::from);
+            crate::diagnostics::lean_trace::record(
+                "bail_appearance", 0, u64::from(appearance.dirt), &[a, b, c, d, e, f, g],
+            );
+        }
+        self.bail_appearance = appearance;
+    }
+
+    pub(crate) fn restore_bail_appearance(&mut self, header: &[u8; 208], dirt: u8) {
+        self.bail_appearance = BailAppearance::from_frame(header, dirt);
+    }
     /// Uses the actual model's inverse-bind matrices/remaps for an explicit LOD.
     ///
     /// # Errors
@@ -191,6 +260,7 @@ impl CharacterPalette {
             deck_matrix: None,
             deck_world: None,
             board_size_preview: false,
+            bail_appearance: BailAppearance::default(),
         })
     }
     #[must_use]

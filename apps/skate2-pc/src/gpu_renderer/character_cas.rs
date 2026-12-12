@@ -48,7 +48,7 @@ impl GpuRenderer {
         decal: Option<&GpuTexture>,
         decal2: Option<&GpuTexture>,
         inputs: &stamp::Inputs,
-        custom: [[f32; 4]; 5],
+        custom: [[f32; 4]; 7],
     ) -> RenderResult<()> {
         let character = object
             .character
@@ -114,8 +114,10 @@ fn cas_colour(input:Output)->vec4<f32>{
  let dirt_sample=textureSample(cas_decal2,normal_sampler,input.uv.xy);
  let alpha_sample=textureSample(surface_alpha,surface_alpha_sampler,input.uv.xy);
  let hair_alpha=textureSample(surface_alpha,surface_alpha_sampler,uv).r;
+ let uv_dx=dpdx(uv);let uv_dy=dpdy(uv);
  var tattoo=stamp.custom[3];var tattoo_alpha=alpha_sample.g;
- if alpha_sample.r!=0. {tattoo=stamp.custom[2];tattoo_alpha=alpha_sample.r;}
+ var skin_damage=stamp.custom[6];
+ if alpha_sample.r!=0. {tattoo=stamp.custom[2];tattoo_alpha=alpha_sample.r;skin_damage=stamp.custom[5];}
  var tattoo_index=0.;
  if tattoo_alpha>.8 {tattoo_index=tattoo.w;}else if tattoo_alpha>.6 {tattoo_index=tattoo.z;}
  else if tattoo_alpha>.4 {tattoo_index=tattoo.y;}else if tattoo_alpha>.2 {tattoo_index=tattoo.x;}
@@ -155,9 +157,27 @@ fn cas_colour(input:Output)->vec4<f32>{
      let decal=decal_sample;colour=colour*(1.-decal.a)+decal*decal.a;
    } else if mode==1. {
      colour*=tattoo_sample;
+     if tattoo_alpha>.2 {
+       let lane=select(select(0u,1u,tattoo_alpha>.4),select(2u,3u,tattoo_alpha>.8),tattoo_alpha>.6);
+       let damage=u32(skin_damage[lane]);
+       if (damage & 255u)!=0u {
+         let scale=vec2<f32>(.25,.75);
+         let origin=vec2<f32>(.25*f32(damage>>8u),.25);
+         let scuff=textureSampleGrad(cas_decal2,normal_sampler,uv*scale+origin,uv_dx*scale,uv_dy*scale);
+         colour=mix(colour,scuff,scuff.a*f32(damage & 255u)/255.);
+       }
+     }
+   } else if mode==2. && alpha_sample.b>.2 {
+     let region=alpha_sample.b;
+     let lane=select(select(3u,2u,region>.4),select(1u,0u,region>.8),region>.6);
+     let damage=u32(stamp.custom[5][lane]);
+     if (damage & 255u)!=0u {
+       let scale=vec2<f32>(.25);
+       let origin=vec2<f32>(.25*f32(damage>>8u),0.);
+       let scuff=textureSampleGrad(cas_decal,normal_sampler,uv*scale+origin,uv_dx*scale,uv_dy*scale);
+       colour=mix(colour,scuff,scuff.a*f32(damage & 255u)/255.);
+     }
    }
-   // CAC constructs bruise enables at zero. Face therefore keeps its tinted
-   // diffuse; skin's bruise overlay is likewise zero until gameplay owns it.
  }
  if mode==0. || mode==3. {
    let dirt=dirt_sample;

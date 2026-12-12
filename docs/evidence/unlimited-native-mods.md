@@ -117,6 +117,7 @@ Two Party Play diagnostics with detailed career tracing hit a stack overflow aft
 
 - The v0.3.7 ASI's Skate1CityReadPhone derives each offer from the displayed stream focus and radar look direction. The native phone now uses the same presented root, hips proximity check, and riding or walking direction. The native Party Play phone leaves B available for its restart action.
 - With the same six phone inputs, Mega Compound, Mini-Mega and Matrix Plaza each completed a round trip in both builds. Each landing preserved its on-board or walking state. Across the six observed runs, target positions differed by at most 5.4 cm and headings by at most 0.52 degrees. This measures the targets produced from the live pose. The landing-table operations and input assets are shared. The render loop retains the displayed frame while the destination is being prepared.
+- The host redraw now gates deferred draws and interpolation during Time Travel until the new world and skater pose are both published. A scripted LB+B round trip at Matrix Plaza loaded and released San Vanelona and preserved the on-board stance. The hold while streaming the destination can still be visible.
 
 ### Additional worlds and replay
 

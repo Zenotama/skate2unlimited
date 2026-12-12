@@ -13,10 +13,10 @@ pub(crate) struct Inputs {
     pub material_lod: f32,
 }
 impl Inputs {
-    fn bytes(&self) -> [u8; 30 * 16] {
-        self.bytes_custom([[0.; 4]; 5])
+    fn bytes(&self) -> [u8; 32 * 16] {
+        self.bytes_custom([[0.; 4]; 7])
     }
-    fn bytes_custom(&self, custom: [[f32; 4]; 5]) -> [u8; 30 * 16] {
+    fn bytes_custom(&self, custom: [[f32; 4]; 7]) -> [u8; 32 * 16] {
         let camera = [self.camera[0], self.camera[1], self.camera[2], self.material_lod];
         // PC weather: overcast keeps the ambient SH and takes the direct key and rim sunlight.
         let mut material = self.material;
@@ -39,7 +39,7 @@ impl Inputs {
             .chain(std::iter::once(&camera))
             .chain(custom.iter())
             .flatten();
-        let mut data = [0; 30 * 16];
+        let mut data = [0; 32 * 16];
         for (bytes, value) in data.chunks_exact_mut(4).zip(lanes) {
             bytes.copy_from_slice(&value.to_ne_bytes());
         }
@@ -421,7 +421,7 @@ impl GpuRenderer {
         decal: Option<&GpuTexture>,
         decal2: Option<&GpuTexture>,
         inputs: &Inputs,
-        custom: Option<[[f32; 4]; 5]>,
+        custom: Option<[[f32; 4]; 7]>,
     ) -> RenderResult<()> {
         if normal.cube {
             return Err("livingworld_stamp normal must be 2D".into());
@@ -437,7 +437,7 @@ impl GpuRenderer {
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("character original constants"),
-                contents: &inputs.bytes_custom(custom.unwrap_or([[0.; 4]; 5])),
+                contents: &inputs.bytes_custom(custom.unwrap_or([[0.; 4]; 7])),
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             });
         let pipelines = &self.character_pipelines.stamp;
@@ -534,7 +534,7 @@ impl GpuRenderer {
         &self,
         object: &GpuObject,
         inputs: &Inputs,
-        custom: [[f32; 4]; 5],
+        custom: [[f32; 4]; 7],
     ) -> RenderResult<()> {
         let binding = object
             .character
@@ -553,7 +553,7 @@ impl GpuRenderer {
         &self,
         object: &GpuObject,
         inputs: &Inputs,
-        custom: [[f32; 4]; 5],
+        custom: [[f32; 4]; 7],
     ) -> RenderResult<()> {
         let binding = object
             .character
@@ -573,7 +573,7 @@ impl GpuRenderer {
 const SHADER: &str = r"
 struct Object { world_to_clip:mat4x4<f32>, color:vec4<f32> }
 struct Stamp { material:array<vec4<f32>,7>, sh:array<vec4<f32>,9>, attributes:array<vec4<f32>,3>,
-    light:vec4<f32>, csm:array<vec4<f32>,4>, camera_lod:vec4<f32>, custom:array<vec4<f32>,5> }
+    light:vec4<f32>, csm:array<vec4<f32>,4>, camera_lod:vec4<f32>, custom:array<vec4<f32>,7> }
 struct WorldShadow {rows:array<vec4<f32>,3>}
 @group(0) @binding(0) var<uniform> object:Object;
 @group(1) @binding(0) var diffuse:texture_2d<f32>;

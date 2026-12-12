@@ -52,6 +52,7 @@ pub(crate) struct SkaterFrame {
     /// The skater's unposed palette, sharing the drawn palette's identity.
     pub(crate) palette: Arc<CharacterPalette>,
     pub(crate) header: [u8; HEADER_BYTES],
+    pub(crate) dirt: u8,
     pub(crate) pose: Vec<AndaleSqt>,
     /// The four `animation_twistbones` ratios the expressions sample.
     pub(crate) twist_ratios: [f32; 4],
@@ -371,6 +372,7 @@ impl SkaterRestore {
             }
         }
         self.materials.clone_from(&next.materials);
+        self.palette.restore_bail_appearance(&next.header, next.dirt);
         self.palette
             .pack_for_upload(local_to_world)
             .map_err(SkaterRestoreError::Palette)?;

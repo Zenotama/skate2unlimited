@@ -127,7 +127,7 @@ pub(crate) fn create_objects_with_decals(
                 decal.as_ref(),
                 decal2.as_ref(),
                 &inputs,
-                cas_custom(&view, mode),
+                cas_custom(&view, mode, palette.bail_appearance()),
             )?;
         } else {
             let normal=renderer.upload_native_texture(view.normal.ok_or("character normal channel absent")?)?;
@@ -170,7 +170,7 @@ pub(crate) fn update_object(
         renderer.update_character_cas_constants(
             object,
             &cas_inputs(&view, environment, frame, irradiance, camera)?,
-            cas_custom(&view, mode),
+            cas_custom(&view, mode, palette.bail_appearance()),
         )?;
     } else {
         renderer.update_character_surface_constants(object,
@@ -286,16 +286,24 @@ mod tests {
 fn cas_custom(
     view: &skate2_core::character::material_admission::CharacterMaterialView<'_>,
     mode: f32,
-) -> [[f32; 4]; 5] {
+    bail: skate2_core::character::palette::BailAppearance,
+) -> [[f32; 4]; 7] {
     // PC port: the cloth and shift programs read no tattoo rows; a deck's griptape colour takes
     // their place (`grip_rows`).
     let [third, fourth] = if mode == 0. || mode == 3. { grip_rows(view) } else { view.tattoos };
+    let [damage_a, damage_b] = match mode {
+        1.0 => bail.skin_rows(),
+        2.0 => [bail.face_row(), [0.0; 4]],
+        _ => [[0.0; 4]; 2],
+    };
     [
         view.colours[0],
         view.colours[1],
         third,
         fourth,
-        [mode, 0., skin_specular_mask(view, mode), 0.],
+        [mode, bail.dirt(), skin_specular_mask(view, mode), 0.],
+        damage_a,
+        damage_b,
     ]
 }
 
@@ -309,9 +317,9 @@ fn grip_rows(view: &skate2_core::character::material_admission::CharacterMateria
 
 /// PC port: the custom rows of a character surface (`defaultcharacter`), which reads a deck's
 /// griptape colour from them and nothing else.
-fn surface_custom(view: &skate2_core::character::material_admission::CharacterMaterialView<'_>) -> [[f32; 4]; 5] {
+fn surface_custom(view: &skate2_core::character::material_admission::CharacterMaterialView<'_>) -> [[f32; 4]; 7] {
     let [third, fourth] = grip_rows(view);
-    [[0.; 4], [0.; 4], third, fourth, [0.; 4]]
+    [[0.; 4], [0.; 4], third, fourth, [0.; 4], [0.; 4], [0.; 4]]
 }
 
 /// The specular mask `cacstamp_skin` reads from its diffuse's alpha (squared), as Skate 2's skin

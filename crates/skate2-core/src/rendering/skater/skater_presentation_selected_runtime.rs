@@ -600,6 +600,7 @@ impl SelectedPresentationRuntime {
         self.palette
             .pack_for_upload(local_to_world)
             .map_err(E::Palette)?;
+        self.palette.update_bail_appearance(&header);
         self.submitted = Some((header, pose));
         self.published = true;
         self.published_peer=Some(i64::from_be_bytes(view.read_base[160..168].try_into().expect("validated frame header")));
@@ -678,6 +679,7 @@ impl SelectedPresentationRuntime {
             rig,
             palette: Arc::clone(&self.palette_template),
             header: *header,
+            dirt: self.palette.bail_appearance().dirt_byte(),
             pose: pose.clone(),
             twist_ratios,
             materials: self.materials.clone(),

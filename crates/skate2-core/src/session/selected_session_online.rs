@@ -1898,6 +1898,7 @@ impl<T, C> SelectedLiveSession<T, C> {
                 rig: Arc::clone(&shown.frame.rig),
                 palette: Arc::clone(&shown.frame.palette),
                 header: shown.frame.header,
+                dirt: shown.frame.dirt,
                 pose: shown.frame.pose.clone(),
                 twist_ratios: shown.frame.twist_ratios,
                 materials: shown.frame.materials.clone(),
