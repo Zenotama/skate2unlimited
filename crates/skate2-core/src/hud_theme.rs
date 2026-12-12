@@ -120,7 +120,13 @@ fn preferences() -> &'static RwLock<Preferences> {
         let settings = [Setting::Layout, Setting::Map, Setting::Menu, Setting::ScreenEdges];
         RwLock::new(Preferences(settings.map(|setting| {
             std::fs::read_to_string(root.join(setting.file())).ok()
-                .and_then(|saved| setting.choices().iter().position(|&(key, _)| key == saved.trim()))
+                .and_then(|saved| {
+                    let key = match (setting, saved.trim()) {
+                        (Setting::Layout, "skate1-radar") => "skate1",
+                        (_, key) => key,
+                    };
+                    setting.choices().iter().position(|&(choice, _)| choice == key)
+                })
                 .unwrap_or(0)
         })))
     })

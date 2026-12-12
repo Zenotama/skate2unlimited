@@ -5,6 +5,7 @@ mod beta_callout;
 mod beta_profile;
 mod hud_frames;
 mod hud_themes;
+mod skate1_radar;
 mod clips;
 mod score_movie;
 mod hom_movie;
@@ -2330,7 +2331,7 @@ impl MarkerUi {
         self.revert_pop.sample(state, world);
     }
 
-    fn draw_geometry(&self, renderer: &GpuRenderer, scene: &mut GpuScene) -> RenderResult<()> {
+    fn draw_geometry(&mut self, renderer: &GpuRenderer, scene: &mut GpuScene) -> RenderResult<()> {
         let mut batches = Vec::new();
         if self.trick_guide.open() {
             for clip in [&self.trick_guide.root,&self.trick_guide_letterbox.clip] {

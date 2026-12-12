@@ -96,6 +96,13 @@ pub(crate) fn set_active(active: bool) {
     }
 }
 
+/// Read a district tile from HUD.big through the native WorldPainter data reader.
+pub fn radar_district_region(tree: &[u8], dictionary: &[u8], position: [f32; 2]) -> Option<u32> {
+    use crate::world_painter_layer_asset::{dictionary_region_word, quad_tree_lookup};
+    let index = quad_tree_lookup(tree, position).ok().flatten()?;
+    dictionary_region_word(dictionary, index).ok()
+}
+
 pub fn is_world(world: &str) -> bool {
     installed() && world.eq_ignore_ascii_case(WORLD)
 }

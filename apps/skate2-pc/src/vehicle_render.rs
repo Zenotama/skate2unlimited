@@ -107,9 +107,18 @@ impl VehicleRender {
                         visual.irradiance
                     );
                 }
+                // The San Vanelona ASI's CityVehiclePose call at v0.3.7 RVA 0x6c21ef
+                // uses the matching Skate 2 pose for each prefixed traffic model.
+                let pose = visual.pose_name.strip_prefix("s1_").map_or(visual.pose_name.as_str(), |name| match name {
+                    "sportscar_a_lod" => "sportscar_b_lod",
+                    "traf4dsedc_kit00_lod" => "traf4dsedb_kit00_lod",
+                    "trafsuva_kit00_lod" => "suv_01",
+                    "pickup_kito_truck_vehicle" => "pickup_truck_01",
+                    name => name,
+                });
                 let animation = VehicleAnimation::new(
                     self.database.as_ref().expect("loaded"),
-                    &visual.pose_name,
+                    pose,
                     Arc::clone(&visual.scene),
                     lod,
                 )?;

@@ -278,7 +278,7 @@ pub struct Item {
 fn slot(category: i32) -> Option<usize> {
     usize::try_from(category)
         .ok()
-        .filter(|&i| i < SUB_CATEGORIES.len())
+        .filter(|&i| i < CATEGORIES)
 }
 
 /// `cSignPostUtil::GetListKeyFromListID` (`0x825c8d70`): the first `progression_lists`

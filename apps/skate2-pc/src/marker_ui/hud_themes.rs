@@ -5,7 +5,7 @@ use super::{
     glyph_quads, quad, Colour, IDENTITY, flatten_projected,
 };
 use crate::gpu_renderer::{RenderResult as Result, marker_ui::Batch};
-use skate2_core::{hud_theme::{Layout, Map}, texture::NativeTexture};
+use skate2_core::{hud_theme::Layout, texture::NativeTexture};
 use skate2_formats::{
     apt::{Animation, BitmapFont, Character, Geometry, Glyph, Matrix},
     material::{LinearTextureLevel, PIXEL_FORMAT_A8R8G8B8, Texture, TextureEndian, TextureType},
@@ -18,7 +18,7 @@ pub(super) struct Movies {
     skate1_score: Option<usize>,
     skate3_score: Option<usize>,
     pub skate3_radar: Option<usize>,
-    tiles: BTreeMap<[i32; 2], String>,
+    pub skate1_radar: Option<super::skate1_radar::Radar>,
 }
 
 fn pack(name: &str) -> Result<Option<MountedBig>> {
@@ -79,7 +79,9 @@ impl Movies {
             assets.textures.insert(texture.name.clone(), texture);
         }
         self.skate1_score = Some(score);
-        self.tiles = radar_tiles(assets, &pack)?;
+        let radar = movie(assets, &pack, r"data\fe\source\screens\hud\hud_minimap", "skate1_hud_minimap", "skate1_", false)?;
+        let tiles = radar_tiles(assets, &pack)?;
+        self.skate1_radar = Some(super::skate1_radar::Radar::load(assets, &pack, radar, tiles)?);
         Ok(())
     }
 
@@ -121,46 +123,6 @@ impl Movies {
         }
     }
 
-    pub fn draw_city_tiles(&self, assets: &Assets, map: Map, [x, z]: [f32; 2], heading: f32,
-        size: (u32, u32), out: &mut Vec<Batch>) -> bool {
-        let origin = [(x / 128.).floor() as i32, (z / 128.).floor() as i32];
-        if !self.tiles.contains_key(&origin) { return false; }
-        let center = [1100., 176.];
-        let radius: f32 = 64.;
-        let (sin, cos) = skate2_core::ui::minimap::sin_cos(heading);
-        const STEP: usize = 8;
-        // Quads generated from the same tile grid as the ASI. Only the in-mask
-        // cells are submitted and the authored icons can draw over the map.
-        let mut groups = BTreeMap::<&str, Vec<[f32; 10]>>::new();
-        for row in (0..128).step_by(STEP) {
-            for column in (0..128).step_by(STEP) {
-                let grid = [column as f32 - radius, row as f32 - radius];
-                if map == Map::Skate1 && (grid[0] + 4.).hypot(grid[1] + 4.) > radius { continue; }
-                let world = |[dx, dy]: [f32; 2]| [x + cos * dx + sin * dy, z - sin * dx + cos * dy];
-                let [wx, wz] = world([grid[0] + 4., grid[1] + 4.]);
-                let tile = [(wx / 128.).floor() as i32, (wz / 128.).floor() as i32];
-                let Some(name) = self.tiles.get(&tile) else { continue };
-                let Some(atlas) = assets.textures.get(name) else { continue };
-                let [left, top] = [center[0] + grid[0], center[1] + grid[1]];
-                let right = left + STEP as f32;
-                let bottom = top + STEP as f32;
-                let mut vertices = quad(IDENTITY, [left, top, right, bottom], [0., 0., 1., 1.],
-                    [1., 1., 1., if map == Map::Square { 0.74 } else { 1. }], size, true);
-                for (vertex, corner) in vertices.iter_mut().zip([0, 1, 2, 0, 2, 3]) {
-                    let dx = if matches!(corner, 1 | 2) { STEP as f32 } else { 0. };
-                    let dy = if matches!(corner, 2 | 3) { STEP as f32 } else { 0. };
-                    let pixel = world([grid[0] + dx, grid[1] + dy]);
-                    vertex[4] = (pixel[0] / 128. - tile[0] as f32).clamp(0., 1.);
-                    vertex[5] = (pixel[1] / 128. - tile[1] as f32).clamp(0., 1.);
-                }
-                groups.entry(&atlas.name).or_default().extend(vertices);
-            }
-        }
-        for (name, vertices) in groups {
-            out.push(Batch { texture: Some(name.into()), wrapped: false, vertices });
-        }
-        true
-    }
 }
 
 fn radar_tiles(assets: &mut Assets, pack: &MountedBig) -> Result<BTreeMap<[i32; 2], String>> {

@@ -6,11 +6,12 @@ pub(super) struct MiniMapMovie {
     pub root: Clip,
     visible: bool,
     no_skate: bool,
+    skate1_clock: Option<super::skate1_radar::RadarClock>,
     pub sounds: Vec<&'static str>,
 }
 impl MiniMapMovie {
     pub fn new(assets: &Assets) -> RenderResult<Self> {
-        Ok(Self {root:Clip::new(assets,26,0)?,visible:false,no_skate:false,sounds:Vec::new()})
+        Ok(Self {root:Clip::new(assets,26,0)?,visible:false,no_skate:false,skate1_clock:None,sounds:Vec::new()})
     }
     pub fn show(&mut self, assets: &Assets, visible: bool) -> RenderResult<()> {
         if self.visible != visible {
@@ -45,28 +46,38 @@ pub(super) fn action(clip:&mut Clip,offset:usize)->RenderResult<()> {
 }
 
 impl super::MarkerUi {
-    pub(super) fn draw_minimap(&self,size:(u32,u32),matrix:skate2_formats::apt::Matrix,
+    pub(super) fn draw_minimap(&mut self,size:(u32,u32),matrix:skate2_formats::apt::Matrix,
         batches:&mut Vec<crate::gpu_renderer::marker_ui::Batch>)->RenderResult<()> {
         use super::{flatten_projected,Colour,quad,concatenate};
         use crate::gpu_renderer::marker_ui::Batch;
-        if !self.minimap.root.visible {return Ok(());}
+        if !self.minimap.root.visible {
+            self.minimap.skate1_clock = None;
+            return Ok(());
+        }
         let start=batches.len();
         // Flatten to original stage coordinates, then apply the screen's
         // FocusRight82608748 to ALL vertices, including native custom icons.
         let map = skate2_core::hud_theme::current().map();
         use skate2_core::hud_theme::Map;
-        let city_map = self.skate1_city && matches!(map, Map::Skate1 | Map::Square)
-            && self.theme_movies.draw_city_tiles(&self.assets, map, self.minimap_frame.position,
-                self.minimap_heading, (1280, 720), batches);
-        if !city_map {
-            let alternate = if map == Map::Skate3 {
-                self.theme_movies.skate3_radar.and_then(|asset| super::hud_themes::project(&self.assets, asset, 0, &self.minimap.root, 0).ok())
-            } else {
-                None
-            };
-            flatten_projected(&self.assets, alternate.as_ref().unwrap_or(&self.minimap.root),matrix,Colour::default(),
-                (1280,720),batches,true,None)?;
+        if self.skate1_city && matches!(map, Map::Skate1 | Map::Square)
+            && let Some(radar) = &self.theme_movies.skate1_radar
+        {
+            let hiding = !self.minimap.visible;
+            if radar.draw(&self.assets, &mut self.minimap.skate1_clock, &self.minimap_frame,
+                self.minimap_heading, hiding, map, matrix, size, batches)?
+            {
+                return Ok(());
+            }
+        } else {
+            self.minimap.skate1_clock = None;
         }
+        let alternate = if map == Map::Skate3 {
+            self.theme_movies.skate3_radar.and_then(|asset| super::hud_themes::project(&self.assets, asset, 0, &self.minimap.root, 0).ok())
+        } else {
+            None
+        };
+        flatten_projected(&self.assets, alternate.as_ref().unwrap_or(&self.minimap.root),matrix,Colour::default(),
+            (1280,720),batches,true,None)?;
         let component=self.minimap.root.children.values().find(|child|
             child.clip.properties.get("_type").map(String::as_str)==Some("MiniMapComponent"))
             .ok_or("minimap custom component absent")?;
