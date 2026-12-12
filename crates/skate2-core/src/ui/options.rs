@@ -982,7 +982,14 @@ impl Controller {
                 match crate::unlimited_animations::toggle_offboard() {
                     Ok(()) => {
                         self.state.beta_offboard = Some(crate::unlimited_animations::offboard_enabled());
-                        self.sounds.push(if input.left { "FE_SOUND_CORE_NAV_LEFT" } else { "FE_SOUND_CORE_NAV_RIGHT" });
+                        let sound = if input.select {
+                            "FE_SOUND_CORE_A_BUTTON"
+                        } else if input.left {
+                            "FE_SOUND_CORE_NAV_LEFT"
+                        } else {
+                            "FE_SOUND_CORE_NAV_RIGHT"
+                        };
+                        self.sounds.push(sound);
                     }
                     Err(error) => eprintln!("Animations: cannot save preferences: {error}"),
                 }

@@ -110,16 +110,29 @@ impl SelectedPlayerTick {
     ) -> Result<(),String> {
         self.try_reconcile_skate3(world,ground,skaters,selected,settings)
     }
-    /// Under Skate 2 physics, whether Skate 3's gestures play over it: never. PC port (user
-    /// choice): each physics mode plays its own game's saved gestures, Skate 2 physics the Skate 2
-    /// set from the skater record. The Actor gets Skate 2's set, as Skate 2's own gestures stay off
-    /// while it holds Skate 3's from Skate 3 physics.
+    /// Animations.asi applies the saved gesture set at the Skate 2 Actor
+    /// call (PC v0.3.7 RVA 0x16201da) and enables the overlay for Skate 3.
     pub(super) fn try_skate2_physics_skate3_gestures(
         &mut self,
         actor: &crate::actor_construction::ActorConstruction,
     ) -> Result<bool, String> {
-        actor.try_set_pc_gesture_preferences(Default::default())?;
-        Ok(false)
+        use skate2_formats::skater_profile::GestureSet;
+
+        let preferences = if let Some(preferences) = self.gesture_preferences {
+            preferences
+        } else if crate::skate3::is_linked() {
+            let path = crate::edit_skater_profile::EditSkaterProfileStore::default_path()
+                .map_err(|error| error.to_string())?;
+            let store = crate::edit_skater_profile::EditSkaterProfileStore::open(path)
+                .map_err(|error| error.to_string())?;
+            let preferences = store.load_gesture_settings().unwrap_or_default();
+            self.gesture_preferences = Some(preferences);
+            preferences
+        } else {
+            Default::default()
+        };
+        actor.try_set_pc_gesture_preferences(preferences)?;
+        Ok(preferences.selected == GestureSet::Skate3)
     }
     pub(super) fn try_reconcile_skate3(
         &mut self,
@@ -138,15 +151,12 @@ impl SelectedPlayerTick {
         if self.gesture_preferences.is_none() || self.style_preferences.is_none() {
             let path=crate::edit_skater_profile::EditSkaterProfileStore::default_path().map_err(|e|e.to_string())?;
             let store=crate::edit_skater_profile::EditSkaterProfileStore::open(path).map_err(|e|e.to_string())?;
-            if self.gesture_preferences.is_none() { self.gesture_preferences=Some(store.load_gesture_settings().map_err(|e|e.to_string())?); }
+            if self.gesture_preferences.is_none() { self.gesture_preferences=Some(store.load_gesture_settings().unwrap_or_default()); }
             if self.style_preferences.is_none() { self.style_preferences=Some(store.load_skate3_style().map_err(|e|e.to_string())?); }
         }
-        // PC port (user choice): Skate 3 physics plays the saved Skate 3 gestures, whichever set the
-        // Edit Skater rows last showed.
-        actor.try_set_pc_gesture_preferences(skate2_formats::skater_profile::PcGestureSettings {
-            selected: skate2_formats::skater_profile::GestureSet::Skate3,
-            ..self.gesture_preferences.unwrap()
-        })?;
+        // Animations.asi also applies the saved set at the Skate 3 Actor call
+        // (PC v0.3.7 RVA 0x161dbe3).
+        actor.try_set_pc_gesture_preferences(self.gesture_preferences.unwrap())?;
         let physical = actor.cached_physical_allocation().map_err(|e| e.to_string())?;
         let owner = std::sync::Arc::clone(physical.owner());
         if let Some(previous) = self.mode_owner.as_ref().filter(|previous| !std::sync::Arc::ptr_eq(previous, &owner)) {
@@ -184,8 +194,7 @@ impl SelectedPlayerTick {
                 self.active_difficulty = None;
             }
             if !self.mod_settings.skate3 {
-                // Back to Skate 2 physics: its own gestures, and no Skate 3 owner.
-                actor.try_set_pc_gesture_preferences(Default::default())?;
+                // Skate 2 physics can now play the same selection through its own overlay.
                 drop(mode);
                 self.mode_owner = None;
             }
