@@ -700,11 +700,11 @@ impl EditSkaterFrontend {
             return Ok(e);
         }
         if self.controller.menu() == EditSkaterMenu::GraphicAdjust {
-            self.adjust_graphic(input, elapsed_ms, &mut e)?;
+            self.adjust_graphic(input, &mut e)?;
             return Ok(e);
         }
         if self.controller.menu() == EditSkaterMenu::TattooAdjust {
-            self.adjust_tattoo(input, elapsed_ms, &mut e)?;
+            self.adjust_tattoo(input, &mut e)?;
             return Ok(e);
         }
         if self.shop.not_enough_cash {

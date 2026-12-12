@@ -1,4 +1,6 @@
 //! Tattoo galleries and the native Edit Skater transaction for an individual slot.
+use std::time::{Duration, Instant};
+
 use super::{
     CharacterCustomizations, EditSkaterAction, EditSkaterEffects, EditSkaterFrontend,
     EditSkaterInput, EditSkaterMenu as Menu, EditSkaterOption as Row, EditSkaterRow, FeSoundRequest,
@@ -19,7 +21,8 @@ pub(super) struct Editor {
 struct Adjustment {
     worn: Design,
     drag: Drag,
-    elapsed_ms: u32,
+    input_at: Instant,
+    rendered_at: Instant,
     patches: Vec<tattoos::LivePatch>,
 }
 
@@ -121,7 +124,10 @@ impl EditSkaterFrontend {
         self.record.replace_customizations(&custom.encode()?)?;
         effects.recipe_changed = true;
         if let Some(worn) = design {
-            self.tattoos.adjustment = Some(Adjustment { worn, drag: Drag::new(placement), elapsed_ms: 0, patches: Vec::new() });
+            let now = Instant::now();
+            self.tattoos.adjustment = Some(Adjustment {
+                worn, drag: Drag::new(placement), input_at: now, rendered_at: now, patches: Vec::new(),
+            });
             let next = self.controller.push(Menu::TattooAdjust);
             self.action(next, effects)?;
         }
@@ -146,11 +152,14 @@ impl EditSkaterFrontend {
         }
     }
 
-    pub(super) fn adjust_tattoo(&mut self, input: EditSkaterInput, elapsed_ms: u32, effects: &mut EditSkaterEffects) -> RecordResult<()> {
+    pub(super) fn adjust_tattoo(&mut self, input: EditSkaterInput, effects: &mut EditSkaterEffects) -> RecordResult<()> {
         if !self.controller.visible || self.controller.busy {
             return Ok(());
         }
         let Some(mut adjust) = self.tattoos.adjustment.take() else { return Ok(()) };
+        let now = Instant::now();
+        let steps = 60.0 * now.duration_since(adjust.input_at).as_secs_f32().min(0.05);
+        adjust.input_at = now;
         let finish = input.select || input.start;
         let placement = if input.option {
             let placement = Default::default();
@@ -160,13 +169,13 @@ impl EditSkaterFrontend {
             let angle = i32::from(input.bumpers[0]) - i32::from(input.bumpers[1]);
             let aspect = adjust.patches.first().map_or(1.0, tattoos::LivePatch::aspect);
             let [x, y] = input.right_stick;
-            adjust.drag.step([x, y, input.left_stick_y], angle, aspect, 0.06 * elapsed_ms.min(50) as f32)
+            adjust.drag.step([x, y, input.left_stick_y], angle, aspect, steps)
         };
-        adjust.elapsed_ms = adjust.elapsed_ms.saturating_add(elapsed_ms);
-        let preview_interval = if adjust.patches.is_empty() { 80 } else { 16 };
-        if placement != adjust.worn.placement && (input.option || finish || input.back || adjust.elapsed_ms >= preview_interval) {
+        if placement != adjust.worn.placement
+            && (input.option || finish || input.back || now.duration_since(adjust.rendered_at) >= Duration::from_millis(16))
+        {
             adjust.worn.placement = placement;
-            adjust.elapsed_ms = 0;
+            adjust.rendered_at = now;
             let mut custom = CharacterCustomizations::parse_prefix(self.record.customizations_bytes()?)?.0;
             tattoos::set_design(&mut custom, self.tattoos.zone, Some(adjust.worn));
             self.record.replace_customizations(&custom.encode()?)?;

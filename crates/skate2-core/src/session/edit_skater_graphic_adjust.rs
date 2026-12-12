@@ -1,4 +1,6 @@
 //! Graphic location, source and adjustment together with their native CAS record.
+use std::time::{Duration, Instant};
+
 use super::{
     CacPartId, CharacterCustomizations, EditSkaterEffects, EditSkaterFrontend, EditSkaterInput,
     EditSkaterMenu as Menu, EditSkaterOption as Row, FeSoundRequest, RecordResult, StampChoice,
@@ -20,18 +22,21 @@ pub(super) struct Adjustment {
     pos: [f32; 2],
     inverse_scale: f32,
     angle: f32,
-    pending_ms: u32,
+    input_at: Instant,
+    rendered_at: Instant,
     live: Option<(u64, placement::LiveArtwork)>,
 }
 
 impl Adjustment {
     fn new(placement: Placement, key: u8) -> Self {
+        let now = Instant::now();
         Self {
             current: placement,
             pos: [f32::from(placement.x), f32::from(placement.y)],
             inverse_scale: placement::inverse_default(key, placement.location) * 100.0 / f32::from(placement.scale),
             angle: f32::from(placement.rotation),
-            pending_ms: 0,
+            input_at: now,
+            rendered_at: now,
             live: None,
         }
     }
@@ -198,7 +203,7 @@ impl EditSkaterFrontend {
         })
     }
 
-    pub(super) fn adjust_graphic(&mut self, input: EditSkaterInput, elapsed_ms: u32, effects: &mut EditSkaterEffects) -> RecordResult<()> {
+    pub(super) fn adjust_graphic(&mut self, input: EditSkaterInput, effects: &mut EditSkaterEffects) -> RecordResult<()> {
         if !self.controller.visible || self.controller.busy {
             return Ok(());
         }
@@ -211,25 +216,27 @@ impl EditSkaterFrontend {
             adjustment = Adjustment::new(defaults(target, location), target.key);
             adjustment.live = live;
         }
-        let steps = 0.06 * elapsed_ms.min(50) as f32;
+        let now = Instant::now();
+        let steps = if reset { 0.0 } else { 60.0 * now.duration_since(adjustment.input_at).as_secs_f32().min(0.05) };
+        adjustment.input_at = now;
         let axis = |value: f32| if value.is_finite() && value.abs() > 0.01 { value.clamp(-1., 1.) } else { 0. };
         let [right, up] = input.right_stick.map(axis);
         let [du, dv] = if target.key == 2 && !target.native_deck { [up, -right] } else { [right, up] };
         let [x, y] = &mut adjustment.pos;
-        *x = (*x + du * 5.0 * steps).clamp(-500.0, 500.0);
-        *y = (*y + dv * 5.0 * steps).clamp(-500.0, 500.0);
+        *x = (*x + du * (5.0 * steps)).clamp(-500.0, 500.0);
+        *y = (*y + dv * (5.0 * steps)).clamp(-500.0, 500.0);
         let inverse_default = placement::inverse_default(target.key, location);
         let maximum = if target.native_deck { f32::from(placement::MAX_DECK_SCALE) / 100.0 } else { 5.0 };
-        adjustment.inverse_scale = (adjustment.inverse_scale - axis(input.left_stick_y) * 0.1 * steps)
+        adjustment.inverse_scale = (adjustment.inverse_scale - axis(input.left_stick_y) * (0.1 * steps))
             .clamp(inverse_default / maximum, 15.0);
         let rotation = f32::from(u8::from(input.bumpers[0])) - f32::from(u8::from(input.bumpers[1]));
-        adjustment.angle = (adjustment.angle + rotation * 0.01_f32.to_degrees() * steps).rem_euclid(360.);
+        adjustment.angle = (adjustment.angle + rotation * (0.01_f32.to_degrees() * steps)).rem_euclid(360.);
         let mut placement = Placement {
             location, x: x.round() as i16, y: y.round() as i16,
             scale: (inverse_default * 100.0 / adjustment.inverse_scale).round() as i16,
             rotation: (adjustment.angle.round() as i16).rem_euclid(360),
         };
-        if let Some((_, art)) = &adjustment.live {
+        if !reset && let Some((_, art)) = &adjustment.live {
             let requested = placement;
             art.artwork.constrain(&mut placement);
             if requested.x != placement.x { *x = f32::from(placement.x); }
@@ -238,12 +245,13 @@ impl EditSkaterFrontend {
                 adjustment.inverse_scale = inverse_default * 100. / f32::from(placement.scale);
             }
         }
-        adjustment.pending_ms = adjustment.pending_ms.saturating_add(elapsed_ms);
         let accept = input.select || input.start;
-        if (reset || adjustment.current != placement) && (reset || accept || input.back || adjustment.pending_ms >= 32) {
+        if (reset || adjustment.current != placement)
+            && (reset || accept || input.back || now.duration_since(adjustment.rendered_at) >= Duration::from_millis(16))
+        {
             self.write_graphic_placement(target, placement)?;
             adjustment.current = placement;
-            adjustment.pending_ms = 0;
+            adjustment.rendered_at = now;
             if let Some((asset, live)) = &adjustment.live {
                 let (image, origin, minimum) = live.preview(placement);
                 effects.decal_updates.push(crate::custom_graphics::DecalUpdate {
