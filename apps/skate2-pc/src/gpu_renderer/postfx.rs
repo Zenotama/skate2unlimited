@@ -116,6 +116,8 @@ pub(super) struct PostFx {
     targets: Vec<Target>,
     stages: Vec<Stage>,
     cube: wgpu::Texture,
+    grunge: wgpu::Texture,
+    grunge_uploaded: bool,
     readbacks: [Readback; 3],
     copy_slot: Option<usize>,
     serial: u64,
@@ -190,6 +192,18 @@ impl PostFx {
             view_formats: &[],
         });
         let cube_view = cube.create_view(&Default::default());
+        let [grunge_width, grunge_height] = skate2_core::skate1_city::visuals::GRUNGE_SIZE;
+        let grunge = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Skate 1 CoreX grunge vignette"),
+            size: wgpu::Extent3d { width: grunge_width, height: grunge_height, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let grunge_view = grunge.create_view(&Default::default());
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("PostFX linear clamp"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -255,6 +269,16 @@ impl PostFx {
             binding:8,visibility:wgpu::ShaderStages::FRAGMENT,
             ty:wgpu::BindingType::Texture {sample_type:wgpu::TextureSampleType::Float {filterable:true},
                 view_dimension:wgpu::TextureViewDimension::D2,multisampled:false},count:None,
+        });
+        entries.push(wgpu::BindGroupLayoutEntry {
+            binding: 9,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
         });
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("PostFX depth, stencil and original x-ray"), entries: &entries,
@@ -327,6 +351,7 @@ impl PostFx {
                     wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(overlay) },
                     wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(stencil) },
                     wgpu::BindGroupEntry {binding:8,resource:wgpu::BindingResource::TextureView(if name=="stereo_grade" {&targets[8].view} else {&scene.view})},
+                    wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(&grunge_view) },
                 ],
             });
             let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -381,6 +406,8 @@ impl PostFx {
             targets,
             stages,
             cube,
+            grunge,
+            grunge_uploaded: false,
             readbacks,
             copy_slot: None,
             serial: 0,
@@ -725,6 +752,17 @@ impl PostFx {
             c[17] = lens.vignette;
             c[18] = lens.radial;
             c[19][..2].copy_from_slice(&lens.radial_scale);
+            if !self.grunge_uploaded && let Some(rgba) = skate2_core::skate1_city::visuals::grunge_rgba() {
+                let size = self.grunge.size();
+                queue.write_texture(
+                    self.grunge.as_image_copy(),
+                    rgba,
+                    wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(size.width * 4), rows_per_image: Some(size.height) },
+                    size,
+                );
+                self.grunge_uploaded = true;
+            }
+            c[19][2] = if self.grunge_uploaded { 1.0 } else { 0.0 };
             c[20] = lens.warp;
         }
         // ApplyVisualFX 0x82846914 / ApplyFastUber 0x82846c74: RenderAOBoxes into the target

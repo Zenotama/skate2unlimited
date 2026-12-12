@@ -12,6 +12,7 @@ struct Parameters { v: array<vec4<f32>, 33>, }
 @group(0) @binding(6) var overlay: texture_2d<f32>;
 @group(0) @binding(7) var stencil: texture_2d<u32>;
 @group(0) @binding(8) var left_eye: texture_2d<f32>;
+@group(0) @binding(9) var city_grunge: texture_2d<f32>;
 struct Vertex { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32>, }
 @vertex fn vs(@builtin(vertex_index) i: u32) -> Vertex {
     let x = f32((i << 1u) & 2u); let y = f32(i & 2u);
@@ -148,7 +149,11 @@ fn skate1_vignette(uv: vec2<f32>, grade: vec4<f32>) -> vec4<f32> {
     let cover = vec2(min(aspect, 1.0), min(1.0 / aspect, 1.0));
     let radius = length((uv - p.v[17].zw) * 2.0 * shape);
     let edge = clamp((radius - p.v[17].x) * p.v[17].y, 0.0, 1.0);
-    let grunge = vec3(0.72 * edge);
+    var grunge = vec3(0.72 * edge);
+    if p.v[19].z != 0.0 {
+        let grunge_uv = (skate1_lens_uv(uv) - vec2(0.5)) * cover + vec2(0.5);
+        grunge = textureSampleLevel(city_grunge, linear_clamp, grunge_uv, 0.0).rgb;
+    }
     return vec4(grade.rgb * (vec3(1.0) - clamp(edge * grunge, vec3(0.0), vec3(1.0))), grade.a);
 }
 

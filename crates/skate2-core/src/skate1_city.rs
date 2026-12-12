@@ -58,6 +58,7 @@ pub fn mount(mounts: &Arc<MountSet>, custom: &Path) {
         materials::load_detail_normals(&archive);
         camera::load(&archive);
         character_shadows::mount(&archive);
+        visuals::load_grunge(&archive);
         pedestrian::mount(&archive);
         gates::mount(mounts, &archive);
         if let Err(error) = population::load(mounts) {

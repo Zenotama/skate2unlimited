@@ -1676,10 +1676,11 @@ impl GpuRenderer {
                     parameters.warp=[x*w,y.mul_add(w,1.-w),z*w,a*w];
                 }
             }
-            if let Some(lighting) = map_view.and_then(GpuMap::lighting) {
+            let mut parameters = parameters.for_display(settings);
+            // SkateLighting's final-blit hook receives the display-adjusted lens in every world.
+            if let Some(lighting) = crate::unlimited_lighting::settings() {
                 crate::unlimited_lighting::lens(&mut parameters, lighting);
             }
-            let mut parameters = parameters.for_display(settings);
             // Without PostFX the bloom to white also blows the scene out as it rises, as the
             // lowered bloom threshold does, under the white cover of the same value.
             if !settings.postfx {

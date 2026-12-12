@@ -1,10 +1,26 @@
 //! Authored exposure, bloom and lens parameters from Skate's local vault.
 use super::settings::{self, Setting};
 use crate::challenge::attrib_db::AttribDb;
-use skate2_formats::attrib::string_hash64;
+use skate2_formats::{attrib::string_hash64, mount::MountedBig};
 use std::sync::OnceLock;
 
 static LENS: OnceLock<Lens> = OnceLock::new();
+static GRUNGE_RGBA: OnceLock<Vec<u8>> = OnceLock::new();
+pub const GRUNGE_SIZE: [u32; 2] = [64, 36];
+
+pub(super) fn load_grunge(archive: &MountedBig) {
+    let Ok(rgb) = archive.read_path(r"data\skate1\postfx\grunge.rgb") else { return };
+    let [width, height] = GRUNGE_SIZE;
+    if rgb.len() != (width * height * 3) as usize {
+        return;
+    }
+    let rgba = rgb.chunks_exact(3).flat_map(|pixel| [pixel[0], pixel[1], pixel[2], 255]).collect();
+    let _ = GRUNGE_RGBA.set(rgba);
+}
+
+pub fn grunge_rgba() -> Option<&'static [u8]> {
+    GRUNGE_RGBA.get().map(Vec::as_slice)
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct Lens {
