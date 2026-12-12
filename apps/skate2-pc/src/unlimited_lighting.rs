@@ -164,8 +164,6 @@ pub(crate) fn ambient(ambient: &mut [f32; 4], reference: [f32; 4], prefs: Prefer
 }
 
 pub(crate) fn atmosphere(frame: &mut FrameEnvironment, prefs: Preferences) {
-    frame.lighting = Some(prefs);
-    frame.world_light_mode = prefs.get(S::WorldLighting) as u8;
     if prefs.fixed() && frame.exposure.is_some() {
         frame.exposure = Some(prefs.factor(S::FixedExposure));
     }

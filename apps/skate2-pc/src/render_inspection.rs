@@ -731,7 +731,10 @@ impl RenderWindowClient for Inspection {
         let light_direction = self
             .environment
             .light_direction_at(self.sun_sample_position.unwrap_or(view_position));
-        let lighting = if self.additional_world.as_deref() == Some("S1_BAM") { None } else { crate::unlimited_lighting::settings() };
+        let city = self.additional_world.as_deref().is_some_and(skate2_core::skate1_city::is_world);
+        // SkateLighting hooks the sun query before the view and PostFX hooks
+        // check for San Vanelona (PC v0.3.7 RVAs 0x558900 and 0xba8958).
+        let lighting = crate::unlimited_lighting::settings();
         let light_direction = lighting.map_or(light_direction, |prefs| crate::unlimited_lighting::sun(light_direction, prefs));
         // `RenderShadows_CSM` 0x82855888 runs right after `UpdateRenderParams`.
         let shadows = self
@@ -745,6 +748,11 @@ impl RenderWindowClient for Inspection {
                 }
             });
         self.frame_environment = FrameEnvironment {
+            // The sky binding and baked world-lighting hooks also run in San Vanelona.
+            lighting,
+            world_light_mode: lighting.map_or(0, |prefs| {
+                prefs.get(skate2_core::skate_lighting::Setting::WorldLighting) as u8
+            }),
             exposure: renderer.postfx_exposure(),
             scene_cull: Some(self.environment.scene_cull),
             skate3_district: self.environment.skate3_district,
@@ -795,8 +803,7 @@ impl RenderWindowClient for Inspection {
                 .update(&self.environment, dt, keys, light_direction)
         };
         let mut postfx = self.painter.postfx(&self.environment, dt, keys, now);
-        if self.additional_world.as_deref().is_some_and(skate2_core::skate1_city::is_world)
-            && let Some(lens) = skate2_core::skate1_city::visuals::lens()
+        if city && let Some(lens) = skate2_core::skate1_city::visuals::lens()
         {
             if let Some(cube) = keys.map(|keys| keys.colour_cube).filter(|&cube| cube != 0) {
                 postfx.cube = cube;
@@ -804,7 +811,7 @@ impl RenderWindowClient for Inspection {
             postfx.city = Some(lens);
         }
         let assets = &self.environment.postfx;
-        scene.postfx = Some(if let Some(prefs) = lighting {
+        scene.postfx = Some(if let Some(prefs) = lighting.filter(|_| !city) {
             crate::unlimited_lighting::atmosphere(&mut self.frame_environment, prefs);
             crate::unlimited_lighting::postfx(assets, postfx, prefs)
         } else {
@@ -1523,10 +1530,9 @@ fn environment_material(
         let third = if count == 3 { scalars[0] } else { params[3] };
         scalars = [params[1], params[2], third];
     }
+    // The city material hook retains the stock RGB lightmap selector and
+    // only replaces its fourth component (PC v0.3.7 RVA 0xb76420).
     if matches!(effect, EnvironmentEffect::Base | EnvironmentEffect::Decal) && find("skate1FinancialGlass").is_some() {
-        let channel = find("skate1Lightmap").map_or(0, |channel| usize::from(channel.image_channel & 3));
-        lightmap_dot = [0.; 4];
-        lightmap_dot[channel.min(2)] = 1.;
         lightmap_dot[3] = -3.;
         m_params = [0., 1., f32::from(u8::from(find("skate1GlassSimple").is_some())), 0.];
     }
@@ -1535,9 +1541,6 @@ fn environment_material(
         | EnvironmentEffect::TransparentIncandescent | EnvironmentEffect::Tree | EnvironmentEffect::TreeAnimate)
         && ["skate1Diffuse", "skate1TreeDiffuse", "skate1AdditiveDiffuse"].into_iter().any(|name| find(name).is_some())
     {
-        let channel = find("skate1Lightmap").map_or(0, |channel| usize::from(channel.image_channel & 3));
-        lightmap_dot = [0.; 4];
-        lightmap_dot[channel.min(2)] = 1.;
         lightmap_dot[3] = if find("skate1OpacityBound").is_some() { -2. } else { -1. };
         if !matches!(effect, EnvironmentEffect::TreeAnimate) {
             let scale = match find("skate1DetailScale").map(|channel| &channel.value) {
