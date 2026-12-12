@@ -503,8 +503,8 @@ impl CityStreaming {
         ->Option<[skate2_core::streaming::replay_focus::VisualFocus;2]> {
         use skate2_core::streaming::replay_focus::VisualFocus;
         let (pres,tex)=self.sources.as_ref()?;
-        // A Skate 3 district stands where San Vanelona does: as `select`, the focuses take from it
-        // alone, and without its Tex file the texture focus is empty.
+        // Replay must wait for the same tiles as the renderer. An exclusive
+        // district replaces BAM, and a district without a Tex file has an empty texture focus.
         let (pres,tex,more)=match self.exclusive() {
             Some(district)=>(&district.pres,district.tex.as_ref(),None),
             None=>(pres,Some(tex),self.selectable()),

@@ -115,7 +115,13 @@ impl<T,C> SelectedLiveSession<T,C> {
     fn open_replay_recording(&mut self,mut recording:Option<archive::Archive>,hom_results:bool)->Result<(),SelectedLiveError> {
         if self.replay_editor.is_some() {return Ok(());}
         let index=recording.as_ref().map(|a|&a.index).unwrap_or_else(||self.replay_index());
-        let (start,end)=(index.oldest_frame_number_written(),index.last_frame_number_written());
+        let end = index.last_frame_number_written();
+        let mut start = index.oldest_frame_number_written();
+        if recording.is_none() && let Some((_, world_start)) = self.replay_world_start {
+            // Additional-world travel keeps challenge replay pins intact. The editor's
+            // take starts with the first retained frame of the current world instead.
+            start = index.frames().find(|&frame| frame >= world_start).unwrap_or(start);
+        }
         let assets=self.inner.assets.as_ref().ok_or_else(||error("assets absent"))?;
         let shakes=editor::parse_shakes(&assets.mounts.read_path("data/scene/ICELite.bin").map_err(error)?).map_err(error)?;
         let db=self.movie_attrib_db()?;
@@ -239,7 +245,8 @@ impl<T,C> SelectedLiveSession<T,C> {
         let default=crate::challenge::dynamic_hull::DynamicHulls::default();
         let hulls=hulls.map(|s|&s.world().dynamic_hulls).unwrap_or(&default);
         let mut packed=hulls.pack();packed[4..8].copy_from_slice(&hulls.game_type_flags.to_be_bytes());
-        archive::encode(&editor.controller.author.take,snapshot.film_pack,editor.world_location,packed,self.replay_index(),self.recorded_frames())
+        let start = self.replay_clock.ok_or("Replay Editor clock is unavailable")?.start;
+        archive::encode(&editor.controller.author.take,snapshot.film_pack,editor.world_location,packed,self.replay_index(),self.recorded_frames(),start)
     }
     pub fn replay_editor_save_complete(&mut self,replay:bool,first:bool,result:Result<String,String>) {
         if let Some(editor)=self.replay_editor.as_mut() {
@@ -381,10 +388,15 @@ impl<T,C> SelectedLiveSession<T,C> {
         editor.last_rate_frame=scrub;
         editor.rate=if rate.abs()<=0.01 {0.} else {rate.min(2.)};
         let next=frames.get(&clock.current).ok_or_else(||error("tracked frame absent"))?;
-        let previous=index.previous_frame(clock.current).and_then(|i|frames.get(&i));
-        editor.game_camera.restore(&next.visual.camera,previous.map(|f|&f.visual.camera),clock.fraction,!clock.rewinding);
+        // Seed both restorers with the first frame when there is no preceding
+        // frame in the take. The camera otherwise keeps its constructed origin.
+        let previous = index.previous_frame(clock.current)
+            .filter(|&frame| frame >= clock.start)
+            .and_then(|frame| frames.get(&frame))
+            .unwrap_or(next);
+        editor.game_camera.restore(&next.visual.camera,Some(&previous.visual.camera),clock.fraction,!clock.rewinding);
         let camera=editor.game_camera.view().ok_or_else(||error("recorded game camera absent"))?;
-        self.replay_restorer.restore_recorded(previous.map(|f|&f.visual),&next.visual,clock.current,clock.fraction,camera.position,!clock.rewinding,dt).map_err(error)?;
+        self.replay_restorer.restore_recorded(Some(&previous.visual),&next.visual,clock.current,clock.fraction,camera.position,!clock.rewinding,dt).map_err(error)?;
         // The recording can cross Party Play turns; use this frame's local
         // player, not whichever Actor happens to own the controller at entry.
         let identity=next.visual.skaters.get(next.local_skater).ok_or_else(||error("recorded local player index"))?.palette_identity();

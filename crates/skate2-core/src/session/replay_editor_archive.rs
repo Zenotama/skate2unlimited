@@ -111,10 +111,11 @@ fn get_frame(r:&mut Reader<'_>,c:&mut Loaded)->Result<ReplayFrame> {
 }
 
 pub(super) fn encode(take:&EditableTake,film_pack:bool,world_location:Option<u64>,hull_states:Vec<u8>,
-    index:&ReplaySystem,frames:&BTreeMap<u32,Arc<ReplayFrame>>)->Result<Vec<u8>> {
+    index:&ReplaySystem,frames:&BTreeMap<u32,Arc<ReplayFrame>>,start:u32)->Result<Vec<u8>> {
     let mut catalog=Catalog::default();let mut payload=Writer::default();
-    index.num_frames_tracked().put(&mut payload);
-    for frame in index.frames() {
+    let frame_numbers: Vec<_> = index.frames().skip_while(|&frame| frame < start).collect();
+    frame_numbers.len().put(&mut payload);
+    for frame in frame_numbers {
         frame.put(&mut payload);
         put_frame(frames.get(&frame).ok_or("save replay frame missing")?,&mut payload,&mut catalog)?;
     }

@@ -298,6 +298,15 @@ impl<T, C> SelectedLiveSession<T, C> {
             (frame,self.freeroam_replay.store_frame(frame).0)
         };
         if stored {
+            let world_file = self.loaded_additional_world();
+            let starts_world = self.replay_world_start.as_ref().is_none_or(|(previous_world, start)| {
+                previous_world.as_deref() != world_file || frame < *start
+            });
+            // The stream can switch before the Actor's teleport is published.
+            // Start the editor's take after both have arrived.
+            if starts_world && self.map_travel.is_none() {
+                self.replay_world_start = Some((world_file.map(str::to_owned), frame));
+            }
             self.replay_frames.insert(frame, Arc::new(ReplayFrame { visual: submission, audio, world,local_skater,players_recipe }));
         }
         // Both the tracker and BTreeMap iterate in ascending frame order.

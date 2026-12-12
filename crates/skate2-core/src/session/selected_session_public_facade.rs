@@ -565,6 +565,8 @@ pub struct SelectedLiveSession<T, C> {
     /// `DataSysMan`'s recorded frames by frame number, as the challenge replay recorder
     /// holds them.
     replay_frames: std::collections::BTreeMap<u32, Arc<replay_session::ReplayFrame>>,
+    // A saved replay describes one world. Track where the current world's footage starts.
+    replay_world_start: Option<(Option<String>, u32)>,
     /// A replay-controlled NIS's `SceneReplayTimeController`.
     replay_clock: Option<replay_session::ReplayClock>,
     /// The presentations a replay-controlled NIS restored from the recorded frames.
@@ -717,6 +719,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             career: None,
             host_calendar: None,
             replay_frames: std::collections::BTreeMap::new(),
+            replay_world_start: None,
             replay_clock: None,
             replay_restorer: crate::presentation_restore::PresentationRestorer::new(),
             freeroam_replay: Default::default(),
