@@ -333,7 +333,7 @@ pub(crate) struct MarkerUi {
     /// A free skate game's profile `mHUD` and `mMiniMap`: `StartInGame` shows the HUD by it
     /// (`eHUDVisibilityFlag_GameSettings`, `HudManagerSetVisibleOverride` once toggled) and
     /// `MiniMap::Show` (0x826bcc50) the minimap.
-    free_skate_settings: Option<(bool, bool)>,
+    gameplay_hud_settings: Option<(bool, bool)>,
     /// A profile free skate's challenge HUD for the next update: a teleporter's prompt and popup
     /// (`SelectedLiveSession::take_free_skate_hud`).
     free_skate_hud: Option<skate2_core::FreeSkateHud>,
@@ -371,8 +371,8 @@ pub(crate) struct MarkerUi {
     trace: bool,
 }
 impl MarkerUi {
-    pub(crate) fn set_free_skate_settings(&mut self, settings: Option<(bool, bool)>) {
-        self.free_skate_settings = settings;
+    pub(crate) fn set_gameplay_hud_settings(&mut self, settings: Option<(bool, bool)>) {
+        self.gameplay_hud_settings = settings;
     }
     /// A profile free skate's teleporter prompt and popup, which the next update shows.
     pub(crate) fn set_free_skate_hud(&mut self, hud: Option<skate2_core::FreeSkateHud>) {
@@ -1183,7 +1183,7 @@ impl MarkerUi {
             district_key: None,
             zone_key: DEFAULT_ZONE,
             minimap_enabled: true,
-            free_skate_settings: None,
+            gameplay_hud_settings: None,
             free_skate_hud: None,
             free_skate_prompt: None,
             minimap_before_bail: true,
@@ -1232,9 +1232,6 @@ impl MarkerUi {
         self.objective.sounds.clear();
         scene.career_photo = career.and_then(|career| career.photo_save_slot);
         self.hud_binding = career.map(|career| career.binding).unwrap_or_default();
-        if career.is_some() {
-            self.free_skate_settings = None;
-        }
         if let Some(career) = career {
             self.assets.profile_name.clone_from(&career.profile_name);
             self.assets.sponsor_labels.clone_from(&career.sponsor_labels);
@@ -1322,11 +1319,12 @@ impl MarkerUi {
             self.hom.update(&self.assets, std::slice::from_ref(&hom), &mut self.random)?;
         }
         // Shown by the instance FixupActiveComponents bound: "main"'s or a challenge group's.
+        let profile_minimap = self.gameplay_hud_settings.is_none_or(|(_, mini_map)| mini_map);
         let minimap_shown = match self.hud_binding.minimap {
-            skate2_core::challenge::hud::Binding::Main => {
-                self.minimap_enabled && self.free_skate_settings.is_none_or(|(_, mini_map)| mini_map)
+            skate2_core::challenge::hud::Binding::Main => self.minimap_enabled && profile_minimap,
+            skate2_core::challenge::hud::Binding::Group(shown) => {
+                shown && (profile_minimap || !skate2_core::hud_theme::installed())
             }
-            skate2_core::challenge::hud::Binding::Group(shown) => shown,
             skate2_core::challenge::hud::Binding::Unbound => false,
         };
         self.minimap.show(&self.assets,facts.visible && !pause.visible && minimap_shown)?;
@@ -2309,7 +2307,7 @@ impl MarkerUi {
         // on the next tick. Batching geometry must not lose these events.
         self.finish_frame(renderer, scene)
     }
-    /// Whether the front-end state on top, a NIS or the free-skate settings hide the HUD.
+    /// Whether the front-end state on top, a NIS or the profile settings hide the HUD.
     fn hud_hidden(&self) -> bool {
         // StartHub gFEStateInfo.mShowHUD=HideExceptOnline; no online HUD here.
         // The sign-up poster's (32), unlock overlay's (10), end-of-challenge (8), change-game
@@ -2322,7 +2320,7 @@ impl MarkerUi {
             || self.failed_small.open
             || self.hom_results.open || self.hom_annals.open || self.change_game.open || self.photo_select.open || self.movie_open
             || self.career.as_ref().is_some_and(|career| career.nis.hud_hidden)
-            || self.free_skate_settings.is_some_and(|(hud, _)| !hud)
+            || self.gameplay_hud_settings.is_some_and(|(hud, _)| !hud)
             // gFEStateInfo[44], [45], [68] and [69]: mShowHUD Hide.
             || self.online_hub.open() || self.skate_profile.open() || (self.main.is_none() && self.online_hub_dim)
     }
@@ -2364,26 +2362,24 @@ impl MarkerUi {
         let hud_matrix = Matrix { ty: self.jolt.offset(), ..IDENTITY };
         let hud_hidden = self.hud_hidden();
         if !hud_hidden {
-        let start_radar = batches.len();
         let theme = skate2_core::hud_theme::current();
         self.draw_minimap(renderer.dimensions(),hud_matrix,&mut batches)?;
-        hud_themes::edge(&mut batches[start_radar..], renderer.dimensions(), 1., theme.layout() == skate2_core::hud_theme::Layout::Compact);
         // ObjectiveHUD's template places hudobjective2 in g3dHUDRight.
         let start = batches.len();
         flatten_projected(&self.assets, &self.objective.root, hud_matrix, Colour::default(),
             (1280, 720), &mut batches, true, None)?;
-        project_focus_right(renderer.dimensions(), &mut batches[start..]);
+        project_gameplay_hud_right(renderer.dimensions(), &mut batches[start..]);
         // TutorialInstructionHUD's template places hudtutorial there too.
         let start = batches.len();
         flatten_projected(&self.assets, &self.tutorial.root, hud_matrix, Colour::default(),
             (1280, 720), &mut batches, true, None)?;
-        project_focus_right(renderer.dimensions(), &mut batches[start..]);
+        project_gameplay_hud_right(renderer.dimensions(), &mut batches[start..]);
         // LeaderboardHUD's (0x82fdb848), OnlineVotingHUD's (0x82fdb8c8) and DPOHUD's
         // (0x82fdb888) templates place theirs there too.
         for root in [&self.leaderboard.root, &self.voting.root, &self.dpo.root] {
             let start = batches.len();
             flatten_projected(&self.assets, root, hud_matrix, Colour::default(), (1280, 720), &mut batches, true, None)?;
-            project_focus_right(renderer.dimensions(), &mut batches[start..]);
+            project_gameplay_hud_right(renderer.dimensions(), &mut batches[start..]);
         }
         if self.hud_binding.trick_display == Some(true) {
             let start = batches.len();
@@ -2401,13 +2397,17 @@ impl MarkerUi {
             }
         }
         // ABDHUD's template (0x82fdb878) places hudabd in HUD layer 5, as the score.
+        let start = batches.len();
         flatten(&self.assets, &self.abd.root, hud_matrix, Colour::default(), renderer.dimensions(), &mut batches)?;
+        hud_themes::edge(&mut batches[start..], renderer.dimensions(), -1., false);
         if !self.hud_hidden() && let Some((_, callout)) = &self.beta_callout {
             flatten_projected(&self.assets, callout, hud_matrix, Colour::default(), renderer.dimensions(), &mut batches, false, None)?;
         }
         // HUD2_OnlineEventLog's template (0x82fdb8b8) is placement 5 too.
         if self.online_event_log_open && !self.online_event_log_hidden {
+            let start = batches.len();
             flatten(&self.assets, &self.online_event_log.root, hud_matrix, Colour::default(), renderer.dimensions(), &mut batches)?;
+            hud_themes::edge(&mut batches[start..], renderer.dimensions(), -1., false);
         }
         // OnlineSpectatorOverlay's skate.TV overlay, in HUD layer 5 as the event log.
         flatten(&self.assets, &self.spectator.root, hud_matrix, Colour::default(), renderer.dimensions(), &mut batches)?;
@@ -2424,7 +2424,7 @@ impl MarkerUi {
         let start = batches.len();
         flatten_projected(&self.assets, &self.big_black_timer.root, hud_matrix, Colour::default(),
             (1280, 720), &mut batches, true, None)?;
-        project_focus_right(renderer.dimensions(), &mut batches[start..]);
+        project_gameplay_hud_right(renderer.dimensions(), &mut batches[start..]);
         flatten(&self.assets, &self.throwdown_message.root, IDENTITY, Colour::default(), renderer.dimensions(), &mut batches)?;
         if let Some(movie) = &self.skate3_throwdown_message {
             flatten(&self.assets, &movie.root, IDENTITY, Colour::default(), renderer.dimensions(), &mut batches)?;
@@ -2432,6 +2432,7 @@ impl MarkerUi {
         // So are DistanceMeter's (0x82fdb808) and CountdownHUD's (0x82fdb828).
         flatten(&self.assets, &self.distance.root, IDENTITY, Colour::default(), renderer.dimensions(), &mut batches)?;
         flatten(&self.assets, &self.countdown.root, IDENTITY, Colour::default(), renderer.dimensions(), &mut batches)?;
+        let start = batches.len();
         flatten(
             &self.assets,
             &self.root,
@@ -2440,6 +2441,7 @@ impl MarkerUi {
             renderer.dimensions(),
             &mut batches,
         )?;
+        hud_themes::edge(&mut batches[start..], renderer.dimensions(), -1., false);
         }
         // StartHub layer2 uses the same FocusLeft matrix as HUD layer5; main.swf's _level0
         // screens draw over it.
@@ -2471,10 +2473,8 @@ impl MarkerUi {
         }
         // PhoneList template13 (82fdb428) is type2/g3dFocusLeft, just like
         // StartHub. The authored menu and its intro/outro retain their APT matrices.
-        let phone_start = batches.len();
         flatten_projected(&self.assets, &self.contacts.root, hud_matrix, Colour::default(),
             renderer.dimensions(), &mut batches, false, None)?;
-        hud_themes::edge(&mut batches[phone_start..], renderer.dimensions(), -1., false);
         // PartyPlayChangeGame's template entry (0x82fdb768) is placement 0.
         if let Some(root) = &self.change_game.root {
             flatten(&self.assets, root, IDENTITY, Colour::default(), renderer.dimensions(), &mut batches)?;
@@ -3778,6 +3778,12 @@ fn project_focus_right(size: (u32, u32), batches: &mut [Batch]) {
     static RIGHT: std::sync::OnceLock<skate2_core::ui::apt_projection::FocusLeftProjection> = std::sync::OnceLock::new();
     let projection = RIGHT.get_or_init(|| skate2_core::ui::apt_projection::FocusLeftProjection::focus_right(11.25, 624.));
     project_stage(size, projection, batches);
+}
+
+// The HUD ASI applies its right-edge offset after projecting these gameplay layers.
+fn project_gameplay_hud_right(size: (u32, u32), batches: &mut [Batch]) {
+    project_focus_right(size, batches);
+    hud_themes::edge(batches, size, 1., false);
 }
 
 /// `SetApt3DSpinMatrix` (`0x82608be0`) for the `g3dSpinContainer` screens:

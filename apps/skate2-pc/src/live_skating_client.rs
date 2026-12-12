@@ -3781,7 +3781,14 @@ impl LiveSkatingClient {
         self.background_input = options_menu.sticks.background_input;
         self.pad.set_focused(self.input_focus());
         view.set_stick_preview(self.session.controller_slot().and_then(|slot| self.pad.raw_sticks(slot)))?;
-        view.set_free_skate_settings(self.session.free_skate_hud_settings());
+        let hud_settings = if skate2_core::hud_theme::installed() {
+            // The HUD ASI applies the profile's HUD and minimap switches in Career too.
+            let profile = self.session.profile_settings();
+            Some((profile.hud, profile.mini_map))
+        } else {
+            self.session.free_skate_hud_settings()
+        };
+        view.set_gameplay_hud_settings(hud_settings);
         view.set_free_skate_hud(self.session.take_free_skate_hud());
         view.set_music_player(self.session.music_player_snapshot())?;
         view.set_skate_profile(self.session.skate_profile_view())?;

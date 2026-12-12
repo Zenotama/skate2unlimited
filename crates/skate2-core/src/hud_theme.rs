@@ -106,7 +106,10 @@ impl Preferences {
 }
 
 pub fn installed() -> bool {
-    std::env::current_exe().ok().is_some_and(|path| path.with_file_name("custom").join("HUD.big").is_file())
+    static INSTALLED: OnceLock<bool> = OnceLock::new();
+    *INSTALLED.get_or_init(|| {
+        std::env::current_exe().ok().is_some_and(|path| path.with_file_name("custom").join("HUD.big").is_file())
+    })
 }
 
 fn save_root() -> PathBuf {

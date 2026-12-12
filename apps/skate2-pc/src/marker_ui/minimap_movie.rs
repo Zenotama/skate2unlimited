@@ -57,8 +57,9 @@ impl super::MarkerUi {
         let start=batches.len();
         // Flatten to original stage coordinates, then apply the screen's
         // FocusRight82608748 to ALL vertices, including native custom icons.
-        let map = skate2_core::hud_theme::current().map();
-        use skate2_core::hud_theme::Map;
+        use skate2_core::hud_theme::{Layout, Map};
+        let theme = skate2_core::hud_theme::current();
+        let map = theme.map();
         if self.skate1_city && matches!(map, Map::Skate1 | Map::Square)
             && let Some(radar) = &self.theme_movies.skate1_radar
         {
@@ -66,6 +67,7 @@ impl super::MarkerUi {
             if radar.draw(&self.assets, &mut self.minimap.skate1_clock, &self.minimap_frame,
                 self.minimap_heading, hiding, map, matrix, size, batches)?
             {
+                super::hud_themes::edge(&mut batches[start..], size, 1., false);
                 return Ok(());
             }
         } else {
@@ -102,6 +104,8 @@ impl super::MarkerUi {
             }
         }
         super::project_focus_right(size,&mut batches[start..]);
+        let compact = alternate.is_none() && theme.layout() == Layout::Compact;
+        super::hud_themes::edge(&mut batches[start..], size, 1., compact);
         Ok(())
     }
 }

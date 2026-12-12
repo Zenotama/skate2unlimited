@@ -159,15 +159,32 @@ fn radar_tiles(assets: &mut Assets, pack: &MountedBig) -> Result<BTreeMap<[i32; 
 }
 
 pub(super) fn edge(batches: &mut [Batch], size: (u32, u32), side: f32, compact: bool) {
-    let aspect = size.0 as f32 / size.1.max(1) as f32;
-    let gap = (1. - (16. / 9.) / aspect).max(0.);
-    let shift = if skate2_core::hud_theme::current().screen_edges() { gap * side } else { 0. };
-    let anchor = (1. - gap) * side;
+    let (width, height) = size;
+    if width == 0 || height == 0 {
+        return;
+    }
+    let aspect = width as f32 / height as f32;
+    let stage_aspect = 1280. / 720.;
+    let shift = if skate2_core::hud_theme::current().screen_edges() && aspect > stage_aspect * 1.005 {
+        let visible_stage = 720. * aspect;
+        let extra_stage = ((visible_stage - 1280.) * 0.5).trunc();
+        side * 2. * extra_stage / visible_stage
+    } else {
+        0.
+    };
+    if !compact && shift == 0. {
+        return;
+    }
+    let anchor_x = side * (stage_aspect / aspect).min(1.);
+    let anchor_y = side * (aspect / stage_aspect).min(1.);
+    const COMPACT_SCALE: f32 = 0.76;
     for vertex in batches.iter_mut().flat_map(|batch| &mut batch.vertices) {
+        let w = vertex[3];
         if compact {
-            vertex[0] = (vertex[0] - anchor * vertex[3]).mul_add(0.83, anchor * vertex[3]);
+            vertex[0] = vertex[0] * COMPACT_SCALE + w * anchor_x * (1. - COMPACT_SCALE);
+            vertex[1] = vertex[1] * COMPACT_SCALE + w * anchor_y * (1. - COMPACT_SCALE);
         }
-        vertex[0] += shift * vertex[3];
+        vertex[0] += shift * w;
     }
 }
 

@@ -176,9 +176,9 @@ impl LiveSkatingView {
         self.marker_ui.as_mut().ok_or("frontend UI absent")?.set_stick_preview(sticks);
         Ok(())
     }
-    pub(crate) fn set_free_skate_settings(&mut self, settings: Option<(bool, bool)>) {
+    pub(crate) fn set_gameplay_hud_settings(&mut self, settings: Option<(bool, bool)>) {
         if let Some(ui) = self.marker_ui.as_mut() {
-            ui.set_free_skate_settings(settings);
+            ui.set_gameplay_hud_settings(settings);
         }
     }
     pub(crate) fn set_free_skate_hud(&mut self, hud: Option<skate2_core::FreeSkateHud>) {
