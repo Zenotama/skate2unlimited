@@ -173,14 +173,19 @@ pub struct EditSkaterCharacter {
     pub recipe:Arc<CharacterRecipe>,
     pub palette:CharacterPalette,
     pub materials:CharacterMaterialAdmission,
-    pub decal_update: Option<crate::custom_graphics::DecalUpdate>,
+    pub decal_updates: Vec<crate::custom_graphics::DecalUpdate>,
+    pub active_tattoo: Option<u8>,
+    pub(crate) tattoo_patches: Vec<crate::unlimited_tattoos::LivePatch>,
     pub(crate) finalized:Arc<FinalizedRecipeScene>,
 }
 impl EditSkaterCharacter {
     pub(crate) fn load(mounts:&skate2_formats::mount::MountSet,recipe:CharacterRecipe,
         hierarchy:&CharacterHierarchy,vault:Arc<crate::attribute_runtime::AttributeRuntimeVault>,
-        cvars:crate::input_cvar_runtime::InputCvarReferences)->EditSkaterCharacterResult<Self> {
-        let scene=crate::mounted_character_scene::own_character_scene_category(mounts,&recipe,"createacharacter")?;
+        cvars:crate::input_cvar_runtime::InputCvarReferences, active_tattoo: Option<u8>)->EditSkaterCharacterResult<Self> {
+        let mut tattoo_patches = Vec::new();
+        let scene = crate::mounted_character_scene::own_character_scene_with_decals(
+            mounts, &recipe, "createacharacter", active_tattoo, &mut tattoo_patches,
+        )?;
         let scene=Arc::new(scene);
         let mut finalized=FinalizedRecipeScene::new(Arc::clone(&scene));
         finalized.try_finalize(2).map_err(|e|format!("CAS finalize: {e:?}"))?;
@@ -188,6 +193,6 @@ impl EditSkaterCharacter {
         palette.set_board_size_preview();
         let mut materials=CharacterMaterialAdmission::try_new(&finalized,&palette,vault,cvars)?;
         materials.try_construct_cas()?;
-        Ok(Self{recipe:Arc::new(recipe),palette,materials,decal_update:None,finalized:Arc::new(finalized)})
+        Ok(Self{recipe:Arc::new(recipe),palette,materials,decal_updates:Vec::new(),active_tattoo,tattoo_patches,finalized:Arc::new(finalized)})
     }
 }

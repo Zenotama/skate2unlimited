@@ -87,7 +87,7 @@ impl EditSkaterSession {
             &mut hierarchies,
             frontend.preview_record().data.is_male,
         )?;
-        let character = Self::build_character(mounts, &db, &vault, &cvars, worn.clone(), hierarchy)?;
+        let character = Self::build_character(mounts, &db, &vault, &cvars, worn.clone(), hierarchy, None)?;
         Ok(Self {
             frontend,
             character,
@@ -130,9 +130,10 @@ impl EditSkaterSession {
         cvars: &InputCvarReferences,
         (parts, custom): Worn,
         hierarchy: &crate::character::CharacterHierarchy,
+        active_tattoo: Option<u8>,
     ) -> Result<EditSkaterCharacter> {
         let recipe = crate::edit_skater_character::compose_recipe(db, &parts, custom)?;
-        EditSkaterCharacter::load(mounts, recipe, hierarchy, Arc::clone(vault), cvars.clone())
+        EditSkaterCharacter::load(mounts, recipe, hierarchy, Arc::clone(vault), cvars.clone(), active_tattoo)
     }
     /// PC port: whether `now` differs from `then` in its colours alone, which the built skater's
     /// materials take without loading it again (`set_colours`).
@@ -212,7 +213,8 @@ impl EditSkaterSession {
             // PC port: new colours alone (a colour row's, the colour picker's while its sticks move)
             // go on the built skater's materials. Building it again for each would take its
             // scene's every model and texture from the archives each frame.
-            if Self::colours_alone(&self.worn, &worn) {
+            let active_tattoo = self.frontend.active_tattoo_adjustment();
+            if active_tattoo == self.character.active_tattoo && Self::colours_alone(&self.worn, &worn) {
                 self.character.materials.set_colours(worn.1.colours.clone());
             } else {
                 let hierarchy = Self::cached_hierarchy(
@@ -220,13 +222,14 @@ impl EditSkaterSession {
                     &mut self.hierarchies,
                     self.frontend.preview_record().data.is_male,
                 )?;
-                self.character = Self::build_character(mounts, &self.db, &self.vault, &self.cvars, worn.clone(), hierarchy)?;
+                self.character = Self::build_character(mounts, &self.db, &self.vault, &self.cvars, worn.clone(), hierarchy, active_tattoo)?;
+                self.frontend.cache_tattoo_adjustment(std::mem::take(&mut self.character.tattoo_patches));
             }
             self.frontend.cache_graphic_adjustment(mounts, &self.character.recipe);
             self.worn = worn;
-        } else if let Some(update) = effects.decal_update {
+        } else if !effects.decal_updates.is_empty() {
             self.worn.1 = CharacterCustomizations::parse_prefix(self.frontend.record.customizations_bytes()?)?.0;
-            self.character.decal_update = Some(update);
+            self.character.decal_updates = effects.decal_updates;
         }
         self.finishing = effects.finish;
         Ok(())
@@ -241,7 +244,7 @@ impl EditSkaterSession {
             if wears_graphic {
                 let male = self.frontend.preview_record().data.is_male;
                 let hierarchy = Self::cached_hierarchy(mounts, &mut self.hierarchies, male)?;
-                self.character = Self::build_character(mounts, &self.db, &self.vault, &self.cvars, self.worn.clone(), hierarchy)?;
+                self.character = Self::build_character(mounts, &self.db, &self.vault, &self.cvars, self.worn.clone(), hierarchy, None)?;
             }
             Ok(())
         })();
@@ -322,7 +325,7 @@ mod board_part_tests {
                     edit_skater_record::wear_part(&mut record, &db, part).unwrap();
                     tried += 1;
                     let built = EditSkaterSession::worn(&db, &vault, &cvars, &mut record)
-                        .and_then(|worn| EditSkaterSession::build_character(&mounts, &db, &vault, &cvars, worn, &hierarchy));
+                        .and_then(|worn| EditSkaterSession::build_character(&mounts, &db, &vault, &cvars, worn, &hierarchy, None));
                     if let Err(error) = built {
                         failures.push(format!("{} {option:?} {:016x}/{:016x}: {error}", if male { "male" } else { "female" }, part.model_id, part.material_id));
                     }
@@ -345,7 +348,7 @@ mod board_part_tests {
                     let mut record = edit_skater_record::fresh_record(&db, &vault, male).unwrap();
                     record.installed_parts[usize::from(slot)] = CacPartId { model: part.model_id, material: part.material_id };
                     let built = EditSkaterSession::worn(&db, &vault, &cvars, &mut record)
-                        .and_then(|worn| EditSkaterSession::build_character(&mounts, &db, &vault, &cvars, worn, &hierarchy));
+                        .and_then(|worn| EditSkaterSession::build_character(&mounts, &db, &vault, &cvars, worn, &hierarchy, None));
                     if let Err(error) = built {
                         failures.push(format!("{} {:016x}/{:016x}: {error}", SLOT_NAMES[usize::from(slot)], part.model_id, part.material_id));
                     }

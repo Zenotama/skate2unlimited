@@ -18,9 +18,9 @@ struct Sample {
     chart: [f32; 2],
 }
 
-pub(super) struct Patch {
+pub(crate) struct Patch {
     pub asset: u64,
-    pub ink: Arc<Ink>,
+    ink: Arc<Ink>,
     origin: [usize; 2],
     base: Image,
     samples: Option<Vec<Sample>>,
@@ -109,7 +109,11 @@ impl Patch {
         image
     }
 
-    pub fn update(&self, placement: Placement) -> DecalUpdate {
+    pub(crate) fn aspect(&self) -> f32 {
+        self.ink.aspect()
+    }
+
+    pub(crate) fn update(&self, placement: Placement) -> DecalUpdate {
         DecalUpdate {
             asset: self.asset,
             origin: self.origin.map(|offset| offset as u32),

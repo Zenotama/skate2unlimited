@@ -1479,6 +1479,12 @@ impl EditSkaterController {
         self.indices[m] = self.indices[m].min(options.len().saturating_sub(1));
         self.options[m] = options;
     }
+    pub(crate) fn select_option(&mut self, option: EditSkaterOption) {
+        if let Some(index) = self.options().iter().position(|&row| row == option) {
+            self.indices[self.menu() as usize] = index;
+        }
+    }
+
     pub fn set_dynamic_count(&mut self, count: usize) {
         self.dynamic_count = count;
         let m = self.menu() as usize;

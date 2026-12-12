@@ -185,13 +185,15 @@ impl Assets {
                 continue;
             }
             let file = format!("data\\{path}.rx2");
-            // PC port: a linked Skate 3 data folder's clothing has its thumbnails in Skate 3's
-            // `fedynamic.big` (`skate2_core::skate3`).
-            let local = if path.starts_with(r"fe\cas\skate2_beta\") {
-                mounts.read_path(&file)
-            } else {
-                self.cac_archive.read_path(&file)
-            };
+            // Companion packs own some editor thumbnails. Linked stock
+            // Skate 3 clothing can also resolve in its separate fedynamic.big.
+            let local = self.cac_archive.read_path(&file).or_else(|error| {
+                if matches!(error, skate2_formats::mount::MountError::EntryNotFound(_)) {
+                    mounts.read_path(&file)
+                } else {
+                    Err(error)
+                }
+            });
             let bytes = match local {
                 Ok(bytes) => bytes,
                 Err(error) => match skate2_core::skate3::linked().and_then(|data| data.mounts.read_path(&file).ok()) {

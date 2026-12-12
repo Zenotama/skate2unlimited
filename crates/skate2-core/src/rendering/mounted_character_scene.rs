@@ -49,13 +49,25 @@ pub fn own_character_scene_category(
     recipe: &CharacterRecipe,
     category: &str,
 ) -> Result<CharacterScene, Box<dyn std::error::Error>> {
+    own_character_scene_with_decals(mounts, recipe, category, None, &mut Vec::new())
+}
+
+pub(crate) fn own_character_scene_with_decals(
+    mounts: &MountSet,
+    recipe: &CharacterRecipe,
+    category: &str,
+    active_tattoo: Option<u8>,
+    tattoo_patches: &mut Vec<crate::unlimited_tattoos::LivePatch>,
+) -> Result<CharacterScene, Box<dyn std::error::Error>> {
     let placed = if category == "createacharacter" {
         crate::custom_graphics::placement::prepare(recipe, mounts, &crate::custom_graphics::loaded_slots())
     } else {
         None
     };
     let source = placed.as_ref().map_or(recipe, |(recipe, _)| recipe);
-    let mut scene = own_character_scene_with_geometry(mounts, source, category, &mut |_, _, _| Ok(()))?;
+    let mut scene = decode_character_scene(
+        mounts, source, category, &mut |_, _, _| Ok(()), active_tattoo, tattoo_patches,
+    )?;
     if let Some((_, decals)) = placed {
         for decal in decals {
             if let Some(asset) = scene.textures.iter_mut().find(|asset| asset.source_asset_id == decal.alias) {
@@ -77,6 +89,21 @@ pub(crate) fn own_character_scene_with_geometry(
         &Rw4Arena,
         &[Vec<u8>; 5],
     ) -> Result<(), Box<dyn std::error::Error>>,
+) -> Result<CharacterScene, Box<dyn std::error::Error>> {
+    decode_character_scene(mounts, recipe, category, retain_geometry, None, &mut Vec::new())
+}
+
+fn decode_character_scene(
+    mounts: &MountSet,
+    recipe: &CharacterRecipe,
+    category: &str,
+    retain_geometry: &mut impl FnMut(
+        &CharacterAssetRequest,
+        &Rw4Arena,
+        &[Vec<u8>; 5],
+    ) -> Result<(), Box<dyn std::error::Error>>,
+    active_tattoo: Option<u8>,
+    tattoo_patches: &mut Vec<crate::unlimited_tattoos::LivePatch>,
 ) -> Result<CharacterScene, Box<dyn std::error::Error>> {
     let requests = recipe.asset_requests(category);
     let morph =
@@ -263,7 +290,7 @@ pub(crate) fn own_character_scene_with_geometry(
     crate::skate3::tattoos::fit_limbs(mounts, category, &mut scene);
     crate::custom_graphics::apply_to_scene(&mut scene);
     if category == "createacharacter" {
-        crate::unlimited_tattoos::apply(mounts, recipe, &mut scene);
+        crate::unlimited_tattoos::apply(mounts, recipe, &mut scene, active_tattoo, tattoo_patches);
     }
     add_missing_texture(mounts, &mut scene)?;
     Ok(scene)

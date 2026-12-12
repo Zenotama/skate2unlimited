@@ -18,12 +18,16 @@ impl Logo {
     }
 
     pub fn from_stamp(stamp: &TextureStamp) -> Self {
-        if let Some(index) = placement::local_slot(&stamp.path) {
+        Self::from_artwork(&stamp.path, stamp.stamp_material_id)
+    }
+
+    pub(crate) fn from_artwork(path: &str, material: u64) -> Self {
+        if let Some(index) = placement::local_slot(path) {
             Self::Local(index)
-        } else if let Some(name) = skate3_logo(&stamp.path) {
+        } else if let Some(name) = skate3_logo(path) {
             Self::skate3(name)
         } else {
-            Self::Skate2(stamp.stamp_material_id)
+            Self::Skate2(material)
         }
     }
 }

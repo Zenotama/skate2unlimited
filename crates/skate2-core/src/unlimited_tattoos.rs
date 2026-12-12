@@ -14,6 +14,7 @@ use std::{path::Path, sync::{Arc, OnceLock}};
 pub(crate) mod placement;
 mod surface;
 
+pub(crate) use surface::Patch as LivePatch;
 use placement::{Ink, Placement};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -141,7 +142,13 @@ pub(crate) fn is_placement_stamp(stamp: &TextureStamp) -> bool {
     logo_zone(stamp).is_some()
 }
 
-pub(crate) fn apply(mounts: &MountSet, recipe: &CharacterRecipe, scene: &mut CharacterScene) {
+pub(crate) fn apply(
+    mounts: &MountSet,
+    recipe: &CharacterRecipe,
+    scene: &mut CharacterScene,
+    active: Option<u8>,
+    patches: &mut Vec<LivePatch>,
+) {
     let Some(custom) = &mut scene.customizations else { return };
     let choices: [Option<Design>; ZONES] = std::array::from_fn(|zone| worn_logo(custom, zone as u8));
     if choices.iter().all(Option::is_none) {
@@ -163,12 +170,11 @@ pub(crate) fn apply(mounts: &MountSet, recipe: &CharacterRecipe, scene: &mut Cha
         design.and_then(|design| read_artwork(mounts, stock.as_ref(), custom, design.artwork)
             .ok().and_then(Ink::new).map(Arc::new))
     });
-    let mut patches = Vec::new();
     if let Some((slot, atlas)) = slot.zip(stock) {
-        apply_atlas(atlas, custom, &mut scene.textures[slot].texture, &choices, &inks, None, &mut patches);
+        apply_atlas(atlas, custom, &mut scene.textures[slot].texture, &choices, &inks, active, patches);
     }
     if choices[FRONT_TORSO].is_some() || choices[NATIVE_ZONES..].iter().any(Option::is_some) {
-        surface::apply(mounts, recipe, scene, &choices, &inks, None, &mut patches);
+        surface::apply(mounts, recipe, scene, &choices, &inks, active, patches);
     }
 }
 

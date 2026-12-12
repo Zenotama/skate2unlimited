@@ -211,11 +211,16 @@ impl EditSkaterRoomView {
             }
             self.recipe = Some(Arc::clone(&character.recipe));
         } else {
-            if let Some(update) = character.decal_update.take()
-                && let Some(textures) = self.live_decals.get(&update.asset)
-            {
-                for texture in textures {
-                    renderer.update_decal(texture, &update);
+            for update in character.decal_updates.drain(..) {
+                if let Some(textures) = self.live_decals.get(&update.asset) {
+                    for texture in textures {
+                        renderer.update_decal(texture, &update);
+                    }
+                    if character.active_tattoo.is_some()
+                        && std::env::var_os("SKATE2_TRACE_TATTOOS").is_some()
+                    {
+                        eprintln!("Tattoo editor: live decal {:016x} on {} texture bindings", update.asset, textures.len());
+                    }
                 }
             }
             if self.bindings.len() != scene.objects.len() {

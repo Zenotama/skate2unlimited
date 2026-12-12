@@ -56,6 +56,10 @@ pub(crate) fn create_objects_with_decals(
         let draw_order = u8::try_from(order)
             .map_err(|_| format!("character draw order {order} is not a sort-key byte"))?;
         let texture = renderer.upload_native_texture(view.texture)?;
+        if let Some(retained) = &mut retained_decals {
+            // Torso, face, neck, and hand tattoos are painted on diffuse textures.
+            retained.entry(view.texture.guid).or_default().push(texture.clone());
+        }
         // PC port: a linked Skate 3 data folder's clothing can leave out the alpha map its
         // program samples (`character_material_admission`): hair drawn whole, CAS skin, face and
         // shift with no tattoo regions.

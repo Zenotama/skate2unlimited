@@ -20,6 +20,7 @@ struct Adjustment {
     worn: Design,
     drag: Drag,
     elapsed_ms: u32,
+    patches: Vec<tattoos::LivePatch>,
 }
 
 impl EditSkaterFrontend {
@@ -120,11 +121,21 @@ impl EditSkaterFrontend {
         self.record.replace_customizations(&custom.encode()?)?;
         effects.recipe_changed = true;
         if let Some(worn) = design {
-            self.tattoos.adjustment = Some(Adjustment { worn, drag: Drag::new(placement), elapsed_ms: 0 });
+            self.tattoos.adjustment = Some(Adjustment { worn, drag: Drag::new(placement), elapsed_ms: 0, patches: Vec::new() });
             let next = self.controller.push(Menu::TattooAdjust);
             self.action(next, effects)?;
         }
         Ok(())
+    }
+
+    pub(crate) fn active_tattoo_adjustment(&self) -> Option<u8> {
+        (self.controller.menu() == Menu::TattooAdjust).then_some(self.tattoos.zone)
+    }
+
+    pub(crate) fn cache_tattoo_adjustment(&mut self, patches: Vec<tattoos::LivePatch>) {
+        if let Some(adjustment) = self.tattoos.adjustment.as_mut() {
+            adjustment.patches = patches;
+        }
     }
 
     pub(super) fn tattoo_gallery_title(&self) -> &str {
@@ -140,22 +151,34 @@ impl EditSkaterFrontend {
             return Ok(());
         }
         let Some(mut adjust) = self.tattoos.adjustment.take() else { return Ok(()) };
-        if input.option {
-            adjust.drag = Drag::new(Default::default());
-        }
-        let angle = i32::from(input.bumpers[1]) - i32::from(input.bumpers[0]);
         let finish = input.select || input.start;
-        let [x, y] = input.right_stick;
-        let placement = adjust.drag.step([x, y, input.left_stick_y], angle, 1.0, 0.06 * elapsed_ms.min(50) as f32);
+        let placement = if input.option {
+            let placement = Default::default();
+            adjust.drag = Drag::new(placement);
+            placement
+        } else {
+            let angle = i32::from(input.bumpers[0]) - i32::from(input.bumpers[1]);
+            let aspect = adjust.patches.first().map_or(1.0, tattoos::LivePatch::aspect);
+            let [x, y] = input.right_stick;
+            adjust.drag.step([x, y, input.left_stick_y], angle, aspect, 0.06 * elapsed_ms.min(50) as f32)
+        };
         adjust.elapsed_ms = adjust.elapsed_ms.saturating_add(elapsed_ms);
-        if placement != adjust.worn.placement && (input.option || finish || input.back || adjust.elapsed_ms >= 80) {
+        let preview_interval = if adjust.patches.is_empty() { 80 } else { 16 };
+        if placement != adjust.worn.placement && (input.option || finish || input.back || adjust.elapsed_ms >= preview_interval) {
             adjust.worn.placement = placement;
             adjust.elapsed_ms = 0;
             let mut custom = CharacterCustomizations::parse_prefix(self.record.customizations_bytes()?)?.0;
             tattoos::set_design(&mut custom, self.tattoos.zone, Some(adjust.worn));
             self.record.replace_customizations(&custom.encode()?)?;
-            effects.recipe_changed = true;
+            if adjust.patches.is_empty() {
+                effects.recipe_changed = true;
+            } else if !finish && !input.back {
+                effects.decal_updates = adjust.patches.iter().map(|patch| patch.update(placement)).collect();
+            }
         }
+        // Return to the ordinary compositing order and make the last saved pose
+        // visible after leaving the active preview.
+        effects.recipe_changed |= finish || input.back;
         if finish {
             self.sounds.push(FeSoundRequest::Play("FE_SOUND_CORE_A_BUTTON"));
             let next = self.controller.finish_tattoo();

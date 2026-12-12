@@ -59,8 +59,48 @@ impl EditSkaterFrontend {
         let full_torso = key == 1 && placement::locations(part.model).is_some();
         self.logo_target = Some(Target { part, key, full_torso, native_deck });
         self.logo_zone = 0;
-        let next = self.controller.push(if full_torso { Menu::LogoLocation } else { Menu::LogoSources });
+        if full_torso {
+            let next = self.controller.push(Menu::LogoLocation);
+            self.controller.select_option(Row::LogoFront);
+            self.action(next, effects)
+        } else {
+            self.open_logo_sources(effects)
+        }
+    }
+
+    pub(super) fn open_logo_sources(&mut self, effects: &mut EditSkaterEffects) -> RecordResult<()> {
+        self.logo_source = match self.worn_graphic()? {
+            Some(Logo::Skate3(_)) => Row::LogoSkate3,
+            Some(Logo::Local(_)) => Row::LogoLocal,
+            _ => Row::LogoStock,
+        };
+        let next = self.controller.push(Menu::LogoSources);
         self.action(next, effects)
+    }
+
+    pub(super) fn graphic_uses_locations(&self) -> bool {
+        self.logo_target.is_some_and(|target| target.full_torso)
+    }
+
+    fn worn_graphic(&self) -> RecordResult<Option<Logo>> {
+        let Some(target) = self.logo_target else { return Ok(None) };
+        let custom = CharacterCustomizations::parse_prefix(self.record.customizations_bytes()?)?.0;
+        let stamp = custom.stamps.iter().find(|stamp| stamp.key == target.key);
+        Ok(if target.full_torso {
+            garment::read(stamp)[usize::from(self.logo_zone)].map(|graphic| graphic.logo)
+        } else {
+            stamp.map(Logo::from_stamp)
+        })
+    }
+
+    pub(super) fn select_worn_graphic(&mut self) -> RecordResult<()> {
+        let worn = self.worn_graphic()?.and_then(|logo| {
+            self.stamps.iter().position(|choice| choice.as_ref().is_some_and(|item| {
+                Logo::from_artwork(&item.path, item.material) == logo
+            }))
+        });
+        self.controller.set_part_count(self.stamps.len(), Some(worn.unwrap_or(0)));
+        Ok(())
     }
 
     pub(super) fn logo_sources(&mut self) {
@@ -71,7 +111,11 @@ impl EditSkaterFrontend {
         if self.graphics.iter().any(Option::is_some) {
             options.push(Row::LogoLocal);
         }
+        if !options.contains(&self.logo_source) {
+            self.logo_source = Row::LogoStock;
+        }
         self.controller.set_options(options);
+        self.controller.select_option(self.logo_source);
     }
 
     pub(super) fn logo_choice_list(&self) -> Vec<Option<StampChoice>> {
@@ -178,7 +222,7 @@ impl EditSkaterFrontend {
         let maximum = if target.native_deck { f32::from(placement::MAX_DECK_SCALE) / 100.0 } else { 5.0 };
         adjustment.inverse_scale = (adjustment.inverse_scale - axis(input.left_stick_y) * 0.1 * steps)
             .clamp(inverse_default / maximum, 15.0);
-        let rotation = f32::from(u8::from(input.bumpers[1])) - f32::from(u8::from(input.bumpers[0]));
+        let rotation = f32::from(u8::from(input.bumpers[0])) - f32::from(u8::from(input.bumpers[1]));
         adjustment.angle = (adjustment.angle + rotation * 0.01_f32.to_degrees() * steps).rem_euclid(360.);
         let mut placement = Placement {
             location, x: x.round() as i16, y: y.round() as i16,
@@ -202,7 +246,7 @@ impl EditSkaterFrontend {
             adjustment.pending_ms = 0;
             if let Some((asset, live)) = &adjustment.live {
                 let (image, origin, minimum) = live.preview(placement);
-                effects.decal_update = Some(crate::custom_graphics::DecalUpdate {
+                effects.decal_updates.push(crate::custom_graphics::DecalUpdate {
                     asset: *asset, origin, levels: crate::custom_graphics::mip_levels(image, minimum),
                 });
             } else {

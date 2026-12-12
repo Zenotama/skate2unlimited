@@ -30,7 +30,7 @@ pub(crate) struct EditSkaterEffects {
     pub recipe_changed: bool,
     pub finish: bool,
     pub gesture: Option<u32>,
-    pub decal_update: Option<crate::custom_graphics::DecalUpdate>,
+    pub decal_updates: Vec<crate::custom_graphics::DecalUpdate>,
 }
 pub(crate) struct EditSkaterFrontend {
     pub controller: EditSkaterController,
@@ -935,7 +935,11 @@ impl EditSkaterFrontend {
                     M::TattooThumbnails if tattoos::installed() => self.load_tattoo_designs()?,
                     M::TattooThumbnails | M::GraphicThumbnails => {
                         self.load_stamps()?;
-                        self.controller.set_part_count(self.stamps.len(), None);
+                        if m == M::GraphicThumbnails && self.logo_target.is_some() {
+                            self.select_worn_graphic()?;
+                        } else {
+                            self.controller.set_part_count(self.stamps.len(), None);
+                        }
                         if m == M::TattooThumbnails {
                             let i = self.vault.instance(
                                 STAMP_ZONE,
@@ -1137,8 +1141,7 @@ impl EditSkaterFrontend {
                 O::WearStylesGraphic => self.open_logo_options(e)?,
                 O::LogoFront | O::LogoBack | O::LogoLeft | O::LogoRight => {
                     self.logo_zone = o as u8 - O::LogoFront as u8;
-                    let a = self.controller.push(M::LogoSources);
-                    self.action(a, e)?;
+                    self.open_logo_sources(e)?;
                 }
                 O::LogoStock | O::LogoSkate3 | O::LogoLocal => {
                     self.logo_source = o;
@@ -2008,22 +2011,25 @@ impl EditSkaterFrontend {
             EditSkaterMenu::TattooThumbnails | EditSkaterMenu::GraphicThumbnails
         ) {
             for stamp in &self.stamps {
-                let description = if let Some(s) = stamp {
-                    if menu == EditSkaterMenu::GraphicThumbnails {
-                        "ID_CUSTOM_LOGO".into()
+                let (title, description) = if let Some(s) = stamp {
+                    (s.description.clone(), s.description.clone())
+                } else if menu == EditSkaterMenu::GraphicThumbnails && self.logo_target.is_some() {
+                    let description = if self.graphic_uses_locations() {
+                        "#Remove the graphic from this location."
                     } else {
-                        s.description.clone()
-                    }
+                        "#Remove the graphic from this item."
+                    };
+                    ("#None".into(), description.into())
                 } else {
-                    if menu == EditSkaterMenu::GraphicThumbnails {
+                    let label = if menu == EditSkaterMenu::GraphicThumbnails {
                         "ID_CAC_REMOVE_STICKER"
                     } else {
                         "ID_CAC_REMOVE_TATTOO"
-                    }
-                    .into()
+                    };
+                    (label.into(), label.into())
                 };
                 rows.push(EditSkaterRow {
-                    title: description.clone(),
+                    title,
                     description,
                     texture: Some(
                         stamp
@@ -2270,6 +2276,12 @@ impl EditSkaterFrontend {
             "#Pick Color"
         } else if tattoos::installed() && menu.is_tattoo_menu() {
             self.tattoo_gallery_title()
+        } else if menu == EditSkaterMenu::GraphicThumbnails && self.logo_target.is_some() {
+            match self.logo_source {
+                EditSkaterOption::LogoSkate3 => "#Skate 3 Logos",
+                EditSkaterOption::LogoLocal => "#Custom Graphics",
+                _ => "#Skate 2 Logos",
+            }
         } else if menu == EditSkaterMenu::PartThumbnails {
             self.controller
                 .category
