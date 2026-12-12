@@ -4,11 +4,13 @@ use super::{
     EditSkaterInput, EditSkaterMenu as Menu, EditSkaterOption as Row, EditSkaterRow, FeSoundRequest,
     RecordResult, STAMP_ZONE, StampChoice, word,
 };
+use crate::ui::edit_skater::TattooPreviewCamera;
 use crate::unlimited_tattoos::{self as tattoos, Design, placement::Drag};
 
 #[derive(Default)]
 pub(super) struct Editor {
     zone: u8,
+    camera: Option<TattooPreviewCamera>,
     source: usize,
     designs: Vec<tattoos::Choice>,
     adjustment: Option<Adjustment>,
@@ -30,7 +32,21 @@ impl EditSkaterFrontend {
         self.controller.set_options(rows);
     }
 
+    pub(super) fn tattoo_camera(&self) -> Option<TattooPreviewCamera> {
+        match self.controller.menu() {
+            Menu::TattooSources | Menu::TattooThumbnails | Menu::TattooAdjust => self.tattoos.camera,
+            _ => None,
+        }
+    }
+
     pub(super) fn enter_tattoo_region(&mut self, row: usize, effects: &mut EditSkaterEffects) -> RecordResult<()> {
+        self.tattoos.camera = match row {
+            2 | 3 => Some(TattooPreviewCamera::Legs),
+            6 => Some(TattooPreviewCamera::Face),
+            7 => Some(TattooPreviewCamera::Neck),
+            8 | 9 => Some(TattooPreviewCamera::Hands),
+            _ => None,
+        };
         if let Some(&key) = self.stamp_zones.get(row) {
             let instance = self.vault.instance(STAMP_ZONE, key);
             self.stamp_zone = Some(key);

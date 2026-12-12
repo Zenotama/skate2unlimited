@@ -25,6 +25,7 @@ pub(crate) struct PedestrianPresentationPose {
     commands: Arc<Mutex<FaceCommands>>,
     previous_post_adjust_bones:[i8;6],
     skate1_playback: Option<crate::skate1_city::pedestrian::Actor>,
+    skate1_pose: Option<Arc<[crate::animation::AnimationMatrix]>>,
 }
 impl PedestrianPresentationPose {
     fn new(playback:&Arc<Mutex<FacePlaybackData>>,scene:Arc<CharacterScene>,
@@ -48,7 +49,7 @@ impl PedestrianPresentationPose {
         };hierarchy.parents.len()]).map_err(|e|format!("{e:?}"))?;
         post_adjust.complete_sync().map_err(|e|format!("{e:?}"))?;
         Ok(Self{palette:Arc::new(Mutex::new(palette)),pose,post_adjust,commands,marquee,
-            previous_post_adjust_bones:[-1;6], skate1_playback: None})
+            previous_post_adjust_bones:[-1;6], skate1_playback: None, skate1_pose: None})
     }
 
     /// UpdateFromReplayData82809d98 clears previous rotations then decodes
@@ -215,10 +216,11 @@ impl super::super::SelectedRecipeFrame<'_>{
             let pose=presentation.pose.matrices().map_err(|e|format!("pedestrian PRES pose: {e:?}"))?
                 .ok_or("pedestrian PRES extraction not synchronized")?;
             let mut palette=presentation.palette.lock().map_err(|_|"pedestrian PRES palette lock")?;
-            let authored = crate::skate1_city::pedestrian::pose(
+            presentation.skate1_pose = crate::skate1_city::pedestrian::pose(
                 &mut presentation.skate1_playback, &palette.scene().schema_name, &transform, id,
-            ).filter(|matrices| matrices.len() == pose.len());
-            palette.update_bone_transforms(authored.as_deref().unwrap_or(&pose)).map_err(|e|e.to_string())?;
+            ).filter(|matrices| matrices.len() == pose.len()).map(Arc::from);
+            palette.update_bone_transforms(presentation.skate1_pose.as_deref().unwrap_or(&pose))
+                .map_err(|e|e.to_string())?;
             palette.pack_for_upload(transform).map_err(|e|e.to_string())?;
         }
         Ok(())
@@ -443,11 +445,18 @@ pub(crate) fn pedestrian_visuals(world:&PhysicalAssemblyWorld,
             .character_hierarchy_snapshot().ok_or("pedestrian LOD hierarchy not parsed")?;
         let mut transform=std::array::from_fn(|i|core.transform[i/4][i%4]);transform[15]=1.;
         let placement=PedestrianPlacement::new(transform,local_bounds);
+        // LOD changes and replay must reuse the pose that reached the live
+        // palette. Only Skate 2 actors use the extracted stock tree here.
+        let pose = if let Some(authored) = &presentation.skate1_pose {
+            Some(Arc::clone(authored))
+        } else {
+            presentation.pose.matrices().map_err(|e|format!("pedestrian LOD pose: {e:?}"))?.map(Arc::from)
+        };
         visuals.push(SelectedPedestrianVisual{entity_id:id,recipe_id:core.recipe_id,model_key:core.model_key,
             spawn_opacity:if presentation.marquee.is_some(){0.}else{1.},
             palette:Arc::clone(&presentation.palette),colours,irradiance,material_lod_distance:distances[0],
             geometry_lod_squared:distances.map(|value|value*value),hierarchy,
-            pose:presentation.pose.matrices().map_err(|e|format!("pedestrian LOD pose: {e:?}"))?.map(Arc::from),transform,
+            pose,transform,
             local_bounds,bounds_center:placement.bounds_center,simulation_center_velocity:velocity,
             world_bounds:placement.world_bounds,
             opacity_parameters:crate::LivingWorldOpacityParameters::try_read(model).map_err(|e|e.to_string())?,

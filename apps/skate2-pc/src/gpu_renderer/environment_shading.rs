@@ -1036,7 +1036,7 @@ impl EnvironmentPipelines {
             });
         let proxy_world_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("proxyworld.fx"),
-            source: wgpu::ShaderSource::Wgsl(format!("{common}{PROXY_WORLD}").into()),
+            source: wgpu::ShaderSource::Wgsl(format!("{common}{SKATE1_WORLD_COLOUR}{PROXY_WORLD}").into()),
         });
         let s3_pipeline_layout = |label, layout: &wgpu::BindGroupLayout| {
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -3310,6 +3310,8 @@ struct PsIn {
     @location(0) uv: vec2<f32>,
     @location(1) fog: vec4<f32>,
     @location(2) @interpolate(flat) material: vec4<f32>,
+    @location(3) world_xz: vec2<f32>,
+    @location(4) @interpolate(flat) skate1: f32,
 }
 
 // proxyworld.fx:10 defaultVS as proxyworld_defaultVS.vpo compiled it: oPos is
@@ -3319,6 +3321,7 @@ struct PsIn {
 @vertex fn defaultVS(
     @location(0) position: vec3<f32>,
     @location(1) uv: vec2<f32>,
+    @location(7) lightmap_dot: vec4<f32>,
     @location(11) m_params: vec4<f32>
 ) -> PsIn {
     var output: PsIn;
@@ -3326,6 +3329,8 @@ struct PsIn {
     output.uv = uv;
     output.fog = compute_fog_factor(position);
     output.material = m_params;
+    output.world_xz = position.xz;
+    output.skate1 = lightmap_dot.w;
     return output;
 }
 
@@ -3334,8 +3339,20 @@ struct PsIn {
 // (c3.y), then PS_Fog_Bloom_Tone with g_envattributes[2].x (c2.x); every
 // output lane is the square root.
 @fragment fn defaultPS(input: PsIn) -> @location(0) vec4<f32> {
+    let city = input.skate1 < 0.0;
+    // The Skate 1 ASI clips the coarse city mesh around the streamed 200 m
+    // tile grid. Nearby full geometry supplies the façades and streets.
+    if city {
+        let centre = floor(globals.view_position.xz / 200.0) * 200.0 + vec2<f32>(100.0);
+        if all(abs(input.world_xz - centre) < vec2<f32>(500.0)) {
+            discard;
+        }
+    }
     let diffuse = textureSample(i_diffuse, pass_reset_sampler, input.uv);
     let out_colour = vec4<f32>(diffuse.rgb * diffuse.rgb, diffuse.a);
+    if city {
+        return skate1_surface_output(out_colour, input.world_xz);
+    }
     return fog_bloom_tone(out_colour * input.material.y, input.fog, globals.envattributes2.x);
 }
 ";

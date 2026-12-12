@@ -471,14 +471,19 @@ pub fn own_presentation_arena(
     let mut unsupported_glass = std::collections::BTreeSet::new();
     let mut glass_without_decal = std::collections::BTreeSet::new();
     for mesh in &mut owned.meshes {
-        if mesh.material.and_then(|index| owned.materials.get(index)).is_some_and(|material| {
+        let material = mesh.material.and_then(|index| owned.materials.get(index));
+        if material.is_some_and(|material| material.channels.iter()
+            .any(|channel| channel.shader_input == "skate1SignalDiffuse"))
+        {
+            crate::skate1_city::materials::prepare_signal_geometry(&mut mesh.geometry);
+        }
+        if material.is_some_and(|material| {
             material.effect.as_ref().is_some_and(|effect| effect.serialized_name.starts_with("character.livingworld_vehicles"))
                 && crate::skate1_city::materials::vehicle(&material.channels)
         }) {
             crate::skate1_city::materials::prepare_vehicle_geometry(&mut mesh.geometry);
         }
-        if let Some(index) = mesh.material
-            && let Some(material) = owned.materials.get(index)
+        if let (Some(index), Some(material)) = (mesh.material, material)
             && material.channels.iter().any(|channel| channel.shader_input == crate::skate1_city::glass::MARKER)
         {
             let decal = material.channels.iter().any(|channel| channel.shader_input == "skate1GlassDecal");
@@ -495,6 +500,7 @@ pub fn own_presentation_arena(
     for index in glass_without_decal {
         owned.materials[index].channels.retain(|channel| channel.shader_input != "skate1GlassDecal");
     }
+    crate::skate1_city::materials::hide_occlusion_geometry(&mut owned);
     Ok(owned)
 }
 

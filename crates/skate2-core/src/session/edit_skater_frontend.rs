@@ -2309,6 +2309,7 @@ impl EditSkaterFrontend {
             help_y: help_y.into(),
             grip_view: self.board_grip_view(),
             face_preview: self.controller.selected_option() == Some(EditSkaterOption::FacialAnimation),
+            tattoo_camera: self.tattoo_camera(),
             graphic_preview: (menu == EditSkaterMenu::GraphicSlot).then(|| self.graphics[self.graphic_slot].clone()).flatten(),
             colour_picker: self.colour_picker_view(),
             cash_popup: self.shop.not_enough_cash,

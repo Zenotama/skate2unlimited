@@ -12,7 +12,10 @@ use crate::{
 };
 use skate2_core::{
     edit_skater_character::EditSkaterCharacter,
-    ui::edit_skater_presentation::{EditSkaterAnimation, EditSkaterPresentationAttributes, EditorRotation},
+    ui::{
+        edit_skater::{EditSkaterView, TattooPreviewCamera},
+        edit_skater_presentation::{EditSkaterAnimation, EditSkaterCamera, EditSkaterPresentationAttributes, EditorRotation},
+    },
 };
 use skate2_core::{
     mounted_character_scene::{own_presentation_arena, own_texture_arena},
@@ -33,6 +36,7 @@ pub(crate) struct EditSkaterRoomView {
     live_decals: std::collections::BTreeMap<u64, Vec<crate::gpu_renderer::GpuTexture>>,
     recipe: Option<Arc<skate2_formats::recipe::CharacterRecipe>>,
     previous: Instant,
+    camera_blend: Option<StandingCameraBlend>,
     male: bool,
     csm: std::collections::BTreeMap<u64, crate::render_shadows::CsmAttributes>,
     local_bounds: Option<[[f32; 3]; 2]>,
@@ -59,6 +63,7 @@ impl EditSkaterRoomView {
             live_decals: Default::default(),
             recipe: None,
             previous: now,
+            camera_blend: None,
             male,
             csm: Default::default(),
             local_bounds: None,
@@ -78,9 +83,8 @@ impl EditSkaterRoomView {
         body_key: u64,
         camera_key: u64,
         gesture: Option<u32>,
-        grip_view: bool,
         turn: f32,
-        face_preview: bool,
+        editor_view: &EditSkaterView,
         near: f32,
     ) -> RenderResult<()> {
         if male != self.male || self.animation.idle_bank_changed() {
@@ -92,9 +96,9 @@ impl EditSkaterRoomView {
             self.male = male;
         }
         self.animation.set_skate3_gesture_preview(gesture)?;
-        self.animation.set_board_grip_view(grip_view);
-        self.animation.set_face_preview(face_preview);
-        let board = grip_view || camera_key == 0xa9a4_a1c4_34a3_e055;
+        self.animation.set_board_grip_view(editor_view.grip_view);
+        self.animation.set_face_preview(editor_view.face_preview);
+        let board = editor_view.grip_view || camera_key == 0xa9a4_a1c4_34a3_e055;
         self.animation.set_rotation(if board {
             EditorRotation { skater: 0.0, board: turn }
         } else {
@@ -103,7 +107,9 @@ impl EditSkaterRoomView {
         const STANDING: u64 = 0xad45_4a0e_cd0e_2edf;
         let standing = !board && matches!(body_key, 0xb5c3_cac4_b3dc_0165 | 0xe986_20ed_39c8_3b7a);
         let body = self.attributes.body(if standing { STANDING } else { body_key })?;
-        let shot = if board { None } else { standing_shot(camera_key, face_preview) };
+        let shot = if board { None } else {
+            standing_shot(camera_key, editor_view.face_preview, editor_view.tattoo_camera)
+        };
         let mut camera = self.attributes.camera(if standing || shot.is_some() { STANDING } else { camera_key })?;
         if let Some([distance, height, pitch]) = shot {
             let dx = camera.look_position[0] - camera.position[0];
@@ -115,6 +121,9 @@ impl EditSkaterRoomView {
                 camera.look_position = [0.5 + side * forward_z, height, 0.3 - side * forward_x];
                 camera.position = [camera.look_position[0] - distance * forward_x, height + pitch, camera.look_position[2] - distance * forward_z];
             }
+        }
+        if !board {
+            StandingCameraBlend::sample(&mut self.camera_blend, &mut camera, now);
         }
         let projection = self.attributes.project_camera(&camera, near)?;
         let dt = now.saturating_duration_since(self.previous).as_secs_f32();
@@ -298,15 +307,62 @@ impl EditSkaterRoom {
     }
 }
 
-fn standing_shot(camera: u64, face: bool) -> Option<[f32; 3]> {
+struct StandingCameraBlend {
+    from: [[f32; 3]; 2],
+    target: [[f32; 3]; 2],
+    shown: [[f32; 3]; 2],
+    started: Instant,
+    last_frame: Instant,
+}
+
+impl StandingCameraBlend {
+    /// The Animations ASI blends position and aim over 200 ms. A room
+    /// re-entry or a gap over 450 ms starts directly at the selected shot.
+    fn sample(state: &mut Option<Self>, camera: &mut EditSkaterCamera, now: Instant) {
+        let target = [camera.position, camera.look_position];
+        if state.as_ref().is_none_or(|blend| now.saturating_duration_since(blend.last_frame).as_millis() > 450) {
+            *state = Some(Self { from: target, target, shown: target, started: now, last_frame: now });
+        }
+        let blend = state.as_mut().expect("standing camera blend initialized");
+        if blend.target != target {
+            if std::env::var_os("SKATE2_TRACE_EDITOR_CAMERA").is_some() {
+                eprintln!("Edit Skater standing camera target: position {:?}, aim {:?}", target[0], target[1]);
+            }
+            blend.from = blend.shown;
+            blend.target = target;
+            blend.started = now;
+        }
+        blend.last_frame = now;
+        let t = (now.saturating_duration_since(blend.started).as_secs_f32() / 0.20).min(1.0);
+        let eased = t * t * (3.0 - 2.0 * t);
+        blend.shown = if t >= 1.0 { blend.target } else {
+            std::array::from_fn(|row| std::array::from_fn(|axis| {
+                let from = blend.from[row][axis];
+                from + (blend.target[row][axis] - from) * eased
+            }))
+        };
+        [camera.position, camera.look_position] = blend.shown;
+    }
+}
+
+fn standing_shot(camera: u64, face: bool, tattoo: Option<TattooPreviewCamera>) -> Option<[f32; 3]> {
     let face_shot = [0.95, 1.60, 0.02];
+    let leg_shot = [1.67, 0.57, 0.23];
+    if let Some(tattoo) = tattoo {
+        return Some(match tattoo {
+            TattooPreviewCamera::Face => face_shot,
+            TattooPreviewCamera::Legs => leg_shot,
+            TattooPreviewCamera::Neck => [1.05, 1.41, 0.04],
+            TattooPreviewCamera::Hands => [1.23, 0.92, 0.05],
+        });
+    }
     if face {
         return Some(face_shot);
     }
     Some(match camera {
         0x2567_99dc_a03f_926d => [1.19, 1.66, 0.20],
         0x1cdb_c33d_837b_77bf => [1.64, 1.20, 0.03],
-        0xdb2f_5ed8_1cbd_0eeb => [1.67, 0.57, 0.23],
+        0xdb2f_5ed8_1cbd_0eeb => leg_shot,
         0xbfa9_1a11_ec02_8d11 => [0.99, 0.20, 0.26],
         0x1b01_2076_1b96_12cb | 0x3eab_49a4_31ab_6160 => [1.57, 0.95, 0.06],
         0x3d35_b410_f999_f142 => [1.10, 1.38, 0.07],

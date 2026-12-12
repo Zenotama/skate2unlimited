@@ -1750,6 +1750,15 @@ pub struct EditSkaterRow {
     pub is_new: bool,
     pub colours: Vec<[u8; 3]>,
 }
+/// Standing camera used while choosing or adjusting a tattoo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TattooPreviewCamera {
+    Face,
+    Legs,
+    Neck,
+    Hands,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct EditSkaterView {
     pub gender_confirmation: Option<usize>,
@@ -1774,6 +1783,7 @@ pub struct EditSkaterView {
     /// PC port: Edit Griptape's menu is up: the deck shows its top face.
     pub grip_view: bool,
     pub face_preview: bool,
+    pub tattoo_camera: Option<TattooPreviewCamera>,
     pub graphic_preview: Option<std::sync::Arc<crate::custom_graphics::Image>>,
     /// PC port: the open colour picker.
     pub colour_picker: Option<ColourPickerView>,

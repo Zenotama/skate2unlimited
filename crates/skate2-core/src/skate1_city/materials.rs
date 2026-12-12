@@ -1,4 +1,5 @@
 //! Bind the converted city's channels to the native renderer.
+use crate::presentation::{PresentationArena, PresentationMaterialValue};
 use skate2_formats::{
     material::{MaterialChannel, MaterialChannelValue, RenderMaterialData},
     render::{NativeMeshGeometry, NativeVertexAttribute, NativeVertexAttributeValues,
@@ -110,6 +111,71 @@ pub(crate) fn adapt(decoded: &mut RenderMaterialData) {
         material.channel_count = channels.len() - material.first_channel_index;
     }
     decoded.channels = channels;
+}
+
+/// The ASI joined the converted signal's decal coordinates to TEXCOORD0,
+/// which the Skate 2 decal shader reads as two UV pairs.
+pub(crate) fn prepare_signal_geometry(geometry: &mut NativeMeshGeometry) {
+    let base = geometry.attributes.iter().position(|attribute| attribute.semantic == VertexSemantic::TextureCoordinate(0));
+    let decal = geometry.attributes.iter().find(|attribute| attribute.semantic == VertexSemantic::TextureCoordinate(2));
+    let (Some(base), Some(decal)) = (base, decal) else { return };
+    let (NativeVertexAttributeValues::Float2(base_uv), NativeVertexAttributeValues::Float2(decal_uv)) =
+        (&geometry.attributes[base].values, &decal.values) else { return };
+    if base_uv.len() == decal_uv.len() {
+        let joined = base_uv.iter().zip(decal_uv).map(|(&[u, v], &[s, t])| [u, v, s, t]).collect();
+        geometry.attributes[base].values = NativeVertexAttributeValues::Float4(joined);
+    }
+}
+
+/// The city's converter identifies occluder materials by their effect name.
+/// Keep pure occluders on the existing OccTest entity path and remove only
+/// the occluder meshes from mixed models, preserving island order.
+pub(crate) fn hide_occlusion_geometry(arena: &mut PresentationArena) {
+    let hidden = |index: usize| {
+        matches!(arena.materials.get(index).and_then(|material| material.channels.get(1))
+            .map(|channel| &channel.value),
+            Some(PresentationMaterialValue::Raster { stream_name, .. }) if stream_name == "skate1occlusion.default")
+    };
+    if !(0..arena.materials.len()).any(hidden) {
+        return;
+    }
+    let mut models_hidden = 0;
+    let mut meshes_removed = 0;
+    for model in &mut arena.models {
+        let keeps = |mesh: &crate::presentation::PresentationModelMesh| {
+            !mesh.material.is_some_and(hidden)
+        };
+        if model.meshes.iter().all(keeps) {
+            continue;
+        }
+        if model.meshes.iter().any(keeps) {
+            let keep: Vec<_> = model.meshes.iter().map(keeps).collect();
+            retain_islands(&mut model.island_bounding_boxes, &keep);
+            retain_islands(&mut model.island_areas, &keep);
+            retain_islands(&mut model.meshes, &keep);
+            meshes_removed += keep.len() - model.meshes.len();
+        } else {
+            let name = "testCube1_1000".into();
+            if let Some(first) = model.bone_names.first_mut() {
+                *first = name;
+            } else {
+                model.bone_names.push(name);
+            }
+            models_hidden += 1;
+        }
+    }
+    if (models_hidden > 0 || meshes_removed > 0)
+        && std::env::var_os("SKATE2_TRACE_SKATE1_CITY").is_some()
+    {
+        eprintln!("Skate 1 San Vanelona: hid {models_hidden} occlusion models and {meshes_removed} occlusion meshes");
+    }
+}
+
+fn retain_islands<T>(entries: &mut Vec<T>, keep: &[bool]) {
+    if entries.len() == keep.len() {
+        let mut flags = keep.iter().copied();
+        entries.retain(|_| flags.next().expect("one flag per entry"));
+    }
 }
 
 pub(crate) fn prepare_vehicle_geometry(geometry: &mut NativeMeshGeometry) {

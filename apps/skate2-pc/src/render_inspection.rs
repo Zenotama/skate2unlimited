@@ -1439,10 +1439,13 @@ fn environment_material(
         else {
             return Ok(Err(format!("{effect:?}: m_params unresolved")));
         };
-        let instance = InstanceMaterial {
+        let mut instance = InstanceMaterial {
             m_params,
             ..InstanceMaterial::default()
         };
+        if find("skate1ProxyDiffuse").is_some() {
+            instance.lightmap_dot[3] = -1.0;
+        }
         return Ok(material_binding(effect, identities, &textures, bindings)?
             .map(|binding| (binding, instance)));
     }
