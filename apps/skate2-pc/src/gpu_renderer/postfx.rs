@@ -444,16 +444,24 @@ impl PostFx {
         assets: &Assets,
         frame: &Frame,
         dt: f32,
+        lighting_preview: bool,
     ) -> RenderResult<()> {
         let key = if assets.cubes.contains_key(&frame.cube) {
             frame.cube
+        } else if frame.lighting.is_some()
+            && self.current_cube & !0xff == crate::unlimited_lighting::GRADE_BASE
+        {
+            DEFAULT_CUBE
         } else if self.current_cube != 0 {
             self.current_cube
         } else {
             DEFAULT_CUBE
         };
-        let initial = self.current_cube == 0;
-        if initial {
+        // SkateLighting reloads the cube immediately while its live preview is open.
+        let preview_reload = lighting_preview && frame.lighting.is_some()
+            && (self.current_cube != key || self.target_cube != key)
+            && assets.cubes.contains_key(&key);
+        if self.current_cube == 0 || preview_reload {
             let texels = assets.cubes.get(&key).ok_or("PostFX initial cube absent")?;
             self.current_cube = key;
             self.target_cube = key;
@@ -537,8 +545,16 @@ impl PostFx {
         frame: &Frame,
         deck_ao: Option<&super::deck_ao::DeckAoFrame>,
         eye: Option<&super::stereoscopy::Eye>,
+        lighting_preview: bool,
     ) -> RenderResult<()> {
         use skate2_core::skate1_city::visuals;
+        // SkateLighting's record hook (PC v0.3.7 RVA 0xb1a200) selects the
+        // saved cube even for cinematic frames, after ICE chooses its inputs.
+        let mut lighting_frame = *frame;
+        let lighting_assets = frame.lighting
+            .and_then(|prefs| crate::unlimited_lighting::postfx(assets, &mut lighting_frame, prefs));
+        let assets = lighting_assets.as_ref().unwrap_or(assets);
+        let frame = &lighting_frame;
         // The ASI's frame hook (PC v0.3.7 RVA 0x6de82f) runs after ICE and
         // challenge effects are resolved. Its stage hooks still run for the
         // shared bloom passes when the frame uses a cinematic grade.
@@ -617,7 +633,7 @@ impl PostFx {
         } else {
             self.online_exposure = Some(self.exposure);
         }
-        self.update_cube(queue, assets, frame, dt)?;
+        self.update_cube(queue, assets, frame, dt, lighting_preview)?;
         if self.serial % 240 == 0 && std::env::var_os("SKATE2_TRACE_POSTFX").is_some() {
             eprintln!("postfx frame={} exposure={} luminance={:?} input={frame:?} current_cube={:016x} target_cube={:016x} blend={} matrix={:?}",
                 self.serial, self.exposure, self.luminance, self.current_cube,

@@ -3774,6 +3774,7 @@ impl LiveSkatingClient {
         let options_menu = self.session.options_snapshot();
         renderer.set_display_settings(diagnostic_display(options_menu.values, self.completed_frames));
         renderer.set_cutscene_postfx(self.session.cutscene_postfx_active());
+        renderer.set_lighting_preview(options_menu.page.lighting_preview());
         view.set_options_menu(options_menu)?;
         // PC port: the pads' next samples take the stick settings as the Stick Settings rows have
         // them, whose pages show the playing controller's sticks as its pad reports them.

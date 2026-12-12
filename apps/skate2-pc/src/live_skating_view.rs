@@ -1591,7 +1591,7 @@ mod tests {
             hom: None,
             ice: None,
             fe_online_menu: false,
-            luminance_scale: 1.0, city: None,
+            luminance_scale: 1.0, city: None, lighting: None,
             white_fade: 0.0,
         };
         let mut nis = skate2_core::nis::manager::NisView { bloom_to_white: 0.25, ..Default::default() };
@@ -1625,7 +1625,7 @@ mod tests {
             hom: None,
             ice: None,
             fe_online_menu: false,
-            luminance_scale: 1.0, city: None,
+            luminance_scale: 1.0, city: None, lighting: None,
             white_fade: 0.0,
         };
         let mut half = frame;
@@ -1666,7 +1666,7 @@ mod tests {
             hom: None,
             ice: None,
             fe_online_menu: false,
-            luminance_scale: 1.0, city: None,
+            luminance_scale: 1.0, city: None, lighting: None,
             white_fade: 0.0,
         };
         let near = Grade { brightness: 0.0, contrast: 1.0, midpoint: 0.5, saturate: -0.6957, colour: [1.0, 0.57, 0.49] };

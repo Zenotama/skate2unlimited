@@ -90,6 +90,12 @@ pub enum Page {
     Weather,
 }
 
+impl Page {
+    pub const fn lighting_preview(self) -> bool {
+        matches!(self, Self::PostFx | Self::Lighting(_))
+    }
+}
+
 /// The Video Settings screen `OnMenuSelect` (`0x826871a0`) opens: `VideoSettingsMainMenu` in
 /// the front end, `VideoSettingsFreeskate` in a free skate game (`GameBackEnd::IsFreeSkateMode`),
 /// `VideoSettings` in any other. The online variants need the rebroadcaster.

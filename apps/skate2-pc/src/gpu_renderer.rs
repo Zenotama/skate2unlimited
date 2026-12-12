@@ -376,6 +376,7 @@ pub struct GpuRenderer {
     /// The monitor's refresh interval and when it was read.
     refresh: Option<(Instant, Duration)>,
     display_settings: std::cell::Cell<skate2_core::ui::options::PcDisplaySettings>,
+    lighting_preview: std::cell::Cell<bool>,
     /// The Resolution Scale (percent) the scene's depth, colour and PostFX targets are built
     /// at: 100 while a frame has no final blit to bring a scaled scene to the window, or when
     /// the GPU could not allocate `scale_requested`.
@@ -450,6 +451,9 @@ impl GpuRenderer {
     }
     pub(crate) fn set_display_settings(&self, settings: skate2_core::ui::options::PcDisplaySettings) {
         self.display_settings.set(settings);
+    }
+    pub(crate) fn set_lighting_preview(&self, active: bool) {
+        self.lighting_preview.set(active);
     }
     /// A cutscene's post-fx is active (`mICEPostfxActive`, `Scene::Init` to `Scene::Purge`).
     /// Both ends fall under the NIS fades, so turning PostFX on for it does not show.
@@ -773,6 +777,7 @@ impl GpuRenderer {
             pip_composite,
             pip_targets: None,
             display_settings: Default::default(),
+            lighting_preview: Default::default(),
             resolution_scale: 100,
             scale_requested: 100,
             cutscene_postfx: Default::default(),
@@ -1652,7 +1657,7 @@ impl GpuRenderer {
                 self.final_pass.as_mut().expect("initialized final pass").record_weather(&self.device,&self.queue,&mut encoder,map,frame,settings.postfx)?;
             }
             if let Some((assets,frame))=scene.postfx.as_ref().filter(|_| settings.postfx) {
-                self.final_pass.as_mut().expect("initialized final pass").record_postfx(&self.device,&self.queue,&mut encoder,assets,frame,scene.deck_ao.as_ref(),eye)?;
+                self.final_pass.as_mut().expect("initialized final pass").record_postfx(&self.device,&self.queue,&mut encoder,assets,frame,scene.deck_ao.as_ref(),eye,self.lighting_preview.get())?;
             } else if let (Some((assets,frame)),Some(deck_ao),None)=(scene.postfx.as_ref(),scene.deck_ao.as_ref(),eye) {
                 // The deck shadow belongs to the scene, so turning PostFX off keeps it.
                 self.final_pass.as_mut().expect("initialized final pass").record_deck_ao(&self.device,&self.queue,&mut encoder,assets,frame,deck_ao);

@@ -236,14 +236,24 @@ impl SettingsMovie {
         };
         let knob = on_knob(&state);
         let was_knob = previous.page == state.page && on_knob(previous);
-        if previous.page != state.page || knob != was_knob {
+        let on_postfx_row = |snapshot: &Snapshot| {
+            snapshot.page == Page::Display
+                && snapshot.rows().get(snapshot.selected) == Some(&Row::PostFxMenu)
+        };
+        if previous.page != state.page || knob != was_knob
+            || on_postfx_row(&state) != on_postfx_row(previous)
+        {
             if previous.page != state.page {
                 let title = state.title();
                 let title = if title.starts_with("ID_") { assets.localize(title)? } else { title.into() };
                 letterbox.set_title(&title)?;
             }
             // GetButtonHelpTextA 0x82644128 names A only over `option` rows.
-            let help: &[(&str, &str)] = if rows.first().is_some_and(|row| row.kind == "option") {
+            let help: &[(&str, &str)] = if matches!(state.page, Page::Lighting(_)) {
+                &[("B", "ID_COMMON_BACK"), ("X", "#Reset Page")]
+            } else if on_postfx_row(&state) || (state.page != Page::Display
+                && rows.first().is_some_and(|row| row.kind == "option"))
+            {
                 &[("B", "ID_COMMON_BACK"), ("A", "ID_COMMON_SELECT")]
             } else if knob {
                 &[("B", "ID_COMMON_BACK"), ("X", "#Reset to Default")]

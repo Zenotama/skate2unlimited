@@ -321,8 +321,9 @@ impl FinalPass {
     #[expect(clippy::too_many_arguments, reason = "the frame's PostFX inputs")]
     pub(super) fn record_postfx(&mut self,device:&wgpu::Device,queue:&wgpu::Queue,
         encoder:&mut wgpu::CommandEncoder,assets:&crate::render_postfx::Assets,frame:&crate::render_postfx::Frame,
-        deck_ao:Option<&super::deck_ao::DeckAoFrame>,eye:Option<&super::stereoscopy::Eye>)->RenderResult<()> {
-        self.postfx.record(device,queue,encoder,&self.scene,self.format,assets,frame,deck_ao,eye)
+        deck_ao:Option<&super::deck_ao::DeckAoFrame>,eye:Option<&super::stereoscopy::Eye>,
+        lighting_preview:bool)->RenderResult<()> {
+        self.postfx.record(device,queue,encoder,&self.scene,self.format,assets,frame,deck_ao,eye,lighting_preview)
     }
 
     /// `RenderAOBoxes` on the scene a frame drew without PostFX.

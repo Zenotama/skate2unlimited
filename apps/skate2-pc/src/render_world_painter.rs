@@ -217,7 +217,7 @@ impl WorldPainterBlend {
             exposure: std::array::from_fn(|i|self.exposure[i].update(dt)),
             cube, dt, updated_at: now, cinematic: false, camera_planes: None, hom: None, final_mult: [1.; 4], keep_matrices: false, tazer: false, ice: None,
             fe_online_menu: false,
-            luminance_scale: environment.luminance_scale, city: None,
+            luminance_scale: environment.luminance_scale, city: None, lighting: None,
             white_fade: 0.,
         }
     }

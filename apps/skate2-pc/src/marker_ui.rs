@@ -908,7 +908,11 @@ impl MarkerUi {
             // main.swf's gSubtitle precedes loaded screen layers.
             flatten_projected(&self.assets,&self.subtitle.root,IDENTITY,Colour::default(),renderer.dimensions(),&mut overlay,true,None)?;
         }
-        for clip in [&self.dimmer.clip,&self.settings.root,&self.dlc.root] {
+        // SkateLighting hides the running dimmer movie while showing the live preview.
+        if !self.settings.state.page.lighting_preview() {
+            flatten_projected(&self.assets,&self.dimmer.clip,IDENTITY,Colour::default(),renderer.dimensions(),&mut overlay,true,None)?;
+        }
+        for clip in [&self.settings.root,&self.dlc.root] {
             flatten_projected(&self.assets,clip,IDENTITY,Colour::default(),renderer.dimensions(),&mut overlay,true,None)?;
         }
         let mut reel_screens=[(Screen::SkateReelGeneral,&self.skate_reel[1].root,&self.skate_reel[1].popup),

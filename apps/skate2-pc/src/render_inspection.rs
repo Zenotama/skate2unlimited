@@ -810,13 +810,11 @@ impl RenderWindowClient for Inspection {
             }
             postfx.city = Some(lens);
         }
-        let assets = &self.environment.postfx;
-        scene.postfx = Some(if let Some(prefs) = lighting.filter(|_| !city) {
+        postfx.lighting = lighting.filter(|_| !city);
+        if let Some(prefs) = postfx.lighting {
             crate::unlimited_lighting::atmosphere(&mut self.frame_environment, prefs);
-            crate::unlimited_lighting::postfx(assets, postfx, prefs)
-        } else {
-            (assets.clone(), postfx)
-        });
+        }
+        scene.postfx = Some((self.environment.postfx.clone(), postfx));
         // Object transforms and colors are fixed per generation; camera and
         // WorldPainter blends change, uploaded once per frame.
         scene

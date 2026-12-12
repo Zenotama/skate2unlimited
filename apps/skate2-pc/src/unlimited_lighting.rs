@@ -22,7 +22,7 @@ struct Pack {
     grades: Vec<Arc<[u8]>>,
 }
 
-const GRADE_BASE: u64 = 0x534b_4154_454c_0000;
+pub(crate) const GRADE_BASE: u64 = 0x534b_4154_454c_0000;
 
 fn data() -> Option<&'static Pack> {
     static DATA: OnceLock<Option<Pack>> = OnceLock::new();
@@ -183,38 +183,41 @@ pub(crate) fn atmosphere(frame: &mut FrameEnvironment, prefs: Preferences) {
     frame.sky_params[0][1] *= prefs.factor(S::SkyBrightness);
 }
 
-pub(crate) fn postfx(assets: &Arc<Assets>, mut frame: Frame, prefs: Preferences) -> (Arc<Assets>, Frame) {
-    if frame.cinematic {
-        return (Arc::clone(assets), frame);
-    }
-    let Some(pack) = data() else { return (Arc::clone(assets), frame) };
-    if prefs.is_beta(S::BloomSource) {
-        frame.bloom = pack.skate3.bloom;
-    }
-    let threshold = prefs.factor(S::BloomThreshold);
-    if threshold != 0. {
-        frame.bloom[0] = (frame.bloom[0] + threshold).clamp(0., 0.99);
-    }
-    frame.bloom[1] = ((1. + frame.bloom[1]) * prefs.factor(S::BloomColor)) - 1.;
-    let strength = prefs.factor(S::BloomStrength);
-    frame.bloom[3] *= strength;
-    frame.bloom[4] *= strength;
-    if prefs.fixed() {
-        let fixed = prefs.factor(S::FixedExposure);
-        frame.exposure = [0., fixed, fixed, 0.];
-    } else {
-        if prefs.is_beta(S::ExposureMode) {
-            frame.exposure = pack.skate3.exposure;
+pub(crate) fn postfx(assets: &Assets, frame: &mut Frame, prefs: Preferences) -> Option<Assets> {
+    let pack = data()?;
+    if !frame.cinematic {
+        if prefs.is_beta(S::BloomSource) {
+            frame.bloom = pack.skate3.bloom;
         }
-        frame.exposure[0] *= prefs.factor(S::ExposureTarget);
+        let threshold = prefs.factor(S::BloomThreshold);
+        if threshold != 0. {
+            frame.bloom[0] = (frame.bloom[0] + threshold).clamp(0., 0.99);
+        }
+        frame.bloom[1] = ((1. + frame.bloom[1]) * prefs.factor(S::BloomColor)) - 1.;
+        let strength = prefs.factor(S::BloomStrength);
+        frame.bloom[3] *= strength;
+        frame.bloom[4] *= strength;
+        if prefs.fixed() {
+            let fixed = prefs.factor(S::FixedExposure);
+            frame.exposure = [0., fixed, fixed, 0.];
+        } else {
+            if prefs.is_beta(S::ExposureMode) {
+                frame.exposure = pack.skate3.exposure;
+            }
+            frame.exposure[0] *= prefs.factor(S::ExposureTarget);
+        }
     }
     let grade = prefs.source(S::GradeSource);
     let cube = pack.grade(grade);
-    let (saturation, contrast) = (prefs.factor(S::Saturation), prefs.factor(S::Contrast));
+    let (saturation, contrast) = if frame.cinematic {
+        (1., 1.)
+    } else {
+        (prefs.factor(S::Saturation), prefs.factor(S::Contrast))
+    };
     if cube.is_none() && saturation == 1. && contrast == 1. {
-        return (Arc::clone(assets), frame);
+        return None;
     }
-    let mut assets = assets.as_ref().clone();
+    let mut assets = assets.clone();
     if let Some(cube) = cube {
         frame.cube = GRADE_BASE | u64::from(grade);
         assets.cubes.insert(frame.cube, cube);
@@ -227,5 +230,5 @@ pub(crate) fn postfx(assets: &Arc<Assets>, mut frame: Frame, prefs: Preferences)
             if i == 3 { value + row[3] } else { value }
         }));
     }
-    (Arc::new(assets), frame)
+    Some(assets)
 }
