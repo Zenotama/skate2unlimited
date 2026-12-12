@@ -3091,6 +3091,7 @@ dependencies = [
  "skate2-update",
  "thindx-xinput",
  "wgpu",
+ "windows",
  "winit",
 ]
 

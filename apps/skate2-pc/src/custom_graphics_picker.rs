@@ -24,7 +24,14 @@ impl GraphicPicker {
             let fixture = std::env::var_os("SKATE2_SAVE_ROOT")
                 .and_then(|_| std::env::var_os("SKATE2_DIAGNOSTIC_CUSTOM_GRAPHICS_IMAGE"));
             let file = fixture.map(std::path::PathBuf::from).or_else(|| {
-                rfd::FileDialog::new().set_title("Import Custom Graphic").pick_file()
+                rfd::FileDialog::new()
+                    .set_title("Choose a custom graphic")
+                    .add_filter("Image files", &[
+                        "png", "jpg", "jpeg", "jfif", "bmp", "gif", "tif", "tiff", "webp", "ico",
+                        "heic", "avif", "dds",
+                    ])
+                    .add_filter("All files", &["*"])
+                    .pick_file()
             });
             let result = file.map(|path| {
                 worker_state.store(true, Relaxed);
@@ -57,6 +64,88 @@ impl GraphicPicker {
 }
 
 fn decode(path: &Path) -> Result<Image, Box<dyn std::error::Error>> {
+    #[cfg(windows)]
+    if let Ok(image) = decode_windows(path) {
+        return Ok(image);
+    }
+    decode_portable(path)
+}
+
+fn canvas_fit(width: u32, height: u32) -> (u32, u32) {
+    let (canvas_width, canvas_height) = (WIDTH as u32, HEIGHT as u32);
+    if width <= canvas_width && height <= canvas_height {
+        (width, height)
+    } else if u64::from(width) * u64::from(canvas_height) >= u64::from(height) * u64::from(canvas_width) {
+        (canvas_width, (height * canvas_width / width).max(1))
+    } else {
+        ((width * canvas_height / height).max(1), canvas_height)
+    }
+}
+
+/// Use Windows Imaging's Fant filter and first-frame decode, as the ASI did with WIC.
+#[cfg(windows)]
+fn decode_windows(path: &Path) -> Result<Image, Box<dyn std::error::Error>> {
+    use windows::{
+        Graphics::Imaging::{
+            BitmapAlphaMode, BitmapDecoder, BitmapInterpolationMode, BitmapPixelFormat,
+            BitmapTransform, ColorManagementMode, ExifOrientationMode,
+        },
+        Storage::StorageFile,
+        core::HSTRING,
+    };
+
+    let path = std::path::absolute(path)?;
+    let file = StorageFile::GetFileFromPathAsync(&HSTRING::from(path.as_os_str()))?.join()?;
+    let stream = file.OpenReadAsync()?.join()?;
+    let decoder = BitmapDecoder::CreateAsync(&stream)?.join()?;
+    let frame = decoder.GetFrameAsync(0)?.join()?;
+    let dimensions = (frame.PixelWidth()?, frame.PixelHeight()?);
+    if dimensions.0 == 0 || dimensions.1 == 0
+        || u64::from(dimensions.0) * u64::from(dimensions.1) > 100_000_000
+    {
+        return Err("Image dimensions are out of range".into());
+    }
+    let (width, height) = canvas_fit(dimensions.0, dimensions.1);
+    let transform = BitmapTransform::new()?;
+    transform.SetScaledWidth(width)?;
+    transform.SetScaledHeight(height)?;
+    transform.SetInterpolationMode(BitmapInterpolationMode::Fant)?;
+    let unscaled = (width, height) == dimensions;
+    let mode = if unscaled { BitmapAlphaMode::Premultiplied } else { BitmapAlphaMode::Straight };
+    let bytes = frame.GetPixelDataTransformedAsync(
+        BitmapPixelFormat::Bgra8,
+        mode,
+        &transform,
+        ExifOrientationMode::IgnoreExifOrientation,
+        ColorManagementMode::DoNotColorManage,
+    )?.join()?.DetachPixelData()?;
+
+    let (width, height) = (width as usize, height as usize);
+    if bytes.len() != width * height * 4 {
+        return Err("Windows image decoder returned an unexpected pixel count".into());
+    }
+    let mut canvas = vec![[0; 4]; WIDTH * HEIGHT];
+    let left = (WIDTH - width) / 2;
+    let top = (HEIGHT - height) / 2;
+    for (y, row) in bytes.chunks_exact(width * 4).enumerate() {
+        let start = (top + y) * WIDTH + left;
+        for (target, source) in canvas[start..start + width].iter_mut().zip(row.chunks_exact(4)) {
+            target.copy_from_slice(source);
+            if unscaled {
+                // WinRT skips the scaler on a 1:1 transform. Mirror the ASI's
+                // premultiplied-to-straight WIC conversion in that case.
+                let alpha = u32::from(target[3]);
+                let reciprocal = (255 << 16) / alpha.max(1);
+                for channel in &mut target[..3] {
+                    *channel = if alpha == 0 { 0 } else { ((u32::from(*channel) * reciprocal) >> 16) as u8 };
+                }
+            }
+        }
+    }
+    Image::imported(canvas).ok_or_else(|| "Could not fit image to the graphics canvas".into())
+}
+
+fn decode_portable(path: &Path) -> Result<Image, Box<dyn std::error::Error>> {
     use image::{ImageReader, Limits, RgbaImage, imageops::{self, FilterType}};
     let mut reader = ImageReader::open(path)?.with_guessed_format()?;
     let mut limits = Limits::default();
@@ -69,16 +158,12 @@ fn decode(path: &Path) -> Result<Image, Box<dyn std::error::Error>> {
     if width == 0 || height == 0 {
         return Err("Image has no pixels".into());
     }
-    let (canvas_width, canvas_height) = (WIDTH as u32, HEIGHT as u32);
-    let resized = if width <= canvas_width && height <= canvas_height {
+    let fit = canvas_fit(width, height);
+    let resized = if fit == (width, height) {
         source
     } else {
-        // Follow the legacy canvas fit and filter premultiplied colour to keep transparent edges clean.
-        let (width, height) = if width * canvas_height >= height * canvas_width {
-            (canvas_width, (height * canvas_width / width).max(1))
-        } else {
-            ((width * canvas_height / height).max(1), canvas_height)
-        };
+        // Filter premultiplied colour to keep transparent edges clean.
+        let (width, height) = fit;
         let mut source = source;
         for pixel in source.pixels_mut() {
             let alpha = u16::from(pixel.0[3]);
