@@ -103,8 +103,8 @@ fn sample(maps: &Maps, point: [f32; 2], height: f32) -> Option<([f32; 2], Mask)>
 }
 
 
-pub fn palette_mask(rows: &[[f32; 4]]) -> Option<[u32; 12]> {
-    if !super::active() || rows.is_empty() {
+pub fn palette_mask(rows: &[[f32; 4]], actor_root: Option<[f32; 3]>) -> Option<[u32; 12]> {
+    if !super::active() || rows.len() < 3 {
         return None;
     }
     let maps = MAPS.get()?;
@@ -116,7 +116,12 @@ pub fn palette_mask(rows: &[[f32; 4]]) -> Option<[u32; 12]> {
         }
     }
     if center.iter().any(|x| !x.is_finite()) { return None; }
-    // Inverse bind transforms put the palette's translations around the root.
+    // The ASI matched the palette center to a live actor within 1.5 m.
+    // The native renderer already knows which actor owns the palette.
+    let root = actor_root.filter(|root| {
+        root.iter().zip(center).map(|(a, b)| (a - b) * (a - b)).sum::<f32>() < 2.25
+    });
+    center = root.unwrap_or(center);
     center[1] += 0.9;
     let point = project(center);
     let key = [
@@ -137,6 +142,15 @@ pub fn palette_mask(rows: &[[f32; 4]]) -> Option<[u32; 12]> {
     result[6] = origin[0].to_bits();
     result[7] = origin[1].to_bits();
     result[11] = MARKER;
+    if root.is_some() {
+        static TRACED: OnceLock<()> = OnceLock::new();
+        TRACED.get_or_init(|| {
+            if std::env::var_os("SKATE2_TRACE_SKATE1_CITY").is_some() {
+                let shade = mask.into_iter().map(u32::count_ones).sum::<u32>();
+                eprintln!("Skate 1 San Vanelona: applied character shadow at actor root {center:?}, {shade}/192 texels shaded");
+            }
+        });
+    }
     Some(result)
 }
 

@@ -74,6 +74,7 @@ fn pose_rows<'a>(
     Ok(CharacterPoseRows {
         living_world,
         rows: cpu_rows.unwrap_or(published.rows),
+        shadow_root: palette.world_root(),
         world_to_clip: &camera.clip_from_camera,
         camera_origin: camera.camera,
         source_generation: published.generation,

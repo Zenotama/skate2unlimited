@@ -102,6 +102,7 @@ impl PedestrianRender{
                     let mut constants=[visual.colours[0],visual.colours[1],frame.fog_k1,frame.fog_colour,[0.;4]];
                     constants[4][1]=self.environment.frame_character_attributes(frame)?[2][2];
                     let mut pose=CharacterPoseRows{rows:rows.rows,source_generation:rows.generation,
+                        shadow_root:Some(placement.position),
                         world_to_clip:&camera.clip_from_camera,camera_origin:camera.camera,
                         // cLivingWorldPresEntity ctor82807a20 sets +220 i_vtx_params.x=1
                         // (82807ae8); BindConstants8280b4c8 binds it to every current-LOD model.
@@ -220,6 +221,7 @@ fn colorized_pose<'a>(environment:&EnvironmentLighting,frame:FrameEnvironment,ro
     let mut constants=[inputs.colours[0],inputs.colours[1],frame.fog_k1,frame.fog_colour,[0.;4]];
     constants[4][1]=environment.frame_character_attributes(frame)?[2][2];
     Ok(CharacterPoseRows{rows,source_generation:generation,world_to_clip:&camera.clip_from_camera,
+        shadow_root:Some(inputs.position),
         camera_origin:camera.camera,ropa_vertex_params_x:Some(1.),
         ghost:CharacterGhostState{opacity:1.,ghosted:false},living_world:Some(constants)})
 }

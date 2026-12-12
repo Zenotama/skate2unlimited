@@ -53,6 +53,7 @@ fn publication() -> CharacterPalette {
         }],
         generation: 0,
         published: false,
+        world_root: None,
         transforms_complete: true,
         deck_bone: None,
         deck_matrix: None,
@@ -137,4 +138,5 @@ fn a_published_pose_repacks_under_another_local_to_world() {
     let rows = palette.mesh_rows(0, 0).unwrap();
     assert_eq!(rows.generation, 2);
     assert_eq!(rows.rows[0][3], 5.0);
+    assert_eq!(palette.world_root(), Some([5., 0., 0.]));
 }

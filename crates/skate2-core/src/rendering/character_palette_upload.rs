@@ -65,6 +65,7 @@ pub struct CharacterPalette {
     parts: Vec<PalettePart>,
     generation: u64,
     published: bool,
+    world_root: Option<[f32; 3]>,
     transforms_complete: bool,
     /// `mSkateboardBone`: the hierarchy index of `skateboard_root` (`HierarchyData::GetBone`).
     deck_bone: Option<usize>,
@@ -184,6 +185,7 @@ impl CharacterPalette {
             parts,
             generation: 0,
             published: false,
+            world_root: None,
             transforms_complete: false,
             deck_bone,
             deck_matrix: None,
@@ -352,6 +354,7 @@ impl CharacterPalette {
             .generation
             .checked_add(1)
             .ok_or(CharacterPaletteError::GenerationOverflow)?;
+        self.world_root = Some([local_to_world[12], local_to_world[13], local_to_world[14]]);
         self.published = true;
         Ok(())
     }
@@ -380,6 +383,7 @@ impl CharacterPalette {
             .generation
             .checked_add(1)
             .ok_or(CharacterPaletteError::GenerationOverflow)?;
+        self.world_root = Some([local_to_world[12], local_to_world[13], local_to_world[14]]);
         Ok(())
     }
 
@@ -398,6 +402,12 @@ impl CharacterPalette {
     #[must_use]
     pub fn deck_world(&self) -> Option<AnimationMatrix> {
         self.deck_world.filter(|_| self.published)
+    }
+
+    /// The actor origin under which the current mesh palettes were published.
+    #[must_use]
+    pub fn world_root(&self) -> Option<[f32; 3]> {
+        self.world_root.filter(|_| self.published)
     }
 
     pub(crate) fn has_deck_bone(&self) -> bool {

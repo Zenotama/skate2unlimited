@@ -67,6 +67,7 @@ pub struct CharacterPoseRows<'a> {
     /// Red, blue, fog K1, fog colour, and (material gain, exposure, 0, 0).
     pub living_world: Option<[[f32;4];5]>,
     pub rows: &'a [[f32; 4]],
+    pub shadow_root: Option<[f32; 3]>,
     /// Column-major clip matrix for camera-relative positions
     /// (`CameraRelativeClip`), depth range 0..1.
     pub world_to_clip: &'a [f32; 16],
@@ -562,7 +563,7 @@ fn row_bytes(
     } else if matches!(family,CharacterShaderFamily::LivingWorld|CharacterShaderFamily::LivingWorldStamp) {
         return Err(CharacterGpuError::NotCharacterObject);
     }
-    if let Some(mask) = skate2_core::skate1_city::character_shadows::palette_mask(pose.rows) {
+    if let Some(mask) = skate2_core::skate1_city::character_shadows::palette_mask(pose.rows, pose.shadow_root) {
         for (destination, value) in bytes[CITY_SHADOW_OFFSET..].chunks_exact_mut(4).zip(mask) {
             destination.copy_from_slice(&value.to_ne_bytes());
         }

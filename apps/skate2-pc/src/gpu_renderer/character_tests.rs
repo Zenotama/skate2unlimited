@@ -113,6 +113,7 @@ fn live_rows_are_exact_and_ropa_requires_the_actual_gpu_branch() {
     let rows = [[f32::from_bits(0x7fc0_1234), -0.0, 3.0, 7.0]; 3];
     let matrix = [0.0; 16];
     let mut pose = CharacterPoseRows {
+        shadow_root: None,
         living_world: None,
         rows: &rows,
         world_to_clip: &matrix,
