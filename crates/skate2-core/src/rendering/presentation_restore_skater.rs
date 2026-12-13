@@ -302,7 +302,7 @@ impl SkaterRestore {
         };
         let (matrices, hips, global) = posed(rig, pose, next.twist_ratios)?;
         self.palette
-            .update_bone_transforms(&matrices)
+            .update_skater_pose(&matrices, &hips)
             .map_err(SkaterRestoreError::Palette)?;
         let local_to_world = multiply(root, hips);
         // A bone's world position: its global translation through the skinning's local-to-world
@@ -338,7 +338,7 @@ impl SkaterRestore {
                     let (frame_matrices, frame_hips, _) =
                         posed(rig, next.pose.clone(), next.twist_ratios)?;
                     self.palette
-                        .update_bone_transforms(&frame_matrices)
+                        .update_skater_pose(&frame_matrices, &frame_hips)
                         .map_err(SkaterRestoreError::Palette)?;
                     frame_hips
                 } else {
@@ -360,7 +360,7 @@ impl SkaterRestore {
                     .map_err(|error| SkaterRestoreError::Cloth(error.to_string()))?;
                 if blended {
                     self.palette
-                        .update_bone_transforms(&matrices)
+                        .update_skater_pose(&matrices, &hips)
                         .map_err(SkaterRestoreError::Palette)?;
                 }
             }

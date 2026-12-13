@@ -272,7 +272,7 @@ impl EditSkaterPresentationAttributes {
             saved_hips,
         );
         matrices[trajectory] = saved_hips;
-        palette.update_bone_transforms(&matrices)?;
+        palette.update_skater_pose(&matrices, &saved_hips)?;
         palette.pack_for_upload(root)?;
         Ok(root)
     }

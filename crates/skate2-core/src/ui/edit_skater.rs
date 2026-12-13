@@ -200,6 +200,10 @@ pub enum EditSkaterOption {
     LogoBack = 129,
     LogoLeft = 130,
     LogoRight = 131,
+    BodyShapeHeight = 132,
+    BodyShapeWidth = 133,
+    BodyShapeDepth = 134,
+    BodyShapeHead = 135,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -625,6 +629,30 @@ impl EditSkaterOption {
             },
             Self::BodyShapeSize => OptionDefinition {
                 title: "ID_CAC_BODY_SHAPE_SIZE",
+                description: "0",
+                submenu: None,
+                kind: "morph",
+            },
+            Self::BodyShapeHeight => OptionDefinition {
+                title: "#Height",
+                description: "0",
+                submenu: None,
+                kind: "morph",
+            },
+            Self::BodyShapeWidth => OptionDefinition {
+                title: "#Body Width",
+                description: "0",
+                submenu: None,
+                kind: "morph",
+            },
+            Self::BodyShapeDepth => OptionDefinition {
+                title: "#Body Depth",
+                description: "0",
+                submenu: None,
+                kind: "morph",
+            },
+            Self::BodyShapeHead => OptionDefinition {
+                title: "#Head Size",
                 description: "0",
                 submenu: None,
                 kind: "morph",
@@ -1124,7 +1152,10 @@ impl EditSkaterMenu {
                 O::FaceMod,
             ],
             Self::Skin => &[O::SkinColourDarkness, O::PartUndo],
-            Self::BodyShape => &[O::BodyShapeSize, O::MorphingUndo],
+            Self::BodyShape => &[
+                O::BodyShapeSize, O::BodyShapeHeight, O::BodyShapeWidth, O::BodyShapeDepth,
+                O::BodyShapeHead, O::MorphingUndo,
+            ],
             Self::Hair => &[O::HairStyle, O::HatHairs, O::HairColour, O::PartUndo],
             Self::FacialHair => &[O::FacialHairStyle, O::PartUndo],
             Self::FaceMod => &[O::Eyes, O::Brow, O::Nose, O::Jaw, O::Mouth, O::Chin],
@@ -1328,7 +1359,7 @@ fn native_adjust(menu: EditSkaterMenu, option: EditSkaterOption) -> bool {
             | O::BrowStyle
             | O::EthnicityPresets
             | O::WearStylesStyle
-    ) || menu.movie_mode() == "morph" && option.definition().kind == "color"
+    ) || option.body_scale().is_some() || menu.movie_mode() == "morph" && option.definition().kind == "color"
 }
 impl EditSkaterController {
     /// OnEnter82659a08 resets all menu indices; OnLoaded8268ae20 opens Back Alley Pete's
@@ -2021,6 +2052,17 @@ pub fn sort_clothing_parts(
 }
 
 impl EditSkaterOption {
+    pub(crate) fn body_scale(self) -> Option<crate::body_scale::Dimension> {
+        use crate::body_scale::Dimension;
+        match self {
+            Self::BodyShapeHeight => Some(Dimension::Height),
+            Self::BodyShapeWidth => Some(Dimension::Width),
+            Self::BodyShapeDepth => Some(Dimension::Depth),
+            Self::BodyShapeHead => Some(Dimension::Head),
+            _ => None,
+        }
+    }
+
     pub fn morph_key(self) -> Option<u64> {
         match self {
             Self::BodyShapeSize => Some(0xEB261B591CB399D8),

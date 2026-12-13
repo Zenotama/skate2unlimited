@@ -170,10 +170,13 @@ impl<T, C> SelectedSession<T, C> {
             .ok_or(E::Missing("mounted recipe load"))?;
         self.frame_attempted = true;
         let scene = Arc::clone(recipe.scene().map_err(E::Recipe)?);
-        self.presentation_runtime = Some(
-            SelectedPresentationRuntime::try_new(presentation, scene, presentation_policy)
-                .map_err(E::Presentation)?,
-        );
+        let scales = scene.customizations.as_ref().map_or_else(Default::default, |custom| {
+            crate::body_scale::Preferences::load().get(custom.is_male)
+        });
+        let mut runtime = SelectedPresentationRuntime::try_new(presentation, scene, presentation_policy)
+            .map_err(E::Presentation)?;
+        runtime.set_body_scales(scales);
+        self.presentation_runtime = Some(runtime);
         let mut tick = SelectedPlayerTick::new();
         tick.select_camera_subsequence(camera_submit_mask);
         self.selected_tick = Some(tick);

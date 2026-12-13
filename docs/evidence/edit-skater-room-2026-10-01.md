@@ -245,3 +245,26 @@ that retaining the actual effect distinction is necessary. The selected GPU
 CPU-row guard remains strict. Texture rebinding now also retains serialized
 StreamName, changing only the host raster identity/residency projection, as
 native RebindComponentToMaterial does.
+
+## Unlimited body proportions
+
+Body Shape supplies independent Height (94–106%), Body Width, Body Depth and
+Head Size (90–110%) sliders. The save directory stores separate male and female
+values, defaults to 100%, and reads the height-only preference as a fallback.
+The render palette scales height about the lower posed toe. Width and depth
+follow the bind-pose body axes, taper through the shins, and leave the feet in
+their original poses. The head and its animation descendants scale together
+about the posed head joint. The head follows the body's sideways displacement
+without stretching as part of the width and depth adjustments.
+
+This path feeds the deformed pose to cloth and GPU skinning in Edit Skater,
+local gameplay and in-session replay. Deck, truck and wheel palettes take the
+original pose for their independent controls. Simulation dimensions, contact
+targets, camera targets and exported replay archives retain their existing
+behavior. A fully neutral scale bypasses the deformation.
+
+A focused probe across both editor rigs and the on-board hierarchy verified
+each axis, planted toes for width/depth, head pivot and descendant scaling,
+and migration plus round trip of the separate male and female preferences.
+The Windows release rendered the Body Shape menu and skater at 100% and 110%
+for all three new controls with the installed mod packs and a scratch profile.

@@ -1,7 +1,7 @@
 //! Native CAS master component/model/material selection.
 //! CharacterEntity::CreateCopyFromComponents82d13ad0 and RebindComponentToMaterial82d08fd8.
 use skate2_formats::{cac_parts::{CacPartDb,SLOT_NAMES},recipe::CharacterRecipe,skater_profile::CacPartId};
-use crate::{character::{CharacterHierarchy,palette::CharacterPalette,material_admission::CharacterMaterialAdmission},
+use crate::{character::{palette::CharacterPalette,material_admission::CharacterMaterialAdmission},
     player::mounted_recipe::finalize::FinalizedRecipeScene};
 use std::sync::Arc;
 pub type EditSkaterCharacterResult<T> = Result<T,Box<dyn std::error::Error>>;
@@ -184,7 +184,7 @@ pub struct EditSkaterCharacter {
 }
 impl EditSkaterCharacter {
     pub(crate) fn load(mounts:&skate2_formats::mount::MountSet,recipe:CharacterRecipe,
-        hierarchy:&CharacterHierarchy,vault:Arc<crate::attribute_runtime::AttributeRuntimeVault>,
+        hierarchy:&skate2_formats::andale::AndaleHierarchy,vault:Arc<crate::attribute_runtime::AttributeRuntimeVault>,
         cvars:crate::input_cvar_runtime::InputCvarReferences, active_tattoo: Option<u8>)->EditSkaterCharacterResult<Self> {
         let mut tattoo_patches = Vec::new();
         let scene = crate::mounted_character_scene::own_character_scene_with_decals(
@@ -193,7 +193,7 @@ impl EditSkaterCharacter {
         let scene=Arc::new(scene);
         let mut finalized=FinalizedRecipeScene::new(Arc::clone(&scene));
         finalized.try_finalize(2).map_err(|e|format!("CAS finalize: {e:?}"))?;
-        let mut palette=CharacterPalette::new(scene,hierarchy,0)?;
+        let mut palette=CharacterPalette::skater(scene,hierarchy,0)?;
         palette.set_board_size_preview();
         let mut materials=CharacterMaterialAdmission::try_new(&finalized,&palette,vault,cvars)?;
         materials.try_construct_cas()?;

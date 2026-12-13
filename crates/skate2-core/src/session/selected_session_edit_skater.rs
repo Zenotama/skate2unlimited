@@ -130,6 +130,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             let body = e.frontend.body_key();
             let camera = e.frontend.camera_key();
             let gesture=e.frontend.skate3_gesture_preview();
+            e.character.palette.set_body_scales(e.frontend.body_scales.get(male));
             (&mut e.character, male, body, camera, gesture, e.turn_angle)
         })
     }
@@ -349,6 +350,9 @@ impl<T, C> SelectedLiveSession<T, C> {
                 scene,
             )
             .map_err(error)?;
+        self.inner.presentation_runtime.as_mut()
+            .ok_or_else(|| error("CAC runtime absent"))?
+            .set_body_scales(editor.frontend.body_scales.get(record.data.is_male));
         // Resolve material/texture admission before committing the disk profile.
         // The regular frame observes this same bound owner on resume.
         let finalized = owners
@@ -371,6 +375,11 @@ impl<T, C> SelectedLiveSession<T, C> {
         editor.store.save_record_and_mod_preferences(&record, Some(editor.frontend.gesture_settings), Some(editor.frontend.skate3_style)).map_err(error)?;
         #[cfg(feature = "skate3-runtime")]
         if let Some(tick)=self.inner.selected_tick.as_mut(){tick.gesture_preferences=None;tick.style_preferences=None;}
+        if editor.frontend.body_scales != editor.saved_body_scales
+            && let Err(error) = editor.frontend.body_scales.save()
+        {
+            eprintln!("Body Scale: {error}");
+        }
         if let Err(error) = crate::board_size::save() {
             eprintln!("Board Size: {error}");
         }

@@ -24,7 +24,8 @@ pub(crate) struct EditSkaterSession {
     pub finishing: bool,
     /// `FrontEndState_CaC::mIsOriginallyMale`, `IsCurrentGenderMale` at `InitiateStartup`.
     pub(crate) originally_male: bool,
-    hierarchies: [Option<crate::character::CharacterHierarchy>; 2],
+    pub(crate) saved_body_scales: crate::body_scale::Preferences,
+    hierarchies: [Option<skate2_formats::andale::AndaleHierarchy>; 2],
     elapsed_millisecond_fraction:f64,
     pub(crate) turn_angle: f32,
     turn_scope: Vec<EditSkaterMenu>,
@@ -70,6 +71,8 @@ impl EditSkaterSession {
             shop,
             new_career,
         )?;
+        let saved_body_scales = crate::body_scale::Preferences::load();
+        frontend.body_scales = saved_body_scales;
         frontend.set_beta_wardrobe(beta_wardrobe);
         frontend.graphics = store.load_graphics()?;
         crate::custom_graphics::publish_slots(frontend.graphics.clone());
@@ -100,6 +103,7 @@ impl EditSkaterSession {
             cvars,
             finishing: false,
             originally_male,
+            saved_body_scales,
             hierarchies,
             elapsed_millisecond_fraction:0.,
             turn_angle: 0.0,
@@ -133,7 +137,7 @@ impl EditSkaterSession {
         vault: &Arc<AttributeRuntimeVault>,
         cvars: &InputCvarReferences,
         (parts, custom): Worn,
-        hierarchy: &crate::character::CharacterHierarchy,
+        hierarchy: &skate2_formats::andale::AndaleHierarchy,
         active_tattoo: Option<u8>,
     ) -> Result<EditSkaterCharacter> {
         let recipe = crate::edit_skater_character::compose_recipe(db, &parts, custom)?;
@@ -149,13 +153,12 @@ impl EditSkaterSession {
             && markings(&then.1) == markings(&now.1)
             && CharacterCustomizations { colours: now.1.colours.clone(), ..then.1.clone() } == now.1
     }
-    // Recipe binding needs only the authored hierarchy names. Keep one for
-    // each sex; the room presentation remains the sole full animation owner.
+    // Cache each rig's bones and parents for skinning and body proportions.
     fn cached_hierarchy<'a>(
         mounts: &MountSet,
-        cache: &'a mut [Option<crate::character::CharacterHierarchy>; 2],
+        cache: &'a mut [Option<skate2_formats::andale::AndaleHierarchy>; 2],
         male: bool,
-    ) -> Result<&'a crate::character::CharacterHierarchy> {
+    ) -> Result<&'a skate2_formats::andale::AndaleHierarchy> {
         let entry = &mut cache[usize::from(!male)];
         if entry.is_none() {
             let path = if male {
@@ -165,9 +168,7 @@ impl EditSkaterSession {
             };
             let bytes = mounts.read_path(path)?;
             let database = skate2_formats::andale::AndaleDatabase::parse(&bytes)?;
-            *entry = Some(crate::character::CharacterHierarchy {
-                bone_names: database.hierarchy.bone_names,
-            });
+            *entry = Some(database.hierarchy);
         }
         Ok(entry.as_ref().expect("CAC hierarchy populated"))
     }

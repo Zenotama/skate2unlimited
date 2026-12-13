@@ -20,7 +20,7 @@ use crate::{
     },
     animation::AnimationMatrix,
     character::{
-        CharacterHierarchy, CharacterScene,
+        CharacterScene,
         palette::{CharacterPalette, CharacterPaletteError},
     },
     game_input_command::GameInputCommandNumeric,
@@ -200,14 +200,7 @@ impl SelectedPresentationRuntime {
             .ok_or(E::Missing("LOD 0 model bounds"))?;
         local_bounds.minimum[1] -= 1.0;
         local_bounds.maximum[1] -= 1.0;
-        let mut palette = CharacterPalette::new(
-            scene,
-            &CharacterHierarchy {
-                bone_names: hierarchy.bone_names,
-            },
-            policy.lod,
-        )
-        .map_err(E::Palette)?;
+        let mut palette = CharacterPalette::skater(scene, &hierarchy, policy.lod).map_err(E::Palette)?;
         palette.bake_board_size();
         let offsets = animation
             .offsets
@@ -322,6 +315,11 @@ impl SelectedPresentationRuntime {
         *self=Self::try_new(presentation,scene,self.policy)?;
         Ok(())
     }
+    pub(crate) fn set_body_scales(&mut self, scales: crate::body_scale::Scales) {
+        self.palette.set_body_scales(scales);
+        Arc::make_mut(&mut self.palette_template).set_body_scales(scales);
+    }
+
     pub(crate) fn try_bind_materials(
         &mut self,
         finalized: &crate::player::mounted_recipe::finalize::FinalizedRecipeScene,
@@ -558,9 +556,6 @@ impl SelectedPresentationRuntime {
             .matrices()
             .map_err(E::Commands)?
             .ok_or(E::Missing("synchronized final matrices"))?;
-        self.palette
-            .update_bone_transforms(&matrices)
-            .map_err(E::Palette)?;
         // DoSimRestore827e7160..7248 gives the skater entity root * saved
         // Hips as m_MatLtoW. EndJobs827dbe24 uses that same matrix to pack
         // each gathered skin matrix; the submitted root alone omits the
@@ -572,6 +567,7 @@ impl SelectedPresentationRuntime {
             .map_err(|_| E::HipsTransform(ActorFaceError::Lock))?[0]
             .ok_or(E::Missing("saved Hips transform"))?;
         let local_to_world = super::super::move_root::multiply(root, hips);
+        self.palette.update_skater_pose(&matrices, &hips).map_err(E::Palette)?;
         if let Some(materials)=self.materials.as_ref() {
             let mut materials = materials.lock().map_err(|_| E::Material(MATERIAL_LOCK))?;
             if materials.cloth_disabled()==Some(false) && !self.cloth_by_presentation {

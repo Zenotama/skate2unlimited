@@ -84,6 +84,8 @@ pub(crate) struct EditSkaterFrontend {
     /// `+0x12EE`: the morph slider's looping cas_slider is playing.
     slider: bool,
     body_size_pending: bool,
+    pub(crate) body_scales: crate::body_scale::Preferences,
+    scales_before_edit: crate::body_scale::Scales,
     /// The shop and its receipt (`mpReceiptState`).
     pub(crate) shop: EditSkaterShop,
     /// PC port: the open colour picker (`edit_skater_colour_picker.rs`).
@@ -561,6 +563,8 @@ impl EditSkaterFrontend {
             sounds: Vec::new(),
             slider: false,
             body_size_pending: false,
+            body_scales: crate::body_scale::Preferences::default(),
+            scales_before_edit: crate::body_scale::Scales::default(),
             shop,
             colour_picker: None,
             colour_filter: false,
@@ -821,7 +825,7 @@ impl EditSkaterFrontend {
             if let Some(o) = self
                 .controller
                 .selected_option()
-                .filter(|o| o.definition().kind == "morph")
+                .filter(|o| o.definition().kind == "morph" && o.body_scale().is_none())
             {
                 let settings = self
                     .vault
@@ -967,6 +971,7 @@ impl EditSkaterFrontend {
                         self.body = MAIN;
                         self.undo = self.record.clone();
                     }
+                    M::BodyShape => self.scales_before_edit = self.body_scales.get(self.record.data.is_male),
                     M::Slappys | M::MerchandisePools => {
                         self.camera = SHOP;
                         self.body = SHOP;
@@ -1142,7 +1147,9 @@ impl EditSkaterFrontend {
                 e.recipe_changed |= self.set_hair(next);
             }
             A::AdjustOption { option, forward } => {
-                if self.adjust(option, forward, e)? {
+                if let Some(dimension) = option.body_scale() {
+                    self.body_scales.get_mut(self.record.data.is_male).step(dimension, forward);
+                } else if self.adjust(option, forward, e)? {
                     e.recipe_changed = true;
                 }
             }
@@ -1184,6 +1191,9 @@ impl EditSkaterFrontend {
                     e.recipe_changed = true;
                 }
                 O::MorphingUndo => {
+                    if self.controller.menu() == M::BodyShape {
+                        *self.body_scales.get_mut(self.record.data.is_male) = self.scales_before_edit;
+                    }
                     let (mut custom, _) =
                         CharacterCustomizations::parse_prefix(self.record.customizations_bytes()?)?;
                     let (undo, _) =
@@ -2229,6 +2239,12 @@ impl EditSkaterFrontend {
                             "ID_CAC_STANCE_REGULAR"
                         }
                         .into()
+                    }
+                    _ if o.body_scale().is_some() => {
+                        let dimension = o.body_scale().expect("body scale row");
+                        let percent = self.body_scales.get(self.record.data.is_male).get(dimension);
+                        row.value = dimension.slider_value(percent);
+                        row.title = format!("{} ({percent}%)", d.title);
                     }
                     _ if d.kind == "morph" => {
                         let zone = self.morph_zone(o)?;

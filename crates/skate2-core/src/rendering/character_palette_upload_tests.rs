@@ -59,6 +59,10 @@ fn publication() -> CharacterPalette {
         deck_matrix: None,
         deck_world: None,
         board_size_preview: false,
+        body_scales: crate::body_scale::Scales::default(),
+        body_scale_rig: None,
+        bail_appearance: BailAppearance::default(),
+        no_pants: None,
     }
 }
 #[test]

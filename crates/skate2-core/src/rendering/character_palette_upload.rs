@@ -75,6 +75,8 @@ pub struct CharacterPalette {
     /// The deck's world matrix the last publication placed it at.
     deck_world: Option<AnimationMatrix>,
     board_size_preview: bool,
+    body_scales: crate::body_scale::Scales,
+    body_scale_rig: Option<Arc<crate::body_scale::Rig>>,
     bail_appearance: BailAppearance,
     no_pants: Option<crate::no_pants::Motion>,
 }
@@ -181,6 +183,18 @@ impl CharacterPalette {
     ) -> Result<Self, CharacterPaletteError> {
         Self::with_default_bone(scene, hierarchy, lod, "Hips")
     }
+    pub(crate) fn skater(
+        scene: Arc<CharacterScene>,
+        hierarchy: &skate2_formats::andale::AndaleHierarchy,
+        lod: u8,
+    ) -> Result<Self, CharacterPaletteError> {
+        let mut palette = Self::new(scene, &CharacterHierarchy { bone_names: hierarchy.bone_names.clone() }, lod)?;
+        palette.body_scale_rig = Some(Arc::new(crate::body_scale::Rig::new(
+            hierarchy, &palette.skinning.hierarchy_inverse_bind_pose,
+        )));
+        Ok(palette)
+    }
+
     /// Same RemapBones/FillInvBPBuffer path; vehicles supply `Chassis`.
     pub fn with_default_bone(
         scene: Arc<CharacterScene>,
@@ -272,6 +286,8 @@ impl CharacterPalette {
             deck_matrix: None,
             deck_world: None,
             board_size_preview: false,
+            body_scales: crate::body_scale::Scales::default(),
+            body_scale_rig: None,
             bail_appearance: BailAppearance::default(),
             no_pants,
         })
@@ -338,6 +354,19 @@ impl CharacterPalette {
         Ok(true)
     }
 
+    pub(crate) fn set_body_scales(&mut self, scales: crate::body_scale::Scales) {
+        self.body_scales = scales;
+    }
+
+    pub(crate) fn update_skater_pose(
+        &mut self,
+        matrices: &[AnimationMatrix],
+        hips: &AnimationMatrix,
+    ) -> Result<(), CharacterPaletteError> {
+        let body_pose = self.body_scale_rig.as_ref().and_then(|rig| rig.deform(self.body_scales, matrices, hips));
+        self.update_bone_transforms_with_body_pose(matrices, body_pose.as_deref())
+    }
+
     pub(crate) fn set_board_size_preview(&mut self) {
         self.board_size_preview = true;
     }
@@ -389,6 +418,14 @@ impl CharacterPalette {
         &mut self,
         matrices: &[AnimationMatrix],
     ) -> Result<(), CharacterPaletteError> {
+        self.update_bone_transforms_with_body_pose(matrices, None)
+    }
+
+    fn update_bone_transforms_with_body_pose(
+        &mut self,
+        matrices: &[AnimationMatrix],
+        body_pose: Option<&[AnimationMatrix]>,
+    ) -> Result<(), CharacterPaletteError> {
         if crate::diagnostics::lean_trace::enabled() {
             for (bone, matrix) in matrices.iter().enumerate() {
                 crate::diagnostics::lean_trace::record(
@@ -404,11 +441,11 @@ impl CharacterPalette {
         self.deck_matrix = self.deck_bone.and_then(|bone| matrices.get(bone).copied());
         let preview = if self.board_size_preview { self.board_scale() } else { None };
         for (index, part) in self.parts.iter_mut().enumerate() {
-            let mut packed = self.scene.pack_skin_matrices(&self.skinning, index, matrices)?;
             let component = &self.scene.components[self.skinning.parts[index].component_index];
-            if let Some(scale) = &preview
-                && crate::board_size::board_component(&component.name)
-            {
+            let board = crate::board_size::board_component(&component.name);
+            let pose = if board { matrices } else { body_pose.unwrap_or(matrices) };
+            let mut packed = self.scene.pack_skin_matrices(&self.skinning, index, pose)?;
+            if let Some(scale) = &preview && board {
                 for (matrix, bone) in packed.iter_mut().zip(&self.skinning.parts[index].bone_remap) {
                     if component.name == "SkateWheel" {
                         if let Some(center) = self.skinning.hierarchy_inverse_bind_pose.get(*bone)

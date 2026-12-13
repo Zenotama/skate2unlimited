@@ -29,6 +29,7 @@ pub mod gap_to_meat;
 mod hoodie;
 mod hair_choices;
 mod board_size;
+mod body_scale;
 mod unlimited_animations;
 pub mod unlimited_tattoos;
 mod beta_piercings;
