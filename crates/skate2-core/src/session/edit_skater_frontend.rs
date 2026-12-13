@@ -1056,6 +1056,13 @@ impl EditSkaterFrontend {
                         self.parts.insert(0, worn);
                     }
                 }
+                if slot == 15 && self.record.data.is_male
+                    && let Some(index) = self.db.slot_range(slot).find(|&i| self.db.parts[i].model_id == crate::no_pants::MODEL)
+                {
+                    let selected = self.record.installed_parts[usize::from(slot)].model == crate::no_pants::MODEL;
+                    self.parts.retain(|part| *part != Some(index));
+                    self.parts.insert(usize::from(!selected && !self.parts.is_empty()), Some(index));
+                }
                 self.controller.set_part_count(self.parts.len(), Some(0));
                 if let Some(key) = o.camera_key() {
                     self.camera = key;
@@ -2351,7 +2358,11 @@ impl EditSkaterFrontend {
         })
     }
     fn wear_style_alternates(&self, index: usize) -> Vec<usize> {
+        if self.db.parts[index].model_id == crate::no_pants::MODEL {
+            return vec![index];
+        }
         let mut alternates = shop::wear_style_alternates(&self.db, &self.available_parts, index);
+        alternates.retain(|&candidate| self.db.parts[candidate].model_id != crate::no_pants::MODEL);
         let beta = self.beta_wardrobe.display(&self.db.parts[index]).is_some();
         let skate3 = crate::skate3::linked();
         let beta3 = skate3.as_ref().and_then(|data| data.beta_part(&self.db.parts[index])).is_some();
@@ -2375,6 +2386,9 @@ impl EditSkaterFrontend {
     /// else the generic image.
     fn part_thumbnail(&self, index: usize) -> RecordResult<String> {
         let p = &self.db.parts[index];
+        if p.model_id == crate::no_pants::MODEL {
+            return Ok(r"fe\cas\general\remove".into());
+        }
         if let Some(entry) = self.beta_wardrobe.display(p) {
             return Ok(entry.thumbnail.as_deref().unwrap_or(GENERIC_THUMBNAIL).to_owned());
         }
@@ -2405,6 +2419,9 @@ impl EditSkaterFrontend {
     }
     fn part_description(&self, index: usize) -> RecordResult<String> {
         let p = &self.db.parts[index];
+        if p.model_id == crate::no_pants::MODEL {
+            return Ok("#None".into());
+        }
         if let Some(entry) = self.beta_wardrobe.display(p) {
             return Ok(format!("#{}", entry.label));
         }

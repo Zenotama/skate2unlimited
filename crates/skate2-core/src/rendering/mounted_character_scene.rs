@@ -292,6 +292,9 @@ fn decode_character_scene(
     if category == "createacharacter" {
         crate::unlimited_tattoos::apply(mounts, recipe, &mut scene, active_tattoo, tattoo_patches);
     }
+    if category == "createacharacter" {
+        crate::no_pants::apply(mounts, &mut scene)?;
+    }
     add_missing_texture(mounts, &mut scene)?;
     Ok(scene)
 }

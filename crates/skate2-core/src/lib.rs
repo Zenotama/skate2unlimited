@@ -21,6 +21,7 @@ pub mod beta_trick_callouts;
 pub mod beta_skate_profile;
 pub mod cut_activities;
 pub mod custom_graphics;
+pub mod no_pants;
 pub mod hud_theme;
 pub mod skate1_city;
 pub mod skate_lighting;

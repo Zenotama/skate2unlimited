@@ -167,6 +167,7 @@ pub(crate) fn update_object(
         living_world_constants(&view, environment, frame)?,
     )?;
     if let Some(mode) = crate::gpu_renderer::character::cas::mode(view.effect) {
+        renderer.update_no_pants_vertices(object, &view.geometry.geometry, palette.no_pants_pose())?;
         renderer.update_character_cas_constants(
             object,
             &cas_inputs(&view, environment, frame, irradiance, camera)?,

@@ -164,6 +164,35 @@ impl CacPartDb {
         self.parts_in_slot(slot).find(|p|p.model_id==model&&p.material_id==material)
     }
 
+    /// Insert a local wardrobe item before this slot's imported clothing.
+    pub fn insert_local_part(&mut self, part: CacPart, model: CharacterModel) -> Result<(), CacPartError> {
+        let slot = usize::from(part.slot);
+        let name = SLOT_NAMES.get(slot).ok_or(CacPartError::Invalid("local part slot"))?;
+        if model.asset_id != part.model_id {
+            return Err(CacPartError::Invalid("local part model ID"));
+        }
+        let component = self.master.components.iter_mut().find(|component| component.name == *name)
+            .ok_or(CacPartError::Invalid("local part component"))?;
+        component.models.push(model);
+        let index = self.skate3[slot].start.max(self.ranges[slot].start);
+        let index = index.min(self.ranges[slot].end);
+        self.parts.insert(index, part);
+        self.ranges[slot].end += 1;
+        for (other, range) in self.ranges.iter_mut().enumerate() {
+            if other != slot && range.start >= index {
+                range.start += 1;
+                range.end += 1;
+            }
+        }
+        for range in &mut self.skate3 {
+            if range.start >= index {
+                range.start += 1;
+                range.end += 1;
+            }
+        }
+        Ok(())
+    }
+
     /// PC port: this database with `skate3`'s parts of `slots` (a linked Skate 3 data folder's,
     /// read by [`CacPartDb::parse`]) after each slot's own: those this one lacks (by model and
     /// material), their strings joined to this one's table, and with no unlock (Skate 3's unlocks

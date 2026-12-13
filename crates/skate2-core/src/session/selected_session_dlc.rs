@@ -22,6 +22,9 @@ impl<T, C> SelectedLiveSession<T, C> {
         if self.inner.assets.as_ref().is_some_and(|assets| crate::beta_wardrobe::installed(&assets.mounts)) {
             packs.push(Pack { title: "Skate 2 Beta Wardrobe".into(), description: String::new() });
         }
+        if self.inner.assets.as_ref().is_some_and(|assets| crate::no_pants::installed(&assets.mounts)) {
+            packs.push(Pack { title: "No Pants".into(), description: String::new() });
+        }
         if crate::skate3::linked().is_some_and(|data| data.has_beta_wardrobe()) {
             packs.push(Pack { title: "Skate 3 Beta Wardrobe".into(), description: String::new() });
         }

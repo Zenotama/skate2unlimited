@@ -19,7 +19,8 @@ use std::{collections::BTreeMap,sync::Arc};
 /// Version 2 adds the world location (`SerializeReplayDataToDataBuffer` writes
 /// `sGameInfo.additionalWorldLocation`); a version 1 archive plays in the main world.
 // Version 3 records the held clothing dirt separately from the fading damage.
-const MAGIC:&[u8;8]=b"SK2PCR03";
+const MAGIC:&[u8;8]=b"SK2PCR04";
+const MAGIC_V3:&[u8;8]=b"SK2PCR03";
 const MAGIC_V2:&[u8;8]=b"SK2PCR02";
 const MAGIC_V1:&[u8;8]=b"SK2PCR01";
 pub(super) struct Archive {
@@ -76,6 +77,7 @@ fn put_frame(frame:&ReplayFrame,w:&mut Writer,c:&mut Catalog)->Result<()> {
         c.rig(&skater.rig).put(w);c.palette(&skater.palette).put(w);skater.header.put(w);
         skater.pose.put(w);skater.twist_ratios.put(w);skater.materials.is_some().put(w);
         skater.dirt.put(w);
+        skater.no_pants_pose.put(w);
     }
     frame.local_skater.put(w);frame.players_recipe.put(w);frame.audio.put(w);
     frame.world.dynamic_objects.put(w);frame.world.vehicles.len().put(w);
@@ -84,7 +86,7 @@ fn put_frame(frame:&ReplayFrame,w:&mut Writer,c:&mut Catalog)->Result<()> {
     for p in &frame.world.pedestrians {put_pedestrian(p,w,c)?;}
     frame.world.traffic_lights.put(w);Ok(())
 }
-fn get_frame(r:&mut Reader<'_>,c:&mut Loaded,has_dirt:bool)->Result<ReplayFrame> {
+fn get_frame(r:&mut Reader<'_>,c:&mut Loaded,has_dirt:bool,has_no_pants_pose:bool)->Result<ReplayFrame> {
     let tick=Store::get(r)?;let sim_rate=Store::get(r)?;let camera=Store::get(r)?;let living_world=Store::get(r)?;
     let count=usize::get(r)?;if count==0||count>256 {return Err("replay skater count".into());}
     let mut skaters=Vec::with_capacity(count);
@@ -103,7 +105,9 @@ fn get_frame(r:&mut Reader<'_>,c:&mut Loaded,has_dirt:bool)->Result<ReplayFrame>
         let dirt=if has_dirt {u8::get(r)?} else {
             crate::character::palette::BailAppearance::from_frame(&header,0).peak()
         };
-        skaters.push(SkaterFrame {rig,palette,header,dirt,pose,twist_ratios,materials});
+        let no_pants_pose: [f32; 4]=if has_no_pants_pose {Store::get(r)?} else {[0.0; 4]};
+        if no_pants_pose.iter().any(|v|!v.is_finite()) {return Err("invalid replay lower-body pose".into());}
+        skaters.push(SkaterFrame {rig,palette,header,dirt,no_pants_pose,pose,twist_ratios,materials});
     }
     let local_skater=usize::get(r)?;let players_recipe:Vec<bool>=Store::get(r)?;
     if local_skater>=skaters.len()||players_recipe.len()!=skaters.len() {return Err("replay player roster".into());}
@@ -138,7 +142,7 @@ pub(super) fn decode(data:&[u8],mounts:&MountSet,vault:&Arc<AttributeRuntimeVaul
     if skate2_formats::skater_profile::native_crc(&data[..length])!=crc {return Err("replay checksum mismatch".into());}
     let mut r=Reader::new(&data[..length]);
     let magic=r.bytes(8)?;
-    let located=if magic==MAGIC || magic==MAGIC_V2 {true} else if magic==MAGIC_V1 {false} else {return Err("unsupported replay archive version".into())};
+    let located=if magic==MAGIC || magic==MAGIC_V3 || magic==MAGIC_V2 {true} else if magic==MAGIC_V1 {false} else {return Err("unsupported replay archive version".into())};
     let take=EditableTake::parse(&Vec::<u8>::get(&mut r)?)?;
     let film_pack=bool::get(&mut r)?;
     let world_location=if located {Some(u64::get(&mut r)?).filter(|&key|key!=u64::MAX)} else {None};
@@ -158,7 +162,7 @@ pub(super) fn decode(data:&[u8],mounts:&MountSet,vault:&Arc<AttributeRuntimeVaul
     let mut index=ReplaySystem::default();let mut frames=BTreeMap::new();
     for _ in 0..count {
         let number=u32::get(&mut r)?;if !index.store_frame(number).0 {return Err("replay frame order".into());}
-        frames.insert(number,Arc::new(get_frame(&mut r,&mut catalog,magic==MAGIC)?));
+        frames.insert(number,Arc::new(get_frame(&mut r,&mut catalog,magic==MAGIC || magic==MAGIC_V3,magic==MAGIC)?));
     }
     // Pins can retain old footage across gaps longer than the ring's normal
     // duration. Validate against the saved frame span, without a time cap.

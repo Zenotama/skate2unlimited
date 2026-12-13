@@ -12,6 +12,11 @@ impl PhysicalPlayerPhysOut {
             .map(|v| v.value)
             .ok_or(ConcretePhysOutError::NotConstructed)
     }
+    pub(crate) fn try_presentation_multiplier(&self) -> Result<f32, ConcretePhysOutError<Infallible>> {
+        self.require_complete_component(PhysOutComponent::Scoring2)?;
+        Ok(self.concrete.scoring.as_ref().expect("checked component").momentum_meter_multiplier)
+    }
+
     /// `GetCharacterDamageData825f05b8`: seven existing packed signed-level/byte pairs.
     pub(crate) fn try_presentation_character_damage(
         &self,

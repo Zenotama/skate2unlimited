@@ -50,7 +50,9 @@ impl EditSkaterSession {
         let skate3_data = crate::skate3::linked();
         let skate3 = skate3_data.as_ref().and_then(|data| data.clothing_for(&db));
         let skate3_merchandise = skate3.is_some();
-        let db = Arc::new(skate3.unwrap_or(db));
+        let mut db = skate3.unwrap_or(db);
+        crate::no_pants::add_catalog_item(mounts, &mut db)?;
+        let db = Arc::new(db);
         edit_skater_record::log_limbs(&db);
         let store = EditSkaterProfileStore::open(EditSkaterProfileStore::default_path()?)?;
         let record = match store.load_record()? {

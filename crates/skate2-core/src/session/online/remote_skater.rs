@@ -851,7 +851,7 @@ impl RemoteSkater {
         materials.lock().map_err(|_| "remote materials lock")?.try_construct_from_header(&header).map_err(|e| e.to_string())?;
         let dirt = crate::character::palette::BailAppearance::from_frame(&header, 0).peak()
             .max(self.previous.as_ref().filter(|frame| frame.palette_identity() == character.palette.identity()).map_or(0, |frame| frame.dirt));
-        let next = SkaterFrame { rig: Arc::clone(&character.rig), palette: Arc::clone(&character.palette), header, dirt, pose, twist_ratios: twist, materials: None };
+        let next = SkaterFrame { rig: Arc::clone(&character.rig), palette: Arc::clone(&character.palette), header, dirt, no_pants_pose: [0.0; 4], pose, twist_ratios: twist, materials: None };
         let restore = self.restore.as_mut().ok_or("remote restore absent")?;
         // Once a local tick: one presented frame of the original's fade.
         let elapsed = crate::simulation_sim_rate::UPDATE_TIME;
@@ -861,6 +861,7 @@ impl RemoteSkater {
             palette: Arc::clone(&next.palette),
             header: next.header,
             dirt: next.dirt,
+            no_pants_pose: next.no_pants_pose,
             pose: next.pose.clone(),
             twist_ratios: next.twist_ratios,
             materials: Some(materials),

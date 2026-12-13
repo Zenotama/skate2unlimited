@@ -225,6 +225,14 @@ All 18 mods in the preserved installation have native ports. Their companion arc
 - Gameplay networking is disabled by a shared build policy. Sign-in returns before reading a server address or opening a connection, the in-game Online Hub stays closed, and both server launchers refuse to host. The main menu opens local Skate.Reel footage directly. Career, Free Skate and local Party Play remain available.
 - The Windows release test used the installed companions and a disposable profile with a saved Matrix Plaza replay and a loopback server address. The test opened the replay list, switched to Photos and back, and returned to the main menu. A matchmaking diagnostic was rejected and the listener recorded zero connections. Both the game's `--server` command and the standalone server returned a failure status with the offline message. A scratch replay with malformed metadata also allowed a return from the footage browser to the main menu.
 
+### No Pants
+
+The optional local `No Pants.big` contains the replacement male lower-body mesh at LOD 0 and LOD 2. Edit Skater offers **None** in Bottoms when the pack is mounted. The option uses its own saved model ID, with the stock Retro Shorts as the fallback when the companion is absent. The male skin atlas and bind pose come from the selected leg model.
+
+The mesh retains the measured waist and thigh seam positions and skin weights. Gameplay reads the native scoring output on completed physics ticks. At a multiplier of 3× or higher, the mesh progressively blends to its raised shape and its acceleration-driven sway reduces. Dropping below 3× reverses the blend. Replay archives store the pose per frame, and earlier versions remain readable.
+
+The male Bottoms route selected and saved the option, and reopening the editor showed it equipped. The female Bottoms route omitted it. A waterfront run from the edited save used the game's scoring override on a scratch disc extraction and reached the fully raised shape after 17 simulation ticks. The motion tests cover the reverse transition, reduced sway, and a teleport reset. The skin shading can still show a crease at the back of the first fitted mesh.
+
 ## Native mod expansion
 
 | Area | Current limit and place to extend it |

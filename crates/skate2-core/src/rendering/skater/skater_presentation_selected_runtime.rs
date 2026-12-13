@@ -471,6 +471,7 @@ impl SelectedPresentationRuntime {
         if !source.submit_in_actor_list().map_err(|error| E::Produce(PresentationFrameError::Source(error)))? {
             return Ok(());
         }
+        let multiplier = self.palette.no_pants_motion().map(|_| source.multiplier().unwrap_or(0.0));
         let animation = &presentation.animation;
         let frame = self
             .producer
@@ -601,6 +602,14 @@ impl SelectedPresentationRuntime {
             .pack_for_upload(local_to_world)
             .map_err(E::Palette)?;
         self.palette.update_bail_appearance(&header);
+        if let Some((motion, multiplier)) = self.palette.no_pants_motion().zip(multiplier) {
+            let previous = motion.pose();
+            motion.step(multiplier, local_to_world);
+            if previous != motion.pose() && crate::diagnostics::lean_trace::enabled() {
+                let [phase, x, y, z] = motion.pose();
+                crate::diagnostics::lean_trace::record("no_pants_motion", 0, 0, &[multiplier, phase, x, y, z]);
+            }
+        }
         self.submitted = Some((header, pose));
         self.published = true;
         self.published_peer=Some(i64::from_be_bytes(view.read_base[160..168].try_into().expect("validated frame header")));
@@ -680,6 +689,7 @@ impl SelectedPresentationRuntime {
             palette: Arc::clone(&self.palette_template),
             header: *header,
             dirt: self.palette.bail_appearance().dirt_byte(),
+            no_pants_pose: self.palette.no_pants_pose(),
             pose: pose.clone(),
             twist_ratios,
             materials: self.materials.clone(),

@@ -180,6 +180,13 @@ impl ActorPresentationFrameSource<'_> {
             .ok_or(E::Missing("AnimOutPhysIn"))?;
         Ok(input)
     }
+    pub(crate) fn multiplier(&self) -> Result<f32, PresentationFrameSourceError> {
+        use PresentationFrameSourceError as E;
+        let physical = self.actor.cached_physical_allocation().map_err(E::Physical)?;
+        let output = physical.owner().phys_out().lock().map_err(|_| E::Lock)?;
+        output.try_presentation_multiplier().map_err(E::Output)
+    }
+
     pub(crate) fn character_damage(&self) -> Result<[u8; 14], PresentationFrameSourceError> {
         use PresentationFrameSourceError as E;
         let physical = self

@@ -362,6 +362,9 @@ pub(crate) fn run(root: &std::path::Path) -> RenderResult<()> {
         skate2_core::cut_activities::mount(&mounts, &custom);
         skate2_core::skate1_city::mount(&mounts, &custom);
         skate2_core::custom_graphics::mount(&mounts, &custom);
+        if let Err(error) = skate2_core::no_pants::mount(&mounts, &custom) {
+            eprintln!("No Pants: {error}");
+        }
         skate2_core::unlimited_tattoos::mount(&mounts, &custom);
         skate2_core::beta_trick_callouts::load(&custom);
         if std::env::var_os("SKATE2_BETA_PROFILE_CAPTURE_PROCESS").is_none() {

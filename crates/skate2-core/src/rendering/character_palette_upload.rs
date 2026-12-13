@@ -76,6 +76,7 @@ pub struct CharacterPalette {
     deck_world: Option<AnimationMatrix>,
     board_size_preview: bool,
     bail_appearance: BailAppearance,
+    no_pants: Option<crate::no_pants::Motion>,
 }
 /// Host publication ownership; distinct palettes may share the same asset scene.
 #[derive(Clone, Debug)]
@@ -140,6 +141,15 @@ impl CharacterPalette {
     #[must_use]
     pub fn bail_appearance(&self) -> BailAppearance {
         self.bail_appearance
+    }
+
+    #[must_use]
+    pub fn no_pants_pose(&self) -> [f32; 4] {
+        self.no_pants.as_ref().map_or([0.0; 4], crate::no_pants::Motion::pose)
+    }
+
+    pub(crate) fn no_pants_motion(&mut self) -> Option<&mut crate::no_pants::Motion> {
+        self.no_pants.as_mut()
     }
 
     pub(crate) fn update_bail_appearance(&mut self, header: &[u8; 208]) {
@@ -246,6 +256,8 @@ impl CharacterPalette {
                 meshes,
             });
         }
+        let no_pants = scene.components.iter().flat_map(|component| &component.models)
+            .any(|model| model.asset_id == crate::no_pants::MODEL).then(crate::no_pants::Motion::default);
         Ok(Self {
             identity: CharacterPaletteIdentity(Arc::new(())),
             scene,
@@ -261,6 +273,7 @@ impl CharacterPalette {
             deck_world: None,
             board_size_preview: false,
             bail_appearance: BailAppearance::default(),
+            no_pants,
         })
     }
     #[must_use]
