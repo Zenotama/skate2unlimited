@@ -77,18 +77,30 @@ impl Motion {
 
 #[must_use]
 pub fn tangent_frame([x, y, z]: [f32; 3]) -> ([f32; 3], [f32; 3]) {
-    let [a, b, c] = if z.abs() < 0.9 {
-        [y, -x, 0.0]
+    // The fallback follows horizontal UVs across the back and sides.
+    if x * x + y * y + z * z <= 1e-8 {
+        return ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+    }
+    let hint = if y.abs() < 0.99 {
+        [z, 0.0, -x]
     } else {
-        [0.0, z, -y]
+        [1.0, 0.0, 0.0]
     };
-    let scale = (a * a + b * b + c * c).sqrt().recip();
-    let tangent = [a * scale, b * scale, c * scale];
-    let binormal = [
-        y * tangent[2] - z * tangent[1],
-        z * tangent[0] - x * tangent[2],
-        x * tangent[1] - y * tangent[0],
-    ];
+    authored_tangent_frame([x, y, z], hint)
+}
+
+#[must_use]
+pub fn authored_tangent_frame(normal: [f32; 3], hint: [f32; 3]) -> ([f32; 3], [f32; 3]) {
+    let dot = normal.iter().zip(hint).map(|(&n, t)| n * t).sum::<f32>();
+    let tangent: [f32; 3] = std::array::from_fn(|i| hint[i] - normal[i] * dot);
+    let length_sq = tangent.iter().map(|v| v * v).sum::<f32>();
+    if length_sq <= 1e-8 {
+        return tangent_frame(normal);
+    }
+    let tangent = tangent.map(|v| v / length_sq.sqrt());
+    let [x, y, z] = normal;
+    let [a, b, c] = tangent;
+    let binormal = [y * c - z * b, z * a - x * c, x * b - y * a];
     (tangent, binormal)
 }
 
@@ -153,25 +165,27 @@ struct Mesh {
     bones: Vec<[u16; 4]>,
     weights: Vec<[u8; 4]>,
     indices: Vec<u32>,
+    tangent_data: Option<Vec<([f32; 3], [f32; 3])>>,
 }
 
 impl Mesh {
     fn parse(bytes: &[u8]) -> Result<Self> {
-        const ROW: usize = 72;
         let header = bytes.get(..12).ok_or("truncated lower-body header")?;
-        if &header[..4] != b"NPM1" {
-            return Err("unrecognized lower-body mesh".into());
-        }
+        let row_size = match &header[..4] {
+            b"NPM1" => 72,
+            b"NPM2" => 96,
+            _ => return Err("unrecognized lower-body mesh".into()),
+        };
         let word =
             |offset| u32::from_le_bytes(header[offset..offset + 4].try_into().unwrap()) as usize;
         let (vertices, triangles) = (word(4), word(8));
         if !(3..=4096).contains(&vertices)
             || !(1..=8192).contains(&triangles)
-            || bytes.len() != 12 + ROW * vertices + 6 * triangles
+            || bytes.len() != 12 + row_size * vertices + 6 * triangles
         {
             return Err("invalid lower-body mesh size".into());
         }
-        let (rows, index_data) = bytes[12..].split_at(ROW * vertices);
+        let (rows, index_data) = bytes[12..].split_at(row_size * vertices);
         let mut mesh = Self {
             positions: Vec::with_capacity(vertices),
             raised: Vec::with_capacity(vertices),
@@ -182,15 +196,17 @@ impl Mesh {
             bones: Vec::with_capacity(vertices),
             weights: Vec::with_capacity(vertices),
             indices: Vec::with_capacity(3 * triangles),
+            tangent_data: (row_size == 96).then(|| Vec::with_capacity(vertices)),
         };
-        for row in rows.chunks_exact(ROW) {
+        for row in rows.chunks_exact(row_size) {
             let floats: [f32; 15] = std::array::from_fn(|i| {
                 f32::from_le_bytes(row[i * 4..i * 4 + 4].try_into().unwrap())
             });
-            let weights: [u8; 4] = row[68..].try_into().unwrap();
+            let weights: [u8; 4] = row[68..72].try_into().unwrap();
             if floats.iter().any(|n| !n.is_finite())
                 || !(0.0..=1.0).contains(&floats[14])
                 || weights.iter().map(|&weight| u16::from(weight)).sum::<u16>() != 255
+                || [6, 9].iter().any(|&start| floats[start..start + 3].iter().map(|v| v * v).sum::<f32>() < 0.5)
             {
                 return Err("invalid lower-body vertex".into());
             }
@@ -204,6 +220,19 @@ impl Mesh {
                 u16::from_le_bytes(row[60 + i * 2..62 + i * 2].try_into().unwrap())
             }));
             mesh.weights.push(weights);
+            if let Some(data) = &mut mesh.tangent_data {
+                let frame: [f32; 6] = std::array::from_fn(|i| {
+                    let start = 72 + 4 * i;
+                    f32::from_le_bytes(row[start..start + 4].try_into().unwrap())
+                });
+                if frame.iter().any(|value| !value.is_finite()) {
+                    return Err("invalid lower-body tangent".into());
+                }
+                data.push((
+                    frame[..3].try_into().unwrap(),
+                    frame[3..].try_into().unwrap(),
+                ));
+            }
         }
         for pair in index_data.chunks_exact(2) {
             let index = u16::from_le_bytes(pair.try_into().unwrap());
@@ -265,7 +294,18 @@ impl Mesh {
                 })
             })
             .collect();
-        let frames: Vec<_> = self.normals.iter().copied().map(tangent_frame).collect();
+        let frames: Vec<_> = self
+            .normals
+            .iter()
+            .copied()
+            .enumerate()
+            .map(|(i, normal)| {
+                self.tangent_data.as_ref().map_or_else(
+                    || tangent_frame(normal),
+                    |data| authored_tangent_frame(normal, data[i].0),
+                )
+            })
+            .collect();
         let attribute = |semantic, values| {
             let original_format = match &values {
                 Values::UnsignedByte4(_) => VERTEX_FORMAT_UBYTE4,
@@ -273,9 +313,21 @@ impl Mesh {
                 Values::Float3(_) => VERTEX_FORMAT_FLOAT3,
                 _ => 0,
             };
-            NativeVertexAttribute { semantic, original_format, values }
+            NativeVertexAttribute {
+                semantic,
+                original_format,
+                values,
+            }
         };
         let uv = self.uv;
+        // The fitted pelvis uses a new diffuse UV layout. It has no authored decal
+        // layout; treating the diffuse UV as a decal UV projects unrelated ink
+        // onto the new surface. The neighboring stock meshes retain their decals.
+        let decal_uv = if self.tangent_data.is_some() {
+            vec![[0.0; 2]; uv.len()]
+        } else {
+            uv.clone()
+        };
         let raise_delta: Vec<[f32; 3]> = self
             .positions
             .iter()
@@ -304,9 +356,12 @@ impl Mesh {
                 ),
                 attribute(
                     VertexSemantic::TextureCoordinate(0),
-                    Values::Float2(uv.clone()),
+                    Values::Float2(uv),
                 ),
-                attribute(VertexSemantic::TextureCoordinate(1), Values::Float2(uv)),
+                attribute(
+                    VertexSemantic::TextureCoordinate(1),
+                    Values::Float2(decal_uv),
+                ),
                 attribute(VertexSemantic::Normal(0), Values::Float3(self.normals)),
                 attribute(
                     VertexSemantic::Tangent(0),
@@ -337,6 +392,22 @@ impl Mesh {
             indices: self.indices,
             position_format: mesh.geometry.position_format,
         };
+        if let Some(data) = self.tangent_data {
+            mesh.geometry.attributes.push(attribute(
+                VertexSemantic::Sample(10),
+                Values::Float3(
+                    data.into_iter()
+                        .map(|(rest, raised)| {
+                            [
+                                raised[0] - rest[0],
+                                raised[1] - rest[1],
+                                raised[2] - rest[2],
+                            ]
+                        })
+                        .collect(),
+                ),
+            ));
+        }
         model.bounding_box = bounds;
         model.meshes.truncate(1);
         model.island_bounding_boxes = vec![bounds];

@@ -924,6 +924,11 @@ impl GpuRenderer {
         else { return Err("lower-body rest normals absent".into()); };
         let NativeVertexAttributeValues::Float3(normal_changes) = &attribute(source, VertexSemantic::Sample(9))?.values
         else { return Err("lower-body normal changes absent".into()); };
+        let (rest_tangents, rest_binormals) = stamp::vectors(source)?;
+        let authored_deltas = source.attributes.iter().find_map(|attribute| match &attribute.values {
+            NativeVertexAttributeValues::Float3(values) if attribute.semantic == VertexSemantic::Sample(10) => Some(values),
+            _ => None,
+        });
         let [phase, x, y, z] = pose;
         let sway = [x, y, z];
         let mut geometry = source.clone();
@@ -931,9 +936,8 @@ impl GpuRenderer {
         let mut binormals = Vec::with_capacity(geometry.positions.len());
         for (index, (position, delta)) in geometry.positions.iter_mut().zip(deltas).enumerate() {
             if delta[3] == 0.0 {
-                let (tangent, binormal) = skate2_core::no_pants::tangent_frame(rest_normals[index]);
-                tangents.push(tangent);
-                binormals.push(binormal);
+                tangents.push(rest_tangents[index]);
+                binormals.push(rest_binormals[index]);
                 continue;
             }
             for axis in 0..3 {
@@ -942,7 +946,12 @@ impl GpuRenderer {
             let normal: [f32; 3] = std::array::from_fn(|i| rest_normals[index][i] + normal_changes[index][i] * phase);
             let norm2 = normal.iter().map(|v| v * v).sum::<f32>();
             let normal = if norm2 > 1e-8 { normal.map(|v| v / norm2.sqrt()) } else { rest_normals[index] };
-            let (tangent, binormal) = skate2_core::no_pants::tangent_frame(normal);
+            let (tangent, binormal) = if let Some(deltas) = authored_deltas {
+                let hint = std::array::from_fn(|i| rest_tangents[index][i] + phase * deltas[index][i]);
+                skate2_core::no_pants::authored_tangent_frame(normal, hint)
+            } else {
+                skate2_core::no_pants::tangent_frame(normal)
+            };
             tangents.push(tangent);
             binormals.push(binormal);
         }
