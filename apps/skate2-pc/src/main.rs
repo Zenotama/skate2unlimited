@@ -231,10 +231,12 @@ mod custom_graphics_picker;
 mod input_fuzz;
 mod live_skating_client;
 mod live_skating_view;
+mod live_injuries;
 mod movie_playback;
 mod edit_skater_room;
 mod game_audio;
 mod marker_ui;
+mod memory_meter;
 #[path = "proxy_kind0_resident_builder_draft_20260923.rs"]
 mod proxy_kind0_resident_builder;
 #[path = "proxy_shared_loaded_arena_draft_20260923.rs"]
@@ -259,6 +261,7 @@ mod weather_puddles;
 mod weather_rain;
 mod weather_runtime;
 mod weather_splashes;
+mod weather_snow;
 mod weather_world;
 mod rain_lightning;
 mod render_postfx;

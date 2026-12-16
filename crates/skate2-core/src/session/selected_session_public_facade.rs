@@ -244,6 +244,36 @@ pub enum SelectedQueuedFrameOutcome {
     },
 }
 
+/// A planted shoe in world space, with its toe direction and sole size in metres.
+#[derive(Clone, Copy, Debug)]
+pub struct SnowSole {
+    pub center: [f32; 3],
+    pub forward: [f32; 2],
+    pub length: f32,
+    pub width: f32,
+}
+
+impl SnowSole {
+    pub(crate) fn new(anchor: glam::Vec3, forward: glam::Vec3, length: f32, width: f32, offset: f32) -> Option<Self> {
+        let direction = glam::Vec2::new(forward.x, forward.z).try_normalize()?;
+        anchor.is_finite().then(|| Self {
+            center: (anchor + glam::Vec3::new(direction.x, 0., direction.y) * offset).to_array(),
+            forward: direction.to_array(),
+            length,
+            width,
+        })
+    }
+}
+
+/// Physical contacts used by the PC snow presentation.
+#[derive(Clone, Copy, Default)]
+pub struct SnowContacts {
+    pub wheels: [Option<[f32; 3]>; 4],
+    pub walking_feet: [Option<SnowSole>; 2],
+    /// Hips, head and both feet while the bailing body is touching a surface.
+    pub bail: Option<[[f32; 3]; 4]>,
+}
+
 /// Borrowed GPU inputs from a completed queued frame of this same session.
 /// `provisional_clip_from_world` is the camera producer projection, not the
 /// missing native CameraPresentation restore result.
@@ -281,6 +311,13 @@ pub struct SelectedVisualSnapshot<'a> {
     /// last step, where rain splashes and wakes start; none for Vanilla.
     pub local_board_deck: Option<[f32; 16]>,
     pub local_skater_feet: Option<[[f32; 3]; 2]>,
+    pub snow_contacts: SnowContacts,
+    pub injuries: [u8; 25],
+    pub blood: [[f32; 4]; 24],
+    pub headwear: [[[f32;4];2];2],
+    pub footwear: [[[f32; 4]; 2]; 2],
+    pub separated: [[[f32; 4]; 3]; 5],
+    pub deck_break: crate::deck_break::Pose,
     pub provisional_clip_from_world: [f32; 16],
     /// Translation lanes of the same `CameraMan` matrix the clip was built
     /// from; `UpdateRenderParams` 0x82852780 publishes it as `g_vViewPos`.
@@ -505,7 +542,19 @@ pub struct SelectedLiveSession<T, C> {
     ready: bool,
     last_step_completed: bool,
     /// PC weather: `local_board_deck` and `local_skater_feet` as the last step left them.
+    injuries: [u8; 25],
+    blood: crate::fractures::Spatter,
+    separation: crate::fractures::Separation,
+    shoe_motion: crate::fractures::ShoeMotion,
+    approach: [f32;8],
+    rest_ticks: u16,
+    burst_held: bool,
+    burst_pending: u8,
+    bail_ticks: u16,
+    passive_bail: bool,
+    deck_break: crate::deck_break::BreakState,
     weather_contacts: (Option<[f32; 16]>, Option<[[f32; 3]; 2]>),
+    snow_contacts: SnowContacts,
     pause_menu: crate::ui::pause_menu::PauseMenuController,
     options_menu: crate::ui::options::Controller,
     /// `FrontEndState_SkateProfile` (FE state 45), which the `StartHub` pushes.
@@ -680,7 +729,15 @@ impl<T, C> SelectedLiveSession<T, C> {
             pending_boot: None,
             ready: false,
             last_step_completed: false,
+            injuries: [0; 25],
+            blood: Default::default(),
+            separation: Default::default(),
+            shoe_motion: Default::default(),
+            approach: [0.;8],
+            rest_ticks: 0, burst_held:false, burst_pending:0, bail_ticks: 0, passive_bail: false,
+            deck_break: Default::default(),
             weather_contacts: (None, None),
+            snow_contacts: SnowContacts::default(),
             pause_menu: crate::ui::pause_menu::PauseMenuController::default(),
             options_menu: Default::default(),
             skate_profile: Default::default(),
@@ -2434,6 +2491,22 @@ impl<T, C> SelectedLiveSession<T, C> {
             }
             if ready && self.map_travel_presentation_ready {
                 trace_travel(&mut self.map_travel_gate, "the teleport");
+                if self.time_travel_stance.is_some()
+                    && terrain.additional_world().is_some_and(crate::skate1_city::is_world)
+                {
+                    let world = &self.inner.world.as_ref().expect("ready world").world;
+                    let ground = terrain.ground_pool_for(world)
+                        .map_err(|e| SelectedLiveError::failed(Stage::TerrainResident, e))?;
+                    if let Some(safe) = crate::skate1_city::time_travel::supported_city_landing(ground, position)
+                        .map_err(|e| SelectedLiveError::failed(Stage::TerrainResident, e))?
+                    {
+                        if std::env::var_os("SKATE2_TRACE_TIME_TRAVEL").is_some() {
+                            eprintln!("Time Travel: no resident floor at {position:?}, using paired landing {safe:?}");
+                        }
+                        transform[12..15].copy_from_slice(&safe);
+                        self.map_travel = Some(transform);
+                    }
+                }
                 if !self.time_travel_in_progress() {
                     self.apply_spawn_character_attributes()?;
                 }
@@ -2457,8 +2530,11 @@ impl<T, C> SelectedLiveSession<T, C> {
                 // new game's marker is not valid, so SetSessionMarker (0x828acf30, forced, on the
                 // board) puts it at the spawn and cMsgSetMarker goes out for the UI's player. Party
                 // Play's PartyPlayUI (0x828aeae0) is made without a marker.
+                // A Challenge Map Own the Spot start also gets a marker, even if the
+                // map teleport spawns the skater off their board.
+                let map_spot_spawn = self.career.as_ref().is_some_and(career::CareerSession::map_spot_spawn_pending);
                 let mut spawn_marker = false;
-                if self.map_travel_on_board && self.time_travel_stance.is_none()
+                if (self.map_travel_on_board || map_spot_spawn) && self.time_travel_stance.is_none()
                     && let Some(session) = marker.marker.as_mut()
                     && session.get().is_none()
                 {
@@ -2504,6 +2580,28 @@ impl<T, C> SelectedLiveSession<T, C> {
         let round_syncing = self.online_round_syncing();
         let online_loading_screen = self.online_loading_screen();
         let nis_on_round_ticks = self.online_round_ticking();
+        if self.map_menu.state.visible && policy.has_focus
+            && let Some(cursor) = self.map_menu.state.cursor.as_mut()
+        {
+            if frontend_input.option && !self.career.as_ref().and_then(|c| c.challenge_map_view()).is_some_and(|v| v.popup.is_some()){
+                cursor.classic = !cursor.classic;
+                cursor.preview = None;
+                return Ok(SelectedQueuedFrameOutcome::Frontend);
+            }
+            if !cursor.classic {
+                if frontend_input.cancel && cursor.preview.is_none() {
+                    if let Some(career) = self.career.as_mut(){career.close_challenge_map();}
+                    self.map_menu.close();
+                    self.pause_menu.reenter();
+                } else if let Some([x,y,z])=cursor.update(frontend_input) {
+                    if terrain.is_some_and(|t|t.landable([x,y,z]).unwrap_or(false)){
+                        let transform = [1.,0.,0.,0., 0.,1.,0.,0., 0.,0.,1.,0., x,y,z,1.];
+                        self.start_world_travel(Default::default(),transform,false);
+                    }else{cursor.rejected=true;}
+                }
+                return Ok(SelectedQueuedFrameOutcome::Frontend);
+            }
+        }
         let input = self.inner.bound_input.as_mut().expect("ready input");
         if self.map_menu.snapshot().visible {
             // The career's map is FrontEndState_ChallengeMap: OnUpdate each front-end update,
@@ -2867,6 +2965,7 @@ impl<T, C> SelectedLiveSession<T, C> {
         if was_paused && pause.visible && !pause.jacked && policy.has_focus && frontend_input.select
             && self.pause_menu.selected_option() == crate::ui::pause_menu::PauseMenuOption::Map {
             self.map_menu.open();
+            self.map_menu.state.cursor = None;
             // PC port: offline free skate's map also lists a linked Skate 3 data folder's
             // districts' teleports under the downloaded content, as the career's map does.
             let skate3 = self.career.is_none() && self.online.game.is_none();
@@ -3176,7 +3275,6 @@ impl<T, C> SelectedLiveSession<T, C> {
             self.trace_boundary_not_held(online_boundaries.is_some());
         }
         let offboard_stick = self.offboard_stick_frames();
-        #[cfg(feature = "skate3-runtime")]
         let frontend_takes_input = self.pause_menu.snapshot().visible || self.options_menu.visible()
             || self.map_menu.snapshot().visible || self.skate_profile.visible()
             || hub_open || online_popup || career_overlay_open
@@ -3206,6 +3304,18 @@ impl<T, C> SelectedLiveSession<T, C> {
             let game_focus = policy.has_focus && !map_challenge_loading && !spectating
                 && !self.career.as_ref().or(self.freeskate.challenges.as_ref()).is_some_and(career::CareerSession::popup_open)
                 && input.try_can_open_frontend().map_err(|e| SelectedLiveError::failed(Stage::PreupdateInput, e))?;
+            // Observe the same packet as PlayerUI. Require a real wipeout transition before snapping.
+            let forced = game_focus && !frontend_takes_input && self.replay_editor.is_none()
+                && input.raw_controller().is_some_and(|pad| pad.buttons & 0x00c0 == 0x00c0
+                    && pad.left_trigger >= 128 && pad.right_trigger >= 128);
+            self.deck_break.force_input(forced);
+            let chord=input.raw_controller().is_some_and(|pad|pad.buttons & 0xc1 == 0xc1);
+            if !game_focus || frontend_takes_input || self.replay_editor.is_some() || self.replay_clock.is_some() {
+                self.burst_pending=0;
+            }else if chord && !self.burst_held {
+                self.burst_pending=24;
+            }
+            self.burst_held=chord;
             let marker = self
                 .inner
                 .session_marker
@@ -3722,6 +3832,119 @@ impl<T, C> SelectedLiveSession<T, C> {
                     .map_err(|e| SelectedLiveError::failed(Stage::Visual, e))?;
                 self.last_step_completed = true;
                 self.complete_character_registration()?;
+                let (impact, injuries) = self.board_contact().unzip();
+                let (injuries, hits, feet, body) = injuries.unwrap_or_default();
+                let stop = if let Some(c) = &impact {
+                    let [x,y,z,_] = c.p.centre_of_mass;
+                    let [vx,vy,vz,_] = c.p.centre_of_mass_velocity;
+                    let hit = hits.iter().flatten().any(|h| h.acceleration > 0.5 || h.force > 0.03);
+                    self.shoe_motion.observe([x,y,z],[vx,vy,vz],c.p.is_wiping_out,hit)
+                } else {
+                    self.shoe_motion = Default::default();
+                    None
+                };
+                self.approach.rotate_right(1);
+                self.approach[0]=impact.as_ref().map_or(0.,|c| -c.p.centre_of_mass_velocity[1]);
+                if let Some(c) = impact.as_ref().filter(|c| c.p.is_wiping_out)
+                    && std::env::var_os("SKATE2_TRACE_HOM_INJURIES").is_some() {
+                    for (idx, h) in hits.iter().enumerate() {
+                        if let Some(h) = h.filter(|h| h.acceleration > 4. || h.direct_ratio > 0.4) {
+                            eprintln!("HoM impact {idx} s3={} {h:?}", c.p.skate3_physics);
+                        }
+                    }
+                }
+                let mut fragments=std::mem::take(&mut self.separation);
+                let bail=impact.as_ref().filter(|c|c.p.is_wiping_out);
+                fragments.advance_with_world(bail.map(|c|c.p.centre_of_mass_velocity),
+                    injuries,&hits,|a,b,r|self.fragment_sweep(a,b,r));
+                if bail.is_some()
+                    && self.inner.presentation_runtime.as_ref().and_then(|r| r.palette().ok())
+                        .is_some_and(|palette| {
+                            let has = |name| palette.skinning().parts.iter().any(|p|
+                                palette.scene().components[p.component_index].name == name);
+                            has("Feet") && has("Sock")
+                        })
+                {
+                    fragments.advance_shoes(stop, feet, |a,b,r| self.fragment_sweep(a,b,r));
+                }
+                if let Some(c)=bail {
+                    let worn=self.inner.presentation_runtime.as_ref().and_then(|r|r.palette().ok())
+                        .map_or([false;2],|palette|["Hat","Glasses"].map(|name|
+                            palette.skinning().parts.iter().any(|p|palette.scene().components[p.component_index].name==name)));
+                    fragments.advance_headwear(stop,body.map(|b|b[1]),worn,|a,b,r|self.fragment_sweep(a,b,r));
+                    if self.burst_pending>0 && let Some(points)=body {
+                        fragments.burst(c.p.centre_of_mass_velocity,points);
+                        self.burst_pending=0;
+                        if std::env::var_os("SKATE2_TRACE_HOM_INJURIES").is_some(){
+                            eprintln!("HoM manual parts {:?} anchors {points:?}",fragments.pose.map(|p|p[0][3]));
+                        }
+                    }
+                }
+                self.burst_pending=self.burst_pending.saturating_sub(1);
+                let loose_shoe = fragments.headwear().iter().any(|p|p[0][3]>0.) || fragments.footwear().iter().any(|shoe| shoe[0][3] > 0.);
+                let active=fragments.pose.iter().filter(|p|p[0][3]>0.).count();
+                if bail.is_some() {
+                    self.passive_bail |= fragments.pose[4][0][3]>0. || active>=2 || self.bail_ticks>=480 || self.rest_ticks>=32;
+                }
+                if let Some(actor)=self.inner.player.as_ref().and_then(|p|p.selected.actor.clone())
+                    && let Ok(physical)=actor.cached_physical_allocation() {
+                    let owner=physical.owner();
+                    if let Ok(mut out)=owner.phys_out().lock(){
+                        out.passive_bail=bail.is_some() && self.passive_bail;
+                    }
+                    #[cfg(feature = "skate3-runtime")]
+                    if bail.is_some_and(|c| c.p.skate3_physics) && (active > 0 || loose_shoe)
+                        && let Ok(mut mode) = owner.skate3.lock()
+                        && let Some(player) = mode.as_mut()
+                    {
+                        player.exchange_fragments(&mut fragments);
+                    }
+                    if bail.is_some() && (active>0 || loose_shoe || self.passive_bail)
+                        && let Some(world)=self.inner.world.as_ref()
+                        && let Ok(mut w)=world.world.lock(){
+                        w.update_fragments(owner,&mut fragments,self.passive_bail);
+                    }
+                }
+                if active>0 {
+                    let mut blood=std::mem::take(&mut self.blood);
+                    fragments.transfer(&mut blood,|a,b,r|self.fragment_sweep(a,b,r));
+                    self.blood=blood;
+                }
+                self.separation=fragments;
+                if let Some(c)=impact.as_ref(){ self.blood.focus(c.p.centre_of_mass); }
+                if let Some(c)=bail {
+                    self.bail_ticks=self.bail_ticks.saturating_add(1);
+                    let v=c.p.centre_of_mass_velocity;
+                    let speed2=v[..3].iter().map(|s|s*s).sum::<f32>();
+                    if speed2<0.16 && (self.rest_ticks!=0 || c.p.is_wipeout_over || hits.iter().flatten().any(|h|h.world)) {
+                        self.rest_ticks=self.rest_ticks.saturating_add(1);
+                    } else {self.rest_ticks=0;}
+                } else {
+                    self.rest_ticks=0;self.bail_ticks=0;self.passive_bail=false;
+                }
+                let mut marks=hits;
+                for hit in marks.iter_mut().flatten().filter(|h|h.world && h.direct_ratio>=0.26 && h.acceleration>=3.) {
+                    // Solver points can be inside the contact envelope.
+                    // Snap the decal plane to the actual supporting face.
+                    let a=std::array::from_fn(|k| hit.point[k]+0.18*hit.normal[k]);
+                    let b=std::array::from_fn(|k| hit.point[k]-0.23*hit.normal[k]);
+                    if let Ok(Some((n,t)))=self.fragment_sweep(a,b,0.)
+                        && (0.0..=1.).contains(&t)
+                        && (0..3).map(|k|n[k]*hit.normal[k]).sum::<f32>()>0.72 {
+                        hit.point=std::array::from_fn(|k|a[k]+(b[k]-a[k])*t);
+                        hit.normal=n;
+                    }
+                }
+                self.blood.update(injuries, marks);
+                let mut injuries=self.blood.visible(injuries);
+                if self.separation.pose[4][0][3]>0. {injuries[0]=6;}
+                if self.injuries != injuries && std::env::var_os("SKATE2_TRACE_HOM_INJURIES").is_some() {
+                    eprintln!("HoM levels+1 {injuries:?}");
+                }
+                self.injuries = injuries;
+                let mut deck = std::mem::take(&mut self.deck_break);
+                deck.advance_with_world(impact, |a, b, r| self.fragment_sweep(a, b, r));
+                self.deck_break = deck;
                 self.refresh_weather_contacts();
                 self.inner
                     .try_complete_party_registration()
@@ -4533,7 +4756,15 @@ impl<T, C> SelectedLiveSession<T, C> {
     /// PC weather: once a frame after the simulation, the local board's deck and the skater's
     /// feet; nothing is read for Vanilla.
     fn refresh_weather_contacts(&mut self) {
-        if crate::ui::gameplay_modes::weather() == crate::ui::gameplay_modes::Weather::Vanilla {
+        use crate::ui::gameplay_modes::Weather;
+        let weather = crate::ui::gameplay_modes::weather();
+        self.snow_contacts = SnowContacts::default();
+        if weather == Weather::Snow {
+            self.weather_contacts = (None, None);
+            self.snow_contacts = self.read_snow_contacts().unwrap_or_default();
+            return;
+        }
+        if weather == Weather::Vanilla {
             self.weather_contacts = (None, None);
             return;
         }
@@ -4560,6 +4791,101 @@ impl<T, C> SelectedLiveSession<T, C> {
                 feet.iter().flatten().all(|v| v.is_finite()).then_some(feet)
             });
         self.weather_contacts = (deck, feet);
+    }
+
+    // Same swept world/DMO query used by the replay camera. An empty
+    // result means open space, distinct from a temporarily unavailable world.
+    fn fragment_sweep(&self,a:[f32;3],b:[f32;3],fatness:f32)->Result<Option<([f32;3],f32)>,()> {
+        use crate::skeleton_root_transforms::SkeletonRootVector;
+        let world=&self.inner.world.as_ref().ok_or(())?.world;
+        let ground=self.inner.terrain.as_ref().ok_or(())?.ground_pool_for(world).map_err(|_|())?;
+        let mut physical=world.lock().map_err(|_|())?;
+        let (queries,dmos)=physical.world_line_owners();
+        let (q,d)=(queries.ok_or(())?,dmos.ok_or(())?);
+        let batch=q.try_acquire_line_batch(d,"ThePresentation",7).map_err(|_|())?;
+        let result=(|| {
+            let vector=|v:[f32;3]|SkeletonRootVector::known([v[0],v[1],v[2],1.]);
+            q.try_begin(&batch).map_err(|_|())?;
+            q.try_add_line(&batch,crate::collision_line_collection::CollisionLineInput {
+                start:vector(a),end:vector(b),fatness}).map_err(|_|())?;
+            q.try_end(&batch,ground,d,&mut crate::collision_line_numeric::HostCollisionLineNumeric).map_err(|_|())?;
+            q.try_sync(&batch).map_err(|_|())?;
+            Ok(q.try_get_result(&batch,0).map_err(|_|())?.map(|h|(h.normal.xyz,h.line_parameter)))
+        })();
+        q.try_release(&batch).map_err(|_|())?;
+        result
+    }
+    fn board_contact(&self) -> Option<(crate::deck_break::Contact, ([u8; 25], crate::fractures::Contacts, Option<[[f32; 3]; 2]>, Option<[[f32;3];4]>))> {
+        let actor = self.audio_local_actor().or_else(|| self.inner.player.as_ref()?.selected.actor.clone())?;
+        let physical = actor.cached_physical_allocation().ok()?;
+        let output = physical.owner().phys_out().lock().ok()?;
+        let p = output.try_audio_phys_out().ok()?;
+        let injuries = if p.is_wiping_out { output.bail_injuries() } else { [0; 25] };
+        let mut hits = if p.is_wiping_out { output.body_impacts() } else { Default::default() };
+        let feet = if p.is_wiping_out {
+            output.try_skeleton_output().ok().map(|s| [
+                s.skeleton_foot_left_pos.xyz.into(), s.skeleton_foot_right_pos.xyz.into()
+            ])
+        } else { None };
+        let body=feet.and_then(|[left,right]|output.try_skeleton_output().ok().map(|s|
+            [s.skeleton_hips_pos.xyz.into(), s.skeleton_head_pos.xyz.into(), left, right]));
+        let contact=crate::deck_break::Contact { p, force:output.deck_force(), wheels:output.snow_wheel_contacts() };
+        let approach=self.approach.iter().copied().fold(0_f32,f32::max);
+        if contact.p.is_wiping_out && self.bail_ticks<3 && std::env::var_os("SKATE2_TRACE_HOM_INJURIES").is_some() {
+            eprintln!("HoM approach {approach} post {} ratios {:?}",contact.p.centre_of_mass_velocity[1],output.landing_ratios());
+        }
+        if contact.p.is_wiping_out && self.bail_ticks<6 && approach>=14.8
+            && contact.p.centre_of_mass_velocity[1]> -4. && !contact.p.skate3_physics
+            && let Ok(s)=output.try_skeleton_output() {
+            let feet=[s.skeleton_foot_left_pos.xyz,s.skeleton_foot_right_pos.xyz];
+            let ratios=output.landing_ratios();
+            drop(output);
+            for (side,i) in [15usize,19].into_iter().enumerate() {
+                let ratio=ratios[side];
+                // The score packet contains this step's load but the preceding
+                // step's level. Queue the contact now, then match the level in
+                // Separation, exactly like a direct skeleton collision.
+                if ratio<1. || !ratio.is_finite() || hits[i].is_some() {continue;}
+                let [x,y,z]:[f32;3]=feet[side].into();
+                if let Ok(Some((normal,t)))=self.fragment_sweep([x,y+0.1,z],[x,y-0.36,z],0.)
+                    && (0.0..=1.).contains(&t) && normal[1]>0.6 {
+                    hits[i]=Some(crate::fractures::Impact{world:true,normal,
+                        point:[x,y+0.1-0.46*t,z],force:contact.force,acceleration:approach,direct_ratio:ratio});
+                    if std::env::var_os("SKATE2_TRACE_HOM_INJURIES").is_some(){
+                        eprintln!("HoM heavy landing {i} approach {approach} ratio {ratio}");
+                    }
+                }
+            }
+        }
+        Some((contact,(injuries,hits,feet,body)))
+    }
+
+    fn read_snow_contacts(&self) -> Option<SnowContacts> {
+        use crate::physical_player_phys_out::construct::prior_input::PriorContactFlag;
+        let actor = self.audio_local_actor().or_else(|| self.inner.player.as_ref()?.selected.actor.clone())?;
+        let physical = actor.cached_physical_allocation().ok()?;
+        let output = physical.owner().phys_out().lock().ok()?;
+        let state = output.try_state_output().ok()?;
+        let bail = if state.is_wiping_out && output.try_guarded_collision_contact(PriorContactFlag::Skeleton).ok()? {
+            let body = output.try_skeleton_output().ok()?;
+            Some([body.skeleton_hips_pos.xyz, body.skeleton_head_pos.xyz,
+                body.skeleton_foot_left_pos.xyz, body.skeleton_foot_right_pos.xyz])
+                .filter(|points| points.iter().flatten().all(|v| v.is_finite()))
+        } else { None };
+        let walking_feet = if state.is_offboard_ground && !state.is_wiping_out {
+            let body = output.try_skeleton_output().ok()?;
+            let offboard = output.try_offboard_output().ok()?;
+            let size = self.inner.presentation_runtime.as_ref().and_then(|runtime| runtime.snow_shoe_size());
+            [
+                (offboard.left_foot_down, body.skeleton_foot_left_bone_pos.xyz, body.skeleton_foot_left_look.xyz),
+                (offboard.right_foot_down, body.skeleton_foot_right_bone_pos.xyz, body.skeleton_foot_right_look.xyz),
+            ].map(|(down, toe, look)| {
+                if !down { return None; }
+                let [length, width] = size.unwrap_or([0.29, 0.104]);
+                SnowSole::new(toe.into(), look.into(), length, width, -length * 0.24)
+            })
+        } else { [None; 2] };
+        Some(SnowContacts { wheels: output.snow_wheel_contacts(), walking_feet, bail })
     }
 
     fn audio_local_actor(&self) -> Option<std::sync::Arc<crate::actor_construction::ActorConstruction>> {
@@ -5051,6 +5377,13 @@ impl<T, C> SelectedLiveSession<T, C> {
             local_skater_shadow,
             local_board_deck: self.weather_contacts.0,
             local_skater_feet: self.weather_contacts.1,
+            snow_contacts: self.snow_contacts,
+            injuries: self.displayed_injuries(),
+            blood: self.displayed_blood(),
+            headwear: self.displayed_headwear(),
+            footwear: self.displayed_footwear(),
+            separated: self.displayed_separation(),
+            deck_break: self.displayed_deck(),
             provisional_clip_from_world: camera.clip_from_world,
             camera_world_position: camera.camera_matrix.columns()[3].xyz,
             camera_planes: [camera.near_plane, camera.far_plane],

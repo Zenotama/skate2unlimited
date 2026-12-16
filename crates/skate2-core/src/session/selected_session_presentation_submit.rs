@@ -72,6 +72,8 @@ impl<T, C> SelectedLiveSession<T, C> {
                 .submitted_frame(presentation, &vault)
                 .map_err(error)?
         {
+            let mut frame=frame;
+            if self.passive_bail {runtime.quiet_face(&mut frame);}
             skaters.push(frame);
         }
         for skater in inner.party.iter_mut().chain(inner.ai_skaters.iter_mut()) {

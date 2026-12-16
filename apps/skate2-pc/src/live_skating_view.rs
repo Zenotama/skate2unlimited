@@ -24,6 +24,8 @@ use std::{
 };
 #[path="trick_guide_room.rs"]
 mod trick_guide_room;
+#[path = "sidekick.rs"]
+mod sidekick;
 
 /// Keeps the inspection map in the scene's retained map draw list, the
 /// selected character objects in its object list and spawned DMOs/vehicles in
@@ -42,8 +44,11 @@ pub(crate) struct LiveSkatingView {
     scene_characters: Vec<SceneCharacterObjects>,
     marker_ui: Option<crate::marker_ui::MarkerUi>,
     audio: Option<crate::game_audio::GameAudio>,
+    snapped:bool,
+    sidekick: sidekick::Sidekick,
     replay_watermarks:Option<[crate::gpu_renderer::GpuTexture;2]>,
     /// `m_pTex_DeckAO`, which `SetTexturePointers` 0x82828728 leaves null when absent.
+    chain: ChainMotion,
     deck_occlusion: Option<crate::gpu_renderer::GpuTexture>,
     dynamic_objects: DmoRender,
     vehicles: crate::vehicle_render::VehicleRender,
@@ -60,6 +65,8 @@ pub(crate) struct LiveSkatingView {
     /// The front end's AI skaters' objects, after the viewer's in the front end scene's objects.
     frontend_ai: Vec<PartySkaterObjects>,
     main_menu_previous: Option<Instant>,
+    // Guard only the first few presentations after leaving the front end.
+    menu_handoff: Option<([f32; 3], u8)>,
     /// The last tick's world inputs, which frames between ticks draw again.
     retained: Option<RetainedFrame>,
     /// The last tick's frame waits for the presentation's restore.
@@ -96,6 +103,11 @@ impl LiveSkatingView {
     pub(crate) fn close_trick_guide(&mut self,scene:&mut GpuScene) {
         if let Some(prior)=self.retained_trick_guide_scene.take(){*scene=prior;}
         self.trick_guide_room=None;
+    }
+    pub(crate) fn record_replay_parts(&mut self, count: usize) {
+        if let Some(ui) = &mut self.marker_ui {
+            ui.memory.parts(count);
+        }
     }
     pub(crate) fn set_replay_editor(&mut self,state:Option<&skate2_core::ui::replay_editor::Snapshot>,states:&[u32],
         reel:Option<&skate2_core::ui::skate_reel::Snapshot>)->RenderResult<()> {
@@ -267,9 +279,6 @@ impl LiveSkatingView {
     }
     /// The additional world the session holds loaded, which the city streams with BAM.
     pub(crate) fn set_additional_world(&mut self, world: Option<String>) {
-        if let Some(hud) = &mut self.marker_ui {
-            hud.set_hud_world(world.as_deref());
-        }
         self.map.set_additional_world(world);
     }
     /// The session's world render location, which the city's environment follows.
@@ -323,7 +332,10 @@ impl LiveSkatingView {
             scene_characters: Vec::new(),
             marker_ui: None,
             audio: None,
+            snapped:false,
+            sidekick: sidekick::Sidekick::default(),
             replay_watermarks:None,
+            chain: ChainMotion::default(),
             deck_occlusion: None,
             dynamic_objects,
             vehicles,
@@ -336,6 +348,7 @@ impl LiveSkatingView {
             viewer: None,
             frontend_ai: Vec::new(),
             main_menu_previous: None,
+            menu_handoff: None,
             retained: None,
             pending_draw: false,
             black_fades: false,
@@ -494,6 +507,7 @@ impl LiveSkatingView {
         let dt = self.main_menu_previous.map_or(0., |previous| now.saturating_duration_since(previous).as_secs_f32());
         let menu=self.main_menu.as_mut().expect("frontend scene prepared");
         let position=[camera[12],camera[13],camera[14]];
+        self.menu_handoff = Some((position, 8));
         if std::env::var_os("SKATE2_TRACE_FRONTEND_CAMERA").is_some() {
             eprintln!("frontend camera {:?} at {position:?} looking {:?}",frame.screen,[camera[8],camera[9],camera[10]]);
         }
@@ -654,6 +668,10 @@ impl LiveSkatingView {
         player_pose: Option<([f32; 2], [f32; 2])>,
         career: Option<&skate2_core::CareerHud>,
     ) -> RenderResult<()> {
+        self.sidekick = sidekick::Sidekick::default();
+        if let Some(phone) = &mut scene.held_phone {
+            phone.hidden = true;
+        }
         self.marker_ui.as_mut().ok_or("marker UI not initialized")?
             .update_pause(renderer, scene, now, pause, map, locations, player_pose, career)
     }
@@ -695,6 +713,7 @@ impl LiveSkatingView {
             scene.objects.drain(..self.bindings.len());
             self.bindings.clear();
             self.lighting = crate::render_irradiance::SkaterLighting::new(self.map.environment().default_irradiance);
+            self.sidekick = sidekick::Sidekick::default();
         }
         self.character_palette=Some(identity);
         let local = RetainedSkater {
@@ -732,14 +751,41 @@ impl LiveSkatingView {
                 .position(|skater| (skater.hips_position, skater.bounds) == shadow)
                 .map_or(ShadowSkater::Fixed(shadow), ShadowSkater::Party)
         };
+        let phone = visual.marker_hud;
+        let active_skater = match shadow_skater {
+            ShadowSkater::Local => Some(&local),
+            ShadowSkater::Party(index) => party.get(index),
+            ShadowSkater::Fixed(_) => None,
+        };
+        if let Some(skater) = active_skater
+            && !pause.visible && replay.is_none() && visual.scene_characters.is_empty()
+        {
+            self.sidekick.tick(visual.simulation_tick, skater.palette.identity(),
+                phone.bumper_held && phone.visible && !phone.phone_hidden && !phone.spectate
+                    && (phone.permissions.is_some() || phone.instant_restart));
+        } else {
+            self.sidekick = sidekick::Sidekick::default();
+        }
         // PC weather: where the rain's splashes and wakes start.
-        if crate::weather::current() != crate::weather::Mode::Vanilla {
+        let weather = crate::weather::current();
+        if weather == crate::weather::Mode::Snow {
+            crate::weather_snow::publish(
+                visual.snow_contacts, visual.simulation_tick, replay.is_some(),
+                visual.local_skater_shadow.0, &visual.pedestrians,
+            );
+        } else if weather != crate::weather::Mode::Vanilla {
             crate::weather_splashes::publish(visual.local_board_deck, visual.simulation_tick, replay.is_some());
             crate::weather_splashes::publish_actor(shadow.0, shadow.1, visual.local_skater_feet, visual.simulation_tick, replay.is_some());
         }
         let black_fades = self.black_fades;
         self.retained = Some(RetainedFrame {
             simulation_tick: visual.simulation_tick,
+            injuries: visual.injuries,
+            headwear: visual.headwear,
+            footwear: visual.footwear,
+            separated: visual.separated,
+            blood: visual.blood,
+            deck_break: visual.deck_break,
             hom_visual: visual.hom_visual,
             traffic_light_status: visual.traffic_light_status,
             world_painter: visual.world_painter.clone(),
@@ -855,7 +901,44 @@ impl LiveSkatingView {
         tick: Option<&SelectedVisualSnapshot<'_>>,
         retained: &RetainedFrame,
     ) -> RenderResult<()> {
+        let mut local = retained.local.draw(restore);
+        // Compare clothing intersections during the normally translucent
+        // spawn interval. This only changes the diagnostic render.
+        static OPAQUE_FIT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if *OPAQUE_FIT.get_or_init(|| std::env::var_os("SKATE2_DIAGNOSTIC_OPAQUE_FIT").is_some()) {
+            local.ghost = CharacterGhostState { opacity: 1., ghosted: false };
+        }
+        let broken = retained.deck_break.broken;
+        if broken && !self.snapped && !retained.in_replay && let Some(audio)=&self.audio {
+            audio.play_gameplay_one_shot(deck_crack());
+        }
+        self.snapped=broken;
         let view = restore.and_then(PresentationRestorer::camera).unwrap_or(retained.camera);
+        // Free Skate may publish the new city one tick before CameraMan
+        // leaves the menu. Keep streaming, but don't present the city from
+        // the old shot or build a reflection history from that viewpoint.
+        let mut view = view;
+        if let Some((menu, remaining)) = self.menu_handoff.take() {
+            let near_menu = |p: [f32; 3]| (0..3).map(|i|
+                (p[i]-menu[i]).powi(2)).sum::<f32>() < 128.*128.;
+            if remaining > 1 && !retained.in_replay && self.scene_characters.is_empty() {
+                self.menu_handoff = Some((menu, remaining - 1));
+                if near_menu(view.position) {
+                    if near_menu(retained.camera.position) {
+                        if let Some(visual) = tick {
+                            self.map.update_city_streaming(renderer, scene, visual)?;
+                        }
+                        scene.unchanged = true;
+                        if std::env::var_os("SKATE2_DIAGNOSTIC_CITY_LIGHTS").is_some() {
+                            eprintln!("Holding front-end shot for gameplay camera {:?}", view.position);
+                        }
+                        return Ok(());
+                    }
+                    view = retained.camera;
+                }
+            }
+        }
+        let view = self.sidekick.inspection_view(local.palette, view).unwrap_or(view);
         scene.stereo_planes=Some(view.planes);
         // PC port addition, Skate During Turn Wait: the local skater's own camera for the corner,
         // while the frame shows another player's.
@@ -863,8 +946,7 @@ impl LiveSkatingView {
             clip_from_world: window_clip_from_world(pip.clip_from_world, renderer.dimensions()),
             planes: pip.planes,
         });
-        let local = retained.local.draw(restore);
-        let party: Vec<SkaterDraw<'_>> = retained.party.iter().map(|skater| skater.draw(restore)).collect();
+        let mut party: Vec<SkaterDraw<'_>> = retained.party.iter().map(|skater| skater.draw(restore)).collect();
         let shadow = match retained.shadow_skater {
             ShadowSkater::Local => (local.hips_position, local.bounds),
             ShadowSkater::Party(index) => party
@@ -908,6 +990,7 @@ impl LiveSkatingView {
         }
         let span = profile::span(profile::VIEW_MAP_FRAME);
         self.map.frame(renderer, scene, now)?;
+        if let Some(map) = scene.map.as_mut() { map.blood = retained.blood; }
         drop(span);
         if let Some((assets, postfx)) = scene.postfx.as_mut() {
             postfx.camera_planes = Some(view.planes);
@@ -939,6 +1022,20 @@ impl LiveSkatingView {
             );
         }
         self.lighting.update_tick(self.map.light_probe_at(local.hips_position), retained.simulation_tick);
+        let active_skater = match retained.shadow_skater {
+            ShadowSkater::Local => Some(&mut local),
+            ShadowSkater::Party(index) => party.get_mut(index),
+            ShadowSkater::Fixed(_) => None,
+        };
+        let mut sidekick = None;
+        let mut phone_owner = None;
+        if let Some(skater) = active_skater {
+            sidekick = self.sidekick.pose(skater.palette, &self.mounts)?;
+            if let Some(frame) = &sidekick {
+                skater.palette = &frame.palette;
+                phone_owner = Some((skater.entity_type, skater.players_recipe, skater.ghost));
+            }
+        }
         {
             let materials = local.materials.lock().map_err(|_| "skater materials lock poisoned")?;
             if self.bindings.is_empty() {
@@ -959,8 +1056,68 @@ impl LiveSkatingView {
                     self.bindings.push(binding);
                     scene.objects.push(object);
                 }
-            } else {
+            }
+            // The first frame after seeking can also rebuild the whole material list.
+            {
+                let mut injuries = crate::live_injuries::Frame::new(retained.injuries, retained.footwear, retained.headwear, retained.separated);
+                if let Some(frame) = &mut injuries {
+
+                    for shoe in frame.footwear.iter_mut().chain(&mut frame.headwear) {
+                        for k in 0..3 { shoe[0][k] -= camera.camera[k]; }
+                    }
+                    // Isolated neck seam visual probe for the severe-impact demo.
+                    if frame.separated[3][0][3]>0. && frame.separated[4][0][3]==0.
+                        && std::env::var_os("SKATE2_DIAGNOSTIC_HOM_HEAD").is_some()
+                        && std::env::var_os("SKATE2_DIAGNOSTIC_HOM_SEVER").is_some()
+                        && std::env::args_os().collect::<Vec<_>>().windows(2)
+                            .any(|a|a[0]=="--live-controls-demo" && a[1]=="bail-speed") {
+                        frame.separated[4]=frame.separated[3];
+                        frame.separated[4][0][3]=1.;
+                        frame.separated[4][0][1]+=0.47;
+                    }
+                    for pose in &mut frame.separated { for k in 0..3 { pose[0][k] -= camera.camera[k]; } }
+                    for binding in &self.bindings {
+                        let (part, mesh) = binding.part_mesh();
+                        let view = materials.view(local.palette, part, mesh)?;
+                        frame.observe(&view);
+                    }
+                    static TRACE_RIG: std::sync::Once = std::sync::Once::new();
+                    TRACE_RIG.call_once(|| {
+                        if std::env::var_os("SKATE2_TRACE_HOM_INJURIES").is_some() {
+                            eprintln!("HoM rig {frame:?}");
+                        }
+                    });
+                }
                 for (binding, object) in self.bindings.iter().zip(&mut scene.objects) {
+                    let part = &local.palette.skinning().parts[binding.part_mesh().0];
+                    let name = &local.palette.scene().components[part.component_index].name;
+                    if broken && name=="SkateBoard" {
+                        static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+                        if *TRACE.get_or_init(||std::env::var_os("SKATE2_DIAGNOSTIC_BOARD_BREAK").is_some()) {
+                            static CAPTURE: std::sync::Once = std::sync::Once::new();
+                            if broken {
+                                CAPTURE.call_once(|| {
+                                    eprintln!("Board break at tick {}: {:?}",retained.simulation_tick,retained.deck_break);
+                                    crate::render_window::request_diagnostic_capture();
+                                });
+                            }
+                        }
+                    }
+                    let wounds = if let Some(frame) = &mut injuries
+                        && !matches!(name.as_str(), "SkateBoard" | "SkateTruck" | "SkateWheel")
+                    {
+                        let (part, mesh) = binding.part_mesh();
+                        Some(frame.for_mesh(&materials.view(local.palette, part, mesh)?,name))
+                    } else { None };
+                    if name=="Jewellery"{
+                        let (index,mesh)=binding.part_mesh();
+                        let rows=local.palette.mesh_rows(index,mesh).map_err(|e|format!("chain palette {e:?}"))?;
+                        object.set_chain_swing(self.chain.advance(retained.simulation_tick,rows.rows));
+                    }
+                    object.set_injuries(wounds);
+                    object.set_deck_break(if matches!(name.as_str(),"SkateBoard"|"SkateTruck"|"SkateWheel") {
+                        retained.deck_break
+                    } else { Default::default() },camera.camera);
                     selected_character_material::update_object(
                         renderer, binding, object, local.palette, &materials, &camera, local.ghost,
                         self.map.environment(), self.map.frame_environment(), self.lighting.coefficients,
@@ -984,6 +1141,14 @@ impl LiveSkatingView {
         // other entities keep updating, as the native only culls them.
         let nis = retained.nis.as_ref();
         let drawn = |kind: u32, model: u64, players_recipe: bool| nis.is_none_or(|nis| nis.draws(kind, model, players_recipe));
+        let owner = phone_owner.filter(|(kind, recipe, _)| drawn(*kind, 0, *recipe));
+        let phone = sidekick.as_ref().filter(|_| owner.is_some());
+        let ghost = owner.map_or(local.ghost, |(_, _, ghost)| ghost);
+        if let Some(samples) = self.sidekick.draw(renderer, &mut scene.held_phone, &camera, ghost, phone)?
+            && let Some(audio) = &self.audio
+        {
+            audio.play_gameplay_one_shot(samples);
+        }
         for object in &mut scene.objects[..self.bindings.len()] {
             object.hidden = !drawn(local.entity_type, 0, local.players_recipe);
         }
@@ -997,11 +1162,20 @@ impl LiveSkatingView {
         // PostFX::RenderAOBoxes 0x828465b0 after the uber pass: a box under each skater the
         // game state draws (`CalculateDeckShadowMatrix` 0x82845f98), `board_occlusion.Texture`.
         let camera_rows = [view.right, view.up, view.forward, view.position];
-        let deck_boxes: Vec<_> = std::iter::once(&local)
-            .chain(party.iter())
+        let mut deck_boxes: Vec<_> = party.iter()
             .filter(|skater| !skater.lobby_ghost && drawn(skater.entity_type, 0, skater.players_recipe))
             .filter_map(|skater| crate::gpu_renderer::deck_ao::deck_box(&skater.palette.deck_world()?, &clip_from_world, camera_rows))
             .collect();
+        if !local.lobby_ghost && drawn(local.entity_type, 0, local.players_recipe) {
+            use crate::gpu_renderer::deck_ao::{deck_box, piece_matrix};
+            if broken {
+                deck_boxes.extend((0..2).filter_map(|i| {
+                    deck_box(&piece_matrix(retained.deck_break, i), &clip_from_world, camera_rows)
+                }));
+            } else if let Some(deck) = local.palette.deck_world() {
+                deck_boxes.extend(deck_box(&deck, &clip_from_world, camera_rows));
+            }
+        }
         scene.deck_ao = self.deck_occlusion.clone().map(|texture| crate::gpu_renderer::deck_ao::DeckAoFrame {
             texture,
             boxes: deck_boxes,
@@ -1060,6 +1234,14 @@ impl LiveSkatingView {
             view.position,
             restore,
         )?;
+        crate::weather::update_lamps(
+            view.position, &self.vehicles.headlamps, &retained.pedestrians,
+        );
+        if crate::weather::current() == crate::weather::Mode::Snow {
+            crate::weather_snow::publish_vehicle_wheels(
+                retained.simulation_tick, self.vehicles.wheel_positions(&retained.vehicles),
+            );
+        }
         if !drawn(ENTITY_VEHICLE, 0, false) {
             scene.dynamic_objects.truncate(dynamic_objects);
         }
@@ -1189,6 +1371,12 @@ enum ShadowSkater {
 /// The last tick's world inputs, which the frames after it draw again with the
 /// restored camera and skaters.
 struct RetainedFrame {
+    injuries: [u8; 25],
+    headwear: [[[f32; 4]; 2]; 2],
+    footwear: [[[f32; 4]; 2]; 2],
+    separated: [[[f32; 4]; 3]; 5],
+    blood: [[f32; 4]; 24],
+    deck_break: skate2_core::deck_break::Pose,
     simulation_tick: u32,
     hom_visual: Option<skate2_core::BailVisual>,
     traffic_light_status: [[f32; 4]; 2],
@@ -1700,5 +1888,57 @@ mod tests {
         assert_eq!(tall[0], clip[0]);
         assert!((tall[1] - clip[1] * 0.75).abs() < 1e-6);
         assert_eq!(tall[2..4], clip[2..4]);
+    }
+}
+
+// Stereo signed PCM16 at the gameplay mix rate (48 kHz). See assets/audio/CREDITS.md.
+fn deck_crack() -> std::sync::Arc<[f32]> {
+    static PCM: std::sync::OnceLock<std::sync::Arc<[f32]>> = std::sync::OnceLock::new();
+    PCM.get_or_init(|| {
+        include_bytes!("../assets/audio/deck-snap.s16le")
+            .chunks_exact(2)
+            .map(|b| f32::from(i16::from_le_bytes([b[0], b[1]])) / 32768.)
+            .collect()
+    }).clone()
+}
+
+
+// A short damped pendulum in the moving neck frame. Integrate once per
+// simulation tick even if a chain has several materials or a replay pauses.
+#[derive(Default)]
+struct ChainMotion {
+    last:Option<(u32,[f32;3])>,
+    speed:Option<[f32;3]>,
+    offset:[f32;2],
+    rate:[f32;2],
+}
+impl ChainMotion {
+    fn advance(&mut self,tick:u32,rows:&[[f32;4]])->[f32;2] {
+        let [a,b,c,..]=rows else{return [0.;2]};
+        let pos=[a,b,c].map(|r|r[3]+r[1]*0.335+r[2]*0.015);
+        if !pos.iter().all(|v|v.is_finite()){*self=Self::default();return [0.;2];}
+        if self.last.is_some_and(|(t,_)|t==tick){return self.offset;}
+        let Some((last,prev))=self.last.replace((tick,pos)) else{return self.offset};
+        let steps=tick.saturating_sub(last);
+        if steps==0 || steps>8 || (0..3).any(|i|(pos[i]-prev[i]).abs()>1.0+0.4*steps as f32){
+            *self=Self{last:Some((tick,pos)),..Self::default()};return self.offset;
+        }
+        let v=std::array::from_fn(|i|(pos[i]-prev[i])*60./steps as f32);
+        let prior=self.speed.replace(v).unwrap_or(v);
+        for (i,col) in [0,2].into_iter().enumerate(){
+            let len=(a[col]*a[col]+b[col]*b[col]+c[col]*c[col]).sqrt().max(0.001);
+            let impulse=(0..3).map(|k|(prior[k]-v[k])*rows[k][col]).sum::<f32>()/len;
+            if i==0 {self.rate[i]+=(impulse*0.19).clamp(-0.42,0.42);}
+            for _ in 0..steps {
+                let down=-b[col]/len;
+                let gravity=if i==0 {3.1*down} else {7.4*(down-0.28).max(0.).powi(2)};
+                self.rate[i]+=(gravity-51.*self.offset[i]-9.*self.rate[i])/60.;
+                let next=self.offset[i]+self.rate[i]/60.;
+                self.offset[i]=next.clamp(if i==0{-0.083}else{0.},if i==0{0.083}else{0.122});
+                if self.offset[i]!=next {self.rate[i]*=-0.14;}
+            }
+        }
+        if tick%30==0 && std::env::var_os("SKATE2_TRACE_CHAINS").is_some(){eprintln!("Chain motion {tick} {:?} {pos:?}",self.offset);}
+        self.offset
     }
 }

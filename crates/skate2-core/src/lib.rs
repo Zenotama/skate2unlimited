@@ -16,12 +16,18 @@ pub mod challenge;
 #[path = "dlc/dlc.rs"]
 pub mod dlc;
 pub mod beta_wardrobe;
+pub mod npc_accessories;
 pub mod beta_audio;
 pub mod beta_trick_callouts;
 pub mod beta_skate_profile;
 pub mod cut_activities;
 pub mod custom_graphics;
-pub mod no_pants;
+mod appearance_finish;
+mod belts;
+mod pants_cuffs;
+mod pants_fit;
+mod boxer_mesh;
+mod underwear;
 pub mod hud_theme;
 pub mod skate1_city;
 pub mod skate_lighting;
@@ -29,8 +35,13 @@ pub mod gap_to_meat;
 mod hoodie;
 mod hair_choices;
 mod board_size;
+pub mod deck_break;
+mod fractures;
+
 mod body_scale;
+mod female_model;
 mod unlimited_animations;
+mod realistic;
 pub mod unlimited_tattoos;
 mod beta_piercings;
 #[path = "skate3/skate3.rs"]
@@ -684,7 +695,7 @@ pub use selected_session_boot_owner::public_facade::{
     SelectedFrameNumerics, SelectedGestureAllocation, SelectedGravityPolicy, SelectedLiveError,
     SelectedLivePending, SelectedLiveSession, SelectedLiveStage, SelectedQueuedFrameOutcome,
     SelectedQueuedFramePolicy, SelectedRootWPolicy, SelectedSceneCharacterVisual, SelectedSpawnPolicy,
-    SelectedVisualSnapshot, WorldPainterKeys, TrickGuideView,
+    SelectedVisualSnapshot, SnowContacts, SnowSole, WorldPainterKeys, TrickGuideView,
 };
 #[allow(dead_code, reason = "retained frame seam awaiting native app caller")]
 #[path = "session/selected_session_frame.rs"]

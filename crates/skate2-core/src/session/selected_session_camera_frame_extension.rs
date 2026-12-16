@@ -171,7 +171,10 @@ impl<T, C> SelectedSession<T, C> {
         self.frame_attempted = true;
         let scene = Arc::clone(recipe.scene().map_err(E::Recipe)?);
         let scales = scene.customizations.as_ref().map_or_else(Default::default, |custom| {
-            crate::body_scale::Preferences::load().get(custom.is_male)
+            let skate3_female = scene.components.iter().any(|part| {
+                part.name == "Rostral" && part.models.iter().any(|model| model.asset_id == crate::female_model::HEAD)
+            });
+            crate::body_scale::Preferences::load().for_appearance(custom.is_male, skate3_female)
         });
         let mut runtime = SelectedPresentationRuntime::try_new(presentation, scene, presentation_policy)
             .map_err(E::Presentation)?;

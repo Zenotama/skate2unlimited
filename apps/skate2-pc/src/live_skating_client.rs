@@ -359,11 +359,14 @@ pub(crate) fn run(root: &std::path::Path) -> RenderResult<()> {
         if let Err(error) = skate2_core::beta_wardrobe::mount(&mounts, &custom) {
             eprintln!("Skate 2 Beta Wardrobe: {error}");
         }
+        if let Err(err) = skate2_core::beta_wardrobe::mount_skate1(&mounts, &custom) {
+            eprintln!("Skate 1 clothing unavailable: {err}");
+        }
         skate2_core::cut_activities::mount(&mounts, &custom);
         skate2_core::skate1_city::mount(&mounts, &custom);
         skate2_core::custom_graphics::mount(&mounts, &custom);
-        if let Err(error) = skate2_core::no_pants::mount(&mounts, &custom) {
-            eprintln!("No Pants: {error}");
+        if let Err(error) = skate2_core::npc_accessories::mount(&mounts) {
+            eprintln!("Marquee accessories unavailable: {error}");
         }
         skate2_core::unlimited_tattoos::mount(&mounts, &custom);
         skate2_core::beta_trick_callouts::load(&custom);
@@ -2611,7 +2614,10 @@ impl LiveSkatingClient {
                         let phase=(self.completed_frames-from)%300;
                         if phase<push {sample.buttons|=0x1000;}
                         if (flick-30..flick).contains(&phase) {sample.right_y=i16::MIN;}
-                        if (flick..flick+4).contains(&phase) {sample.right_x=i16::MIN;sample.right_y=i16::MAX;}
+                        if (flick..flick+4).contains(&phase) {
+                            sample.right_x=if std::env::var_os("SKATE2_DIAGNOSTIC_MIRROR_FLICK").is_some(){i16::MAX}else{i16::MIN};
+                            sample.right_y=i16::MAX;
+                        }
                     }
                 }
                 // Main menu row 3, three players join (the second picks the next skater), S.K.A.T.E.,
@@ -2868,6 +2874,37 @@ impl LiveSkatingClient {
                         1110|1140=>0x0004,
                         _=>0,
                     };
+                    if let Ok(target) = std::env::var("SKATE2_DIAGNOSTIC_FREESKATE_CHARACTER")
+                        && tick >= 650
+                    {
+                        static DIAGNOSTIC_CHARACTER_SWITCHES: AtomicU64 = AtomicU64::new(0);
+                        sample.buttons = 0;
+                        if !self.freeskate_location_entered
+                            && tick % 24 == 0
+                            && let Some(screen) = self.session.main_menu_frame()?.and_then(|frame| frame.freeskate)
+                        {
+                            use skate2_core::ui::freeskate_option::Row;
+                            let matches = screen.character.to_ascii_lowercase().contains(&target.to_ascii_lowercase());
+                            if screen.selection != Row::Character || screen.area_selected {
+                                sample.buttons = 0x0001;
+                            } else if !matches {
+                                sample.buttons = 0x0008;
+                            } else if screen.can_switch_character
+                                && DIAGNOSTIC_CHARACTER_SWITCHES.load(Ordering::Relaxed) < std::env::var("SKATE2_DIAGNOSTIC_FREESKATE_SWITCHES")
+                                    .ok().and_then(|count| count.parse().ok()).unwrap_or(1)
+                            {
+                                let count = DIAGNOSTIC_CHARACTER_SWITCHES.fetch_add(1, Ordering::Relaxed) + 1;
+                                eprintln!("Free Skate character {tick}: {}; requesting X Switch {count}", screen.character);
+                                crate::render_window::request_diagnostic_capture();
+                                sample.buttons = 0x4000;
+                            } else {
+                                eprintln!("Free Skate character {tick}: {} with imported appearance; entering", screen.character);
+                                crate::render_window::request_diagnostic_capture();
+                                sample.buttons = 0x1000;
+                                self.freeskate_location_entered = true;
+                            }
+                        }
+                    }
                     // SKATE2_DIAGNOSTIC_FREESKATE_LOCATION: the Location row steps right to the first
                     // location whose name contains it and starts there, then the skater pushes off.
                     if let Ok(target)=std::env::var("SKATE2_DIAGNOSTIC_FREESKATE_LOCATION") && tick>=990 {
@@ -3177,8 +3214,8 @@ impl LiveSkatingClient {
                                 eprintln!("edit skater {tick}: A on the first part {}", view.rows[part].texture.as_deref().unwrap_or_default());
                                 0x1000
                             }
-                            (None, Some(part)) if part / 3 > view.selected / 3 => 0x0002,
-                            (None, Some(part)) if part / 3 < view.selected / 3 => 0x0001,
+                            (None, Some(part)) if part / 4 > view.selected / 4 => 0x0002,
+                            (None, Some(part)) if part / 4 < view.selected / 4 => 0x0001,
                             (None, Some(part)) if part > view.selected => 0x0008,
                             (None, Some(_)) => 0x0004,
                             _ => 0,
@@ -3188,12 +3225,14 @@ impl LiveSkatingClient {
                 // SKATE2_DIAGNOSTIC_EDIT_SKATER_APPLY=<step>[,<step>...] (the plain demo, once the path
                 // below has reached its part): a step every 30 ticks. A, B, X and Y press their
                 // buttons and U, D, L and R the D-pad's; S captures the screen (<capture>_s<n>.png);
-                // - waits; H<ticks> holds the left stick right that long (the colour picker's
-                // cursor). Each step logs the menu, the selected row and its value, and the button
-                // help.
+                // - waits; H<ticks> holds the left stick right; T<ticks> holds the right trigger.
+                // O<ticks> orbits, Z<ticks> zooms in, R3 recenters.
+                // SKATE2_DIAGNOSTIC_EDIT_SKATER_APPLY_MENU can arm the script on a menu title
+                // without targeting a part thumbnail. Each step logs the selected row and value.
                 static APPLY_AT: AtomicU64 = AtomicU64::new(0);
                 static APPLY_STEP: AtomicU64 = AtomicU64::new(0);
                 static APPLY_HOLD: AtomicU64 = AtomicU64::new(0);
+                static APPLY_AXIS: AtomicU64 = AtomicU64::new(0);
                 let apply = std::env::var("SKATE2_DIAGNOSTIC_EDIT_SKATER_APPLY").ok().filter(|_| matches!(demo, ControlsDemo::EditSkater));
                 // SKATE2_DIAGNOSTIC_EDIT_SKATER_PATH=<title>[,<title>...] (the plain demo): every 30
                 // ticks from 660, A on the row titled one of them, moving to it first; then
@@ -3219,7 +3258,7 @@ impl LiveSkatingClient {
                     let thumbnail = part.as_deref().and_then(|part| {
                         view.rows.iter().position(|row| row.texture.as_deref().is_some_and(|texture| texture.to_ascii_lowercase().contains(part)))
                     });
-                    // A part list is a grid three wide: rows first, then columns.
+                    // The editor shows four thumbnails per row. Navigate vertically first.
                     sample.buttons = match (titled, thumbnail) {
                         (Some(row), _) if row == view.selected => 0x1000,
                         (Some(row), _) => if row > view.selected { 0x0002 } else { 0x0001 },
@@ -3229,10 +3268,13 @@ impl LiveSkatingClient {
                         (None, Some(part)) if part < view.selected => 0x0004,
                         _ => 0,
                     };
-                    if apply.is_some() && titled.is_none() && thumbnail == Some(view.selected)
-                        && view.menu == skate2_core::ui::edit_skater::EditSkaterMenu::PartThumbnails
-                    {
+                    let apply_in_menu = std::env::var("SKATE2_DIAGNOSTIC_EDIT_SKATER_APPLY_MENU")
+                        .is_ok_and(|title| title == view.title);
+                    let apply_on_part = titled.is_none() && thumbnail == Some(view.selected)
+                        && view.menu == skate2_core::ui::edit_skater::EditSkaterMenu::PartThumbnails;
+                    if apply.is_some() && (apply_in_menu || apply_on_part) {
                         APPLY_AT.store(tick, Ordering::Relaxed);
+                        sample.buttons = 0;
                         eprintln!("edit skater {tick}: the part is reached; the apply script starts");
                     }
                 }
@@ -3241,7 +3283,12 @@ impl LiveSkatingClient {
                     && started != 0
                 {
                     if tick < APPLY_HOLD.load(Ordering::Relaxed) {
-                        sample.left_x = i16::MAX;
+                        match APPLY_AXIS.load(Ordering::Relaxed) as u8 {
+                            b'T'=>sample.right_trigger=u8::MAX,
+                            b'O'=>{sample.right_x=26000;sample.right_y=12000;}
+                            b'Z'=>sample.buttons=0x0200,
+                            _=>sample.left_x=i16::MAX,
+                        }
                     } else if tick > started && (tick - started) % 30 == 0
                         && let Some(view) = self.session.edit_skater_view()?
                     {
@@ -3267,10 +3314,18 @@ impl LiveSkatingClient {
                                     crate::render_window::request_diagnostic_capture();
                                     0
                                 }
-                                hold if hold.starts_with('H') => {
+                                "R3"=>0x0080,
+                                hold if hold.starts_with(['H', 'T', 'O', 'Z']) => {
+                                    let axis=hold.as_bytes()[0];
+                                    APPLY_AXIS.store(u64::from(axis),Ordering::Relaxed);
                                     APPLY_HOLD.store(tick + hold[1..].parse::<u64>().unwrap_or(0), Ordering::Relaxed);
-                                    sample.left_x = i16::MAX;
-                                    0
+                                    match axis {
+                                        b'T'=>sample.right_trigger=u8::MAX,
+                                        b'O'=>{sample.right_x=26000;sample.right_y=12000;}
+                                        b'Z'=>{},
+                                        _=>sample.left_x=i16::MAX,
+                                    }
+                                    if axis==b'Z'{0x0200}else{0}
                                 }
                                 _ => 0,
                             };
@@ -3349,6 +3404,19 @@ impl LiveSkatingClient {
                     && matches!(tick, 900 | 1200 | 1290) {
                     sample.buttons = 0x1000; // Accept female, reopen, restore male.
                 }
+                // Hold the editor's morph stick over chosen front-end ticks while gameplay is paused.
+                if matches!(demo, ControlsDemo::EditSkater)
+                    && let Ok(ranges) = std::env::var("SKATE2_DIAGNOSTIC_EDIT_SKATER_MORPH")
+                {
+                    for range in ranges.split(',') {
+                        if let [start, end, axis] = range.split(':').collect::<Vec<_>>()[..]
+                            && let (Ok(start), Ok(end), Ok(axis)) = (start.parse::<u64>(), end.parse::<u64>(), axis.parse::<i16>())
+                            && (start..end).contains(&tick)
+                        {
+                            sample.left_x = axis;
+                        }
+                    }
+                }
                 self.frontend_demo_ticks += 1;
             }
             if matches!(demo, ControlsDemo::MapTeleport) {
@@ -3359,7 +3427,15 @@ impl LiveSkatingClient {
                 if (120..600).contains(&tick) && tick % 30 == 0 && pause.visible && !map.visible {
                     sample.buttons = if pause.options()[pause.selected] == skate2_core::ui::pause_menu::PauseMenuOption::Map { 0x1000 } else { 0x0002 };
                 }
-                if map.visible && (600..=960).contains(&tick) && tick % 90 == 0 {
+                if let Some(cursor)=map.cursor.filter(|_|map.visible) {
+                    if tick%90==0{eprintln!("city diagnostic {tick}: {cursor:?} {}",cursor.status());}
+                    if std::env::var_os("SKATE2_DIAGNOSTIC_SURVEY").is_some(){
+                        if tick==700||tick==1080{crate::render_window::request_diagnostic_capture();}
+                        if (500..517).contains(&tick){sample.left_x=16000;}
+                        if tick==900 || tick==1260 {sample.buttons=0x1000;}
+                    }else if tick==540{sample.buttons=0x8000;}
+                    else if cursor.classic && (600..=960).contains(&tick) && tick%90==0{sample.buttons=0x1000;}
+                }else if map.visible && (600..=960).contains(&tick) && tick % 90 == 0 {
                     sample.buttons = 0x1000; // Locations, Landmarks, location, Teleport.
                 }
                 self.frontend_demo_ticks += 1;
@@ -3466,7 +3542,7 @@ impl LiveSkatingClient {
                 }
             }
             // SKATE2_DIAGNOSTIC_HOLD=<button>:<from>:<period>:<frames>[;...]: from that frame, every
-            // period frames, the button (a, b, x, y, lb, rb) held for the given frames.
+            // period frames, the button (a, b, x, y, lb, rb, l3) held for the given frames.
             if let Ok(specs) = std::env::var("SKATE2_DIAGNOSTIC_HOLD") {
                 for spec in specs.split(';') {
                     if let [button, from, period, frames] = spec.split(':').map(str::trim).collect::<Vec<_>>()[..]
@@ -3480,6 +3556,9 @@ impl LiveSkatingClient {
                             "b" => 0x2000,
                             "x" => 0x4000,
                             "y" => 0x8000,
+                            "l3" => 0x0040,
+                            "r3" => 0x0080,
+                            "up" => 0x0001,
                             "lb" => 0x0100,
                             "rb" => 0x0200,
                             _ => 0,
@@ -3585,7 +3664,9 @@ impl LiveSkatingClient {
             // SKATE2_DIAGNOSTIC_BOARD_ROUTE=<m/s>:<frame>:<height>:<x>,<z>[;<x>,<z>...]: from that
             // frame the deck flies the looping route at that speed and height, over the city's
             // collision, crossing the chunks as a speed glitch does.
-            if let Ok(spec) = std::env::var("SKATE2_DIAGNOSTIC_BOARD_ROUTE") {
+            if let Ok(spec) = std::env::var("SKATE2_DIAGNOSTIC_BOARD_ROUTE")
+                && std::env::var("SKATE2_DIAGNOSTIC_BOARD_ROUTE_END").ok()
+                    .and_then(|v|v.parse::<u64>().ok()).is_none_or(|end|self.completed_frames<end) {
                 static LEG: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
                 let fields: Vec<&str> = spec.split(':').map(str::trim).collect();
                 if let [speed, from, height, route] = fields[..]
@@ -3784,15 +3865,12 @@ impl LiveSkatingClient {
         self.background_input = options_menu.sticks.background_input;
         self.pad.set_focused(self.input_focus());
         view.set_stick_preview(self.session.controller_slot().and_then(|slot| self.pad.raw_sticks(slot)))?;
-        let hud_settings = if skate2_core::hud_theme::installed() {
-            // The HUD ASI applies the profile's HUD and minimap switches in Career too.
-            let profile = self.session.profile_settings();
-            Some((profile.hud, profile.mini_map))
-        } else {
-            self.session.free_skate_hud_settings()
-        };
-        view.set_gameplay_hud_settings(hud_settings);
+        let profile = self.session.profile_settings();
+        view.set_gameplay_hud_settings(
+            self.session.free_skate_hud_settings().or(Some((profile.hud, profile.mini_map))),
+        );
         view.set_free_skate_hud(self.session.take_free_skate_hud());
+
         view.set_music_player(self.session.music_player_snapshot())?;
         view.set_skate_profile(self.session.skate_profile_view())?;
         // PC port: an online game ticks under its pre-game Edit Skater, whose room holds the
@@ -4446,8 +4524,16 @@ impl LiveSkatingClient {
             let pause=self.session.pause_menu_snapshot();
             let map=self.session.map_menu_snapshot();
             let mut visual=self.session.try_replay_editor_visual_snapshot()?;
+            let part_count = visual.separated.iter().filter(|part| part[0][3] > 0.).count();
+            view.record_replay_parts(part_count);
             view.update(renderer,scene,now,&mut visual,&pause,&map,&[],None,None,None,self.session.replay_restorer())?;
-            if let Some(probe)=self.replay_probe.as_mut() {probe.rendered(replay_editor.as_ref().is_some_and(|s|s.ready));}
+            if let Some(probe)=self.replay_probe.as_mut() {
+                probe.observe_parts(part_count);
+                probe.rendered(replay_editor.as_ref().is_some_and(|s|s.ready));
+                if probe.rendered_count().is_multiple_of(300) && probe.rendered_count()>0 {
+                    renderer.trace_replay_allocations(probe.rendered_count());
+                }
+            }
             // PostFX::Apply8284c848: ICELITE always selects the cinematic
             // pipeline, while 8284c914 excludes the Hall of Meat treatment.
             if let Some((_,postfx))=scene.postfx.as_mut() {postfx.cinematic=true;postfx.hom=None;postfx.tazer=false;}
@@ -4592,7 +4678,9 @@ impl LiveSkatingClient {
         // the latest completed tick. Keep uploads at each completion because
         // a later NoCommands outcome makes the facade snapshot unavailable.
         if matches!(self.controls_demo, Some(ControlsDemo::EditSkater))
-            && self.frontend_demo_ticks >= 600 && self.session.edit_skater_view()?.is_none() {
+            && self.frontend_demo_ticks >= 600 && self.session.edit_skater_view()?.is_none()
+            && std::env::var_os("SKATE2_DIAGNOSTIC_EDIT_SKATER_APPLY").is_none()
+        {
             return Err("Edit Skater diagnostic never entered the editor".into());
         }
         if matches!(self.controls_demo, Some(ControlsDemo::EditSkaterRoundtrip))
