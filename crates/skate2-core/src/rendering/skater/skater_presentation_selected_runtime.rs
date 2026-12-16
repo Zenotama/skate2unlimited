@@ -166,6 +166,8 @@ pub(crate) struct SelectedPresentationRuntime {
     /// The unposed palette a presentation restore poses its own copy of.
     palette_template: Arc<CharacterPalette>,
     /// The hierarchy the final pose composes through.
+    quiet_bones: Vec<usize>,
+    rest_pose: Option<Vec<skate2_formats::andale::AndaleSqt>>,
     skeleton: crate::animation::AnimationSkeleton,
     /// What the per-frame restore reads that the submissions do not change.
     restore_rig: Option<Arc<crate::presentation_restore::skater::SkaterRig>>,
@@ -215,6 +217,11 @@ impl SelectedPresentationRuntime {
         Ok(Self {
             policy,
             palette_template: Arc::new(palette.clone()),
+            quiet_bones: hierarchy.bone_names.iter().enumerate().filter_map(|(i,name)| {
+                let name=name.to_ascii_lowercase();
+                ["head","neck","hand","finger","thumb","wrist"].iter().any(|s|name.contains(s)).then_some(i)
+            }).collect(),
+            rest_pose: None,
             skeleton,
             restore_rig: None,
             submitted: None,
@@ -722,8 +729,18 @@ impl SelectedPresentationRuntime {
 
     // The compressed input face offsets are local to the face database.
     // Use full-rig indices and the selected character's neutral pose instead.
-    pub(crate) fn quiet_face(&self, frame:&mut crate::presentation_restore::skater::SkaterFrame) {
-        let Ok((_,base))=self.base.read() else { return };
+    pub(crate) fn quiet_face(&mut self, frame:&mut crate::presentation_restore::skater::SkaterFrame, passive:bool, settled:bool) {
+        if !passive || !settled { self.rest_pose=None; }
+        if !passive {return;}
+        // Retain local orientation only at rest. A new impulse immediately
+        // restores simulation and the root always follows the moving parent.
+        if settled {
+            let rest=self.rest_pose.get_or_insert_with(||frame.pose.clone());
+            for &i in &self.quiet_bones {
+                if let (Some(src),Some(dst))=(rest.get(i),frame.pose.get_mut(i)){*dst=src.clone();}
+            }
+        }
+        let base=&frame.rig.bind;
         for part in &self.skeleton.parts {
             if ["Face0","Face1","Face2"].iter().any(|name|part.name.eq_ignore_ascii_case(name))
                 && let Some(dst)=frame.pose.get_mut(part.bones.clone())

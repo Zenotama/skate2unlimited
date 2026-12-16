@@ -73,7 +73,7 @@ impl<T, C> SelectedLiveSession<T, C> {
                 .map_err(error)?
         {
             let mut frame=frame;
-            if self.passive_bail {runtime.quiet_face(&mut frame);}
+            runtime.quiet_face(&mut frame,self.passive_bail,self.rest_ticks>=12);
             skaters.push(frame);
         }
         for skater in inner.party.iter_mut().chain(inner.ai_skaters.iter_mut()) {

@@ -7,6 +7,7 @@ pub(crate) struct Release {
 }
 
 pub(crate) fn release(levels: &[u8; 25], part: usize) -> Option<Release> {
+    if !crate::gore::on(crate::gore::Setting::Breaks) {return None;}
     // Each four-part chain is numbered distal to proximal. Release the
     // damaged part's parent joint and soften its immediate child as well.
     let base = match part {
@@ -250,12 +251,15 @@ pub(crate) struct Separation {
     pub(crate) head_axes:Option<[[f32;3];2]>,
     damage:[u8;25],
     styles: [u8;6],
+    travel: [f32;3],
+    pub(crate) passive:bool,
     shoes: [Debris; 2],
     gear: [Debris; 2],
     pub pose: [[[f32; 4]; 3]; 6],
 }
 #[derive(Default)]
 struct Debris {
+    strike:Option<([f32;3],f32)>,
     velocity: [f32; 3],
     floor: [f32; 3],
     spin: f32,
@@ -291,14 +295,14 @@ fn group(i: usize) -> Option<usize> {
         14..=17 => Some(2),
         18..=21 => Some(3),
         0 | 1 | 23 => Some(4),
-        12 | 13 | 22 | 24 => Some(5),
+        11..=13 | 22 | 24 => Some(5),
         _ => None,
     }
 }
 fn limb(i: usize) -> Option<usize> {
     match i {
         0 | 1 | 23 => Some(0),
-        12 | 13 | 22 | 24 => Some(13),
+        11..=13 | 22 | 24 => Some(13),
         2..=4 | 6..=8 | 15..=17 | 19..=21 => Some(i),
         5 | 9 => Some(i - 1),
         14 | 18 => Some(i + 1),
@@ -318,11 +322,37 @@ impl Separation {
     }
     // Limit the energy of a released chain, including its hidden solver
     // bodies. Do not alter joints elsewhere or damp translational motion.
-    pub(crate) fn limit_spin(&self, part:usize, mut w:[f32;3])->[f32;3] {
-        if part==0 || part>23 || release(&self.damage,part).is_none() {return w;}
-        let limit=if self.missing(part-1){10.}else{17.};
-        let speed=w.iter().map(|v|v*v).sum::<f32>().sqrt();
-        if speed>limit {w=w.map(|v|v*limit/speed);}
+    pub(crate) fn apply_options(&mut self, prefs:crate::gore::Preferences) {
+        use crate::gore::Setting as G;
+        if !prefs.on(G::Shoes) { self.shoes=Default::default(); }
+        if !prefs.on(G::Hats) { self.gear[0]=Default::default(); }
+        if !prefs.on(G::Glasses) { self.gear[1]=Default::default(); }
+        if !prefs.on(G::Head) { self.crush_code=0; self.crushed=false; }
+        if !prefs.on(G::Eyes) { self.eye_modes=[0;2]; }
+        for i in 0..6 {
+            if !prefs.on(if i==5 {G::Split}else{G::Dismember}) {
+                self.bodies[i]=Default::default();
+                self.pose[i]=[[0.;4];3];
+            }
+        }
+        if !prefs.on(G::Split) {self.legs=[[0.;4];6];}
+    }
+    // Bound runaway joint impulses relative to the travelling ragdoll.
+    // Never brake a normal fall or anchor any bone to world space.
+    pub(crate) fn limit_motion(&self,part:usize,v:&mut [f32;3],mut w:[f32;3])->[f32;3] {
+        if !(1..=23).contains(&part) {return w;}
+        let missing=self.missing(part-1);
+        if !self.passive && !missing && release(&self.damage,part).is_none(){return w;}
+        let cap=|a:[f32;3],max:f32| {
+            let speed=a.iter().map(|v|v*v).sum::<f32>().sqrt();
+            if !speed.is_finite(){[0.;3]} else if speed>max {a.map(|x|x*max/speed)} else {a}
+        };
+        let relative=std::array::from_fn(|k|v[k]-self.travel[k]);
+        let delta=cap(relative,if missing {4.}else{7.5});
+        *v=std::array::from_fn(|k|self.travel[k]+delta[k]);
+        v[1]=v[1].min(8.);
+        w=cap(w,if missing {7.}else{12.});
+        if self.passive && v.iter().map(|x|x*x).sum::<f32>()<0.12 {w=w.map(|x|x*0.75);}
         w
     }
     fn missing(&self,r:usize)->bool {
@@ -352,11 +382,14 @@ impl Separation {
         }
         let previous_centres = self.centres;
         self.centres=[None;25];
+        self.travel=[v[0],v[1],v[2]];
         self.damage=levels;
+        use crate::gore::Setting as G;
+        let prefs=crate::gore::current();
         let mut candidates: [Option<(usize, Impact)>; 6] = [None; 6];
         for (i, &hit) in hits.iter().enumerate() {
             let Some(g) = group(i) else { continue };
-            if self.bodies[g].pose[0][3] > 0. || (g==4 && self.crushed) {
+            if self.bodies[g].pose[0][3] > 0. || (g==5 && !prefs.on(G::Split)) || (g<4 && !prefs.on(G::Dismember)) {
                 continue;
             }
             if g==4 && let Some(h)=hit && h.acceleration>4. && std::env::var_os("SKATE2_TRACE_HOM_INJURIES").is_some(){
@@ -387,14 +420,23 @@ impl Separation {
         for (g, b) in self.bodies.iter_mut().enumerate() {
             if b.pose[0][3] > 0. {
                 b.fly(&mut sweep);
+                if g==4 && let Some((normal,speed))=b.strike.take() && prefs.on(G::Head)
+                    && (self.crush_code<47 || speed>18.) {
+                    let seed=speed.to_bits() ^ b.age.to_bits();
+                    let code=flow::head_sector(Some(flow::loose_axes(b.pose[1])),normal,seed,speed*1.45);
+                    self.crushed=true;
+                    self.crush_code=code;
+                    let new=flow::eye_modes(code,seed,speed*1.45);
+                    for (a,b) in self.eye_modes.iter_mut().zip(new) {*a=(*a).max(b);}
+                }
                 b.age += 1. / 60.;
             } else if let Some((i, h)) = candidates[g] {
                 let seed=h.point.iter().chain(&v).fold(i as u32,|s,x|s.rotate_left(9)^x.to_bits());
                 let roll=flow::noise(seed);
                 // A direct face contact can compress the face instead of
                 // releasing the head. Neck-only blows keep the old route.
-                if g==4 && (i==23 || (i==0 && h.acceleration>12.)) && h.acceleration>8.
-                    && ((skull_hit(g,&h) && h.acceleration<17.) || roll<if i==23 {0.68}else{0.32}) {
+                if g==4 && prefs.on(G::Head) && !self.crushed && (i==23 || (i==0 && h.acceleration>12.)) && h.acceleration>8.
+                    && ((h.acceleration>=18. && roll<0.87) || !prefs.on(G::Dismember) || (skull_hit(g,&h) && h.acceleration<17.) || roll<if i==23 {0.68}else{0.32}) {
                     let code=flow::head_sector(self.head_axes,h.normal,seed,h.acceleration);
                     self.crush_code=code;
                     self.eye_modes=flow::eye_modes(code,seed,h.acceleration);
@@ -402,13 +444,26 @@ impl Separation {
                         eprintln!("HoM skull sector {} eyes {:?} from region {i} impulse {h:?}",code,self.eye_modes);
                     }
                     self.crushed=true;
-                    continue;
+                    if h.acceleration<18. || roll<0.4 {continue;}
+
                 }
+                if !prefs.on(G::Dismember) || (g==4 && self.crushed && h.acceleration<15.) {continue;}
                 if g==5 && roll>if h.acceleration>=18. {0.90}else{0.75} {continue;}
                 let deep=h.acceleration>16. || h.direct_ratio>2.35;
                 self.styles[g]=1+(flow::noise(seed^0x905a)*if deep {7.}else{4.}) as u8;
+                if g==5 {
+                    self.styles[g]=match i {
+                        11=>7, 12=>5+u8::from(roll>0.4), 13=>2+u8::from(roll>0.45),
+                        _=>1,
+                    };
+                }
                 b.launch(i, h, v);
-                if g==5 { b.spin*=0.48; }
+                if g==5 {
+                    b.spin*=0.48;
+                    if std::env::var_os("SKATE2_TRACE_HOM_INJURIES").is_some() {
+                        eprintln!("HoM torso region {i} height {}",crate::gore::split_height(self.styles[g]));
+                    }
+                }
             }
             self.pose[g] = [
                 b.pose[0],
@@ -537,6 +592,9 @@ impl Debris {
         }
         if let Some((normal, bias)) = best {
             let incoming = dot(*v, normal).min(0.);
+            if p[3]==1. && self.age>0.05 && incoming< -9. && bias==0.001 {
+                self.strike=Some((normal,-incoming));
+            }
             for k in 0..3 {
                 p[k] += normal[k] * bias;
                 if flesh {
@@ -617,6 +675,32 @@ mod separation_tests {
             assert_eq!(s.pose, [[[0.; 4]; 3]; 6]);
         }
     }
+    #[test]
+    fn loose_head_can_take_a_second_impact() {
+        let mut parts=Separation::default();
+        let b=&mut parts.bodies[4];
+        b.pose=[[0.,1.,0.,1.],[0.,1.,0.,0.]];
+        b.velocity=[0.,-17.,0.];
+        b.age=0.3;
+        parts.advance_with_world(Some([0.;4]),[0;25],&[None;25],|_,_,_|Ok(Some(([0.,1.,0.],0.5))));
+        assert!(parts.crushed && parts.crush_code>=47);
+        assert_eq!(parts.pose[4][0][3],1.);
+    }
+
+    #[test]
+    fn violent_joint_motion_is_bounded_without_stopping_descent() {
+        let mut parts=Separation::default();
+        parts.passive=true;
+        parts.travel=[1.,-22.,0.];
+        let mut velocity=[1.,-22.,0.];
+        let spin=parts.limit_motion(1,&mut velocity,[40.,0.,0.]);
+        assert_eq!(velocity,parts.travel);
+        assert_eq!(spin,[12.,0.,0.]);
+        velocity[1]=120.;
+        parts.limit_motion(1,&mut velocity,spin);
+        assert!(velocity[1]<0.);
+    }
+
     #[test]
     fn direct_head_fallback_only_accepts_hard_world_impacts(){
         let mut h=impact(0.).unwrap();
@@ -887,6 +971,7 @@ impl Separation {
         let [hip,head,left,right]=anchors;
         if !anchors.iter().flatten().chain(&v).all(|x|x.is_finite()) {return;}
         for (g,i) in [4,8,17,21,0,13].into_iter().enumerate() {
+            if g==5 && !crate::gore::on(crate::gore::Setting::Split) {continue;}
             let b=&mut self.bodies[g];
             if b.pose[0][3]>0. {continue;}
             let side=if g%2==0 {1.}else{-1.};
@@ -918,6 +1003,7 @@ impl Separation {
             let cut=self.bodies[g].pose[0][3] as usize;
             if cut>0 && (g==4 || i<=cut) {return false;}
         }
+        if local.is_some_and(|i|i>0 && self.missing(i-1)) {return false;}
         let other=match local {
             Some(1|11..=14|23)=>0.123,
             Some(2..=10)=>0.058,

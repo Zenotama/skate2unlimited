@@ -21,6 +21,17 @@ fn unit(v: V) -> V {
 fn xyz(p: [f32; 4]) -> V {
     [p[0], p[1], p[2]]
 }
+// Match debris_rotation in garment_fit.wgsl, including the jaw bevel.
+pub(super) fn loose_axes(n: [f32; 4]) -> [V; 2] {
+    let right = unit(xyz(n));
+    let a = [n[3].cos(), 0., n[3].sin()];
+    let forward = unit(offset(a, right, -dot(right, a)));
+    let z = cross(right, forward);
+    [
+        offset(z.map(|x| x * 0.990268), forward, 0.139173),
+        offset(forward.map(|x| x * 0.990268), z, -0.139173),
+    ]
+}
 pub(super) fn noise(seed: u32) -> f32 {
     let mut x = seed.wrapping_mul(0x9e3779b9);
     x = (x ^ (x >> 16)).wrapping_mul(0x85ebca6b);
@@ -120,7 +131,15 @@ impl Separation {
                 _ => 2,
             };
             let start = 3 * k;
-            let hip = offset(offset(root, down, 0.106), side, 0.096 * sign);
+            let hip = offset(
+                offset(
+                    root,
+                    down,
+                    crate::gore::split_height(self.styles[5]) - 0.905,
+                ),
+                side,
+                0.096 * sign,
+            );
             self.legs[start] = [hip[0], hip[1], hip[2], 1.];
             let mut parent = hip;
             let mut thigh = down;
@@ -263,30 +282,47 @@ impl Spatter {
         up: V,
         sweep: &mut impl FnMut(&[(V, V)], &mut [Sweep]),
     ) {
-        let look = unit(parts.head_axes.map_or([0., 0., 1.], |a| a[0]));
+        let body_side = unit(cross(up, parts.head_axes.map_or([0., 0., 1.], |a| a[0])));
+        let loose = parts.pose[4];
+        let detached = loose[0][3] > 0.;
+        let [look, up] = if detached {
+            loose_axes(loose[1])
+        } else {
+            parts.head_axes.unwrap_or([[0., 0., 1.], up])
+        };
         let right = unit(cross(up, look));
+        let up = unit(cross(look, right));
+        let look = unit(look);
+        let head = if detached {
+            offset(xyz(loose[0]), up, 0.14)
+        } else {
+            head
+        };
+        let tissue = crate::gore::on(crate::gore::Setting::Tissue);
+        let eject = tissue && parts.crush_code >= 47 && ((parts.crush_code - 7) % 40) >= 16;
         let mut lines = [([0.; 3], [0.; 3]); 32];
         let mut slots = [0; 32];
         let mut count = 0;
-        for (first, len) in [(0, 10), (10, 10), (20, 6), (26, 6)] {
+        for (first, len) in [(0, 10), (10, if eject { 6 } else { 10 }), (20, 6), (26, 6)] {
             let eye = first >= 20;
             let mode = if eye {
                 parts.eye_modes[(first - 20) / 6]
-            } else if parts.pose[5][0][3] > 0. {
+            } else if tissue && parts.pose[5][0][3] > 0. {
                 2
             } else {
                 0
             };
             if mode == 0 {
+                self.soft[first..first + len].fill([0.; 4]);
                 continue;
             }
             let sign = if first == 0 || first == 20 { -1. } else { 1. };
             let root = if eye {
                 offset(offset(head, right, sign * 0.031), look, 0.071)
             } else {
-                offset(waist, right, sign * 0.034)
+                offset(waist, body_side, sign * 0.034)
             };
-            let fresh = self.soft[first][3] == 0.;
+            let fresh = self.soft[first][3] == 0. || (mode >= 2 && self.soft[first][3] < 2.);
             let age = parts.pose[5][2][3];
             let unfurl = (age * 1.65).clamp(0., 1.);
             let spacing = if eye {
@@ -362,6 +398,53 @@ impl Spatter {
                 from[1] += 0.012;
                 to[1] -= if eye && j < len - 1 { 0.003 } else { 0.015 };
                 lines[count] = (from, to);
+                count += 1;
+            }
+        }
+        // Four independent world-space fragments share the otherwise
+        // longer second strip's final samples. Tag 3 never denotes a strip.
+        if eject {
+            let code = parts.crush_code - 7;
+            let yaw = f32::from(code % 8) * std::f32::consts::FRAC_PI_4;
+            let pitch = (f32::from(code % 40 / 8) - 2.) * 0.67;
+            let dir = offset(
+                offset(
+                    look.map(|v| v * yaw.cos() * pitch.cos()),
+                    right,
+                    yaw.sin() * pitch.cos(),
+                ),
+                up,
+                pitch.sin(),
+            );
+            for i in 16..20 {
+                let fresh = self.soft[i][3] != 3.;
+                let seed = (i as u32) * 337 + u32::from(code);
+                let p = if fresh {
+                    offset(head, dir, 0.086)
+                } else {
+                    xyz(self.soft[i])
+                };
+                let mut delta = if fresh {
+                    let carry = if detached {
+                        xyz(loose[2])
+                    } else {
+                        parts.travel
+                    };
+                    std::array::from_fn(|k| {
+                        (carry[k].clamp(-18., 18.)
+                            + dir[k] * (1. + noise(seed) * 2.)
+                            + 2.6 * (noise(seed + k as u32 * 43) - 0.5))
+                            / 60.
+                    })
+                } else {
+                    offset(p, self.previous_soft[i], -1.).map(|v| v * 0.994)
+                };
+                delta[1] -= 9.81 / 3600.;
+                let next = offset(p, delta, 1.);
+                self.previous_soft[i] = p;
+                self.soft[i] = [next[0], next[1], next[2], 3.];
+                slots[count] = i;
+                lines[count] = (p, offset(next, [0., 1., 0.], -0.016));
                 count += 1;
             }
         }
@@ -531,10 +614,23 @@ impl Spatter {
         };
         let up = unit(offset(head, hip, -1.));
         let span = offset(head, hip, -1.);
-        let base = offset(hip, span, 0.13);
+        let base = offset(
+            hip,
+            span,
+            0.13 + (crate::gore::split_height(parts.styles[5]) - 1.011) / 0.73,
+        );
         let half = parts.pose[5];
         if half[0][3] > 0. || parts.crushed {
             self.simulate_soft(parts, base, head, up, &mut sweep);
+        } else {
+            self.soft = [[0.; 4]; 32];
+        }
+        if !crate::gore::on(crate::gore::Setting::Blood) {
+            self.stains = [0; 25];
+            self.bleeding = [0; 25];
+            self.sites.clear();
+            self.spray = [[[0.; 4]; 2]; 32];
+            return;
         }
         // Rotate through active sources when the sprite budget is full.
         for j in 0..6 {
@@ -805,12 +901,37 @@ mod tests {
         let mut parts = Separation::default();
         parts.damage[3] = 6;
         let w = [0., 0., 42.];
-        assert_eq!(parts.limit_spin(4, w), [0., 0., 17.]);
-        assert_eq!(parts.limit_spin(8, w), w);
+        assert_eq!(parts.limit_motion(4, &mut [0.; 3], w), [0., 0., 12.]);
+        assert_eq!(parts.limit_motion(8, &mut [0.; 3], w), w);
         parts.pose[0][0][3] = 4.;
-        assert_eq!(parts.limit_spin(4, w), [0., 0., 10.]);
+        assert_eq!(parts.limit_motion(4, &mut [0.; 3], w), [0., 0., 7.]);
     }
 
+    #[test]
+    fn detached_socket_tracks_its_own_pose_and_fragments_fall() {
+        let mut blood = Spatter::default();
+        let mut parts = Separation::default();
+        parts.pose[4][0] = [4., 2., 0., 1.];
+        parts.pose[4][1] = [0., 1., 0., 0.];
+        parts.eye_modes = [2, 0];
+        parts.crush_code = 72;
+        let step = |b: &mut Spatter, p: &Separation| {
+            b.simulate_soft(p, [0.; 3], [0., 1., 0.], [0., 1., 0.], &mut |_, out| {
+                out.fill(Ok(None))
+            })
+        };
+        step(&mut blood, &parts);
+        let y = blood.soft[16][1];
+        assert_eq!(blood.soft[16][3], 3.);
+        assert!(blood.soft[20][0] > 4.);
+        parts.pose[4][0][0] = 5.;
+        for _ in 0..60 {
+            step(&mut blood, &parts);
+        }
+        assert!(blood.soft[20][0] > 5.);
+        assert!(blood.soft[16][1] < y);
+        assert_eq!(blood.soft[26], [0.; 4]);
+    }
     #[test]
     fn bleeding_follows_a_moving_intact_body_and_stops_on_recovery() {
         let mut blood = Spatter::default();
@@ -921,7 +1042,7 @@ mod tests {
 
     #[test]
     fn direct_hits_vary_and_replay_tags_remain_stable() {
-        let mut totals = [0; 3];
+        let mut totals = [0; 4];
         for n in 1..65 {
             let mut parts = Separation::default();
             let mut hit = [None; 25];
@@ -938,12 +1059,15 @@ mod tests {
             parts.advance(Some([0.; 4]), [6; 25], &hit);
             parts.advance(Some([0.; 4]), [6; 25], &[None; 25]);
             let tags = parts.render_pose().map(|p| p[0][3]);
-            assert_ne!(parts.crushed, tags[4] > 0.);
+            assert!(parts.crushed || tags[4] > 0.);
+            totals[3] += usize::from(parts.crushed && tags[4] > 0.);
+            let state = (parts.crush_code, parts.eye_modes);
             totals[0] += usize::from(parts.crushed);
             totals[1] += usize::from(tags[4] > 0.);
             totals[2] += usize::from(tags[5] > 0.);
             parts.advance(Some([0.; 4]), [6; 25], &[None; 25]);
             assert_eq!(parts.render_pose().map(|p| p[0][3]), tags);
+            assert_eq!(state, (parts.crush_code, parts.eye_modes));
         }
         assert!(totals.iter().all(|&c| c > 0 && c < 64));
     }

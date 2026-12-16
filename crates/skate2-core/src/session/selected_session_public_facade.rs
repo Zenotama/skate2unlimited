@@ -2183,7 +2183,12 @@ impl<T, C> SelectedLiveSession<T, C> {
         // TimerCallback polls once for both input groups. Frontend keeps its
         // PRES history alive while paused; SIM is drained but never enqueued.
         let input = self.inner.bound_input.as_mut().expect("ready input");
-        input.poll_and_cache(pad)
+        let quiet=self.passive_bail && self.replay_editor.is_none() && self.replay_clock.is_none()
+            && self.main_menu.is_none() && !self.pause_menu.snapshot().visible
+            && !self.options_menu.visible() && self.editor.is_none()
+            && !self.career.as_ref().or(self.freeskate.challenges.as_ref())
+                .is_some_and(|c| c.bail_menu_visible());
+        input.poll_gamepad(pad,quiet)
             .map_err(|e| SelectedLiveError::failed(Stage::DevicePoll, e))?;
         // PartyPlayUI keeps the input on the turn's skater (mPlayerIndex).
         let loader = self
@@ -3312,7 +3317,7 @@ impl<T, C> SelectedLiveSession<T, C> {
                 && input.raw_controller().is_some_and(|pad| pad.buttons & 0x00c0 == 0x00c0
                     && pad.left_trigger >= 128 && pad.right_trigger >= 128);
             self.deck_break.force_input(forced);
-            let chord=input.raw_controller().is_some_and(|pad|pad.buttons & 0xc1 == 0xc1);
+            let chord=crate::gore::on(crate::gore::Setting::Dismember) && input.raw_controller().is_some_and(|pad|pad.buttons & 0xc1 == 0xc1);
             if !game_focus || frontend_takes_input || self.replay_editor.is_some() || self.replay_clock.is_some() {
                 self.burst_pending=0;
             }else if chord && !self.burst_held {
@@ -3856,12 +3861,14 @@ impl<T, C> SelectedLiveSession<T, C> {
                         }
                     }
                 }
+                use crate::gore::Setting as G;
+                let prefs=crate::gore::current();
                 let mut fragments=std::mem::take(&mut self.separation);
                 let bail=impact.as_ref().filter(|c|c.p.is_wiping_out);
-                fragments.advance_with_world(bail.map(|c|c.p.centre_of_mass_velocity),
-                    injuries,&hits,|a,b,r|self.fragment_sweep(a,b,r));
                 fragments.head_axes=head_axes;
-                if bail.is_some()
+                fragments.advance_with_world(bail.filter(|_|prefs.on(G::Master)).map(|c|c.p.centre_of_mass_velocity),
+                    injuries,&hits,|a,b,r|self.fragment_sweep(a,b,r));
+                if bail.is_some() && prefs.on(G::Shoes)
                     && self.inner.presentation_runtime.as_ref().and_then(|r| r.palette().ok())
                         .is_some_and(|palette| {
                             let has = |name| palette.skinning().parts.iter().any(|p|
@@ -3872,9 +3879,11 @@ impl<T, C> SelectedLiveSession<T, C> {
                     fragments.advance_shoes(stop, feet, |a,b,r| self.fragment_sweep(a,b,r));
                 }
                 if let Some(c)=bail {
-                    let worn=self.inner.presentation_runtime.as_ref().and_then(|r|r.palette().ok())
+                    let mut worn=self.inner.presentation_runtime.as_ref().and_then(|r|r.palette().ok())
                         .map_or([false;2],|palette|["Hat","Glasses"].map(|name|
                             palette.skinning().parts.iter().any(|p|palette.scene().components[p.component_index].name==name)));
+                    worn[0]&=prefs.on(G::Hats);
+                    worn[1]&=prefs.on(G::Glasses);
                     fragments.advance_headwear(stop,body.map(|b|b[1]),worn,|a,b,r|self.fragment_sweep(a,b,r));
                     if self.burst_pending>0 && let Some(points)=body {
                         fragments.burst(c.p.centre_of_mass_velocity,points);
@@ -3885,10 +3894,17 @@ impl<T, C> SelectedLiveSession<T, C> {
                     }
                 }
                 self.burst_pending=self.burst_pending.saturating_sub(1);
+                fragments.apply_options(prefs);
                 let loose_shoe = fragments.headwear().iter().any(|p|p[0][3]>0.) || fragments.footwear().iter().any(|shoe| shoe[0][3] > 0.);
                 let active=fragments.pose.iter().filter(|p|p[0][3]>0.).count();
                 if bail.is_some() {
-                    self.passive_bail |= fragments.pose[4][0][3]>0. || fragments.pose[5][0][3]>0. || active>=2 || self.bail_ticks>=480 || self.rest_ticks>=32;
+                    let was_passive=self.passive_bail;
+                    self.passive_bail = prefs.on(G::Passive) && (self.passive_bail || fragments.crushed
+                        || injuries[23]>=6 || injuries.iter().filter(|&&l|l>=6).count()>=3 || fragments.pose[4][0][3]>0. || fragments.pose[5][0][3]>0. || active>=2 || self.bail_ticks>=480 || self.rest_ticks>=32);
+                    fragments.passive=self.passive_bail;
+                    if !was_passive && self.passive_bail && std::env::var_os("SKATE2_TRACE_HOM_INJURIES").is_some() {
+                        eprintln!("HoM passive bail tick {} parts {active} head {}",self.bail_ticks,fragments.crush_code);
+                    }
                 }
                 if let Some(actor)=self.inner.player.as_ref().and_then(|p|p.selected.actor.clone())
                     && let Ok(physical)=actor.cached_physical_allocation() {
@@ -3897,13 +3913,13 @@ impl<T, C> SelectedLiveSession<T, C> {
                         out.passive_bail=bail.is_some() && self.passive_bail;
                     }
                     #[cfg(feature = "skate3-runtime")]
-                    if bail.is_some_and(|c| c.p.skate3_physics) && (active > 0 || loose_shoe || injuries.iter().any(|&l| l>=4) || fragments.crushed)
+                    if bail.is_some_and(|c| c.p.skate3_physics) && prefs.on(G::Master) && (self.passive_bail || active > 0 || loose_shoe || injuries.iter().any(|&l| l>=4) || fragments.crushed)
                         && let Ok(mut mode) = owner.skate3.lock()
                         && let Some(player) = mode.as_mut()
                     {
                         player.exchange_fragments(&mut fragments);
                     }
-                    if bail.is_some() && (active>0 || loose_shoe || injuries.iter().any(|&l| l>=4) || fragments.crushed || self.passive_bail)
+                    if bail.is_some() && prefs.on(G::Master) && (active>0 || loose_shoe || injuries.iter().any(|&l| l>=4) || fragments.crushed || self.passive_bail)
                         && let Some(world)=self.inner.world.as_ref()
                         && let Ok(mut w)=world.world.lock(){
                         w.update_fragments(owner,&mut fragments,self.passive_bail);
@@ -3939,9 +3955,9 @@ impl<T, C> SelectedLiveSession<T, C> {
                     }
                 }
                 let mut blood=std::mem::take(&mut self.blood);
-                if bail.is_some() { blood.update(injuries, marks); }
+                if bail.is_some() && prefs.on(G::Blood) { blood.update(injuries, marks); }
                 else { blood.update([0;25], [None;25]); }
-                if self.separation.crushed && self.injuries[23]<7 {
+                if prefs.on(G::Blood) && self.separation.crushed && self.injuries[23]<7 {
                     blood.start_face_flow();
                 }
                 blood.advance_flow(&self.separation,body.filter(|_|bail.is_some()),|lines,results|{
@@ -3952,7 +3968,7 @@ impl<T, C> SelectedLiveSession<T, C> {
                     }
                 });
                 self.blood=blood;
-                let mut injuries=self.blood.visible(injuries);
+                let mut injuries=if prefs.on(G::Blood) {self.blood.visible(injuries)} else {[0;25]};
                 if self.separation.crushed {injuries[23]=self.separation.crush_code;}
                 if self.separation.pose[4][0][3]>0. {injuries[0]=6;}
                 injuries=self.blood.cosmetics(injuries);

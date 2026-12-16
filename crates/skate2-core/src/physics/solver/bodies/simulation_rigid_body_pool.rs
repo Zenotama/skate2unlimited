@@ -6949,7 +6949,7 @@ impl SimulationRigidBodyPool {
             if self.externally_driven.contains(&id){continue;}
             let local=indices.iter().position(|&idx|idx==Some(i));
             if local==Some(0){continue;}
-            if let Some(part)=local {b.omega=debris.limit_spin(part,b.omega);}
+            if let Some(part)=local {b.omega=debris.limit_motion(part,&mut b.velocity,b.omega);}
             if passive && local.is_some() && b.membership==SimulationRigidBodyList::Active {
                 let speed=b.velocity.iter().map(|v|v*v).sum::<f32>();
                 if speed<0.09 {

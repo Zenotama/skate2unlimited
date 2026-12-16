@@ -315,9 +315,15 @@ impl<C> SelectedProductionInputOwner<C> {
         &mut self,
         pad: &mut P,
     ) -> Result<(), ProductionInputFrameError<P::Error>> {
+        self.poll_gamepad(pad,false)
+    }
+
+    pub(crate) fn poll_gamepad<P: PadPlatform>(
+        &mut self,pad: &mut P,quiet:bool,
+    ) -> Result<(), ProductionInputFrameError<P::Error>> {
         self.raw_samples.fill(None);
         self.input
-            .poll_hardware(&mut skate3_input_capture::CapturePad { platform: pad, samples: &mut self.raw_samples })
+            .poll_hardware(&mut skate3_input_capture::CapturePad { quiet:quiet.then_some(self.controller), platform: pad, samples: &mut self.raw_samples })
             .map_err(ProductionInputFrameError::Device)?;
         <DeviceInput<C> as SelectedDeviceInputEvents<P>>::cache_input(
             &mut self.input,

@@ -941,7 +941,8 @@ impl Skate3Player {
             let mut speed = [v.x, v.y, v.z];
             if let Some(index)=part {
                 let w=&mut rates.angular_velocity;
-                [w.x,w.y,w.z]=debris.limit_spin(index,[w.x,w.y,w.z]);
+                [w.x,w.y,w.z]=debris.limit_motion(index,&mut speed,[w.x,w.y,w.z]);
+                [rates.linear_velocity.x,rates.linear_velocity.y,rates.linear_velocity.z]=speed;
             }
             if debris.collide(part, [p.x,p.y,p.z], &mut speed, inv) {
                 [rates.linear_velocity.x, rates.linear_velocity.y, rates.linear_velocity.z] = speed;
