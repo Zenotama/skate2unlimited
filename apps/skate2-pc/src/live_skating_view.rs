@@ -784,6 +784,8 @@ impl LiveSkatingView {
             headwear: visual.headwear,
             footwear: visual.footwear,
             separated: visual.separated,
+            pelvis_legs:visual.pelvis_legs,
+            soft:visual.soft,
             spray:visual.spray,
             blood: visual.blood,
             deck_break: visual.deck_break,
@@ -1060,9 +1062,13 @@ impl LiveSkatingView {
             }
             // The first frame after seeking can also rebuild the whole material list.
             {
-                let mut injuries = crate::live_injuries::Frame::new(retained.injuries, retained.footwear, retained.headwear, retained.separated, retained.spray);
+                let mut injuries = crate::live_injuries::Frame::new(retained.injuries, retained.footwear, retained.headwear, retained.separated, retained.spray, retained.soft, retained.pelvis_legs);
                 if let Some(frame) = &mut injuries {
 
+                    for p in &mut frame.pelvis_legs {for k in 0..3 {p[k]-=camera.camera[k];}}
+                    for p in &mut frame.soft {
+                        if p[3]>0. {for k in 0..3 {p[k]-=camera.camera[k];}}
+                    }
                     for drop in &mut frame.spray {
                         if drop[0][3]>0. {
                             for k in 0..3 { drop[0][k]-=camera.camera[k]; }
@@ -1381,8 +1387,10 @@ struct RetainedFrame {
     headwear: [[[f32; 4]; 2]; 2],
     footwear: [[[f32; 4]; 2]; 2],
     separated: [[[f32; 4]; 3]; 6],
+    pelvis_legs:[[f32;4];6],
+    soft:[[f32;4];32],
     spray:[[[f32;4];2];32],
-    blood: [[f32; 4]; 24],
+    blood: [[f32; 4]; 384],
     deck_break: skate2_core::deck_break::Pose,
     simulation_tick: u32,
     hom_visual: Option<skate2_core::BailVisual>,

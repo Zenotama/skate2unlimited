@@ -962,7 +962,7 @@ impl GpuMapBuilder {
         GpuMap {
             alternate_skies: self.pipelines.alternate_skies.get().cloned().unwrap_or_default(),
             objects: self.objects,
-            blood: Default::default(),
+            blood: [[0.;4];384],
             street_lamps:self.street_lamps,
             anti_frustums: self.anti_frustums,
             instances,
@@ -1169,7 +1169,7 @@ struct CachedShadowCommands {
 
 /// One immutable generation of map draws. Only the camera changes per frame.
 pub(crate) struct GpuMap {
-    pub(crate) blood: [[f32; 4]; 24],
+    pub(crate) blood: [[f32; 4]; 384],
     alternate_skies: [Option<Arc<wgpu::BindGroup>>; 2],
     objects: Vec<MapObject>,
     street_lamps: Vec<[f32;3]>,
@@ -1534,8 +1534,37 @@ impl GpuMap {
                 dst.copy_from_slice(&v.to_ne_bytes());
             }
         }
-        let offset = bytes.len() - 24 * 16;
-        for (dst, value) in bytes[offset..].chunks_exact_mut(4).zip(self.blood.iter().flatten()) {
+        // Cluster by the longest world axis, retaining all live marks.
+        // A fragment rejects a whole group with a single bounds test.
+        let offset = bytes.len() - 416 * 16;
+        let mut sites = [[0.0_f32;8];192];
+        let mut count = 0;
+        let mut min = [f32::MAX;3];
+        let mut max = [f32::MIN;3];
+        for pair in self.blood.chunks_exact(2).take_while(|p|p[0][3]>0.) {
+            for k in 0..3 {
+                min[k]=min[k].min(pair[0][k]);
+                max[k]=max[k].max(pair[0][k]);
+            }
+            sites[count][..4].copy_from_slice(&pair[0]);
+            sites[count][4..].copy_from_slice(&pair[1]);
+            count+=1;
+        }
+        let axis=(0..3).max_by(|&a,&b|(max[a]-min[a]).total_cmp(&(max[b]-min[b]))).unwrap();
+        let active=&mut sites[..count];
+        active.sort_unstable_by(|a,b|a[axis].total_cmp(&b[axis]));
+        for (chunk,block) in active.chunks(12).zip(bytes[offset..].chunks_exact_mut(32)) {
+            let mut bounds=[f32::MAX,f32::MAX,f32::MAX,chunk.len() as f32,f32::MIN,f32::MIN,f32::MIN,0.];
+            for p in chunk {
+                for k in 0..3{
+                    bounds[k]=bounds[k].min(p[k]-p[3]);
+                    bounds[k+4]=bounds[k+4].max(p[k]+p[3]);
+                }
+            }
+            for (dst,v) in block.chunks_exact_mut(4).zip(bounds){dst.copy_from_slice(&v.to_ne_bytes());}
+        }
+        let offset=offset+32*16;
+        for (dst, value) in bytes[offset..].chunks_exact_mut(4).zip(active.iter().flatten()) {
             dst.copy_from_slice(&value.to_ne_bytes());
         }
         bytes

@@ -100,6 +100,7 @@ const CHARACTER_LIGHT_VIEW:u32=0u;
 @vertex fn vs_cas(@builtin(vertex_index) vertex:u32,@builtin(instance_index) piece:u32,@location(0) p:vec3<f32>,@location(1) uv:vec2<f32>,
  @location(2) w:vec4<u32>,@location(3) i:vec4<u32>,@location(4) t:vec3<f32>,
  @location(5) b:vec3<f32>,@location(6) uv2:vec2<f32>)->Output {
+ if piece>=2048u {return soft_vertex(vertex,piece-2048u);}
  if piece>=1024u {return jet_vertex(vertex,piece-1024u);}
  if piece>=8u {return fragment_vertex(vertex,piece-8u);}
  var o=surface_vertex(p,uv,w,i,t,b,piece);
@@ -348,7 +349,7 @@ fn cas_colour(input:Output)->vec4<f32>{
    let lit=((vec3<f32>(diffuse*world_shadow+softness)+irradiance(n)*stamp.material[5].w)*stamp.custom[0].xyz+direct_spec*world_shadow)*colour.xyz+artificial_light(world.xyz,n,colour.xyz);
    return vec4<f32>(cas_tone(lit,input.fog),hair_alpha*object.color.a);
  }
- if concealed && !(input.uv.w < -1.5 && (stamp.injuries[0].y>0. || stamp.injuries[0].w>0.)) {
+ if concealed && !(input.uv.w < -1.5 && (input.uv.w < -5.5 || stamp.injuries[0].y>0. || stamp.injuries[0].w>0.)) {
     discard;
  }
  if mode!=3. && !replace_underwear && !belt {colour*=stamp.custom[0];}
@@ -421,10 +422,12 @@ fn cas_colour(input:Output)->vec4<f32>{
     // garment radius. Untouched faces have a constant value of one.
     let p=input.bind_position;
     let r=clamp(input.fracture,0.,1.);
-    let fibres=.5+.5*sin(52.*r+sin(155.*p.x)*4.+sin(171.*p.z));
-    let tissue=mix(vec3<f32>(.105,.004,.008),vec3<f32>(.39,.035,.027),fibres*.62);
-    let marrow=mix(vec3<f32>(.23,.035,.022),vec3<f32>(.75,.61,.47),smoothstep(.055,.114,r));
-    let core=mix(marrow,tissue,smoothstep(.15,.19,r));
+    let grain=sin(dot(p,vec3<f32>(117.,214.,168.))+r*29.);
+    let fibres=.5+.5*sin(22.*r+grain*3.+sin(80.*p.z));
+    let tissue=mix(vec3<f32>(.067,.001,.004),vec3<f32>(.38,.031,.024),fibres*.68+.12*grain);
+    let radius=r+grain*.023;
+    let marrow=mix(vec3<f32>(.22,.018,.014),vec3<f32>(.81,.66,.45),smoothstep(.043,.085,radius));
+    let core=mix(marrow,tissue,smoothstep(.135,.18,radius));
     colour=vec4<f32>(mix(core,colour.rgb,smoothstep(.72,.98,r)),colour.a);
  }
  spec_mask=mix(spec_mask,.71,injury.w);
@@ -470,12 +473,12 @@ fn cas_colour(input:Output)->vec4<f32>{
 }
 @fragment fn fs_cas(input:Output)->@location(0) vec4<f32>{
  let colour=cas_colour(input);
- if input.uv.w < -1.5 && (stamp.injuries[0].y>0. || stamp.injuries[0].w>0.) {return fragment_colour(input);}
+ if input.uv.w < -1.5 && (input.uv.w < -5.5 || stamp.injuries[0].y>0. || stamp.injuries[0].w>0.) {return fragment_colour(input);}
  if fractured(input) || gauge_opening(input.bind_position) {discard;}return colour;
 }
 @fragment fn fs_cas_ghost(input:Output)->@location(0) vec4<f32>{
  let colour=cas_colour(input);
- if input.uv.w < -1.5 && (stamp.injuries[0].y>0. || stamp.injuries[0].w>0.) {return fragment_colour(input);}
+ if input.uv.w < -1.5 && (input.uv.w < -5.5 || stamp.injuries[0].y>0. || stamp.injuries[0].w>0.) {return fragment_colour(input);}
  if object.color.a<.0039215689 || fractured(input) || gauge_opening(input.bind_position) {discard;}
  return colour;
 }

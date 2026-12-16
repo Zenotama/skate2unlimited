@@ -1,5 +1,5 @@
 struct Stamp { material:array<vec4<f32>,7>, sh:array<vec4<f32>,9>, attributes:array<vec4<f32>,3>,
-    light:vec4<f32>, csm:array<vec4<f32>,4>, camera_lod:vec4<f32>, custom:array<vec4<f32>,22>, injuries:array<vec4<f32>,115> }
+    light:vec4<f32>, csm:array<vec4<f32>,4>, camera_lod:vec4<f32>, custom:array<vec4<f32>,22>, injuries:array<vec4<f32>,154> }
 // Bind-space contour shared by the boxer shell and outer garment.
 // Evaluate the seat at its final height so it stays on the pelvis while
 // pockets, waistband and cuffs move with the garment.
@@ -155,11 +155,19 @@ fn fit_pants(source:vec3<f32>,uv:vec2<f32>)->vec3<f32> {
     }
     var bind=fit_outer(source);
     if stamp.injuries[50].w>0. {
-        // Compress an asymmetric ellipsoidal patch before skinning. The
-        // colour pass and the shadow caster share this same transform.
-        let delta=(source-vec3<f32>(.022,1.604,.126))/vec3<f32>(.106,.118,.10);
-        let dent=1.-smoothstep(.12,1.12,dot(delta,delta));
-        bind+=vec3<f32>(-.009,-.012,-.044)*dent;
+        let hit=stamp.injuries[50];
+        let axis=hit.xyz;
+        let rel=source-vec3<f32>(0.,1.636,.007);
+        let depth=dot(rel,axis);
+        let off=rel-axis*depth;
+        let band=smoothstep(1.497,1.556,source.y)*(1.-smoothstep(1.755,1.826,source.y));
+        let dent=(1.-smoothstep(.023,.112,length(off)))*smoothstep(.004,.105,depth)*band;
+        let eye=select(-1.,1.,axis.x>=0.);
+        if stamp.injuries[147].z==1. {return source;}
+        {
+            let shift=vec3<f32>(eye*.012,-.017,.004);
+            bind+=(shift-axis*select(.039,.066,hit.w>=2.))*dent;
+        }
     }
     let mode=stamp.custom[20].w;
     let x=abs(source.x);
@@ -366,10 +374,28 @@ fn elbow_sample(base:u32,i:u32)->f32 {
     let analytic=smoothstep(-.065,.068,f32(i)*.03-.105);
     return select(analytic,mix(analytic,clamp(val-1.,0.,1.),.8),val>=1.);
 }
+fn eye_centre(right:bool)->vec3<f32> {
+    return vec3<f32>(select(-.031,.031,right),1.648,.075);
+}
+fn loose_eye(root:vec3<f32>,base:u32)->vec3<f32> {
+    let tip=stamp.injuries[base+5u].xyz;
+    if stamp.injuries[base].w==3. {return tip;}
+    return root+tip-stamp.injuries[base].xyz;
+}
 fn fitted_world(position:vec3<f32>,bind:vec3<f32>,fit:vec3<f32>,
         weights:vec4<u32>,indices:vec4<u32>)->vec4<f32> {
     let local=position+(fit-bind)*.5;
     let original=skin_world(local,weights,indices);
+    if stamp.injuries[147].z==1. {
+        let base=select(135u,141u,bind.x>0.);
+        let mode=stamp.injuries[base].w;
+        if mode==1. {return skin_world(local+vec3<f32>(0.,0.,.006),weights,indices);}
+        if mode>=2. {
+            let centre=eye_centre(bind.x>0.);
+            let home=skin_world((centre-vec3<f32>(0.,.8,0.))*.5,weights,indices);
+            return vec4<f32>(loose_eye(home.xyz,base)+(original.xyz-home.xyz)*1.08,1.);
+        }
+    }
     let waist=stamp.custom[20];
     if stamp.custom[12].w==7. && abs(bind.x)>.29 {
         let bones=stamp.custom[16];
@@ -476,7 +502,39 @@ fn debris_rotation(base:u32)->mat3x3<f32> {
     let forward=normalize(along-plane.xyz*dot(plane.xyz,along));
     return mat3x3<f32>(forward,plane.xyz,cross(forward,plane.xyz))*transpose(frame);
 }
+// Skin the loose pelvis about its own hip sockets, independently of
+// the ragdoll that still owns the torso. Reuse this for the shadow caster.
+fn loose_leg_basis(down:vec3<f32>,lateral:vec3<f32>)->mat3x3<f32> {
+    let y=normalize(-down+vec3<f32>(0.,.000001,0.));
+    let z=normalize(cross(lateral,y)+vec3<f32>(0.,0.,.000001));
+    return mat3x3<f32>(cross(y,z),y,z);
+}
+fn loose_pelvis(p:vec3<f32>,root:vec3<f32>)->vec3<f32> {
+    let left=stamp.injuries[148].xyz;
+    let right=stamp.injuries[151].xyz;
+    let lateral=normalize(left-right);
+    let pelvis=loose_leg_basis(.5*(left+right)-root,lateral);
+    let centre=root+pelvis*(p-vec3<f32>(0.,1.011,.012));
+    let start=select(151u,148u,p.x>0.);
+    let hip=stamp.injuries[start].xyz;
+    let knee=stamp.injuries[start+1u].xyz;
+    let ankle=stamp.injuries[start+2u].xyz;
+    let x=select(-.096,.096,p.x>0.);
+    let a=loose_leg_basis(knee-hip,lateral);
+    let b=loose_leg_basis(ankle-knee,lateral);
+    let thigh=hip+a*(p-vec3<f32>(x,.905,.012));
+    let calf=knee+b*(p-vec3<f32>(x,.498,.012));
+    let foot=ankle+b*(p-vec3<f32>(x,.089,.012));
+    let lower=mix(foot,calf,smoothstep(.09,.25,p.y));
+    let leg=mix(lower,thigh,smoothstep(.435,.565,p.y));
+    // Keep the saddle continuous across the centre seam.
+    let influence=(1.-smoothstep(.695,.925,p.y))*max(smoothstep(.002,.065,abs(p.x)),1.-smoothstep(.605,.765,p.y));
+    return mix(centre,leg,influence);
+}
 fn debris_world(p:vec3<f32>,base:u32)->vec4<f32> {
+    if stamp.injuries[base+2u].w==14. && stamp.injuries[148].w>0. {
+        return vec4<f32>(loose_pelvis(p,stamp.injuries[base+2u].xyz),1.);
+    }
     return vec4<f32>(stamp.injuries[base+2u].xyz+debris_rotation(base)*(p-stamp.injuries[base].xyz),1.);
 }
 fn cut_distance(bind:vec3<f32>,base:u32)->f32 {
@@ -584,7 +642,12 @@ fn deck_piece(original:vec4<f32>,bind:vec3<f32>,uv:vec2<f32>,piece:u32,weights:v
         // Close crossing triangles to an inset centre in the same draw.
         // The interpolated centre weight shades only the new end triangles.
         let offset=select(-.002,.002,piece>0u);
-        let end=section.xyz+axis*offset;
+        let style=stamp.injuries[base+4u].x;
+        let region=stamp.injuries[base+2u].w;
+        let splinter=style>=5. && region>1. && region!=14.;
+        let chipped=select(piece==0u,piece>0u,style==6.);
+        let extension=select(.0,.024+.003*style,splinter && chipped);
+        let end=section.xyz+axis*(offset-sign(offset)*extension);
         if signed<=0. {
             if piece>0u {return DeckPiece(debris_world(end,base),-.002);}
             var centre=skin_world((end-vec3<f32>(0.,.8,0.))*.5,weights,indices);

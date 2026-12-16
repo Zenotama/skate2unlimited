@@ -13,13 +13,13 @@ pub(crate) struct Inputs {
     pub material_lod: f32,
 }
 impl Inputs {
-    fn bytes(&self) -> [u8; 162 * 16] {
+    fn bytes(&self) -> [u8; 201 * 16] {
         self.bytes_custom([[0.; 4]; 22])
     }
-    fn bytes_custom(&self, custom: [[f32; 4]; 22]) -> [u8; 162 * 16] {
+    fn bytes_custom(&self, custom: [[f32; 4]; 22]) -> [u8; 201 * 16] {
         self.bytes_with_injuries(custom, None)
     }
-    fn bytes_with_injuries(&self, custom: [[f32; 4]; 22], injuries: Option<&crate::live_injuries::Rows>) -> [u8; 162 * 16] {
+    fn bytes_with_injuries(&self, custom: [[f32; 4]; 22], injuries: Option<&crate::live_injuries::Rows>) -> [u8; 201 * 16] {
         let camera = [self.camera[0], self.camera[1], self.camera[2], self.material_lod];
         // PC weather: overcast keeps the ambient SH and takes the direct key and rim sunlight.
         let mut material = self.material;
@@ -43,7 +43,7 @@ impl Inputs {
             .chain(custom.iter())
             .chain(injuries.into_iter().flatten())
             .flatten();
-        let mut data = [0; 162 * 16];
+        let mut data = [0; 201 * 16];
         for (bytes, value) in data.chunks_exact_mut(4).zip(lanes) {
             bytes.copy_from_slice(&value.to_ne_bytes());
         }

@@ -1,5 +1,6 @@
 
 fn wound_colour(base:vec3<f32>,p:vec3<f32>)->vec4<f32> {
+    if stamp.injuries[147].z==1. {return vec4<f32>(base,0.);}
     let count=u32(stamp.injuries[0].x);
     if count==0u || (stamp.custom[20].w==12. && stamp.injuries[shoe_row(p)].w==26.) {return vec4<f32>(base,0.);}
     var result=base;
@@ -39,6 +40,33 @@ fn wound_colour(base:vec3<f32>,p:vec3<f32>)->vec4<f32> {
         result=mix(result,blood,wet);
         gloss=max(gloss,wet);
     }
+    let skull=stamp.injuries[50];
+    if skull.w>0. && skull.w<3. && p.y>1.50 {
+        // Evaluate a recessed wound on the struck side in head space.
+        let d=p-vec3<f32>(0.,1.636,.007);
+        let axis=skull.xyz;
+        let right=normalize(cross(vec3<f32>(0.,1.,0.),axis));
+        let xy=vec2<f32>(dot(d,right),dot(d,cross(axis,right)));
+        let uv=xy*vec2<f32>(1.09,.92);
+        let deep=skull.w>1.;
+        let size=select(.044,.064,deep);
+        let grain=sin(uv.x*717.+2.*sin(uv.y*389.))*cos(uv.y*541.-sin(uv.x*377.));
+        let edge=length(uv)+.005*sin(uv.x*192.+sin(uv.y*71.))+.005*sin(uv.y*224.)+.002*grain;
+        let side=smoothstep(-.003,.025,dot(d,axis))*(1.-smoothstep(.132,.17,length(d)));
+        let split=abs(uv.x+.25*uv.y+.005*sin(uv.y*165.)+.001*grain);
+        let crack=(1.-smoothstep(.001,.004,split))*(1.-smoothstep(size,size+.043,length(uv)));
+        let raw=mix(vec3<f32>(.082,.002,.003),vec3<f32>(.43,.025,.013),.52+.39*grain);
+        let rim=1.-smoothstep(.001,.007,abs(edge-size*.73));
+        let torn=mix(raw,vec3<f32>(.82,.64,.42),rim*(.64+.33*grain));
+        let fold=abs(sin(uv.x*316.+2.*sin(uv.y*125.+uv.x*83.))+sin(uv.y*247.+uv.x*69.)*.64);
+        let inner=mix(vec3<f32>(.094,.004,.009),vec3<f32>(.61,.175,.14),smoothstep(.08,.87,fold));
+        let core=select(raw,inner,deep && axis.y>-.3 && (axis.z<.85 || xy.y>.009));
+        let exposed=mix(core,torn,smoothstep(size*.44,size*.69,edge));
+        let zone=(1.-smoothstep(size*.83,size+.005,edge));
+        result=mix(result,result*vec3<f32>(.79,.21,.24),side*(1.-smoothstep(size,size+.028,edge)));
+        result=mix(result,exposed,side*max(zone,crack));
+        gloss=max(gloss,side*zone);
+    }
     return vec4<f32>(result,gloss);
 }
 
@@ -76,6 +104,45 @@ fn fragment_vertex(vertex:u32,instance:u32)->Output {
 }
 // The collision solver owns both the stream and its impact marks.
 // Construct a double-sided, velocity-aligned ribbon per recorded drop.
+// The first ring follows the skin palette. The rest follows the recorded
+// particle chain so free ends do not slide with the camera during playback.
+fn soft_vertex(vertex:u32,instance:u32)->Output {
+    let optic=instance>=288u;
+    let globe=instance>=448u;
+    let segments=select(9u,select(5u,8u,globe),optic);
+    let index=instance-select(0u,select(288u,448u,globe),optic);
+    let side=index/(segments*16u);
+    let base=select(115u+side*10u,135u+side*6u,optic);
+    let slot=u32(select(stamp.injuries[147].x,stamp.injuries[147].y,optic))-1u;
+    let rest=select(vec3<f32>(select(-.034,.034,side==1u),1.011,.012),eye_centre(side==1u),optic);
+    let home=skin_world((rest-vec3<f32>(0.,.8,0.))*.5,vec4<u32>(255u,0u,0u,0u),vec4<u32>(slot)).xyz;
+    let corner=select(vertex,3u-vertex,index%2u==1u);
+    let ring=index/16u%segments+corner/2u;
+    let theta=f32(index/2u%8u+corner%2u)*.78539816;
+    let t=f32(ring)/f32(segments);
+    let seed=f32(side)*3.8;
+    var pos=home;
+    var n=vec3<f32>(0.,1.,0.);
+    if globe {
+        let a=t*3.141593;
+        n=vec3<f32>(cos(theta)*sin(a),cos(a),sin(theta)*sin(a));
+        pos=loose_eye(home,base)+.014*n;
+    } else {
+        let shift=home-stamp.injuries[base].xyz;
+        let correction=select(1.-smoothstep(0.,.54,t),1.,optic);
+        let centre=stamp.injuries[base+ring].xyz+shift*correction;
+        let a=stamp.injuries[base+max(1u,ring)-1u].xyz;
+        let b=stamp.injuries[base+min(segments,ring+1u)].xyz;
+        let axis=normalize(b-a+vec3<f32>(0.,.00001,.00001));
+        let u=normalize(cross(axis,select(vec3<f32>(0.,1.,0.),vec3<f32>(1.,0.,0.),abs(axis.y)>.87)));
+        n=u*cos(theta)+cross(axis,u)*sin(theta);
+        let width=(.023+.004*sin(t*17.+seed)+.003*cos(theta*2.+t*7.))*(1.-.96*smoothstep(.84,1.,t));
+        pos=centre+n*select(width,.0036-.0019*t,optic);
+    }
+    let kind=select(-6.,select(-7.,-8.,globe),optic);
+    return Output(object.world_to_clip*vec4<f32>(pos,1.),vec4<f32>(theta,t,seed,kind),n,n,n,pos,
+        vec4<f32>(0.,0.,0.,1.),vec3<f32>(0.),0.);
+}
 fn jet_vertex(vertex:u32,instance:u32)->Output {
     let row=51u+2u*(instance/4u);
     let drop=stamp.injuries[row];
@@ -86,15 +153,29 @@ fn jet_vertex(vertex:u32,instance:u32)->Output {
     let vtx=select(vertex,2u-vertex,(instance%4u)>=2u);
     let corner=select(vtx,3u-vtx,instance%2u!=0u);
     let uv=vec2<f32>(select(-1.,1.,corner%2u!=0u),select(-1.,1.,corner>=2u));
-    let width=clamp(drop.w*.086,.003,.012);
+    let seed=fract(sin(dot(vel.xyz,vec3<f32>(13.,0.,29.))+floor(vel.w)*31.)*177.25);
+    let width=clamp(drop.w*(.088+.052*seed),.0025,.016);
     // Trail behind the swept position, never ahead of the impact.
     let age=fract(vel.w);
-    let trail=min(age*256./60.,.024+.044*(1.-smoothstep(.0,.105,age)));
+    let trail=min(age*256./60.,min(.155/max(.1,length(vel.xyz)),(.008+.033*seed)*(1.-.68*smoothstep(.0,.105,age))));
     let pos=centre+across*uv.x*width+axis*uv.y*width-(.5-.5*uv.y)*vel.xyz*trail;
-    return Output(object.world_to_clip*vec4<f32>(pos,1.),vec4<f32>(uv,fract(vel.w*.39),-4.),across,axis,axis,pos,
+    return Output(object.world_to_clip*vec4<f32>(pos,1.),vec4<f32>(uv,seed,-4.),across,axis,axis,pos,
         vec4<f32>(0.,0.,0.,1.),vec3<f32>(0.),0.);
 }
 fn fragment_colour(input:Output)->vec4<f32> {
+    if input.uv.w< -5.5 {
+        let n=normalize(input.normal);
+        let a=input.uv.x;
+        let t=input.uv.y;
+        let fibre=sin(7.*a+sin(27.*t+input.uv.z)*1.4+sin(45.*t+a*2.));
+        let vein=smoothstep(.92,.999,fibre);
+        let body=mix(vec3<f32>(.17,.009,.014),vec3<f32>(.57,.098,.083),.45+.21*cos(3.*a+15.*t)+.16*sin(t*79.));
+        let tissue=select(body,vec3<f32>(.62,.27,.19),input.uv.w< -6.5);
+        let base=select(tissue,vec3<f32>(.79,.63,.53),input.uv.w< -7.5);
+        let light=max(0.,dot(n,normalize(vec3<f32>(.36,.86,.28))));
+        let shade=mix(base,vec3<f32>(.19,.003,.008),.58*vein)*(.48+.57*light)+vec3<f32>(.38)*pow(light,24.);
+        return vec4<f32>(cas_tone(shade*stamp.material[0].y,input.fog),object.color.a);
+    }
     if input.uv.w< -3.5 {
         let xy=input.uv.xy;
         let p=vec2<f32>(xy.x*(1.16-.36*xy.y),xy.y);

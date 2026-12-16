@@ -2558,6 +2558,17 @@ fn draw_object<'a>(pass: &mut wgpu::RenderPass<'a>, object: &'a GpuObject) {
         && let Some(rows) = &c.injuries
     {
         if rows[0][1] > 0. { pass.draw(0..3, 8..8 + 24 * rows[0][1] as u32); }
+        if rows[147][0]>0. {pass.draw(0..3,2048..2048+2*9*16);}
+        for side in 0..2 {
+            if rows[147][1]>0. && rows[135+side*6][3]>=2. {
+                let first=2048+448+side as u32*128;
+                pass.draw(0..3,first..first+128);
+            }
+            if rows[147][1]>0. && rows[135+side*6][3]==2. {
+                let start=2048+288+side as u32*80;
+                pass.draw(0..3,start..start+80);
+            }
+        }
         let drops=rows[0][3] as u32;
         if drops>0 {pass.draw(0..3,1024..1024+4*drops);}
     }

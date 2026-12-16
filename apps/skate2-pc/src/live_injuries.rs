@@ -2,7 +2,7 @@
 //! EBoneIndex order. A row is emitted only for an affected region.
 use skate2_core::character::material_admission::CharacterMaterialView;
 
-pub type Rows = [[f32; 4]; 115];
+pub type Rows = [[f32; 4]; 154];
 
 const JOINTS: [&str; 25] = [
     "Neck1",
@@ -39,7 +39,10 @@ pub struct Frame {
     pub separated: [[[f32; 4]; 3]; 6],
     levels: [u8; 25],
     joints: [Option<[f32; 3]>; 25],
+    soft_drawn:[bool;2],
     emitted: [bool; 25],
+    pub pelvis_legs:[[f32;4];6],
+    pub soft:[[f32;4];32],
     pub spray: [[[f32;4];2];32],
 }
 
@@ -50,17 +53,20 @@ fn origin(m: &[f32; 16]) -> [f32; 3] {
 }
 
 impl Frame {
-    pub fn new(levels: [u8; 25], footwear: [[[f32; 4]; 2]; 2], headwear: [[[f32;4];2];2], separated: [[[f32; 4]; 3]; 6],spray:[[[f32;4];2];32]) -> Option<Self> {
+    pub fn new(levels: [u8; 25], footwear: [[[f32; 4]; 2]; 2], headwear: [[[f32;4];2];2], separated: [[[f32; 4]; 3]; 6],spray:[[[f32;4];2];32],soft:[[f32;4];32],pelvis_legs:[[f32;4];6]) -> Option<Self> {
         if !spray.iter().any(|s|s[0][3]>0.) && levels == [0; 25] && !separated.iter().any(|p| p[0][3] > 0.) && !footwear.iter().chain(&headwear).any(|p| p[0][3] > 0.) {
             return None;
         }
         Some(Self {
             headwear,
             footwear,
+            pelvis_legs,
+            soft,
             spray,
             separated,
             levels,
             joints: [None; 25],
+            soft_drawn:[false;2],
             emitted: [false; 25],
         })
     }
@@ -123,8 +129,26 @@ impl Frame {
     }
 
     pub fn for_mesh(&mut self, view: &CharacterMaterialView<'_>, component:&str) -> Rows {
-        let mut rows = [[0.; 4]; 115];
+        let mut rows = [[0.; 4]; 154];
         let mut cuts=0;
+        rows[148..154].copy_from_slice(&self.pelvis_legs);
+        if component=="Organ" {
+            rows[135..147].copy_from_slice(&self.soft[20..]);
+            rows[147][2]=1.;
+        }
+        // Publish each strip once on an actual torso/head skin palette.
+        if view.cpu_rows.is_none() && matches!(view.effect,"cacstamp_face"|"cacstamp_cloth"|"cacstamp_skin"|"cacstamp_shift") {
+            for (slot,part) in [(0,13),(1,23)] {
+                if self.soft_drawn[slot] || (slot==0 && self.soft[0][3]==0.)
+                    || (slot==1 && self.soft[20][3]<2. && self.soft[26][3]<2.) {continue;}
+                if let Some(index)=view.geometry.skin_palette.iter().position(|&n|
+                    view.bone_names.get(usize::from(n)).is_some_and(|s|s.eq_ignore_ascii_case(JOINTS[part]))) {
+                    rows[147][slot]=(index+1) as f32;
+                    rows[115..147].copy_from_slice(&self.soft);
+                    self.soft_drawn[slot]=true;
+                }
+            }
+        }
         // One CAS draw owns the world-space droplet stream. All other
         // materials still receive their own cut and injury data.
         if matches!(view.effect,"cacstamp_skin"|"cacstamp_cloth"|"cacstamp_face"|"cacstamp_shift"|"cacstamp_cloth_ropa") {
@@ -220,7 +244,12 @@ impl Frame {
                 continue;
             }
             let [x, y, z] = self.site(i);
-            if i==23 && level==7 { rows[50][3]=1.; }
+            if i==23 && level>=7 {
+                let code=level-7;
+                let yaw=f32::from(code%8)*std::f32::consts::FRAC_PI_4;
+                let pitch=(f32::from(code%40/8)-2.)*0.67;
+                rows[50]=[yaw.sin()*pitch.cos(),pitch.sin(),yaw.cos()*pitch.cos(),if code>=40 {2.}else{1.}];
+            }
             let joint = if level == 6 && !self.separated.iter().any(|p| p[0][3] as usize==i+1)
                 && matches!(i, 3 | 4 | 7 | 8 | 16 | 17 | 20 | 21)
                 && !self.emitted[i]
@@ -252,7 +281,7 @@ impl Frame {
                 x,
                 y,
                 z,
-                (joint.unwrap_or(0) * 256 + i * 8 + usize::from(level)) as f32,
+                (joint.unwrap_or(0) * 256 + i * 8 + usize::from(level.min(7))) as f32,
             ];
         }
         if exposed > 0 && std::env::var_os("SKATE2_TRACE_HOM_INJURIES").is_some() {

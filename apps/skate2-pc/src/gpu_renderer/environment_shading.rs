@@ -28,7 +28,7 @@ use std::sync::Arc;
 
 /// `GlobalShaderData` subset read by these effects, in WGSL `Globals` order,
 /// then the WorldPainter-blended `material_sky/default` `m_params[0..2]`.
-pub(crate) const GLOBALS_SIZE: u64 = 480 + 16 * 256 + super::light_grid::GRID_BYTES as u64 + 24 * 16;
+pub(crate) const GLOBALS_SIZE: u64 = 480 + 16 * 256 + super::light_grid::GRID_BYTES as u64 + 416 * 16;
 
 /// TEXCOORD1 (lightmap UV, or baseenvironment `lm_norm`), TANGENT, then
 /// TEXCOORD0.zw (decalenvironment `uv_decal.zw`, zero for two-lane UV0).
@@ -1961,7 +1961,8 @@ struct Globals {
     solar: vec4<f32>,
     lamps: array<vec4<f32>,256>,
     light_grid: array<vec4<u32>,576>,
-    blood: array<vec4<f32>,24>,
+    blood_bounds:array<vec4<f32>,32>,
+    blood: array<vec4<f32>,384>,
 }
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(0) @binding(7) var cloud_volume: texture_3d<f32>;
@@ -2040,7 +2041,12 @@ fn blood_surface(base:vec3<f32>, pos:vec3<f32>) -> vec3<f32> {
     var wet=0.;
     var coverage=0.;
     var specks=0.;
-    for(var i=0u; i<24u; i+=2u) {
+    for(var group=0u;group<16u;group++){
+      let lo=globals.blood_bounds[group*2u];
+      if lo.w<1. {break;}
+      if any(pos<lo.xyz) || any(pos>globals.blood_bounds[group*2u+1u].xyz) {continue;}
+      for(var jsite=0u;jsite<u32(lo.w);jsite++){
+        let i=group*24u+jsite*2u;
         let site=globals.blood[i];
         if site.w<=0. {break;}
         let delta=pos-site.xyz;
@@ -2055,23 +2061,24 @@ fn blood_surface(base:vec3<f32>, pos:vec3<f32>) -> vec3<f32> {
         // Low bits carry pool age. Never use that fraction to seed droplets.
         let age=fract(plane.w);
         let id=floor(plane.w);
-        let spread=sqrt(smoothstep(0.,.32,age));
+        let variety=blood_hash(vec2<f32>(id,8.5));
+        let spread=sqrt(smoothstep(0.,.066+.31*variety.y,age));
         let pool=smoothstep(.60,.95,n.y);
         // Overlapping, off-centre lobes coalesce rather than radiating spikes.
         let seed0=blood_hash(vec2<f32>(id,.91));
         let axis=normalize(seed0.xy-vec2<f32>(.499,.501));
         let uv=vec2<f32>(dot(xy,axis),dot(xy,vec2<f32>(-axis.y,axis.x)));
-        let width=.28+.44*spread*pool;
+        let width=.42+.085*variety.x+.25*spread*pool;
         // Project gravity into this contact plane. On slopes the front
         // creeps downhill while the uphill edge stays near the impact.
         let downhill=vec2<f32>(-u.y,-cross(n,u).y);
-        let drift=downhill*min(.21,.87*age)*pool;
+        let drift=downhill*min(.29,1.24*age)*pool;
         let sloped=uv-vec2<f32>(dot(drift,axis),dot(drift,vec2<f32>(-axis.y,axis.x)));
-        let warped=sloped+.009*sin(sloped.yx*27.+id)+.004*sin(sloped*73.+id);
-        var edge=length(warped*vec2<f32>(.95,1.24))-width*.88;
+        let warped=sloped*vec2<f32>(.84+.25*variety.z,1.04+.39*variety.y)+.009*sin(sloped.yx*27.+id)+.004*sin(sloped*73.+id);
+        var edge=length(warped*vec2<f32>(1.,1.02))-width*.88;
         for(var l=0u;l<4u;l++){
             let offset=blood_hash(vec2<f32>(f32(l)+.29,id));
-            let point=warped-width*(offset.xy-.5)*vec2<f32>(1.38,1.05);
+            let point=warped-width*(offset.xy-.5)*vec2<f32>(1.42,1.34);
             let d=length(point)-width*(.29+.23*offset.z);
             let join=max(0.,.112-abs(edge-d));
             edge=min(edge,d)-join*join/.448;
@@ -2104,6 +2111,7 @@ fn blood_surface(base:vec3<f32>, pos:vec3<f32>) -> vec3<f32> {
             mask=max(mask,droplet);
         }
         specks=max(specks,mask*adhesion);
+      }
     }
     let mask=max(specks,coverage*(1.-smoothstep(-.002,.002,film)));
     let rim=smoothstep(-.034,-.001,film);

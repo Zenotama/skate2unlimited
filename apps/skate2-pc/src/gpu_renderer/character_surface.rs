@@ -50,7 +50,9 @@ fn surface_colour(input:Output,hair:bool,hair_ropa:bool)->vec4<f32>{
         colour=vec4<f32>(min(colour.xyz,vec3<f32>(stamp.custom[2].w))*stamp.custom[2].xyz,colour.a);
     }
     colour=vec4<f32>(board_finish(face_finish(iris_finish(colour.xyz,input.uv.xy,input.bind_position.x),input.bind_position),input.uv.xy,sample.xyz,input.bind_position,surface_alpha,surface_alpha_sampler),colour.a);
-    if !hair {colour=vec4<f32>(wound_colour(colour.rgb,input.bind_position).xyz,colour.a);}
+    if !hair || stamp.injuries[50].w>0. {
+        colour=vec4<f32>(wound_colour(colour.rgb,input.bind_position).xyz,colour.a);
+    }
     let packed=textureSample(normal_map,normal_sampler,input.uv.xy);
     let xy=packed.ag*2.-vec2<f32>(1.);
     let z=sqrt(abs(1.-dot(xy,xy)));
