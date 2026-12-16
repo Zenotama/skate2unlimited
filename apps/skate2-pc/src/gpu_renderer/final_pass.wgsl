@@ -20,6 +20,7 @@ struct Parameters {
 @group(0) @binding(4) var clamp_sampler: sampler;
 @group(0) @binding(5) var repeat_sampler: sampler;
 
+@group(0) @binding(8) var glare:texture_2d<f32>;
 @group(0) @binding(7) var<uniform> adapted:vec4<f32>;
 @group(0) @binding(6) var scene_depth: texture_depth_2d;
 
@@ -182,7 +183,9 @@ fn scene_colour(uv:vec2<f32>,step:vec2<f32>)->vec3<f32>{
     if clock<=0. {return base;}
     let protection=smoothstep(.36,.81,max(base.r,max(base.g,base.b)));
     let gain=mix(adapted.x,1.,protection);
-    let rgb=contact_light(warp_uv(uv),base)*gain+sun_shafts(warp_uv(uv));
+    let coord=warp_uv(uv);
+    let halo=textureSampleLevel(glare,clamp_sampler,coord,0.).rgb;
+    let rgb=contact_light(coord,base)*gain+sun_shafts(coord)+halo*(.085-.065*adapted.z);
     let solar=cos((clock-13.)*.26179939);
     let day=smoothstep(-.21,.28,solar);
     let dusk=1.-smoothstep(.02,.43,abs(solar));
