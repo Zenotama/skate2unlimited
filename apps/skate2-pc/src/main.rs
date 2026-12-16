@@ -33,8 +33,10 @@ mod windows_selected_input;
 
 use rayon::prelude::*;
 
-/// mimalloc instead of the system heap: a gameplay tick and a frame make many short-lived
-/// allocations, and the system heap's calls took about a sixth of the tick.
+/// Use the system heap on Windows. Alternating streamed districts retained
+/// hundreds of MiB per load with both mimalloc versions in the GNU build.
+/// Keep the allocation fast path on other platforms pending equivalent tests.
+#[cfg(not(windows))]
 #[global_allocator]
 static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 use simulation_collection_runtime_probe::{
