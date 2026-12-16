@@ -1993,15 +1993,28 @@ fn city_hash(cell:vec3<f32>)->f32{
 fn window_light(pos:vec3<f32>, normal:vec3<f32>, uv:vec2<f32>, pitch:vec2<f32>, glass:f32)->vec3<f32>{
     let count=floor(pitch);
     let grid=uv*count-fract(pitch);
-    let footprint=fwidth(grid);
+    let dx=dpdx(grid);
+    let dy=dpdy(grid);
+    let px=dpdx(pos);
+    let py=dpdy(pos);
+    let footprint=abs(dx)+abs(dy);
     let dark=darkness();
     let d=distance(pos,globals.view_position.xyz);
     if !dynamic_enabled() || dark<=0. || glass<=.12 || min(count.x,count.y)<1. ||
         d>365. || abs(normal.y)>.34 {return vec3<f32>(0.);}
     let cell=floor(grid);
-    let id=vec3<f32>(cell, dot(count,vec2<f32>(5.,37.))+select(13.,0.,abs(normal.x)>.707));
-    let activity=city_hash(id);
-    let tint=city_hash(id+vec3<f32>(4.6,1.5,9.));
+    // Invert the pane UV gradient to locate its centre on the facade.
+    // Continuous phases avoid hash seams through rooms on tile boundaries.
+    let delta=.5-fract(grid);
+    let det=dx.x*dy.y-dx.y*dy.x;
+    let inv=sign(det)/max(abs(det),1.e-12);
+    let du=(px*dy.y-py*dx.y)*inv;
+    let dv=(py*dx.x-px*dy.x)*inv;
+    let center=pos+du*delta.x+dv*delta.y;
+    let id=vec3<f32>(cell, dot(count,vec2<f32>(5.,37.)));
+    let phase=dot(center,vec3<f32>(.491,.684,-.321));
+    let activity=.5+.5*sin(phase+6.283*city_hash(id));
+    let tint=.5+.5*cos(dot(center,vec3<f32>(.073,.17,.038))+4.*city_hash(id+4.));
     let hour=globals.solar.w-1.;
     let arc=cos((hour-3.)*.26179939);
     let share=.43-.29*smoothstep(.12,.94,arc);
@@ -2011,11 +2024,20 @@ fn window_light(pos:vec3<f32>, normal:vec3<f32>, uv:vec2<f32>, pitch:vec2<f32>, 
     // The original specular mask draws the frame. Fade the inset on
     // sub-pixel dividers to avoid flicker while the camera moves.
     let border=1.-smoothstep(.025,.13,max(footprint.x,footprint.y));
-    let inset=1.-border*smoothstep(.475,.50,max(edge.x,edge.y));
+    let inset=1.-border*smoothstep(.46,.50,max(edge.x,edge.y));
+    // Recess the room behind its frame. Filter blinds before they go subpixel.
+    let sight=(globals.view_position.xyz-pos)/max(d,.01);
+    let room=fract(grid)-.32*vec2<f32>(dot(du,sight),dot(dv,sight))/
+        max(vec2<f32>(dot(du,du),dot(dv,dv)),vec2<f32>(.5));
+    let depth=1.-smoothstep(.31,.58,max(abs(room.x-.5),abs(room.y-.5)));
+    let shade=city_hash(id+21.)*.88;
+    let blinds=1.-smoothstep(shade-.04,shade+.04,room.y);
+    let strips=(.5+.5*cos(room.y*56.55))*(1.-smoothstep(.012,.065,footprint.y));
+    let inside=mix(.87,(.70+.48*depth)*(1.-blinds*(.24+.31*strips)),border);
     let warmth=mix(vec3<f32>(1.,.55,.245),vec3<f32>(.80,.88,1.),smoothstep(.46,.97,tint));
     let intensity=.40+.64*city_hash(id+vec3<f32>(15.));
     let cover=smoothstep(.12,.38,glass)*(1.-smoothstep(.16,.34,abs(normal.y)));
-    return warmth*(cover*inset*fade*intensity*on*dark);
+    return warmth*(cover*inset*inside*fade*intensity*on*dark);
 }
 
 fn night_light(pos:vec3<f32>,normal:vec3<f32>,albedo:vec3<f32>,surface:vec2<f32>)->vec3<f32>{
@@ -2365,7 +2387,29 @@ fn reflection_hit(uv:vec2<f32>, center:vec4<f32>, polish:f32)->vec3<f32> {
     return colour*colour;
 }
 
-fn live_reflection(probe:vec3<f32>,world:vec3<f32>,ray:vec3<f32>,polish:f32)->vec3<f32> {
+// Approximate local parallax with the range stored in the capture alpha.
+// Reject disocclusions and surfaces behind the receiver before screen tracing.
+fn capture_reflection(fallback:vec3<f32>,world:vec3<f32>,ray:vec3<f32>)->vec3<f32>{
+    if !dynamic_enabled() {return fallback;}
+    let eye=world-globals.view_position.xyz;
+    let seed=textureSampleLevel(city_cube,cloud_sampler,ray,0.);
+    if seed.a<=.004 {return fallback;}
+    let along=dot(eye,ray);
+    let radius=145.*seed.a;
+    let t=sqrt(max(0.,radius*radius-dot(eye,eye)+along*along))-along;
+    if t<=.3 {return fallback;}
+    let p=eye+t*ray;
+    let dir=p*inverseSqrt(max(dot(p,p),.00001));
+    let hit=textureSampleLevel(city_cube,cloud_sampler,dir,0.);
+    let v=145.*hit.a*dir-eye;
+    let fwd=dot(v,ray);
+    let miss=length(v-ray*fwd)/max(fwd,1.);
+    let coverage=smoothstep(.004,.018,hit.a)*(1.-smoothstep(.67,1.,hit.a))
+        *smoothstep(.23,1.,fwd)*(1.-smoothstep(.055,.42,miss));
+    return mix(fallback,hit.rgb,.88*coverage);
+}
+fn live_reflection(base:vec3<f32>,world:vec3<f32>,ray:vec3<f32>,polish:f32)->vec3<f32> {
+    let probe=capture_reflection(base,world,ray);
     if !dynamic_enabled() || polish<.06 {return probe;}
     let dist=distance(world,globals.view_position.xyz);
     let jump=distance(last_camera.eye.xyz,globals.view_position.xyz);
@@ -2432,9 +2476,7 @@ fn face_normal(world:vec3<f32>)->vec3<f32>{
     let oriented=select(-n,n,dot(n,globals.view_position.xyz-world)>=0.);
     return oriented*inverseSqrt(max(dot(n,n),1.e-20));
 }
-// Retain the cubemap's local skyline and surface detail. Estimate visible
-// sky from its luminance and the reflected world ray, then relight that
-// portion from the same solar elevation as the sky and distance haze.
+// Only Vanilla uses the authored daytime cube.
 fn outdoor_reflection(probe:vec3<f32>, ray:vec3<f32>)->vec3<f32> {
     if !dynamic_enabled() {return probe;}
     let sun=globals.solar.xyz;
@@ -2442,7 +2484,7 @@ fn outdoor_reflection(probe:vec3<f32>, ray:vec3<f32>)->vec3<f32> {
     let dusk=1.-smoothstep(.02,.40,abs(sun.y));
     let up=clamp(ray.y,0.,1.);
     let toward=max(0.,dot(ray,sun));
-    let sky_mask=smoothstep(-.12,.32,ray.y)*smoothstep(.045,.45,dot(probe,vec3<f32>(.213,.715,.072)));
+    let sky_mask=smoothstep(-.09,.31,ray.y);
     let horizon=exp(-up*4.);
     let noon=mix(vec3<f32>(.065,.215,.49),vec3<f32>(.52,.63,.78),horizon);
     let moon=vec3<f32>(.025,.046,.112)+vec3<f32>(.35,.43,.54)*pow(max(0.,dot(ray,-sun)),96.);
@@ -2454,15 +2496,8 @@ fn outdoor_reflection(probe:vec3<f32>, ray:vec3<f32>)->vec3<f32> {
         let cloud=1.-cloud_transmission(globals.view_position.xyz,ray);
         sky=mix(sky,mix(vec3<f32>(.095,.115,.17),vec3<f32>(.67,.725,.78),day),cloud);
     }
-    // Suppress daylight baked into the environment below the horizon.
-    let reflected_night=mix(vec3<f32>(.047,.071,.125),vec3<f32>(.12,.17,.26),sky_mask);
-    let detail=probe*mix(reflected_night,vec3<f32>(.85,.9,.96),day);
-    let fallback=mix(detail,sky,.68*sky_mask);
-    let hit=textureSampleLevel(city_cube,cloud_sampler,ray,0.);
-    // Ignore empty sky and near-camera occluders. Distant geometry
-    // gradually hands back to the sky and authored environment.
-    let coverage=smoothstep(.008,.035,hit.a)*(1.-smoothstep(.62,1.,hit.a));
-    return mix(fallback,hit.rgb,.74*coverage);
+    let ground=mix(vec3<f32>(.007,.012,.028),vec3<f32>(.097,.107,.128),day);
+    return mix(ground,sky,sky_mask);
 }
 fn local_irradiance(world:vec3<f32>,normal:vec3<f32>)->vec3<f32>{
     let actor=csm_shadow_map(vec4<f32>(world,1.),vec3<f32>(-.005,10.,25.));

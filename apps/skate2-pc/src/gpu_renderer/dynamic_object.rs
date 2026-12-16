@@ -66,8 +66,8 @@ fn vehicle_index_matches_native_declaration_swizzle() {
     assert_eq!(vehicle_bone_index(&[4, 0, 0, 0]), 4);
 }
 /// POSITION, TEXCOORD0, TANGENT, BINORMAL as f32 lanes.
-const VERTEX_STRIDE: wgpu::BufferAddress = 56;
-const VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![
+pub(super) const VERTEX_STRIDE: wgpu::BufferAddress = 56;
+pub(super) const VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![
     0 => Float32x3, 1 => Float32x2, 2 => Float32x3, 3 => Float32x3, 4 => Float32x2, 5 => Float32
 ];
 /// `simpleVS` fetches the position alone.
@@ -268,6 +268,23 @@ impl DynamicObjectDraw {
     }
 }
 
+pub(super) fn probe_material_layout(device:&wgpu::Device)->wgpu::BindGroupLayout {
+    use wgpu::TextureViewDimension::{Cube, D2};
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("dynamicobject material"),
+            entries: &[
+                texture_entry(0, D2),
+                texture_entry(1, D2),
+                texture_entry(2, D2),
+                texture_entry(3, D2),
+                texture_entry(4, Cube),
+                sampler_entry(5),
+                sampler_entry(6),
+                uniform_entry(7, wgpu::ShaderStages::FRAGMENT),
+            ],
+        })
+}
+
 /// The shared pipelines, layouts and frame resources.
 pub(super) struct DynamicObjectPipelines {
     material_layout: wgpu::BindGroupLayout,
@@ -342,20 +359,8 @@ impl DynamicObjectPipelines {
         world_view: &wgpu::TextureView,
         world_rows: &wgpu::Buffer,
     ) -> Self {
-        use wgpu::TextureViewDimension::{Cube, D2};
-        let material_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("dynamicobject material"),
-            entries: &[
-                texture_entry(0, D2),
-                texture_entry(1, D2),
-                texture_entry(2, D2),
-                texture_entry(3, D2),
-                texture_entry(4, Cube),
-                sampler_entry(5),
-                sampler_entry(6),
-                uniform_entry(7, wgpu::ShaderStages::FRAGMENT),
-            ],
-        });
+        use wgpu::TextureViewDimension::D2;
+        let material_layout = probe_material_layout(device);
         // Bindings 2 and 3 are COMMON's `shadow_csm0` and `shadow_sampler`.
         let frame_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("dynamicobject shadow maps"),
@@ -914,8 +919,20 @@ pub(super) fn caster_pipeline(
     })
 }
 
-/// Records every mesh of `draw` into a cascade's caster pass; the pipeline
-/// and cascade camera are bound.
+/// Reuse the same material bindings and bone palette as the main view.
+pub(super) fn draw_in_probe<'a>(pass:&mut wgpu::RenderPass<'a>,draw:&'a DynamicObjectDraw) {
+    pass.set_bind_group(2,&draw.object.binding,&[]);
+    for mesh in &draw.object.model.meshes {
+        pass.set_bind_group(1,mesh.material.as_ref(),&[]);
+        pass.set_vertex_buffer(0,mesh.vertices.slice(..));
+        pass.set_index_buffer(mesh.indices.slice(..),wgpu::IndexFormat::Uint32);
+        for (range,base) in &mesh.draws {
+            pass.draw_indexed(range.clone(),*base,0..1);
+        }
+    }
+}
+
+/// Records every mesh into a cascade with the caster pipeline bound.
 pub(super) fn draw_caster<'a>(pass: &mut wgpu::RenderPass<'a>, draw: &'a DynamicObjectDraw) {
     pass.set_bind_group(1, &draw.object.binding, &[]);
     for mesh in &draw.object.model.meshes {
@@ -929,7 +946,7 @@ pub(super) fn draw_caster<'a>(pass: &mut wgpu::RenderPass<'a>, draw: &'a Dynamic
 
 /// The object constant and the Part transform both vertex programs share,
 /// declared in bind group `group`.
-fn object_source(group: u32) -> String {
+pub(super) fn object_source(group: u32) -> String {
     format!(
         r"
 struct DynamicObject {{ part: array<vec4<f32>, 4>, i_params: vec4<f32>, colours: array<vec4<f32>,2>, lights:vec4<f32>, irradiance:array<vec4<f32>,9>, bones:array<vec4<f32>,183> }}
@@ -1068,6 +1085,7 @@ fn world_shadow_value(world: vec4<f32>) -> f32 {
 // the reflection's xy negated, power 10 + masks.g * 290, tint (18, 15, 10.5)
 // and threshold 0.1 (pc 109-121).
 fn dynamic_object_specular(
+    world: vec3<f32>,
     light: vec3<f32>,
     normal: vec3<f32>,
     view_dir: vec3<f32>,
@@ -1082,7 +1100,8 @@ fn dynamic_object_specular(
     var reflect_vector = reflect(view_dir, normal);
     reflect_vector = vec3<f32>(-reflect_vector.xy, reflect_vector.z);
     let environment = textureSample(i_environment, cube_sampler, reflect_vector).rgb;
-    let reflected = outdoor_reflection(environment,-reflect(view_dir,normal)) * (luminosity + (1.0 - luminosity) * reflection_luminosity)
+    let ray = -reflect(view_dir,normal);
+    let reflected = capture_reflection(outdoor_reflection(environment,ray),world,ray) * (luminosity + (1.0 - luminosity) * reflection_luminosity)
         * masks.b * 1.5;
     let power = 10.0 + masks.g * 290.0;
     let calculated = phong_specular(normal, view_dir, light, power) * vec3<f32>(18.0, 15.0, 10.5)
@@ -1124,7 +1143,7 @@ fn dynamic_object_lit(input: PsIn) -> vec4<f32> {
         // second, fixed tangent-space light to moving objects.
         diff_term=city_light(world.xyz,world_normal,csm_self_shadow(world,material.m_params[1].xyz)).rgb;
     }
-    let spec_term = dynamic_object_specular(light, world_normal, view_dir, masks, shadow);
+    let spec_term = dynamic_object_specular(world.xyz, light, world_normal, view_dir, masks, shadow);
     let out_colour = vec4<f32>(diff_term * (diffuse.rgb * diffuse.rgb) + spec_term + artificial_light(world.xyz,world_normal,diffuse.rgb*diffuse.rgb), 1.0);
     let tone = fog_bloom_tone(out_colour * material.m_params[0].y, input.fog, globals.envattributes2.x);
     return vec4<f32>(tone.rgb, diffuse.a);

@@ -24,16 +24,21 @@ fn vehicle_lighting(input: PsIn, glass: bool) -> vec4<f32> {
     // for the PCF radius; the UPDB's hardcoded self-shadow arguments are stale.
     var visibility=world_shadow_value(world);
     if dynamic_enabled() {visibility=city_visibility(world.xyz,normal);}
-    let shadow = csm_self_shadow(world,vec3<f32>(material.detail_normal_uv_scale.x,0.0,material.detail_normal_uv_scale.z))*visibility;
+    let self_shadow = csm_self_shadow(world,vec3<f32>(material.detail_normal_uv_scale.x,0.0,material.detail_normal_uv_scale.z));
+    let shadow = self_shadow*visibility;
     let light = globals.light_direction.xyz;
     let fresnel = pow(1.0-clamp(dot(normal,view_dir),0.0,1.0),material.m_params[1].w);
     let spec = phong_specular(normal,view_dir,light,material.m_params[2].w)*shadow;
-    let final_spec = (spec*material.m_params[2].xyz + reflection_colour)*fresnel*specular;
+    var shine=spec;
+    if dynamic_enabled() {shine*=mix(.18,1.,smoothstep(-.1,.22,globals.solar.y));}
+    let final_spec = (shine*material.m_params[2].xyz + reflection_colour)*fresnel*specular;
     var ambient = vehicle_ambient(normal,material.m_params[5].w);
+    var key = max(0.0,dot(normal,light))*shadow*cloud_transmission(world.xyz,light);
     if dynamic_enabled() {
-        ambient=vec3<f32>(.86,.93,1.08)*(.20+.05*normal.y+.08*globals.animation_time.w)*material.m_params[5].w;
+        // Share sky, ground bounce and directional shadows with the road.
+        ambient=city_light(world.xyz,normal,self_shadow).rgb;
+        key=0.;
     }
-    let key = max(0.0,dot(normal,light))*shadow*cloud_transmission(world.xyz,light);
     if vehicle_diagnostic == 1u { return vec4<f32>(sqrt(max(diffuse.rgb,vec3<f32>(0.0))),1.0); }
     if vehicle_diagnostic == 2u { return vec4<f32>(csm_self_shadow(world,vec3<f32>(material.detail_normal_uv_scale.x,0.0,material.detail_normal_uv_scale.z)),world_shadow_value(world),max(0.0,dot(normal,light)),1.0); }
     if vehicle_diagnostic == 3u { return vec4<f32>(sqrt(ambient),1.0); }

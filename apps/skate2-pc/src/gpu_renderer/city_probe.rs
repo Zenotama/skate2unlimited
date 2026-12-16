@@ -4,8 +4,10 @@ use super::{
     ClipVolume, Containment, GpuMap, INSTANCE_ATTRIBUTES, INSTANCE_STRIDE, MESH_ATTRIBUTES,
 };
 
+use super::super::{GpuObject, character, dynamic_object as dynamic, lamp_shadows, light_grid};
+const BINS: usize = 256 * 16 + light_grid::GRID_BYTES;
 const SIZE: u32 = 256;
-const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
 pub(crate) struct Probe {
@@ -15,6 +17,8 @@ pub(crate) struct Probe {
     camera: wgpu::Buffer,
     binding: wgpu::BindGroup,
     pipeline: wgpu::RenderPipeline,
+    vehicles: wgpu::RenderPipeline,
+    pedestrians: [wgpu::RenderPipeline; 2],
     next: usize,
     origin: Option<[f32; 3]>,
 }
@@ -52,7 +56,13 @@ fn face_clip(i: usize, eye: [f32; 3]) -> [f32; 16] {
 }
 
 impl Probe {
-    pub(crate) fn new(device: &wgpu::Device, diffuse: &wgpu::BindGroupLayout) -> Self {
+    pub(crate) fn new(
+        device: &wgpu::Device,
+        diffuse: &wgpu::BindGroupLayout,
+        rows: &wgpu::BindGroupLayout,
+        dynamic_layout: &wgpu::BindGroupLayout,
+        street: &wgpu::TextureView,
+    ) -> Self {
         let target = |format, layers| {
             device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("City reflection target"),
@@ -86,77 +96,156 @@ impl Probe {
         let depth = target(DEPTH, 1).create_view(&Default::default());
         let camera = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("City reflection camera"),
-            size: 96,
+            size: 96 + BINS as u64 + 16,
             mapped_at_creation: false,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("City reflection view"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                count: None,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    count: None,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
                 },
-            }],
+                lamp_shadows::layout(1),
+            ],
         });
         let binding = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: camera.as_entire_binding(),
-            }],
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: camera.as_entire_binding(),
+                },
+                lamp_shadows::binding(1, street),
+            ],
         });
-        let program = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Opaque city reflection"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("city_probe.wgsl").into()),
-        });
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: None,
-            bind_group_layouts: &[Some(&layout), Some(diffuse)],
-            immediate_size: 0,
-        });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("Opaque city reflection"),
-            layout: Some(&pipeline_layout),
-            cache: None,
-            multiview_mask: None,
-            vertex: wgpu::VertexState {
-                module: &program,
-                entry_point: Some("vs"),
-                compilation_options: Default::default(),
-                buffers: &[
-                    Some(wgpu::VertexBufferLayout {
-                        array_stride: 20,
-                        step_mode: wgpu::VertexStepMode::Vertex,
-                        attributes: &MESH_ATTRIBUTES,
+        let common = concat!(
+            include_str!("city_probe.wgsl"),
+            "\n",
+            include_str!("local_lights.wgsl")
+        );
+        let pipeline_for =
+            |name: &str,
+             source: String,
+             layouts: &[Option<&wgpu::BindGroupLayout>],
+             buffers: &[Option<wgpu::VertexBufferLayout>]| {
+                let program = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some(name),
+                    source: wgpu::ShaderSource::Wgsl(source.into()),
+                });
+                let groups = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some(name),
+                    bind_group_layouts: layouts,
+                    immediate_size: 0,
+                });
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some(name),
+                    layout: Some(&groups),
+                    cache: None,
+                    multiview_mask: None,
+                    vertex: wgpu::VertexState {
+                        module: &program,
+                        entry_point: Some("vs"),
+                        compilation_options: Default::default(),
+                        buffers,
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: &program,
+                        entry_point: Some("fs"),
+                        compilation_options: Default::default(),
+                        targets: &[Some(FORMAT.into())],
                     }),
-                    Some(wgpu::VertexBufferLayout {
-                        array_stride: INSTANCE_STRIDE,
-                        step_mode: wgpu::VertexStepMode::Instance,
-                        attributes: &INSTANCE_ATTRIBUTES[..4],
+                    primitive: Default::default(),
+                    multisample: Default::default(),
+                    depth_stencil: Some(wgpu::DepthStencilState {
+                        format: DEPTH,
+                        depth_write_enabled: Some(true),
+                        depth_compare: Some(wgpu::CompareFunction::Less),
+                        stencil: Default::default(),
+                        bias: Default::default(),
                     }),
-                ],
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &program,
-                entry_point: Some("fs"),
-                compilation_options: Default::default(),
-                targets: &[Some(FORMAT.into())],
-            }),
-            primitive: Default::default(),
-            multisample: Default::default(),
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH,
-                depth_write_enabled: Some(true),
-                depth_compare: Some(wgpu::CompareFunction::Less),
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
+                })
+            };
+        let opaque = r"
+            @group(1) @binding(1) var repeat_sampler:sampler;
+            @fragment fn fs(input:Vertex)->@location(0) vec4<f32>{
+                let base=textureSampleBias(diffuse,repeat_sampler,input.uv,.45);
+                return shade(input,base.rgb);
+            }";
+        let world = r"
+            @vertex fn vs(@location(0) xyz:vec3<f32>,@location(1) uv:vec2<f32>,@location(2) x:vec4<f32>,@location(3) y:vec4<f32>,@location(4) z:vec4<f32>,@location(5) p:vec4<f32>)->Vertex{
+                let world=mat4x4<f32>(x,y,z,p)*vec4<f32>(xyz,1.);
+                return project(world.xyz-globals.view_position.xyz,uv);
+            }";
+        let pipeline = pipeline_for(
+            "City reflection",
+            format!("{common}{opaque}{world}"),
+            &[Some(&layout), Some(diffuse)],
+            &[
+                Some(wgpu::VertexBufferLayout {
+                    array_stride: 20,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &MESH_ATTRIBUTES,
+                }),
+                Some(wgpu::VertexBufferLayout {
+                    array_stride: INSTANCE_STRIDE,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &INSTANCE_ATTRIBUTES[..4],
+                }),
+            ],
+        );
+        let car = r"
+            @group(1) @binding(5) var wrap_sampler:sampler;
+            @vertex fn vs(@location(0) p:vec3<f32>,@location(1) uv:vec2<f32>,@location(5) bone:f32)->Vertex {
+                return project(entity_point(p,bone),uv);
+            }
+            @fragment fn fs(input:Vertex)->@location(0) vec4<f32>{
+                let c=textureSampleBias(diffuse,wrap_sampler,input.uv,.45);
+                return shade(input,vehicle_paint(c.rgb*c.rgb));
+            }";
+        let vehicles = pipeline_for(
+            "Traffic reflection",
+            format!(
+                "{common}{}{}{car}",
+                dynamic::object_source(2),
+                include_str!("vehicle_material.wgsl")
+            ),
+            &[
+                Some(&layout),
+                Some(&dynamic::probe_material_layout(device)),
+                Some(dynamic_layout),
+            ],
+            &[Some(wgpu::VertexBufferLayout {
+                array_stride: dynamic::VERTEX_STRIDE,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &dynamic::VERTEX_ATTRIBUTES,
+            })],
+        );
+        let skin = r"
+            @group(2) @binding(0) var<uniform> palette:Palette;
+            @vertex fn vs(@location(0) p:vec3<f32>,@location(1) uv:vec2<f32>,@location(2) weights:vec4<u32>,@location(3) indices:vec4<u32>)->Vertex{
+                return project(skin_world(p,weights,indices).xyz,uv);
+            }";
+        let attributes = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x2,2=>Uint8x4,3=>Uint8x4];
+        let pedestrians = [28, 52].map(|stride| {
+            pipeline_for(
+                "Pedestrian reflection",
+                format!("{common}{}{opaque}{skin}", character::SKINNING),
+                &[Some(&layout), Some(diffuse), Some(rows)],
+                &[Some(wgpu::VertexBufferLayout {
+                    array_stride: stride,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &attributes,
+                })],
+            )
         });
         Self {
             view,
@@ -165,9 +254,15 @@ impl Probe {
             camera,
             binding,
             pipeline,
+            vehicles,
+            pedestrians,
             next: 0,
             origin: None,
         }
+    }
+
+    pub(crate) fn upload_lamps(&self, queue: &wgpu::Queue, globals: &[u8]) {
+        queue.write_buffer(&self.camera, 96, &globals[480..480 + BINS]);
     }
 
     pub(crate) fn reset(&mut self) {
@@ -180,6 +275,8 @@ impl Probe {
         queue: &wgpu::Queue,
         map: &GpuMap,
         hour: f32,
+        objects: &[GpuObject],
+        traffic: &[dynamic::DynamicObjectDraw],
     ) {
         let eye = map.camera();
         let reset = self
@@ -197,7 +294,7 @@ impl Probe {
         let data: Vec<_> = clip
             .into_iter()
             .chain(eye)
-            .chain([1., -s, 0.9 * c, -0.43589 * c, 0.])
+            .chain([1., -s, 0.9 * c, -0.43589 * c, hour + 1.])
             .flat_map(f32::to_ne_bytes)
             .collect();
         queue.write_buffer(&self.camera, 0, &data);
@@ -261,8 +358,48 @@ impl Probe {
                     draws += 1;
                 }
             }
+            let mut cars = 0;
+            let mut people = 0;
+            pass.set_pipeline(&self.vehicles);
+            for draw in traffic {
+                if draw.vehicle.is_some()
+                    && !draw.ghosted
+                    && draw.opacity > 0.45
+                    && super::widened_box_in_view(&clip, draw.world_bounds())
+                {
+                    dynamic::draw_in_probe(&mut pass, draw);
+                    cars += 1;
+                }
+            }
+            for obj in objects.iter().filter(|o| !o.hidden) {
+                let (Some(c), Some(texture)) = (&obj.character, &obj.texture_binding) else {
+                    continue;
+                };
+                let index = match c.family {
+                    character::CharacterShaderFamily::LivingWorld => 0,
+                    character::CharacterShaderFamily::LivingWorldStamp => 1,
+                    _ => continue,
+                };
+                if !c
+                    .shadow_bounds
+                    .is_some_and(|(_, bounds)| super::widened_box_in_view(&clip, bounds))
+                {
+                    continue;
+                }
+                pass.set_pipeline(&self.pedestrians[index]);
+                pass.set_bind_group(1, texture.as_ref(), &[]);
+                pass.set_bind_group(2, &c.binding, &[]);
+                pass.set_vertex_buffer(0, obj.mesh.vertices.slice(..));
+                pass.set_index_buffer(obj.mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+                for (range, base) in obj.mesh.draws.iter() {
+                    pass.draw_indexed(range.clone(), *base, 0..1);
+                }
+                people += 1;
+            }
             if std::env::var_os("SKATE2_TRACE_CITY_PROBE").is_some() {
-                eprintln!("city probe face={face} draws={draws} reset={reset}");
+                eprintln!(
+                    "city probe face={face} draws={draws} reset={reset} vehicles={cars} pedestrians={people}"
+                );
             }
         }
     }

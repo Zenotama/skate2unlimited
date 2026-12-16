@@ -768,7 +768,8 @@ impl GpuRenderer {
             character_pipelines.row_layout(),
             &dynamic_object_layout,
         );
-        let reflections = reflection_history::History::new(&device, sample_count > 1, &texture_layout);
+        let reflections = reflection_history::History::new(&device, sample_count > 1, &texture_layout,
+            character_pipelines.row_layout(), &dynamic_object_layout, &shadows.street.depth);
         let (camera, camera_binding) =
             map_pipelines.create_camera(&device, &clouds, &shadows.street.depth, &reflections);
         let dynamic_objects = Arc::new(dynamic_object::DynamicObjectPipelines::new(
@@ -1410,9 +1411,12 @@ impl GpuRenderer {
             // The only per-frame map upload: every map draw shares these globals. Skate During
             // Turn Wait's corner, which no PostFX follows, takes PostFX Off's exposure.
             let unexposed = !settings.postfx || matches!(pip, PipPass::Draw(_));
-            self.queue
-                .write_buffer(&self.camera, 0, &map.globals_with_lamps(unexposed.then_some(1.), eye, &mut lamps,
-                    matches!(pip, PipPass::None).then_some(&mut self.fixtures)));
+            let globals=map.globals_with_lamps(unexposed.then_some(1.), eye, &mut lamps,
+                matches!(pip, PipPass::None).then_some(&mut self.fixtures));
+            self.queue.write_buffer(&self.camera, 0, &globals);
+            if map.outdoors() && crate::weather::hour().is_some() {
+                self.reflections.probe.upload_lamps(&self.queue, &globals);
+            }
         } else {
             // A character-only preview must not inherit the last outdoor frame.
             self.queue.write_buffer(&self.camera, 464, &[0;16]);
@@ -1425,9 +1429,7 @@ impl GpuRenderer {
         if let Some(map) = map_view {
             let hour = crate::weather::hour().filter(|_|map.outdoors() && crate::weather::visible());
             self.reflections.prepare(&mut encoder, map.lighting_location(), hour);
-            if let Some(hour) = hour {
-                self.reflections.probe.capture(&mut encoder,&self.queue,map,hour);
-            }
+
         }
         // `RenderModeScene` 0x82857b40 renders both cascades before the scene.
         let (shadows, camera) = map_view.map_or_else(
@@ -1474,6 +1476,9 @@ impl GpuRenderer {
         );
         if let Some(map) = map_view {
             self.shadows.record_street(&self.queue, &mut encoder, &lamps, map, &scene.objects, dynamic_objects);
+            if map.outdoors() && crate::weather::visible() && let Some(hour)=crate::weather::hour() {
+                self.reflections.probe.capture(&mut encoder,&self.queue,map,hour,&scene.objects,dynamic_objects);
+            }
         }
         let dynamic_shadows = dynamic_shadow_start.elapsed();
         if let Some(profile) = &self.gpu_profile {
