@@ -15,6 +15,10 @@ pub(super) struct Probe {
     guide_done:bool,
     entered:bool,
     ready_ticks:u64,
+    hold_ticks:u64,
+    motion_ticks:u64,
+    last_parts:Option<usize>,
+    part_transitions:u32,
     rendered:u64,
     presented:u64,
     forward_parameter:Option<f32>,
@@ -33,6 +37,14 @@ pub(super) struct Probe {
     pub done:bool,
 }
 impl Probe {
+    pub(super) fn rendered_count(&self) -> u64 { self.rendered }
+    pub(super) fn observe_parts(&mut self, count: usize) {
+        if self.last_parts != Some(count) {
+            if self.last_parts.is_some() { self.part_transitions += 1; }
+            self.last_parts = Some(count);
+            eprintln!("REPLAY_TEST visible parts={count} frame={} transitions={}", self.rendered,self.part_transitions);
+        }
+    }
     pub fn input(&mut self,session:&PcSession,completed:u64)->RenderResult<XboxPadSample> {
         self.ticks+=1;
         if self.ticks>14_400 {return Err(format!("Career replay test timed out: entered={} ready_ticks={} rendered={} presented={} frames={completed}",self.entered,self.ready_ticks,self.rendered,self.presented).into());}
@@ -69,6 +81,43 @@ impl Probe {
                     self.exit_requested|=self.media.input(session,&editor,&mut sample)?;
                     return Ok(sample);
                 }
+                // Optional steady-state interval in the timeline, before
+                // exercising the existing Freecam, trims and exit checks.
+                if self.ready_ticks == 265 {
+                    let hold = std::env::var("SKATE2_DIAGNOSTIC_REPLAY_HOLD")
+                        .ok().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0).min(7200);
+                    if self.hold_ticks < hold {
+                        self.hold_ticks += 1;
+                        if self.hold_ticks.is_multiple_of(300) {
+                            eprintln!("REPLAY_TEST timeline hold {} frames={} parameter={}", self.hold_ticks, editor.frames, editor.parameter);
+                        }
+                        return Ok(sample);
+                    }
+                }
+                // Alternate real trigger/stick inputs for soak testing.
+                // The normal probe resumes on a neutral frame.
+                if self.ready_ticks == 266 || self.ready_ticks == 464 {
+                    let timeline = self.ready_ticks == 266;
+                    let key = if timeline { "SKATE2_DIAGNOSTIC_REPLAY_SCRUB" } else { "SKATE2_DIAGNOSTIC_REPLAY_PAN" };
+                    let limit = std::env::var(key).ok().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0).min(4000);
+                    if self.motion_ticks < limit {
+                        let tick = self.motion_ticks;
+                        self.motion_ticks += 1;
+                        if tick.is_multiple_of(300) {
+                            eprintln!("REPLAY_TEST motion {:?} tick={tick} cursor={} camera={:?}",editor.mode,editor.parameter,camera(session)?);
+                        }
+                        if tick + 24 < limit {
+                            if timeline {
+                                if tick%120 < 60 { sample.left_trigger=210; } else { sample.right_trigger=210; }
+                            } else {
+                                sample.right_x=if tick%120 < 60 {17000} else {-17000};
+                                sample.left_x=if tick%80 < 40 {12000} else {-12000};
+                            }
+                        }
+                        return Ok(sample);
+                    }
+                    self.motion_ticks = 0;
+                }
                 self.ready_ticks+=1;
                 match self.ready_ticks {
                     1..=60=>sample.right_trigger=255,
@@ -85,7 +134,10 @@ impl Probe {
                         if editor.mode!=Mode::Timeline || !editor.render_timeline {return Err("Replay test did not enter Edit timeline".into());}
                         eprintln!("REPLAY_TEST Edit timeline active");
                     }
-                    270..=330=>sample.left_trigger=255,
+                    // Freecam holds the selected frame while its sticks move.
+                    // For bail soaks keep the post-separation frame selected.
+                    270..=330 if std::env::var_os("SKATE2_DIAGNOSTIC_REPLAY_BAIL").is_none()
+                        || self.ready_ticks <= 276 => sample.left_trigger=255,
                     345=>sample.buttons=0x1000, // A: camera/effects list at the cursor.
                     360=>{
                         if editor.mode!=Mode::Effects || editor.edit_selection!=2 {return Err(format!("Replay test expected the Game camera row: mode={:?} selection={}",editor.mode,editor.edit_selection).into());}
@@ -238,6 +290,13 @@ impl Probe {
         } else if session.career_local_player().is_some() {
             let first=*self.career_frames.get_or_insert_with(|| {eprintln!("REPLAY_TEST Career active at {completed} completed frames");completed});
             let pause=session.pause_menu_snapshot();
+            if std::env::var_os("SKATE2_DIAGNOSTIC_REPLAY_BAIL").is_some()
+                && !pause.visible && (first+267..first+280).contains(&completed) {
+                // Same controller chord as gameplay. The recorded pose must
+                // come through the ordinary capture and restore path.
+                sample.buttons=0x00c1;
+                return Ok(sample);
+            }
             if self.guide_entered && !self.guide_done {
                 if self.guide_ticks<150 {return Err("Trick Guide exited before leaf checks".into());}
                 self.guide_done=true;eprintln!("REPLAY_TEST Trick Guide closed; checking actual pause input by opening Replay");

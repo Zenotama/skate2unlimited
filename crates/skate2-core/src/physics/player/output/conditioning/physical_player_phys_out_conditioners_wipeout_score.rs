@@ -83,6 +83,7 @@ pub(super) struct CharacterArea {
     pub(super) is_fading_in: bool,
 }
 pub(super) struct BoneInfo {
+    pub(super) direct_ratio: f32,
     pub(super) position: SkeletonRootVector,
     pub(super) position_last_frame: SkeletonRootVector,
     pub(super) damage_level: i32,
@@ -169,6 +170,7 @@ impl WipeoutScorer {
             bail_start_velocity: ZERO,
             output,
             bones: std::array::from_fn(|_| BoneInfo {
+                direct_ratio: 0.0,
                 position: ZERO,
                 position_last_frame: ZERO,
                 damage_level: -1,

@@ -208,6 +208,7 @@ pub(crate) fn advance(physics: &mut Skate3PhysicsState, skater: &mut Skate3Contr
         );
         state.board_move_frames = state.board_move_frames.wrapping_add(1);
     }
+    let pending = state.teleport_pending;
     state.manage_recovery(
         p.flags_2468,
         p.flags_2472,
@@ -215,6 +216,13 @@ pub(crate) fn advance(physics: &mut Skate3PhysicsState, skater: &mut Skate3Contr
         p.timestep_2604,
         &runtime.settings.recovery,
     );
+    // Retain passive debris in offline play until manual reset. The
+    // impalement safety exit and an already requested reset still win.
+    if !physics.network_active && skater.passive_bail && !pending
+        && !state.below_surface && !state.special_surface
+    {
+        state.teleport_pending = false;
+    }
     // PC port: in an online turn the wipeout ends by the game's limit at the latest, however long
     // Hall of Meat moves keep the body responding, as Skate 2's WipeoutGround tail takes it.
     if let Some(limit) = physics.turn_bail_limit

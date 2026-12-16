@@ -183,6 +183,21 @@ impl SkeletonNormalAssembly {
                     E::General(G::Ik(crate::skeleton_ik::SkeletonIkStagesError::Prefix(e)))
                 })?;
         }
+        // Walk in the same parented-part order as try_set_ragdoll_joint_limits.
+        // Normal setup restores the original limits when the skater recovers.
+        if weights.injuries.iter().any(|&v| v >= 5) {
+            let binding = self.session.template().collision();
+            let mut rows = self.session.joints.iter().zip(binding.joint_limits());
+            for child in crate::ragdoll::SkeletonPartIndex::ALL {
+                if binding.body().data.parents()[child.index()].is_none() { continue; }
+                let (joint, limits) = rows.next().ok_or(E::Missing("ragdoll joint row"))?;
+                if let Some(release) = crate::fractures::release(&weights.injuries, child.index()) {
+                    backend.try_relax_fracture(
+                        joint.joint.ok_or(E::Missing("ragdoll joint"))?, limits, release,
+                    ).map_err(|_| E::Missing("ragdoll fracture limits"))?;
+                }
+            }
+        }
         self.try_update_ragdoll_drives_from_retained_volumes(
             backend,
             hooks,

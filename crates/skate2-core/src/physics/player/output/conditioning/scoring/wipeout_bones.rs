@@ -78,6 +78,13 @@ impl WipeoutScorer {
                 data.force
             };
             let damage = (tuning.scalar * scalar(&self.attributes, 0xb751_4de7_ebde_9d01)?) * force;
+            // Record only this contact's unpropagated damage, using the
+            // same BreakAll threshold as the descending loop below.
+            let full = f32::from_bits(layout_word(&self.attributes, index * 84 + 40 + 5 * 8)?);
+            let landing = if self.overall_wipeout_duration_frames == 0 {
+                self.bones[index].direct_ratio
+            } else { 0. };
+            self.bones[index].direct_ratio = if full > 0.0 { (damage / full).max(landing) } else { 0.0 };
             if damage > tuning.minimum_propagation {
                 self.damage_bone(index, index, damage, tuning)?;
             }
@@ -153,6 +160,13 @@ impl WipeoutScorer {
         let left = (tuning.scalar * scalar(&self.attributes, 0xb751_4de7_ebde_9d01)?) * left;
         let right = curve(&self.attributes, 2100, self.right_foot_heavy_landing_speed)?;
         let right = (tuning.scalar * scalar(&self.attributes, 0xb751_4de7_ebde_9d01)?) * right;
+        // Feet can take a direct load through a landing deck before the
+        // skeleton owns any ground contacts. Publish the unpropagated
+        // score for this step only, leaving the native score unchanged.
+        for (i, amount) in [(15usize,left),(19,right)] {
+            let full=f32::from_bits(layout_word(&self.attributes,i*84+40+5*8)?);
+            if full>0. { self.bones[i].direct_ratio=amount/full; }
+        }
         self.damage_bone(15, 15, left, tuning)?;
         self.damage_bone(
             14,

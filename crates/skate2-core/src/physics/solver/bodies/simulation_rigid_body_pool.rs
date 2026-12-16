@@ -6932,3 +6932,34 @@ mod tests {
         assert_eq!(source.load(Ordering::Relaxed), u64::MAX);
     }
 }
+
+
+impl SimulationRigidBodyPool {
+    // Post-solve velocity changes, like the board correction. Never touch
+    // static bodies, external animation owners or the assembly's root.
+    pub(crate) fn exchange_fragments(&mut self, parts:[Option<SimulationRigidBodyObservation>;24],
+        debris:&mut crate::fractures::Separation,passive:bool) {
+        let mut wake=Vec::new();
+        let indices=parts.map(|o|o.and_then(|o|self.validate_observation(o).ok()));
+        for (i,b) in self.slots.iter_mut().enumerate(){
+            if !matches!(b.membership,SimulationRigidBodyList::Active|SimulationRigidBodyList::Frozen)
+                || b.inverse_mass<=0. || !b.inverse_mass.is_finite() {continue;}
+            let Some(occurrence)=b.occurrence else {continue};
+            let id=SimulationRigidBodyObservation{authority:self.authority,id:b.id,occurrence};
+            if self.externally_driven.contains(&id){continue;}
+            let local=indices.iter().position(|&idx|idx==Some(i));
+            if local==Some(0){continue;}
+            if passive && local.is_some() && b.membership==SimulationRigidBodyList::Active {
+                let speed=b.velocity.iter().map(|v|v*v).sum::<f32>();
+                if speed<0.09 {
+                    b.omega=b.omega.map(|v|v*0.88);
+                    b.velocity[0]*=0.86;
+                    b.velocity[2]*=0.86;
+                }
+            }
+            if debris.collide(local,b.center_of_mass,&mut b.velocity,b.inverse_mass)
+                && b.membership==SimulationRigidBodyList::Frozen {wake.push(id);}
+        }
+        for body in wake {let _=self.try_activate_frozen_body(body);}
+    }
+}

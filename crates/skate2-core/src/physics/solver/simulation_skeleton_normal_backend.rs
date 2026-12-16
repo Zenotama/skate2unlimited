@@ -25,6 +25,24 @@ use crate::{
 };
 
 impl<M> SimulationAssemblyBackend<M, SimulationJointFrames, SimulationJointLimits> {
+    pub(crate) fn try_relax_fracture(
+        &mut self,
+        joint: SimulationJointHandle,
+        owner: &crate::simulation_joint_pool::SimulationMutableJointLimits,
+        release: crate::fractures::Release,
+    ) -> Result<(), SimulationJointPoolError> {
+        let mut limits = owner.try_read()?;
+        if limits.swing_a >= release.swing && limits.twist_a >= release.twist { return Ok(()); }
+        if std::env::var_os("SKATE2_TRACE_HOM_INJURIES").is_some() {
+            eprintln!("HoM joint {joint:?} swing {} twist {} release {release:?}", limits.swing_a, limits.twist_a);
+        }
+        limits.swing_a = limits.swing_a.max(release.swing);
+        limits.twist_a = limits.twist_a.max(release.twist);
+        limits.swing_c = limits.swing_a.cos();
+        limits.twist_c = limits.twist_a.cos();
+        self.joints.try_write_mutable_limits(joint, owner, limits)
+    }
+
     pub(crate) fn try_set_skeleton_joint_spy(
         &mut self,
         joint: SimulationJointHandle,

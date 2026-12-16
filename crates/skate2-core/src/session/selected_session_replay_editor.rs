@@ -248,6 +248,38 @@ impl<T,C> SelectedLiveSession<T,C> {
         let start = self.replay_clock.ok_or("Replay Editor clock is unavailable")?.start;
         archive::encode(&editor.controller.author.take,snapshot.film_pack,editor.world_location,packed,self.replay_index(),self.recorded_frames(),start)
     }
+    // Opt-in native regression. Exercise the actual archive catalog and
+    // asset reload, then compare the world-space rows bit for bit on every
+    // retained frame, including before the first contact.
+    pub(super) fn check_bail_archive(&self) -> Result<(), String> {
+        let assets = self.inner.assets.as_ref().ok_or("replay probe assets absent")?;
+        let index = self.replay_index();
+        let start = index.oldest_frame_number_written();
+        let span = (index.last_frame_number_written()-start) as f32*(1./60.);
+        let take = editor::EditableTake::new(span.max(1.5));
+        let packed = crate::challenge::dynamic_hull::DynamicHulls::default().pack();
+        let bytes = archive::encode(&take, false, None, packed, index, self.recorded_frames(), start)?;
+        let loaded = archive::decode(&bytes, &assets.mounts, &assets.vault, &assets.cvars)?;
+        let mut parts = 0;
+        let mut gear=0;
+        let mut shoes = 0;
+        for id in index.frames() {
+            let live = self.recorded_frames().get(&id).ok_or("missing probe source")?;
+            let saved = loaded.frames.get(&id).ok_or("missing loaded replay frame")?;
+            let rows = |frame: &super::replay_session::ReplayFrame| {
+                frame.separated.iter().flatten().chain(frame.footwear.iter().flatten()).chain(frame.headwear.iter().flatten())
+                    .chain(&frame.blood).flatten().map(|x| x.to_bits()).collect::<Vec<_>>()
+            };
+            if rows(live) != rows(saved) || live.injuries != saved.injuries {
+                return Err(format!("replay pose mismatch at {id}"));
+            }
+            parts += usize::from(saved.separated.iter().any(|p| p[0][3] > 0.));
+            gear += usize::from(saved.headwear.iter().any(|p|p[0][3]>0.));
+            shoes += usize::from(saved.footwear.iter().any(|p| p[0][3] > 0.));
+        }
+        eprintln!("Replay archive verified {} frames, {parts} detached, {shoes} loose footwear, {gear} headwear, {} bytes", loaded.frames.len(), bytes.len());
+        Ok(())
+    }
     pub fn replay_editor_save_complete(&mut self,replay:bool,first:bool,result:Result<String,String>) {
         if let Some(editor)=self.replay_editor.as_mut() {
             match result {

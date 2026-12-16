@@ -876,3 +876,13 @@ pub(crate) mod physical_selector_finish_runtime;
 
 #[path = "../player/offboard/physical_player_offboard_location_session.rs"]
 pub(crate) mod offboard_location_session;
+
+
+impl crate::physical_player_assembly::PhysicalAssemblyWorld {
+    pub(crate) fn update_fragments(&mut self,owner:&std::sync::Arc<crate::physical_player_assembly::PhysicalPlayerAssemblyOwner>,
+        debris:&mut crate::fractures::Separation,passive:bool) {
+        let Some(body)=self.skaters.as_ref().and_then(|s|s.fragment_owner(owner)) else {return};
+        let parts=std::array::from_fn(|i|body.session().try_part_contact_spy_observation(&self.backend,i).ok());
+        self.backend.rigid_bodies.exchange_fragments(parts,debris,passive);
+    }
+}

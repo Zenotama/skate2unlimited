@@ -60,7 +60,7 @@ impl AudioFrame {
         let local = &self.skaters.iter().rev().find(|s| s.local)?.phys_out;
         if local.overall_wipeout_duration <= 0.0 && !self.security.tazer { return None; }
         Some(BailVisual { time: local.overall_wipeout_duration,
-            score: local.hom_score, effect_enabled: local.hom_effect_enabled, tazer: self.security.tazer })
+            score: local.hom_score, effect_enabled: false, tazer: self.security.tazer })
     }
 }
 
@@ -68,6 +68,12 @@ pub(super) struct ReplayFrame {
     pub(super) visual: PresentationSubmission,
     pub(super) audio: Option<AudioFrame>,
     pub(super) world: RecordedWorld,
+    pub(super) injuries: [u8; 25],
+    pub(super) blood: [[f32; 4]; 24],
+    pub(super) headwear: [[[f32;4];2];2],
+    pub(super) footwear: [[[f32; 4]; 2]; 2],
+    pub(super) separated: [[[f32; 4]; 3]; 5],
+    pub(super) deck: crate::deck_break::Pose,
     pub(super) local_skater:usize,
     pub(super) players_recipe:Vec<bool>,
 }
@@ -149,6 +155,39 @@ impl<T, C> SelectedLiveSession<T, C> {
         Some(out)
     }
 
+    pub(super) fn displayed_headwear(&self) -> [[[f32; 4]; 2]; 2] {
+        let Some(clock) = self.replay_clock.as_ref() else { return self.separation.headwear() };
+        self.recorded_frames().get(&clock.current).map(|f| f.headwear).unwrap_or_default()
+    }
+    pub(super) fn displayed_footwear(&self) -> [[[f32; 4]; 2]; 2] {
+        let Some(clock) = self.replay_clock.as_ref() else { return self.separation.footwear() };
+        self.recorded_frames().get(&clock.current).map(|f| f.footwear).unwrap_or_default()
+    }
+
+    pub(super) fn displayed_separation(&self) -> [[[f32; 4]; 3]; 5] {
+        let Some(clock) = self.replay_clock.as_ref() else { return self.separation.pose };
+        self.recorded_frames().get(&clock.current).map(|f| f.separated).unwrap_or_default()
+    }
+
+    pub(super) fn displayed_blood(&self) -> [[f32; 4]; 24] {
+        let Some(clock) = self.replay_clock.as_ref() else { return self.blood.rows() };
+        self.recorded_frames().get(&clock.current).map(|f| f.blood).unwrap_or_default()
+    }
+
+    pub(super) fn displayed_injuries(&self) -> [u8; 25] {
+        let Some(clock) = self.replay_clock.as_ref() else { return self.injuries };
+        self.recorded_frames().get(&clock.current).map(|f| f.injuries).unwrap_or_default()
+    }
+
+    pub(super) fn displayed_deck(&self) -> crate::deck_break::Pose {
+        let Some(clock) = self.replay_clock.as_ref() else { return self.deck_break.pose() };
+        let frames = self.recorded_frames();
+        let Some(frame) = frames.get(&clock.current) else { return Default::default() };
+        let Some(prev) = self.replay_index().previous_frame(clock.current).and_then(|n| frames.get(&n))
+            else { return frame.deck };
+        prev.deck.interpolate(frame.deck, clock.fraction)
+    }
+
     pub(super) fn bail_visual(&self) -> Option<BailVisual> {
         if self.audio_playback().0 {
             let clock = self.replay_clock.as_ref()?;
@@ -162,7 +201,7 @@ impl<T, C> SelectedLiveSession<T, C> {
         let tazer = self.live_security_presentation().is_some_and(|state| state.tazer);
         if local.overall_wipeout_duration <= 0.0 && !tazer { return None; }
         Some(BailVisual { time: local.overall_wipeout_duration,
-            score: local.hom_score, effect_enabled: local.hom_effect_enabled, tazer })
+            score: local.hom_score, effect_enabled: false, tazer })
     }
 
     fn live_security_presentation(&self) -> Option<SecurityPresentation> {
@@ -307,7 +346,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             if starts_world && self.map_travel.is_none() {
                 self.replay_world_start = Some((world_file.map(str::to_owned), frame));
             }
-            self.replay_frames.insert(frame, Arc::new(ReplayFrame { visual: submission, audio, world,local_skater,players_recipe }));
+            self.replay_frames.insert(frame, Arc::new(ReplayFrame { headwear:self.separation.headwear(), footwear: self.separation.footwear(), separated: self.separation.pose, blood: self.blood.rows(), injuries: self.injuries, deck: self.deck_break.pose(), visual: submission, audio, world,local_skater,players_recipe }));
         }
         // Both the tracker and BTreeMap iterate in ascending frame order.
         // Merge them once instead of binary-searching the entire tracker for
@@ -322,6 +361,9 @@ impl<T, C> SelectedLiveSession<T, C> {
             }
             held.peek().is_some_and(|tracked| tracked == frame)
         });
+        if matches!(self.bail_ticks, 170 | 340) && std::env::var_os("SKATE2_DIAGNOSTIC_BAIL_ARCHIVE").is_some() {
+            self.check_bail_archive().map_err(error)?;
+        }
         Ok(())
     }
 

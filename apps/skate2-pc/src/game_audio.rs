@@ -946,6 +946,10 @@ impl GameAudio {
         lock(&self.system).play_contest_voice(samples);
     }
 
+    pub(crate) fn play_gameplay_one_shot(&self, samples: Arc<[f32]>) {
+        lock(&self.system).play_gameplay_one_shot(samples);
+    }
+
     pub(crate) fn play_nis_sfx(&self, id: i32) {
         lock(&self.system).play_nis_sfx(id);
     }

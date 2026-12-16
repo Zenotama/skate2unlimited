@@ -72,6 +72,9 @@ impl SkeletonAudioRecord for SkeletonAudioRecordBorrow<'_> {
             AudioScalar::Pedestrian => self.0.audio.pedestrian_impact = value,
         }
     }
+    fn surface_points(&mut self, part: usize, points: [[f32; 3]; 2]) {
+        self.0.bones[part].points = points;
+    }
     fn bone_vector(&mut self, part: usize, field: AudioBoneVector, value: SkeletonRootVector) {
         let bone = &mut self.0.bones[part];
         match field {

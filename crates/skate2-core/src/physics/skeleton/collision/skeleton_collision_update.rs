@@ -503,6 +503,7 @@ impl SkeletonCollisionData {
                 };
                 if bone_wins {
                     if specific {
+                        bone.sub_contact_point = SkeletonCollisionVector::xyz_only(*contact.position());
                         bone.sub_part_contact_force = force;
                         bone.sub_part_contact_normal = SkeletonCollisionVector::xyz_only(normal);
                         bone.sub_part_contact_surface_id = contact.surface();

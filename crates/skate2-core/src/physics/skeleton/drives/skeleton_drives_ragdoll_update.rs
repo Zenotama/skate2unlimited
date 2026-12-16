@@ -33,6 +33,8 @@ pub(crate) struct RagdollDriveWeights {
     pub start: f32,
     pub end: f32,
     pub controlled: f32,
+    pub passive: bool,
+    pub injuries: [u8; 25],
 }
 
 #[derive(Debug)]
@@ -175,6 +177,23 @@ impl SkeletonDrives {
                     attributes,
                     cvars,
                 )?;
+                // Native drive parameters were just rebuilt for this substep.
+                // Leave attachment and collision impulses completely intact.
+                if weights.passive {
+                    let mut d = bone.dynamics[kind.index()].write().map_err(|_| Error::Poisoned {
+                        part: Some(part), kind, payload: SkeletonDriveUpdatePayload::Dynamics,
+                    })?;
+                    d.angular.strength = 0.;
+                    d.angular.spring = 0.;
+                    d.angular.damping = 0.;
+                } else if let Some(release) = crate::fractures::release(&weights.injuries, part) {
+                    let mut dynamics = bone.dynamics[kind.index()].write().map_err(|_| Error::Poisoned {
+                        part: Some(part), kind, payload: SkeletonDriveUpdatePayload::Dynamics,
+                    })?;
+                    dynamics.angular.strength *= release.drive;
+                    dynamics.angular.spring *= release.drive;
+                    dynamics.angular.damping *= release.drive.sqrt();
+                }
             }
         }
         Ok(())

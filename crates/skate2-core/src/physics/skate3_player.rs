@@ -518,18 +518,25 @@ impl Skate3Player {
         // PC port: streamed ground decodes and builds on another thread, so a refresh (tens of
         // milliseconds) never stalls a tick; the finished world replaces the old one at the start
         // of a tick. A travel, or a world without ground, still builds here at once.
-        if self.terrain_job.as_ref().is_some_and(std::thread::JoinHandle::is_finished) {
-            let job = self.terrain_job.take().expect("finished terrain job");
+        // A pending background job owns the old terrain cache. Reclaim it before
+        // dispatching a teleport, even if it started just before the world switch.
+        // Otherwise the first destination ticks still collide with the old city.
+        let teleporting = self.queued_teleport.is_some() || self.awaiting_teleport.is_some();
+        if self.terrain_job.as_ref().is_some_and(|job| teleporting || job.is_finished()) {
+            let job = self.terrain_job.take().expect("pending terrain job");
             let (sources, terrain, world) = job.join().map_err(|_| "Skate 3 terrain build panicked".to_owned())?;
             self.terrain = terrain;
             let world = world?;
-            self.replace_collision_world(world)?;
-            crate::diagnostics::test_log::event("skate3_terrain_refresh", format_args!(
-                "tick={} sources={} triangles={} background=true", self.output.tick, sources.len(),
-                sources.iter().map(|source|source.triangles.len()).sum::<usize>()));
+            if !teleporting || ground.matches_resident_geometry(&sources) {
+                self.replace_collision_world(world)?;
+                diagnostic_ground_export(&sources);
+                crate::diagnostics::test_log::event("skate3_terrain_refresh", format_args!(
+                    "tick={} sources={} triangles={} background=true", self.output.tick, sources.len(),
+                    sources.iter().map(|source|source.triangles.len()).sum::<usize>()));
+            }
             self.sources = sources;
         }
-        let inline = self.queued_teleport.is_some() || self.awaiting_teleport.is_some() || self.sources.is_empty();
+        let inline = teleporting || self.sources.is_empty();
         if self.terrain_job.is_none() && !inline && !ground.matches_resident_geometry(&self.sources) {
             let jobs = ground.resident_geometry_jobs();
             let previous = std::mem::take(&mut self.sources);
@@ -912,9 +919,42 @@ impl Skate3Player {
         self.skater.animation.packet.hierarchy=hierarchy;
         Ok(())
     }
+    // The route diagnostic otherwise updates only the inactive host copy.
+    pub(crate) fn diagnostic_board_velocity(&mut self, velocity: [f32; 3]) {
+        let v = &mut self.physics.board.bodies_mut()[BodyId::Deck.index()].rates.linear_velocity;
+        [v.x,v.y,v.z] = velocity;
+    }
+
+    // Native registered bodies are read-only proxies in TU3. Apply contact
+    // to the owning rates after publication, before the next integration.
+    pub(crate) fn exchange_fragments(&mut self, debris: &mut crate::fractures::Separation) {
+        if !self.advanced_this_tick || self.output.teleported { return; }
+        let skeleton = self.skater.skeleton.bodies_mut().iter_mut().enumerate().skip(1)
+            .map(|(i, body)| (Some(i), body));
+        let board = self.physics.board.bodies_mut().iter_mut().map(|body| (None, body));
+        for (part, body) in skeleton.chain(board) {
+            let inv = body.inertia.inverse_mass;
+            if !inv.is_finite() || inv <= 0. { continue; }
+            let rates = &mut body.rates;
+            let p = rates.position;
+            let v = rates.linear_velocity;
+            let mut speed = [v.x, v.y, v.z];
+            if debris.collide(part, [p.x,p.y,p.z], &mut speed, inv) {
+                [rates.linear_velocity.x, rates.linear_velocity.y, rates.linear_velocity.z] = speed;
+                if std::env::var_os("SKATE2_TRACE_HOM_INJURIES").is_some() {
+                    eprintln!("HoM Skate3 reaction {part:?} {speed:?}");
+                }
+            }
+        }
+    }
+
     pub(crate) fn advanced_this_tick(&self) -> bool { self.advanced_this_tick }
     /// TU3's shove probe point while the shove behaviour runs it (state flag 86); the host
     /// answers with the pedestrians near it ([`Self::set_shove_pedestrians`]).
+    pub(crate) fn set_bail_injuries(&mut self, levels: [u8; 25], passive:bool) {
+        self.skater.passive_bail=passive;
+        self.skater.bail_injuries = levels;
+    }
     pub(crate) fn shove_query_point(&self) -> Option<[f32; 3]> { self.skater.shove.query_point() }
     pub(crate) fn set_shove_pedestrians(&mut self, pedestrians: Vec<super::shove_probe::ShovePedestrian>) {
         self.skater.shove.set_pedestrians(pedestrians);

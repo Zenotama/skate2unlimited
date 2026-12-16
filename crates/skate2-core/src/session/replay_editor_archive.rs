@@ -19,7 +19,14 @@ use std::{collections::BTreeMap,sync::Arc};
 /// Version 2 adds the world location (`SerializeReplayDataToDataBuffer` writes
 /// `sGameInfo.additionalWorldLocation`); a version 1 archive plays in the main world.
 // Version 3 records the held clothing dirt separately from the fading damage.
-const MAGIC:&[u8;8]=b"SK2PCR04";
+// Version 5 records the two independent deck poses on broken frames only.
+// Version 6 adds the local skater's scored injuries only on damaged frames.
+// Unlimited version 7 retains the simulated poses, including shoe-only bails.
+const MAGIC:&[u8;8]=b"SK2PCR08";
+const MAGIC_V7:&[u8;8]=b"SK2PCR07";
+const MAGIC_V6:&[u8;8]=b"SK2PCR06";
+const MAGIC_V5:&[u8;8]=b"SK2PCR05";
+const MAGIC_V4:&[u8;8]=b"SK2PCR04";
 const MAGIC_V3:&[u8;8]=b"SK2PCR03";
 const MAGIC_V2:&[u8;8]=b"SK2PCR02";
 const MAGIC_V1:&[u8;8]=b"SK2PCR01";
@@ -42,7 +49,7 @@ fn get_vehicle(r:&mut Reader<'_>,c:&Catalog)->Result<SelectedVehicleVisual> {
     let entity_id=Store::get(r)?;let model_key=Store::get(r)?;let recipe_id=Store::get(r)?;
     let scene=Arc::clone(c.scenes.get(usize::get(r)?).ok_or("replay vehicle scene")?);
     Ok(SelectedVehicleVisual {entity_id,model_key,recipe_id,scene,pose_name:Store::get(r)?,transform:Store::get(r)?,
-        wheels:Store::get(r)?,colours:Store::get(r)?,irradiance:Store::get(r)?,opacity_parameters:Store::get(r)?,
+        wheels:Store::get(r)?,wheel_radius:0.,colours:Store::get(r)?,irradiance:Store::get(r)?,opacity_parameters:Store::get(r)?,
         opacity_settings:Store::get(r)?,simulation_center_velocity:Store::get(r)?})
 }
 fn put_pedestrian(v:&SelectedPedestrianVisual,w:&mut Writer,c:&mut Catalog)->Result<()> {
@@ -65,11 +72,70 @@ fn get_pedestrian(r:&mut Reader<'_>,c:&mut Loaded)->Result<SelectedPedestrianVis
         return Err("invalid replay pedestrian hierarchy pose".into());
     }
     let transform=Store::get(r)?;
-    Ok(SelectedPedestrianVisual {spawn_opacity,entity_id,recipe_id,model_key,palette,
+    Ok(SelectedPedestrianVisual{guard_forward:None,spawn_opacity,foot_contacts:0,entity_id,recipe_id,model_key,palette,
         colours,irradiance,position,material_lod_distance,geometry_lod_squared,hierarchy,pose,transform,
         local_bounds:Store::get(r)?,bounds_center:Store::get(r)?,world_bounds:Store::get(r)?,
         opacity_parameters:Store::get(r)?,opacity_settings:Store::get(r)?,simulation_center_velocity:Store::get(r)?})
 }
+// The render rows are world-space snapshots, not inputs to a new simulation.
+// Each active slot preserves the original f32 bits, including spin and age.
+#[derive(Default)]
+struct BailRows {
+    parts: [[[f32; 4]; 3]; 5],
+    shoes: [[[f32; 4]; 2]; 2],
+    deposits: [[f32; 4]; 24],
+}
+impl BailRows {
+    fn put(frame: &ReplayFrame, w: &mut Writer) {
+        let mut mask = 0_u8;
+        for (i, pose) in frame.separated.iter().enumerate() {
+            if pose[0][3] != 0. { mask |= 1 << i; }
+        }
+        for (i, pose) in frame.footwear.iter().enumerate() {
+            if pose[0][3] != 0. { mask |= 1 << (5+i); }
+        }
+        if frame.blood != [[0.; 4]; 24] { mask |= 128; }
+        mask.put(w);
+        for (i, pose) in frame.separated.iter().enumerate() {
+            if mask & (1 << i) != 0 { pose.put(w); }
+        }
+        for (i, pose) in frame.footwear.iter().enumerate() {
+            if mask & (1 << (5+i)) != 0 { pose.put(w); }
+        }
+        if mask & 128 != 0 { frame.blood.put(w); }
+    }
+
+    fn read(r: &mut Reader<'_>) -> Result<Self> {
+        let mask = u8::get(r)?;
+        let mut rows = Self::default();
+        // Reject invalid cut indices before they reach the palette lookup.
+        for (i, first) in [3_u8, 7, 16, 20, 1].into_iter().enumerate() {
+            if mask & (1 << i) == 0 { continue; }
+            let pose = &mut rows.parts[i];
+            *pose = Store::get(r)?;
+            let last = if i == 4 { first } else { first + 2 };
+            if !(first..=last).any(|id| f32::from(id) == pose[0][3])
+                || !pose.iter().flatten().all(|x| x.is_finite()) {
+                return Err("invalid detached part pose".into());
+            }
+        }
+        for (i, pose) in rows.shoes.iter_mut().enumerate() {
+            if mask & (1 << (5+i)) == 0 { continue; }
+            *pose = Store::get(r)?;
+            if pose[0][3] != 26. || !pose.iter().flatten().all(|x| x.is_finite()) {
+                return Err("invalid loose shoe pose".into());
+            }
+        }
+        if mask & 128 != 0 {
+            rows.deposits = Store::get(r)?;
+            if !rows.deposits.iter().flatten().all(|x| x.is_finite()) {
+                return Err("invalid replay deposit".into());
+            }
+        }
+        Ok(rows)
+    }
+}
+
 fn put_frame(frame:&ReplayFrame,w:&mut Writer,c:&mut Catalog)->Result<()> {
     let v=&frame.visual;v.tick.put(w);v.sim_rate.put(w);v.camera.put(w);v.living_world.put(w);
     v.skaters.len().put(w);
@@ -77,16 +143,36 @@ fn put_frame(frame:&ReplayFrame,w:&mut Writer,c:&mut Catalog)->Result<()> {
         c.rig(&skater.rig).put(w);c.palette(&skater.palette).put(w);skater.header.put(w);
         skater.pose.put(w);skater.twist_ratios.put(w);skater.materials.is_some().put(w);
         skater.dirt.put(w);
-        skater.no_pants_pose.put(w);
+        [0.0_f32; 4].put(w); // Reserved in archives with legacy pose data.
     }
     frame.local_skater.put(w);frame.players_recipe.put(w);frame.audio.put(w);
     frame.world.dynamic_objects.put(w);frame.world.vehicles.len().put(w);
     for v in &frame.world.vehicles {put_vehicle(v,w,c);}
     frame.world.pedestrians.len().put(w);
     for p in &frame.world.pedestrians {put_pedestrian(p,w,c)?;}
-    frame.world.traffic_lights.put(w);Ok(())
+    frame.world.traffic_lights.put(w);
+    frame.deck.broken.put(w);
+    if frame.deck.broken {
+        frame.deck.split.put(w);
+        frame.deck.pieces.put(w);
+        frame.deck.angles.put(w);
+    }
+    let injured = frame.injuries != [0; 25];
+    injured.put(w);
+    if injured { frame.injuries.put(w); }
+    BailRows::put(frame, w);
+    for pose in &frame.headwear {
+        let active=pose[0][3]!=0.;
+        active.put(w);
+        if active {pose.put(w);}
+    }
+    Ok(())
 }
-fn get_frame(r:&mut Reader<'_>,c:&mut Loaded,has_dirt:bool,has_no_pants_pose:bool)->Result<ReplayFrame> {
+fn get_frame(r:&mut Reader<'_>,c:&mut Loaded,version:u8)->Result<ReplayFrame> {
+    let has_dirt = version >= 3;
+    let has_legacy_pose = version >= 4;
+    let has_deck = version >= 5;
+    let has_injuries = version >= 6;
     let tick=Store::get(r)?;let sim_rate=Store::get(r)?;let camera=Store::get(r)?;let living_world=Store::get(r)?;
     let count=usize::get(r)?;if count==0||count>256 {return Err("replay skater count".into());}
     let mut skaters=Vec::with_capacity(count);
@@ -105,9 +191,9 @@ fn get_frame(r:&mut Reader<'_>,c:&mut Loaded,has_dirt:bool,has_no_pants_pose:boo
         let dirt=if has_dirt {u8::get(r)?} else {
             crate::character::palette::BailAppearance::from_frame(&header,0).peak()
         };
-        let no_pants_pose: [f32; 4]=if has_no_pants_pose {Store::get(r)?} else {[0.0; 4]};
-        if no_pants_pose.iter().any(|v|!v.is_finite()) {return Err("invalid replay lower-body pose".into());}
-        skaters.push(SkaterFrame {rig,palette,header,dirt,no_pants_pose,pose,twist_ratios,materials});
+        let legacy_pose: [f32; 4]=if has_legacy_pose {Store::get(r)?} else {[0.0; 4]};
+        if legacy_pose.iter().any(|v|!v.is_finite()) {return Err("invalid replay lower-body pose".into());}
+        skaters.push(SkaterFrame {rig,palette,header,dirt,pose,twist_ratios,materials});
     }
     let local_skater=usize::get(r)?;let players_recipe:Vec<bool>=Store::get(r)?;
     if local_skater>=skaters.len()||players_recipe.len()!=skaters.len() {return Err("replay player roster".into());}
@@ -116,8 +202,34 @@ fn get_frame(r:&mut Reader<'_>,c:&mut Loaded,has_dirt:bool,has_no_pants_pose:boo
     let vehicles=(0..count).map(|_|get_vehicle(r,&c.catalog)).collect::<Result<Vec<_>>>()?;
     let count=usize::get(r)?;if count>4096 {return Err("replay pedestrian count".into());}
     let pedestrians=(0..count).map(|_|get_pedestrian(r,c)).collect::<Result<Vec<_>>>()?;
-    Ok(ReplayFrame {visual:PresentationSubmission {camera,pip_camera:None,skaters,living_world,tick,sim_rate},audio,
-        world:RecordedWorld {dynamic_objects,vehicles,pedestrians,traffic_lights:Store::get(r)?},local_skater,players_recipe})
+    let traffic_lights=Store::get(r)?;
+    let mut deck=crate::deck_break::Pose::default();
+    if has_deck && bool::get(r)? {
+        deck.broken=true;
+        deck.split=Store::get(r)?;
+        deck.pieces=Store::get(r)?;
+        deck.angles=Store::get(r)?;
+        if !(-0.187..=0.187).contains(&deck.split)
+            || !deck.pieces.iter().flatten().chain(&deck.angles).all(|v|v.is_finite()) {
+            return Err("invalid recorded deck pose".into());
+        }
+    }
+    let injuries: [u8; 25] = if has_injuries && bool::get(r)? { Store::get(r)? } else { [0; 25] };
+    if injuries.iter().any(|&level| level > 6) { return Err("invalid recorded injury".into()); }
+    let rows = if version >= 7 { BailRows::read(r)? } else { BailRows::default() };
+    let mut headwear=[[[0_f32;4];2];2];
+    if version>=8 {
+        for (i,pose) in headwear.iter_mut().enumerate(){
+            if bool::get(r)? {
+                *pose=Store::get(r)?;
+                if pose[0][3]!=27.+i as f32 || !pose.iter().flatten().all(|x|x.is_finite()){
+                    return Err("invalid replay headwear pose".into());
+                }
+            }
+        }
+    }
+    Ok(ReplayFrame {headwear,footwear: rows.shoes,separated: rows.parts,blood: rows.deposits,injuries,deck,visual:PresentationSubmission {camera,pip_camera:None,skaters,living_world,tick,sim_rate},audio,
+        world:RecordedWorld {dynamic_objects,vehicles,pedestrians,traffic_lights},local_skater,players_recipe})
 }
 
 pub(super) fn encode(take:&EditableTake,film_pack:bool,world_location:Option<u64>,hull_states:Vec<u8>,
@@ -142,7 +254,18 @@ pub(super) fn decode(data:&[u8],mounts:&MountSet,vault:&Arc<AttributeRuntimeVaul
     if skate2_formats::skater_profile::native_crc(&data[..length])!=crc {return Err("replay checksum mismatch".into());}
     let mut r=Reader::new(&data[..length]);
     let magic=r.bytes(8)?;
-    let located=if magic==MAGIC || magic==MAGIC_V3 || magic==MAGIC_V2 {true} else if magic==MAGIC_V1 {false} else {return Err("unsupported replay archive version".into())};
+    let version = match magic {
+        v if v == MAGIC => 8,
+        v if v == MAGIC_V7 => 7,
+        v if v == MAGIC_V6 => 6,
+        v if v == MAGIC_V5 => 5,
+        v if v == MAGIC_V4 => 4,
+        v if v == MAGIC_V3 => 3,
+        v if v == MAGIC_V2 => 2,
+        v if v == MAGIC_V1 => 1,
+        _ => return Err("unsupported replay archive version".into()),
+    };
+    let located = version >= 2;
     let take=EditableTake::parse(&Vec::<u8>::get(&mut r)?)?;
     let film_pack=bool::get(&mut r)?;
     let world_location=if located {Some(u64::get(&mut r)?).filter(|&key|key!=u64::MAX)} else {None};
@@ -162,7 +285,7 @@ pub(super) fn decode(data:&[u8],mounts:&MountSet,vault:&Arc<AttributeRuntimeVaul
     let mut index=ReplaySystem::default();let mut frames=BTreeMap::new();
     for _ in 0..count {
         let number=u32::get(&mut r)?;if !index.store_frame(number).0 {return Err("replay frame order".into());}
-        frames.insert(number,Arc::new(get_frame(&mut r,&mut catalog,magic==MAGIC || magic==MAGIC_V3,magic==MAGIC)?));
+        frames.insert(number,Arc::new(get_frame(&mut r,&mut catalog,version)?));
     }
     // Pins can retain old footage across gaps longer than the ring's normal
     // duration. Validate against the saved frame span, without a time cap.

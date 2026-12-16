@@ -35,6 +35,21 @@ pub(crate) fn joints(s: &Skate3ControllerState) -> SkeletonJoints {
     for (&index, (_, options)) in &s.mod_joint_overrides {
         apply(&mut result, index, options);
     }
+    // Use only this solve's private copy. The next non-bail step sees
+    // the original profile and any user joint overrides unchanged.
+    if s.player_state.current() == skate3_core::player::state::PhysicalStateId::WipeoutGround {
+        for joint in &mut result.records {
+            if let Some(r) = crate::fractures::release(&s.bail_injuries, joint.child) {
+                let words = &mut joint.parameters.words;
+                for (index, minimum) in [(10, r.swing), (11, r.twist)] {
+                    if f32::from_bits(words[index]) < minimum {
+                        words[index] = minimum.to_bits();
+                        words[index + 2] = skate3_core::trigonometry::cos(minimum).to_bits();
+                    }
+                }
+            }
+        }
+    }
     result
 }
 pub(crate) fn filter_drives(s: &Skate3ControllerState, batch: &mut SkeletonDriveBatch) {
@@ -45,6 +60,18 @@ pub(crate) fn filter_drives(s: &Skate3ControllerState, batch: &mut SkeletonDrive
     for ((row, id), spy) in rows.into_iter().zip(ids).zip(spies) {
         if matches!(id,SkeletonDriveIdentity::Bone{part,..} if disabled.contains(&part)) {
             continue;
+        }
+        let mut row = row;
+        if let SkeletonDriveIdentity::Bone { part, .. } = id
+            && s.player_state.current() == skate3_core::player::state::PhysicalStateId::WipeoutGround
+            && let Some(r) = crate::fractures::release(&s.bail_injuries, part)
+        {
+            for v in &mut row.angular_maximum_impulse { *v *= r.drive; }
+            for v in &mut row.angular_target_impulse { *v *= r.drive; }
+        }
+        if s.passive_bail && s.player_state.current() == skate3_core::player::state::PhysicalStateId::WipeoutGround {
+            row.angular_maximum_impulse.fill(0.);
+            row.angular_target_impulse.fill(0.);
         }
         batch.rows.push(row);
         batch.identities.push(id);

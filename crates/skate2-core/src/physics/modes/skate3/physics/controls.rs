@@ -206,6 +206,18 @@ impl PlayerControls {
         if let Some(curves)=&self.object_curves {
             self.intents.extend(curves.produce(&self.controller));
         }
+        // Unlimited shortcut. TU3 packs LS, RS and Up into the derived
+        // controller rather than running Skate 2's action input listener.
+        const BURST: u32 = (1 << 31) | (1 << 30) | (1 << 27);
+        let words = self.controller.words();
+        if sample_derived && words[13] & BURST == BURST {
+            self.intents.retain(|i| !matches!(i.name, "GestureUpStart" | "GestureUpHeld"));
+            if words[6] & BURST != BURST && self.actor_flags & 0x40 == 0
+                && !self.intents.iter().any(|i| i.name == "WipeOutRequest")
+            {
+                self.intents.push(RidingIntent { name: "WipeOutRequest", value: 1.0 });
+            }
+        }
         //GenerateActionGraphIntents82594310 clears the AG map through82BC1B68
         //before Listener::Fill. MG lifecycle intents use a different persistent map.
         self.action_intents.clear();

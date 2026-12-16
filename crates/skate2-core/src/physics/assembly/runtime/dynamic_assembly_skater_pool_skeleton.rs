@@ -1252,3 +1252,14 @@ pub(crate) mod fixed_bone;
 
 #[path = "dynamic_assembly_skater_pool_hand_plant.rs"]
 pub(crate) mod hand_plant;
+
+
+impl SimulationSkaterAssemblyPool {
+    pub(crate) fn fragment_owner(&self, owner:&Arc<crate::physical_player_assembly::PhysicalPlayerAssemblyOwner>)
+        -> Option<&SkeletonNormalAssembly> {
+        self.members.iter().find_map(|m| match &m.content {
+            MemberContent::Skeleton{candidate,..} if candidate.construction().is_some_and(|c|Arc::ptr_eq(c.owner(),owner)) => Some(candidate.owner()),
+            _=>None,
+        })
+    }
+}

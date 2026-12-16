@@ -239,6 +239,9 @@ impl WipeoutScorer {
             bone.is_airborne =
                 !(contact.hit_world && part_data.normal.xyz[1] > f32::from_bits(0x3ea8_f5c3));
             let damage = part_data.force * 2.0 * data.damage_scale;
+            let full = data.bone_word(index * 84 + 40 + 5 * 8)
+                .map(f32::from_bits).ok_or(ScoreError::Invalid("Skate 3 HoM break threshold"))?;
+            bone.direct_ratio = if full > 0.0 { damage / full } else { 0.0 };
             if damage > 0.1 {
                 self.damage_bone_skate3(data, index, index, damage)?;
             }
@@ -638,6 +641,7 @@ impl WipeoutScorer {
         bail.bail_speed = length(self.bail_start_velocity)?;
         bail.rotation = self.max_combined_rotation;
         for (bone, dst) in self.bones.iter().zip(&mut bail.bones.bones) {
+            dst.direct_ratio = bone.direct_ratio;
             dst.damage_level = bone.damage_level_last_frame;
             dst.pos = bone.position;
         }

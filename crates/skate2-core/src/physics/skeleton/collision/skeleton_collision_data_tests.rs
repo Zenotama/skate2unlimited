@@ -235,6 +235,7 @@ fn reset_clears_all_touched_fields_but_preserves_compliance_normals_and_specific
         sub_part_contact_normal: SkeletonCollisionVector::known([poison; 4]),
         slide_vector: SkeletonCollisionVector::known([poison; 4]),
         sub_part_slide_vector: SkeletonCollisionVector::known([poison; 4]),
+        sub_contact_point: SkeletonCollisionVector::known([poison; 4]),
         contact_position: SkeletonCollisionVector::known([poison; 4]),
         contact_force: poison,
         sub_part_contact_force: poison,

@@ -197,6 +197,7 @@ pub(crate) struct PhysOutWriteGuard {
 }
 
 pub(crate) struct PhysicalPlayerPhysOut {
+    pub(crate) passive_bail: bool,
     concrete: construct::ConcretePhysOut,
     // Host provenance for the selected actual body motion producer, cleared
     // on reset/attempt. This is not a native field or full Fill certificate.
@@ -258,6 +259,7 @@ impl PhysicalPlayerPhysOut {
         Self {
             concrete: construct::ConcretePhysOut::new(),
             motion_source_frame: None,
+            passive_bail: false,
             occurrence: Arc::new(()),
             construction_started: false,
             selected_construction_complete: false,

@@ -28,6 +28,7 @@ impl PartContact {
 )]
 pub(super) struct BoneContact {
     pub(super) position: SkeletonRootVector,
+    pub(super) points: [[f32; 3]; 2],
     pub(super) main: PartContact,
     pub(super) sub: PartContact,
     pub(super) hit_vehicle: bool,
@@ -39,6 +40,7 @@ impl BoneContact {
     fn reset_values() -> Self {
         Self {
             position: ZERO,
+            points: [[0.0; 3]; 2],
             main: PartContact::reset_values(),
             sub: PartContact::reset_values(),
             hit_vehicle: false,

@@ -60,6 +60,21 @@ impl PhysicalPlayerPhysOut {
             .expect("checked component")
             .wheel_in_contact[index])
     }
+    pub(crate) fn deck_force(&self) -> f32 {
+        self.concrete.collision.as_deref().map_or(0., |c| c.deck_contact_force)
+    }
+
+    pub(crate) fn snow_wheel_contacts(&self) -> [Option<[f32; 3]>; 4] {
+        if self.guard_prior_component(PhysOutComponent::Collision).is_err() {
+            return [None; 4];
+        }
+        let collision = self.concrete.collision.as_deref().expect("checked component");
+        std::array::from_fn(|wheel| {
+            let point = collision.wheel_contact_position[wheel].xyz;
+            (collision.wheel_in_contact[wheel] && point.iter().all(|v| v.is_finite())).then_some(point)
+        })
+    }
+
     pub(crate) fn try_guarded_skeleton_output(
         &self,
     ) -> Result<&simple::Skeleton, PriorInputReadError> {

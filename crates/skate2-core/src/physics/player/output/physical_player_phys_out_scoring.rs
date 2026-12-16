@@ -276,6 +276,7 @@ impl AirGap {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct BoneDamage {
+    pub(super) direct_ratio: f32,
     pub(super) pos: SkeletonRootVector,
     pub(super) damage_level: i32,
     pub(super) damage_level_last_frame: i32,
@@ -283,12 +284,14 @@ pub(super) struct BoneDamage {
 impl BoneDamage {
     pub(super) fn new() -> Self {
         Self {
+            direct_ratio: 0.0,
             pos: ZERO,
             damage_level: -1,
             damage_level_last_frame: -1,
         }
     }
     pub(super) fn reset(&mut self) {
+        self.direct_ratio = 0.0;
         self.pos = ZERO;
         self.damage_level = -1;
         self.damage_level_last_frame = -1;

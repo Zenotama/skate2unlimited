@@ -214,6 +214,12 @@ impl PhysicalAssemblyWorld {
                 &mut numeric.reckoning,
             )
             .map_err(E::Control)?;
+        let ai = processed.lock().map_err(|_| E::Poisoned)?
+            .known_flags_8c8().unwrap_or_default() & 0x2000_0000 != 0;
+        let (injuries, passive) = if ai { ([0; 25], false) } else {
+            let out = owner.phys_out().lock().map_err(|_| E::Poisoned)?;
+            (out.bail_injuries(), out.passive_bail)
+        };
         let (hook_soft, weights) = {
             let mut state = owner.physics_state().lock().map_err(|_| E::Poisoned)?;
             let w = state
@@ -248,9 +254,11 @@ impl PhysicalAssemblyWorld {
             (
                 hook_soft,
                 RagdollDriveWeights {
-                    start,
-                    end,
-                    controlled,
+                    start: if passive {0.} else {start},
+                    end: if passive {0.} else {end},
+                    passive,
+                    controlled: if passive {0.} else {controlled},
+                    injuries,
                 },
             )
         };

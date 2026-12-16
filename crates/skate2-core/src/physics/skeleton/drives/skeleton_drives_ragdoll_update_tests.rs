@@ -254,6 +254,8 @@ fn live_attribute_failure_retains_residual_and_first_flag_without_later_bones() 
         &[FRESH_VOLUME_TRANSFORM; 24],
         &[SkeletonDriveAttributes::constructor_value(); 24],
         RagdollDriveWeights {
+                passive: false,
+            injuries: [0; 25],
             start: 0.25,
             end: 0.125,
             controlled: 0.125,
@@ -294,6 +296,8 @@ fn ragdoll_updates_existing_bone_payloads_but_not_hook_or_row23() {
             &[FRESH_VOLUME_TRANSFORM; 24],
             &[coefficient; 24],
             RagdollDriveWeights {
+                passive: false,
+                injuries: [0; 25],
                 start: 0.25,
                 end: 0.125,
                 controlled: 0.125,

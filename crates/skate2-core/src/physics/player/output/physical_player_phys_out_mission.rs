@@ -13,6 +13,59 @@ use crate::{
 type Error = ConcretePhysOutError<core::convert::Infallible>;
 
 impl PhysicalPlayerPhysOut {
+    pub(crate) fn landing_ratios(&self) -> [f32;2] {
+        self.concrete.scoring.as_deref().map_or([0.;2],|score|
+            [15,19].map(|i|score.ho_m_bail_data.bones.bones[i].direct_ratio))
+    }
+
+    /// Same EBoneIndex and damage levels used by the mission frame, offset
+    /// by one so zero-initialized render and replay states mean uninjured.
+    pub(crate) fn bail_injuries(&self) -> [u8; 25] {
+        if !self.concrete.state.as_deref().is_some_and(|s| s.is_wiping_out) { return [0; 25]; }
+        let Some(scoring) = self.concrete.scoring.as_deref() else { return [0; 25] };
+        let bail = &scoring.ho_m_bail_data;
+        let mut levels = std::array::from_fn(|i| (bail.bones.bones[i].damage_level.clamp(-1, 5) + 1) as u8);
+        // Exercise both the solver and the renderer in the automated bail demo.
+        static FIXTURE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if levels != [0; 25] && *FIXTURE.get_or_init(|| {
+            std::env::var_os("SKATE2_DIAGNOSTIC_HOM_RIG").is_some()
+                && std::env::args_os().collect::<Vec<_>>().windows(2)
+                    .any(|a| a[0] == "--live-controls-demo" && a[1] == "bail-speed")
+        }) {
+            levels[3] = 6;
+            levels[8] = 5;
+            levels[20] = 6;
+            levels[11] = 2;
+            if std::env::var_os("SKATE2_DIAGNOSTIC_HOM_SEVER").is_some() {
+                for l in &mut levels { if *l>0 { *l=6; } }
+            }
+        }
+        levels
+    }
+
+    pub(crate) fn body_impacts(&self) -> crate::fractures::Contacts {
+        let Some(collision) = self.concrete.collision.as_deref() else { return Default::default() };
+        std::array::from_fn(|i| {
+            let part = match i { 23 => 1, 24 => 23, _ => i + 1 };
+            let b = &collision.skeleton.bones[part];
+            let p = if i >= 23 { &b.sub } else { &b.main };
+            let direct_ratio = self.concrete.scoring.as_deref()
+                .map_or(0.0, |s| s.ho_m_bail_data.bones.bones[i].direct_ratio);
+            static SEVER: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            let direct_ratio = if *SEVER.get_or_init(|| std::env::var_os("SKATE2_DIAGNOSTIC_HOM_SEVER").is_some()
+                && std::env::var_os("SKATE2_DIAGNOSTIC_HOM_RIG").is_some()
+                && std::env::args_os().collect::<Vec<_>>().windows(2)
+                    .any(|a| a[0] == "--live-controls-demo" && a[1] == "bail-speed"))
+                { 2.1 } else { direct_ratio };
+            ((b.hit_world || b.hit_vehicle || b.hit_pedestrian || b.hit_skater)
+                && (p.force > 0.0 || p.acceleration > 0.0)).then_some(crate::fractures::Impact {
+                direct_ratio,
+                world: b.hit_world && !b.hit_vehicle && !b.hit_pedestrian && !b.hit_skater,
+                point: b.points[usize::from(i >= 23)], normal: p.normal.xyz, force: p.force, acceleration: p.acceleration,
+            })
+        })
+    }
+
     /// One simulation update's mission facts. `tester_valid` is the Actor's
     /// own active flag; a teleporting skater is never a valid tester.
     #[expect(clippy::too_many_lines, reason = "one flat native output projection")]

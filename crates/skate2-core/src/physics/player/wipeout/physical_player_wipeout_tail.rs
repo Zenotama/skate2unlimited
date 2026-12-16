@@ -139,7 +139,9 @@ fn try_request_teleport<S: WipeoutRecoverySource>(
     }
     if source.flag(RecoveryFlag::Impaled)? {
         fields.has_been_impaled = true;
-        if fields.time_impaled > source.threshold(WipeoutRecoveryFloat::MinimumImpaled)? {
+        if fields.time_impaled > source.threshold(WipeoutRecoveryFloat::MinimumImpaled)?
+            && (fields.reset_ever_pressed || source.flag(RecoveryFlag::Ai)? || source.turn_bail_limit()?.is_some())
+        {
             return Ok(true);
         }
     }
@@ -167,10 +169,13 @@ fn try_auto_teleport<S: WipeoutRecoverySource>(
     if source.flag(RecoveryFlag::Ai)? {
         return Ok(fields.time_in_state > source.threshold(WipeoutRecoveryFloat::MaximumAi)?);
     }
+    // Local players stay in the ragdoll until they request a reset.
+    // Timed turns must still hand off to the next player.
+    let Some(limit) = source.turn_bail_limit()? else { return Ok(false) };
     let maximum = source.global(MAX_AUTO_TIME)?;
     // PC port: in an online turn the wipeout ends by the game's limit at the latest, however long
     // its Hall of Meat moves keep the body from settling, so the turn passes on.
-    let maximum = source.turn_bail_limit()?.map_or(maximum, |limit| maximum.min(limit));
+    let maximum = maximum.min(limit);
     if fields.time_in_state > maximum {
         return Ok(true);
     }

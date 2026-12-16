@@ -174,10 +174,24 @@ fn unordered_pending_countdown_requests_teleport_without_global_reads() {
     );
 }
 #[test]
-fn actual_auto_decision_sets_fade_then_later_countdown_requests_reset() {
+fn local_bail_waits_for_reset_even_after_settling() {
+    let mut fields = WipeoutGroundFields::constructed();
+    fields.time_in_state = 120.0;
+    fields.over = true;
+    fields.time_settled = 60.0;
+    let mut source = Source::new();
+    try_manage_recovery(&mut fields, &mut source).unwrap();
+    assert!(!fields.auto_teleport_pending && !fields.request_teleport);
+    source.flags[2] = true;
+    try_manage_recovery(&mut fields, &mut source).unwrap();
+    assert!(fields.request_teleport);
+}
+#[test]
+fn online_auto_decision_sets_fade_then_later_countdown_requests_reset() {
     let mut fields = WipeoutGroundFields::constructed();
     fields.time_in_state = 10.0;
     let mut source = Source::new();
+    source.bail_limit = Some(9.0);
     try_manage_recovery(&mut fields, &mut source).unwrap();
     assert!(fields.auto_teleport_pending);
     assert!(!fields.request_teleport);
@@ -209,6 +223,7 @@ fn impaled_escape_precedes_manual_prevention_and_retains_fixed_time_update() {
     fields.has_been_impaled = true;
     fields.time_impaled = 0.5;
     let mut source = Source::new();
+    source.flags[2] = true;
     source.flags[3] = true;
     try_manage_recovery(&mut fields, &mut source).unwrap();
     assert!(fields.request_teleport);
@@ -228,6 +243,7 @@ fn late_global_fade_failure_keeps_recovery_stores_without_arming_auto_reset() {
     fields.time_in_state = 10.0;
     fields.time_settled = 2.0;
     let mut source = Source::new();
+    source.bail_limit = Some(9.0);
     source.fail = Some("fade");
     assert_eq!(try_manage_recovery(&mut fields, &mut source), Err("fade"));
     assert!(fields.ever_at_rest);

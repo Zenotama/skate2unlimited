@@ -78,6 +78,7 @@ impl WipeoutScorer {
         for (bone, dst) in self.bones.iter().zip(&mut bail.bones.bones) {
             // Raw82df15c0..15d4 loads BoneInfo+0x24 (previous level) and
             // stores BoneScoringOutData+0x10 (current level). +0x14 is untouched.
+            dst.direct_ratio = bone.direct_ratio;
             dst.damage_level = bone.damage_level_last_frame;
             dst.pos = bone.position;
         }

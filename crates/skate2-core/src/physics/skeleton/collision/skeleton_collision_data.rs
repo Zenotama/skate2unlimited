@@ -84,6 +84,7 @@ pub(crate) struct SkeletonCollisionBoneData {
     pub(crate) sub_part_contact_normal: SkeletonCollisionVector,
     pub(crate) slide_vector: SkeletonCollisionVector,
     pub(crate) sub_part_slide_vector: SkeletonCollisionVector,
+    pub(crate) sub_contact_point: SkeletonCollisionVector,
     pub(crate) contact_position: SkeletonCollisionVector,
     pub(crate) contact_force: f32,
     pub(crate) sub_part_contact_force: f32,
@@ -102,6 +103,7 @@ impl SkeletonCollisionBoneData {
             sub_part_contact_normal: SkeletonCollisionVector::ZERO,
             slide_vector: SkeletonCollisionVector::ZERO,
             sub_part_slide_vector: SkeletonCollisionVector::ZERO,
+            sub_contact_point: SkeletonCollisionVector::ZERO,
             contact_position: SkeletonCollisionVector::ZERO,
             contact_force: 0.0,
             sub_part_contact_force: 0.0,
@@ -119,6 +121,7 @@ impl SkeletonCollisionBoneData {
         self.sub_part_contact_normal = SkeletonCollisionVector::ZERO;
         self.slide_vector = SkeletonCollisionVector::ZERO;
         self.sub_part_slide_vector = SkeletonCollisionVector::ZERO;
+        self.sub_contact_point = SkeletonCollisionVector::ZERO;
         self.contact_position = SkeletonCollisionVector::ZERO;
         self.contact_surface_id = 0;
         self.contact_force = 0.0;

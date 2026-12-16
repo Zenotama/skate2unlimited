@@ -70,6 +70,7 @@ pub(crate) enum AudioBoneFlag {
 pub(crate) trait SkeletonAudioRecord {
     fn flag(&mut self, field: AudioFlag, value: u8);
     fn scalar(&mut self, field: AudioScalar, value: f32);
+    fn surface_points(&mut self, _part: usize, _points: [[f32; 3]; 2]) {}
     fn bone_vector(&mut self, part: usize, field: AudioBoneVector, value: SkeletonRootVector);
     fn bone_scalar(&mut self, part: usize, field: AudioBoneScalar, value: f32);
     fn bone_surface(&mut self, part: usize, sub: bool, value: u32);
@@ -183,6 +184,8 @@ impl SkeletonCollisionData {
             let position = services.position(part).map_err(E::Source)?;
             let sub_acceleration = numeric.dot_vector(delta, sub_normal).map_err(E::Numeric)?;
             out.bone_vector(part, AudioBoneVector::Position, position);
+            let hit = &self.bone_data[part];
+            out.surface_points(part, [*hit.contact_position.xyz(), *hit.sub_contact_point.xyz()]);
             out.bone_scalar(
                 part,
                 AudioBoneScalar::Acceleration,

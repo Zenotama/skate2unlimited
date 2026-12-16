@@ -89,6 +89,7 @@ impl WipeoutScorer {
         self.yaw_tracker.reset(matrix);
         self.roll_tracker.reset(matrix);
         for bone in &mut self.bones {
+            bone.direct_ratio = 0.0;
             bone.position = ZERO;
             bone.position_last_frame = ZERO;
             bone.damage_level = -1;

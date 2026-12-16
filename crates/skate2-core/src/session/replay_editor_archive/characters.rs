@@ -38,12 +38,26 @@ const MOST_LODS_IN_ALL:usize=64;
 const MOST_TEXTURES:usize=512;
 
 fn admissible(recipe:&CharacterRecipe)->Result<()> {
+    check_look(recipe,false)
+}
+
+fn check_look(recipe:&CharacterRecipe,recorded_cac:bool)->Result<()> {
+    // Only a saved local CAC can stack independent placements and one legacy
+    // accessory. Network looks retain the original per-component and total caps.
+    let mut extra=0;
+    for part in &recipe.components {
+        if part.models.len()<=MOST_MODELS {continue;}
+        if !recorded_cac || part.name!="Piercings" || extra!=0 || part.models.len()>21 {
+            return Err("replay character model limit".into());
+        }
+        extra=part.models.len()-MOST_MODELS;
+    }
     let models=||recipe.components.iter().flat_map(|part|&part.models);
     let lods=||models().flat_map(|model|&model.lods);
     let textures:usize=lods().flat_map(|lod|&lod.material_instances).flat_map(|instance|&instance.materials)
         .map(|material|material.shader_parameters.len()).sum();
-    if recipe.components.len()>MOST_COMPONENTS||recipe.components.iter().any(|part|part.models.len()>MOST_MODELS)
-        ||models().any(|model|model.lods.len()>MOST_LODS)||lods().count()>MOST_LODS_IN_ALL||textures>MOST_TEXTURES {
+    if recipe.components.len()>MOST_COMPONENTS || models().any(|model|model.lods.len()>MOST_LODS)
+        || lods().count()>MOST_LODS_IN_ALL+2*extra || textures>MOST_TEXTURES+24*extra {
         return Err("replay character larger than any original look".into());
     }
     Ok(())
@@ -116,7 +130,11 @@ impl Catalog {
             let category=String::get(r)?;
             if !matches!(category.as_str(),"marquee"|"livingworld"|"vehicle"|"createacharacter"|"test") {return Err("replay character namespace".into());}
             let mut recipe=CharacterRecipe::parse(&Vec::<u8>::get(r)?).map_err(|e|e.to_string())?;
-            admissible(&recipe)?;
+            if [scenes,palettes,rigs]==REPLAY_LIMITS && category=="createacharacter" {
+                check_look(&recipe,true)?;
+            } else {
+                admissible(&recipe)?;
+            }
             if category=="createacharacter" {
                 let male=recipe.customizations.as_ref().is_none_or(|c|c.is_male);
                 let replaced=crate::edit_skater_character::fill_missing_parts(mounts,&mut recipe,male,&category).map_err(|e|e.to_string())?;
@@ -190,6 +208,18 @@ mod tests {
             components:(0..components).map(|part|CharacterComponent {name:format!("part{part}"),models:vec![CharacterModel {asset_id:part as u64,
                 lods:(0..lods).map(|level|CharacterLod {level:level as u8,asset_id:level as u64,arena_asset_id:(part*8+level) as u64,material_instances:vec![]}).collect()}]}).collect(),
             has_customizations:false,customizations:None,packed_size:0}
+    }
+
+    #[test]
+    fn expanded_piercings_only_in_saved_cac() {
+        let mut look=recipe(19,2);
+        look.components[0].models=vec![look.components[0].models[0].clone();19];
+        assert!(check_look(&look,true).is_err());
+        look.components[0].name="Piercings".into();
+        assert!(admissible(&look).is_err());
+        assert!(check_look(&look,true).is_ok());
+        look.components[0].models=vec![look.components[0].models[0].clone();22];
+        assert!(check_look(&look,true).is_err());
     }
 
     #[test]

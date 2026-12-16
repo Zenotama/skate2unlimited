@@ -514,6 +514,7 @@ impl PhysicalPlayerPhysOut {
         for (index, (target, source)) in collision.skeleton.bones.iter_mut().zip(facts.bone_contacts).enumerate() {
             let delta = facts.bone_velocity_changes[index];
             target.position = vector(source.point);
+            target.points = [target.position.xyz; 2];
             target.main.normal = vector(source.normal);
             target.main.slide = vector(source.tangent);
             target.main.force = source.force;
