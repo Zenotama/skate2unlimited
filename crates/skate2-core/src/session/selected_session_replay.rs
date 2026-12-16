@@ -72,6 +72,7 @@ pub(super) struct ReplayFrame {
     pub(super) blood: [[f32; 4]; 384],
     pub(super) headwear: [[[f32;4];2];2],
     pub(super) footwear: [[[f32; 4]; 2]; 2],
+    pub(super) pelvis_legs: [[f32;4];6],
     pub(super) soft: [[f32;4];32],
     pub(super) spray: [[[f32;4];2];32],
     pub(super) separated: [[[f32; 4]; 3]; 6],
@@ -169,6 +170,11 @@ impl<T, C> SelectedLiveSession<T, C> {
     pub(super) fn displayed_separation(&self) -> [[[f32; 4]; 3]; 6] {
         let Some(clock) = self.replay_clock.as_ref() else { return self.separation.render_pose() };
         self.recorded_frames().get(&clock.current).map(|f| f.separated).unwrap_or_default()
+    }
+
+    pub(super) fn displayed_legs(&self)->[[f32;4];6] {
+        let Some(clock)=self.replay_clock.as_ref() else {return self.separation.legs};
+        self.recorded_frames().get(&clock.current).map(|f|f.pelvis_legs).unwrap_or_default()
     }
 
     pub(super) fn displayed_soft(&self)->[[f32;4];32] {
@@ -358,7 +364,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             if starts_world && self.map_travel.is_none() {
                 self.replay_world_start = Some((world_file.map(str::to_owned), frame));
             }
-            self.replay_frames.insert(frame, Arc::new(ReplayFrame { headwear:self.separation.headwear(), footwear: self.separation.footwear(), separated: self.separation.render_pose(), soft:self.blood.soft,spray:self.blood.spray, blood: self.blood.rows(), injuries: self.injuries, deck: self.deck_break.pose(), visual: submission, audio, world,local_skater,players_recipe }));
+            self.replay_frames.insert(frame, Arc::new(ReplayFrame { headwear:self.separation.headwear(), footwear: self.separation.footwear(), separated: self.separation.render_pose(), pelvis_legs:self.separation.legs,soft:self.blood.soft,spray:self.blood.spray, blood: self.blood.rows(), injuries: self.injuries, deck: self.deck_break.pose(), visual: submission, audio, world,local_skater,players_recipe }));
         }
         // Both the tracker and BTreeMap iterate in ascending frame order.
         // Merge them once instead of binary-searching the entire tracker for

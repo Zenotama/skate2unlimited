@@ -189,6 +189,7 @@ fn put_frame(frame:&ReplayFrame,w:&mut Writer,c:&mut Catalog)->Result<()> {
     let soft=frame.soft.iter().any(|row|row[3]!=0.);
     soft.put(w);
     if soft {frame.soft.put(w);}
+    if frame.separated[5][0][3]>0. {frame.pelvis_legs.put(w);}
     Ok(())
 }
 fn get_frame(r:&mut Reader<'_>,c:&mut Loaded,version:u8)->Result<ReplayFrame> {
@@ -287,7 +288,13 @@ fn get_frame(r:&mut Reader<'_>,c:&mut Loaded,version:u8)->Result<ReplayFrame> {
     if soft.iter().any(|p| !p.iter().all(|v|v.is_finite()) || !matches!(p[3],0.|1.|2.|3.)) {
         return Err("invalid replay soft part".into());
     }
-    Ok(ReplayFrame {soft,spray,headwear,footwear: rows.shoes,separated: rows.parts,blood,injuries,deck,visual:PresentationSubmission {camera,pip_camera:None,skaters,living_world,tick,sim_rate},audio,
+    let pelvis_legs:[[f32;4];6]=if version>=10 && rows.parts[5][0][3]>0. {
+        Store::get(r)?
+    } else {[[0.;4];6]};
+    if pelvis_legs.iter().any(|p|!p.iter().all(|x|x.is_finite()) || !matches!(p[3],0.|1.)) {
+        return Err("invalid recorded leg pose".into());
+    }
+    Ok(ReplayFrame {pelvis_legs,soft,spray,headwear,footwear: rows.shoes,separated: rows.parts,blood,injuries,deck,visual:PresentationSubmission {camera,pip_camera:None,skaters,living_world,tick,sim_rate},audio,
         world:RecordedWorld {dynamic_objects,vehicles,pedestrians,traffic_lights},local_skater,players_recipe})
 }
 

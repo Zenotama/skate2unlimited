@@ -83,6 +83,175 @@ fn cross(a: V, b: V) -> V {
     ]
 }
 
+// The lower half has its own two constrained chains. Hip sockets roll
+// with the pelvis, but knees and ankles keep inertia across contacts.
+impl Separation {
+    pub(super) fn step_legs(
+        &mut self,
+        centres: [Option<V>; 25],
+        sweep: &mut impl FnMut(V, V, f32) -> Sweep,
+    ) {
+        let [p, n, v] = self.pose[5];
+        let root = xyz(p);
+        let fresh = self.legs[0][3] == 0.;
+        let up = unit(xyz(n));
+        let along = [n[3].cos(), 0., n[3].sin()];
+        let mut down = unit(offset(along, up, -dot(up, along)));
+        if dot(down, up).abs() > 0.99 {
+            down = unit(cross(up, [0., 1., 0.]));
+        }
+        let lateral = unit(cross(up, down));
+        let speed = dot(xyz(v), xyz(v)).sqrt();
+        if fresh {
+            self.roll = if n[3].sin() < 0. { -0.57 } else { 0.57 };
+        } else {
+            let grounded = speed < 0.3 || dot(xyz(v), up).abs() < 0.28;
+            self.roll =
+                (self.roll + self.bodies[5].spin * 0.009) * if grounded { 0.84 } else { 0.985 };
+            self.roll = self.roll.clamp(-1.16, 1.16);
+        }
+        let side = offset(lateral.map(|x| x * self.roll.cos()), up, self.roll.sin());
+        let front = unit(cross(down, side));
+        for (k, sign) in [(0, 1.), (1, -1.)] {
+            let cut = self.pose[2 + k][0][3] as usize;
+            let remain = match cut {
+                18 | 22 => 0,
+                17 | 21 => 1,
+                _ => 2,
+            };
+            let start = 3 * k;
+            let hip = offset(offset(root, down, 0.106), side, 0.096 * sign);
+            self.legs[start] = [hip[0], hip[1], hip[2], 1.];
+            let mut parent = hip;
+            let mut thigh = down;
+            for j in 1..=2 {
+                let i = start + j;
+                // A partial segment still has a physical end. Sweep that end
+                // against the world without reviving a missing foot or knee.
+                let partial = j == remain + 1;
+                let len = if partial {
+                    if j == 1 { 0.19 } else { 0.20 }
+                } else if j == 1 {
+                    0.407
+                } else {
+                    0.409
+                };
+                let radius = if j == 1 { 0.087 } else { 0.077 };
+                let mut aim = unit(offset(
+                    offset(down, side, sign * (0.16 + 0.1 * k as f32)),
+                    front,
+                    if j == 1 { 0.37 } else { -0.48 },
+                ));
+                if fresh
+                    && let (Some(a), Some(b)) =
+                        (centres[17 - (j - 1) + 4 * k], centres[16 - (j - 1) + 4 * k])
+                {
+                    aim = unit(offset(aim, unit(offset(b, a, -1.)), 0.65));
+                }
+                let old = if fresh {
+                    offset(parent, aim, len)
+                } else {
+                    xyz(self.legs[i])
+                };
+                let delta = if fresh {
+                    offset(xyz(v).map(|x| x / 60.), front, sign * 0.018)
+                } else {
+                    offset(old, self.leg_previous[i], -1.)
+                };
+                let movement = 0.98 * (0.38 / dot(delta, delta).sqrt().max(0.38));
+                let mut predicted = offset(old, delta, movement);
+                predicted[1] -= 9.81 / 3600.;
+                let mut direction = unit(offset(predicted, parent, -1.));
+                // Keep thighs on their own side and allow flexion primarily
+                // behind the knee. Never let the lower leg turn inside out.
+                if j == 1 {
+                    let spread = (sign * dot(direction, side)).clamp(-0.045, 0.72);
+                    let flex = dot(direction, front).clamp(-0.50, 0.94);
+                    direction = unit(offset(
+                        offset(
+                            down.map(|x| x * dot(direction, down).max(0.34)),
+                            side,
+                            sign * spread,
+                        ),
+                        front,
+                        flex,
+                    ));
+                } else {
+                    let hinge = unit(cross(thigh, side));
+                    let bend = dot(direction, hinge)
+                        .atan2(dot(direction, thigh))
+                        .clamp(-2.12, 0.07);
+                    direction = unit(offset(thigh.map(|x| x * bend.cos()), hinge, bend.sin()));
+                }
+                let mut next = offset(parent, direction, len);
+                let mut drag = 1.;
+                if j <= remain || partial {
+                    // Sweep even on the first frame to place the joint outside the surface.
+                    let a = if fresh { parent } else { old };
+                    if let Ok(Some((normal, t))) = sweep(a, next, radius)
+                        && (0.0..=1.).contains(&t)
+                        && dot(normal, normal) > 0.8
+                    {
+                        let inward = dot(offset(next, a, -1.), normal);
+                        if inward < 0. {
+                            next = offset(next, normal, 0.001 - inward * (1. - t));
+                            drag = 0.68;
+                        }
+                    }
+                    let d = unit(offset(next, parent, -1.));
+                    let length = dot(offset(next, parent, -1.), d);
+                    next = offset(parent, d, length.clamp(len * 0.96, len * 1.025));
+                }
+                if j == 1 {
+                    thigh = unit(offset(next, parent, -1.));
+                }
+                self.leg_previous[i] = offset(next, offset(old, next, -1.), drag);
+                self.legs[i] = [next[0], next[1], next[2], if j <= remain { 1. } else { 0. }];
+                parent = next;
+            }
+        }
+        if std::env::var_os("SKATE2_TRACE_HOM_INJURIES").is_some()
+            && (v[3] * 60.).round() as u32 % 15 == 0
+        {
+            eprintln!("HoM leg joints {:?}", self.legs);
+        }
+    }
+
+    pub(super) fn contact_legs(
+        &mut self,
+        centre: V,
+        velocity: &mut V,
+        inv: f32,
+        other: f32,
+    ) -> bool {
+        if self.pose[5][2][3] < 0.09 {
+            return false;
+        }
+        let mut hit = false;
+        for i in [1, 2, 4, 5] {
+            if self.legs[i][3] == 0. {
+                continue;
+            }
+            let p = xyz(self.legs[i]);
+            let d = offset(centre, p, -1.);
+            if dot(d, d) > (other + 0.086).powi(2) {
+                continue;
+            }
+            let n = unit(d);
+            let delta = offset(p, self.leg_previous[i], -1.);
+            let speed = 60. * dot(delta, n) - dot(*velocity, n);
+            if speed < 0.12 {
+                continue;
+            }
+            let impulse = (1.1 * speed / (inv + 0.23)).min(18.);
+            *velocity = offset(*velocity, n, impulse * inv);
+            self.leg_previous[i] = offset(self.leg_previous[i], n, impulse * 0.23 / 60.);
+            hit = true;
+        }
+        hit
+    }
+}
+
 impl Spatter {
     // Two ten-node tubes at the upper cut, then two six-node optic
     // tethers. The first point of each strip stays on its skinned anchor.
@@ -405,18 +574,21 @@ impl Spatter {
                 root = fallback;
             }
             if (g == 2 || g == 3) && half[0][3] > 0. {
-                let yaw = half[1][3];
-                axis = [yaw.cos(), 0., yaw.sin()];
-                root = offset(
-                    xyz(half[0]),
-                    axis,
-                    if r == 17 || r == 21 { 0.31 } else { 0.72 },
-                );
-                root = offset(
-                    root,
-                    [-axis[2], 0., axis[0]],
-                    if g == 2 { 0.096 } else { -0.096 },
-                );
+                let start = 3 * (g - 2);
+                if parts.legs[start][3] > 0. {
+                    let joint = start + usize::from(matches!(r, 15 | 16 | 19 | 20));
+                    axis = unit(offset(
+                        xyz(parts.legs[joint + 1]),
+                        xyz(parts.legs[joint]),
+                        -1.,
+                    ));
+                    let distance = match r {
+                        17 | 21 => 0.19,
+                        16 | 20 => 0.20,
+                        _ => 0.34,
+                    };
+                    root = offset(xyz(parts.legs[joint]), axis, distance);
+                }
             }
             let n = xyz(plane);
             let along = [plane[3].cos(), 0., plane[3].sin()];
@@ -514,6 +686,46 @@ impl Spatter {
 mod tests {
     use super::super::Impact;
     use super::*;
+
+    #[test]
+    fn loose_hips_let_one_leg_hit_and_do_not_keep_a_missing_calf_collider() {
+        let mut s = Separation::default();
+        s.pose[5] = [[0., 1., 0., 14.], [0., 1., 0., 0.], [1., 0., 0., 0.1]];
+        let mut calls = 0;
+        for _ in 0..32 {
+            s.step_legs([None; 25], &mut |a, b, _| {
+                calls += 1;
+                if b[2] < 0. && b[1] < 0.93 && a[1] >= 0.93 {
+                    return Ok(Some(([0., 1., 0.], (a[1] - 0.93) / (a[1] - b[1]))));
+                }
+                Ok(None)
+            });
+        }
+        assert_eq!(calls, 128);
+        for i in [1, 2, 4, 5] {
+            let d = offset(xyz(s.legs[i]), xyz(s.legs[i - 1]), -1.);
+            assert!((0.38..0.43).contains(&dot(d, d).sqrt()));
+        }
+        assert!(s.legs[2][1] > s.legs[5][1] + 0.1);
+        let mut velocity = [0., -8., 0.];
+        let p = offset(xyz(s.legs[2]), [0., 1., 0.], 0.05);
+        assert!(s.contact_legs(p, &mut velocity, 1., 0.05));
+        s.pose[2][0][3] = 17.;
+        s.step_legs([None; 25], &mut |_, _, _| Ok(None));
+        assert_eq!(s.legs[2][3], 0.);
+        let stump = offset(xyz(s.legs[2]), xyz(s.legs[1]), -1.);
+        assert!((0.19..0.21).contains(&dot(stump, stump).sqrt()));
+        for _ in 0..90 {
+            s.step_legs([None; 25], &mut |a, b, r| {
+                if a[1] >= 0.45 + r && b[1] < 0.45 + r {
+                    return Ok(Some(([0., 1., 0.], (a[1] - 0.45 - r) / (a[1] - b[1]))));
+                }
+                Ok(None)
+            });
+        }
+        assert!(s.legs[2][1] >= 0.52);
+        assert_eq!(s.legs[5][3], 1.);
+    }
 
     #[test]
     fn eye_response_respects_direction_severity_and_side() {

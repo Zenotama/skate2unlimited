@@ -241,6 +241,9 @@ pub(crate) struct Separation {
     pending: [Option<(Impact, u8)>; 25],
     bodies: [Debris; 6],
     centres: [Option<[f32;3]>;25],
+    pub(crate) legs: [[f32;4];6],
+    leg_previous: [[f32;3];6],
+    roll: f32,
     pub(crate) crushed: bool,
     pub(crate) crush_code:u8,
     pub(crate) eye_modes:[u8;2],
@@ -347,6 +350,7 @@ impl Separation {
         if !v[..3].iter().all(|x| x.is_finite()) {
             return;
         }
+        let previous_centres = self.centres;
         self.centres=[None;25];
         self.damage=levels;
         let mut candidates: [Option<(usize, Impact)>; 6] = [None; 6];
@@ -404,12 +408,16 @@ impl Separation {
                 let deep=h.acceleration>16. || h.direct_ratio>2.35;
                 self.styles[g]=1+(flow::noise(seed^0x905a)*if deep {7.}else{4.}) as u8;
                 b.launch(i, h, v);
+                if g==5 { b.spin*=0.48; }
             }
             self.pose[g] = [
                 b.pose[0],
                 b.pose[1],
                 [b.velocity[0], b.velocity[1], b.velocity[2], b.age],
             ];
+        }
+        if self.pose[5][0][3]>0. {
+            self.step_legs(previous_centres,&mut sweep);
         }
     }
 }
@@ -468,7 +476,7 @@ impl Debris {
             28=>(0.031,0.,0.05),
             26=>(0.056,0.09,0.38), // shoe, centred 9 cm forward of the heel
             1=>(0.12,0.,4.6),
-            14=>(0.171,0.43,26.),
+            14=>(0.152,0.,26.), // Only the pelvis. Legs have their own swept constraints.
             3|7=>(0.05,0.08,0.55),
             4|8=>(0.064,0.13,1.7),
             5|9=>(0.072,0.25,3.4),
@@ -918,7 +926,7 @@ impl Separation {
         };
         if !inverse_mass.is_finite() || inverse_mass <= 0.
             || !centre.into_iter().chain(*velocity).all(f32::is_finite) { return false; }
-        let mut touched=false;
+        let mut touched=self.contact_legs(centre,velocity,inverse_mass,other);
         for (id,b) in self.bodies.iter_mut().chain(&mut self.shoes).chain(&mut self.gear).enumerate() {
             let p=b.pose[0];
             if p[3]==0. || (local.is_some() && b.age<0.09) {continue;}
