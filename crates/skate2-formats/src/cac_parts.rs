@@ -297,6 +297,20 @@ impl CacPartDb {
         Ok(merged)
     }
 
+    /// Converted local packs already use Skate 2 mesh paths and joint tables.
+    /// Join them before the linked Skate 3 catalog, without routing draws to Skate 3.
+    pub fn with_local_wardrobe(&self, local: &Self, slots: &[u8]) -> Result<Self, CacPartError> {
+        if self.skate3.iter().any(|range| !range.is_empty()) {
+            return Err(CacPartError::Invalid("local wardrobe after linked catalog"));
+        }
+        let mut db = self.with_skate3_where(local, slots, |_, _| true, true)?;
+        db.skate3 = std::array::from_fn(|slot| {
+            let end = db.ranges[slot].end;
+            end..end
+        });
+        Ok(db)
+    }
+
     /// PC port: whether part `index` is one [`CacPartDb::with_skate3`] joined.
     #[must_use]
     pub fn is_skate3(&self, index: usize) -> bool {

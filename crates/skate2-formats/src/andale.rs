@@ -2628,7 +2628,9 @@ impl AndalePose {
             if compression_start < start + 16
                 || compression_start > data_start
                 || data_end > end
-                || bytes[data_end..end].iter().any(|byte| *byte != 0xcd)
+                // Retail Skate 3 Andale poses use zero-filled alignment padding.
+                || !(bytes[data_end..end].iter().all(|byte| *byte == 0xcd)
+                    || (end - data_end < RECORD_ALIGNMENT && bytes[data_end..end].iter().all(|byte| *byte == 0)))
             {
                 return Err(AndaleError::InvalidAnimationPartLayout {
                     index,

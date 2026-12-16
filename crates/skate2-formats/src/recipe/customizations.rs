@@ -37,7 +37,17 @@ impl CharacterCustomizations {
         Ok((value, r.position))
     }
     pub(super) fn read(r: &mut Reader<'_>) -> Result<Self, Error> {
-        if r.u32()? != 2 { return Err(Error::UnsupportedCustomizations); }
+        Self::read_version(r, false)
+    }
+
+    pub(super) fn read_skate3_fallback(r: &mut Reader<'_>) -> Result<Self, Error> {
+        Self::read_version(r, true)
+    }
+
+    fn read_version(r: &mut Reader<'_>, skate3_fallback: bool) -> Result<Self, Error> {
+        if r.u32()? != if skate3_fallback { 6 } else { 2 } {
+            return Err(Error::UnsupportedCustomizations);
+        }
         let is_male = r.u8()? != 0;
         let colour_capacity = r.u32()?;
         let count = r.count(44, "customization colours")?;
@@ -56,10 +66,15 @@ impl CharacterCustomizations {
                 material_id: r.u64()?, stamp_material_id: r.u64()?,
                 user_generated: r.u8()? != 0, key: r.u8()? });
         }
-        let embedded_capacity = r.u32()?;
-        let count = r.count(2, "embedded stamps")?;
-        let mut embedded = Vec::with_capacity(count);
-        for _ in 0..count { embedded.push([r.u8()?, r.u8()?]); }
+        let (embedded_capacity, embedded) = if skate3_fallback {
+            (0, Vec::new())
+        } else {
+            let capacity = r.u32()?;
+            let count = r.count(2, "embedded stamps")?;
+            let mut embedded = Vec::with_capacity(count);
+            for _ in 0..count { embedded.push([r.u8()?, r.u8()?]); }
+            (capacity, embedded)
+        };
         let count = r.count(4, "customization morphs")?;
         let mut morph_bits = Vec::with_capacity(count);
         for _ in 0..count { morph_bits.push(r.u32()?); }

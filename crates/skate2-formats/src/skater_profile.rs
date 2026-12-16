@@ -4,6 +4,9 @@ use std::fmt;
 
 pub const PROFILE_SIZE: usize = 0x400004;
 pub const PART_SLOTS: usize = 26;
+const NATIVE_RECIPE_BYTES: usize = 8192;
+const EXTENDED_RECIPE: &str = "Unlimited::AppearanceRecipe";
+const MAX_PC_RECIPE: usize = 256 * 1024;
 
 /// Intentional PC options, not fields in ProfileBackEnd::Settings v3.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,15 +111,20 @@ pub enum Weather {
     Rain = 2,
     Storm = 3,
     AfterRain = 4,
+    Snow = 6,
+    Fog = 7,
+    PassingStorm = 8,
+    Spring = 9,
+    Autumn = 10,
+    Dynamic = 11,
 }
 impl Weather {
-    pub const ALL: [Self; 5] = [Self::Vanilla, Self::Drizzle, Self::Rain, Self::Storm, Self::AfterRain];
-    /// The removed Flurries (5) and Snow (6) read as Vanilla.
-    fn from_byte(value: u8) -> Option<Self> {
-        match value {
-            5 | 6 => Some(Self::Vanilla),
-            _ => Self::ALL.get(usize::from(value)).copied(),
-        }
+    pub const ALL: [Self; 11] = [Self::Vanilla, Self::Drizzle, Self::Rain, Self::Storm, Self::AfterRain, Self::Snow, Self::Fog, Self::PassingStorm, Self::Spring, Self::Autumn, Self::Dynamic];
+    /// The removed Flurries value still reads as Vanilla.
+    #[must_use]
+    pub fn from_byte(value: u8) -> Option<Self> {
+        if value == 5 { return Some(Self::Vanilla); }
+        Self::ALL.into_iter().find(|mode| *mode as u8 == value)
     }
 }
 /// The loudest Rain Volume, in tenths of the sound effects' volume.
@@ -132,6 +140,7 @@ pub struct PcGameplayModes {
     /// Puddle Physics: with Skate 3 physics in the rain, wet wheels lose grip, deep water drags,
     /// and riding fast through it bails.
     pub puddle_physics: bool,
+    pub instant_snow_cover: bool,
     /// Online Speed: offline play paced like the online lockstep usually ran (61.5 Hz).
     pub online_speed: bool,
     /// Pre-patch Shuvit Bounce: with Skate 3 physics, KnownAir selects as Skate 3 1.0 did, so
@@ -140,7 +149,7 @@ pub struct PcGameplayModes {
 }
 impl Default for PcGameplayModes {
     fn default() -> Self {
-        Self { physics: PhysicsMode::Skate2, difficulty: Difficulty::Normal, weather: Weather::Vanilla, rain_volume: RAIN_VOLUME_STEPS, puddle_physics: false, online_speed: false, shuv_bounce: true }
+        Self { physics: PhysicsMode::Skate2, difficulty: Difficulty::Normal, weather: Weather::Vanilla, rain_volume: RAIN_VOLUME_STEPS, puddle_physics: false, instant_snow_cover: false, online_speed: false, shuv_bounce: true }
     }
 }
 
@@ -263,7 +272,7 @@ impl CacRecord {
             return Err(ProfileError("unsupported RecipeData version"));
         }
         let recipe_size = r.u32()? as usize;
-        if recipe_size > 8192 || outer_recipe_size as usize != recipe_size {
+        if recipe_size > NATIVE_RECIPE_BYTES || outer_recipe_size as usize != recipe_size {
             return Err(ProfileError("invalid CAC recipe size"));
         }
         let recipe = r.take(recipe_size)?.to_vec();
@@ -328,9 +337,9 @@ impl CacRecord {
     }
     pub fn encode(&self) -> Result<Vec<u8>> {
         let total: usize = self.owned_parts.iter().map(Vec::len).sum();
-        if total >= 6000 || self.data.recipe.len() > 8192 || self.thumbnail.len() != 15000 {
-            return Err(ProfileError("CAC record exceeds native capacity"));
-        }
+        if total >= 6000 { return Err(ProfileError("too many owned CAC parts")); }
+        if self.data.recipe.len() > NATIVE_RECIPE_BYTES { return Err(ProfileError("CAC recipe exceeds 8192 bytes")); }
+        if self.thumbnail.len() != 15000 { return Err(ProfileError("invalid CAC thumbnail length")); }
         let mut b = Vec::new();
         put32(&mut b, 3);
         put32(&mut b, self.data.recipe.len() as u32);
@@ -832,7 +841,8 @@ impl SkaterProfile {
                 if read32(&leaf, 4)? != 1 { return Err(ProfileError("unsupported PC gameplay modes version")); }
                 let mut r = Reader { bytes: &leaf[16..], pos: 0 };
                 let physics = match r.tuple()? {
-                    [0] => PhysicsMode::Skate2, [1] => PhysicsMode::Skate3,
+                    // Retired Unlimited mode 2 uses the original Skate 2 simulation.
+                    [0] | [2] => PhysicsMode::Skate2, [1] => PhysicsMode::Skate3,
                     _ => return Err(ProfileError("invalid PC physics mode")),
                 };
                 let difficulty = match r.tuple()? {
@@ -852,7 +862,8 @@ impl SkaterProfile {
                 let online_speed = matches!(r.tuple(), Ok([1]));
                 // Pre-patch Shuvit Bounce is kept as its Off, so a save from before it reads On.
                 let shuv_bounce = !matches!(r.tuple(), Ok([1]));
-                return Ok(PcGameplayModes { physics, difficulty, weather, rain_volume, puddle_physics, online_speed, shuv_bounce });
+                let instant_snow_cover = matches!(r.tuple(), Ok([1]));
+                return Ok(PcGameplayModes { physics, difficulty, weather, rain_volume, puddle_physics, instant_snow_cover, online_speed, shuv_bounce });
             }
         }
         Ok(PcGameplayModes::default())
@@ -861,7 +872,8 @@ impl SkaterProfile {
         let id = name_hash("SK82_PC::GameplayModes");
         let leaf = leaf_chunk(id, 1, &[vec![modes.physics as u8], vec![modes.difficulty as u8], vec![modes.weather as u8],
             vec![modes.rain_volume.min(RAIN_VOLUME_STEPS)], vec![u8::from(modes.puddle_physics)],
-            vec![u8::from(modes.online_speed)], vec![u8::from(!modes.shuv_bounce)]]);
+            vec![u8::from(modes.online_speed)], vec![u8::from(!modes.shuv_bounce)],
+            vec![u8::from(modes.instant_snow_cover)]]);
         for chunk in self.chunks.iter_mut().skip(1) {
             if read32(chunk, 0)? != name_hash("SK82_PC") { continue; }
             let mut children = split_chunks(&chunk[16..])?;
@@ -898,13 +910,47 @@ impl SkaterProfile {
                 if valid[0] == 0 {
                     return Ok(None);
                 }
-                return CacRecord::parse(r.tuple()?).map(Some);
+                let native = r.tuple()?;
+                let mut record = CacRecord::parse(native)?;
+                // Bind the extension to this exact record. A save written by an
+                // older executable must never resurrect a stale outfit.
+                if let Some(extra) = self.leaf("SK82_PC", EXTENDED_RECIPE)?
+                    && extra.version == 1
+                    && let [key, recipe] = extra.tuples.as_slice()
+                    && key.as_slice() == native_crc(native).to_be_bytes()
+                    && (NATIVE_RECIPE_BYTES + 1..=MAX_PC_RECIPE).contains(&recipe.len())
+                {
+                    record.data.recipe.clone_from(recipe);
+                }
+                return Ok(Some(record));
             }
         }
         Ok(None)
     }
     pub fn set_cac_record(&mut self, record: &CacRecord) -> Result<()> {
-        let encoded = record.encode()?;
+        // Keep the console tuple bounded. The closet and customization
+        // suffix always stay intact, even for heavily layered outfits.
+        let extended = record.data.recipe.len() > NATIVE_RECIPE_BYTES;
+        let encoded = if extended {
+            if record.data.recipe.len() > MAX_PC_RECIPE {
+                return Err(ProfileError("oversized PC appearance recipe"));
+            }
+            let mut fallback = record.clone();
+            let mut recipe = crate::recipe::CharacterRecipe::parse(&record.data.recipe)
+                .map_err(|_| ProfileError("invalid extended appearance recipe"))?;
+            recipe.has_customizations = false;
+            recipe.customizations = None;
+            fallback.data.recipe = recipe.encode()
+                .map_err(|_| ProfileError("invalid base outfit"))?;
+            if fallback.data.recipe.len() > NATIVE_RECIPE_BYTES {
+                // As with a new character, older clients can rebuild from the closet.
+                fallback.data.recipe.clear();
+            }
+            fallback.encode()?
+        } else {
+            record.encode()?
+        };
+        let key = native_crc(&encoded);
         let mut found = false;
         for chunk in self.chunks.iter_mut().skip(1) {
             if read32(chunk, 0)? != name_hash("CAC") {
@@ -962,6 +1008,12 @@ impl SkaterProfile {
                 name_hash("CAC"),
                 &leaf_chunk(name_hash("CACBackEnd::Data"), 7, &tuples),
             ));
+        }
+        if extended {
+            self.set_leaf("SK82_PC", &["CAC"], EXTENDED_RECIPE, 1,
+                &[key.to_be_bytes().to_vec(), record.data.recipe.clone()])?;
+        } else if self.leaf("SK82_PC", EXTENDED_RECIPE)?.is_some() {
+            self.set_leaf("SK82_PC", &["CAC"], EXTENDED_RECIPE, 1, &[vec![0]])?;
         }
         Ok(())
     }
@@ -1263,17 +1315,21 @@ mod display_tests {
         }}
     }
     #[test]
-    fn gameplay_modes_keep_puddle_physics_and_read_earlier_saves() {
+    fn gameplay_modes_keep_weather_preferences_and_read_earlier_saves() {
         let mut earlier = SkaterProfile::new_empty();
         earlier.chunks.push(nested_chunk(name_hash("SK82_PC"),
             &leaf_chunk(name_hash("SK82_PC::GameplayModes"), 1, &[vec![1], vec![2], vec![3], vec![4]])));
         let modes = earlier.gameplay_modes().unwrap();
         assert!(!modes.puddle_physics);
+        assert!(!modes.instant_snow_cover);
         assert!(!modes.online_speed);
         assert!(modes.shuv_bounce);
         assert_eq!(modes.rain_volume, 4);
         for puddle_physics in [true, false] {
-            let modes = PcGameplayModes { puddle_physics, online_speed: !puddle_physics, shuv_bounce: !puddle_physics, ..PcGameplayModes::default() };
+            let modes = PcGameplayModes {
+                puddle_physics, instant_snow_cover: !puddle_physics, online_speed: !puddle_physics,
+                shuv_bounce: !puddle_physics, ..PcGameplayModes::default()
+            };
             let mut profile = SkaterProfile::new_empty();
             profile.set_gameplay_modes(modes).unwrap();
             let profile = SkaterProfile::parse(&profile.encode().unwrap()).unwrap();

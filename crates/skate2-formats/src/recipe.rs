@@ -100,6 +100,21 @@ impl CharacterRecipe {
 
     /// CACPartDB embeds a complete recipe before its aligned string/part tables.
     pub fn parse_prefix(bytes: &[u8]) -> Result<(Self, usize), CharacterRecipeError> {
+        Self::read_prefix(bytes, false)
+    }
+
+    /// Reads the retail Skate 3 fallback recipe's geometry and version-6 appearance.
+    /// The rest of the fixed-size fallback buffer belongs to Skate 3.
+    pub fn parse_skate3_fallback(bytes: &[u8]) -> Result<Self, CharacterRecipeError> {
+        let payload = bytes.get(16..).ok_or(CharacterRecipeError::Truncated {
+            offset: 0,
+            needed: 16,
+        })?;
+        let (recipe, _) = Self::read_prefix(payload, true)?;
+        Ok(recipe)
+    }
+
+    fn read_prefix(bytes: &[u8], skate3_fallback: bool) -> Result<(Self, usize), CharacterRecipeError> {
         let mut reader = Reader::new(bytes);
         let version = reader.u32()?;
         if version != CHARACTER_RECIPE_VERSION {
@@ -158,17 +173,26 @@ impl CharacterRecipe {
         }
 
         let customizations = if reader.u8()? != 0 {
-            Some(CharacterCustomizations::read(&mut reader)?)
+            Some(if skate3_fallback {
+                CharacterCustomizations::read_skate3_fallback(&mut reader)?
+            } else {
+                CharacterCustomizations::read(&mut reader)?
+            })
         } else { None };
-        reader.align_four()?;
-        let body_size = reader.position;
-        let packed_size = reader.u32()?;
-        if usize::try_from(packed_size).ok() != Some(body_size) {
-            return Err(CharacterRecipeError::SizeMismatch {
-                recorded: packed_size,
-                actual: body_size,
-            });
-        }
+        let packed_size = if skate3_fallback {
+            0
+        } else {
+            reader.align_four()?;
+            let body_size = reader.position;
+            let packed_size = reader.u32()?;
+            if usize::try_from(packed_size).ok() != Some(body_size) {
+                return Err(CharacterRecipeError::SizeMismatch {
+                    recorded: packed_size,
+                    actual: body_size,
+                });
+            }
+            packed_size
+        };
         Ok((Self {
             version,
             schema_name,
