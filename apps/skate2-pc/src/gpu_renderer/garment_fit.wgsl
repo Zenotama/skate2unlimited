@@ -130,6 +130,19 @@ fn cuff_height(x:f32)->f32 {
     return select(select(0.,.21,level==1.),select(.34,.50,level==3.),level>=2.);
 }
 
+// Long pants only. The knee and lower thigh stay in anatomical space.
+// Distribute take-up over the rise, with short eased ends and a constant
+// slope in between. Even at maximum sag the rows keep over 35% spacing.
+// Stop just below the strap so that the rim and belt move together.
+fn denim_travel(y:f32, rim:f32)->f32 {
+    let span=rim-.058-.626;
+    let ease=.067;
+    let t=clamp(y-.626,0.,span);
+    let lo=max(0.,ease-t);
+    let hi=max(0.,t-span+ease);
+    return clamp((t-.5*ease+(lo*lo-hi*hi)/(2.*ease))/(span-ease),0.,1.);
+}
+
 fn fit_pants(source:vec3<f32>,uv:vec2<f32>)->vec3<f32> {
     if stamp.custom[20].w==9. {
         let layer=stamp.custom[20];
@@ -306,10 +319,10 @@ fn fit_pants(source:vec3<f32>,uv:vec2<f32>)->vec3<f32> {
     let slim=cut==1.;
     let sag=max(0.,-waist.x);
     let cuff_y=cuff_height(bind.x);
-    // Long pants retain the native articulation through the top of
-    // the knee, independent of cuff selection. Only compress the thigh
-    // above it. The 290 mm ramp remains monotone over 161 mm of sag.
-    let travel=select(smoothstep(.56,.85,bind.y),smoothstep(.105,.69,bind.y),shorts && waist.x<0.);
+    var travel=smoothstep(.56,.85,bind.y);
+    if sag>0. {
+        travel=select(denim_travel(bind.y,waist.y),smoothstep(.105,.69,bind.y),shorts);
+    }
     // Keep the cuff anchored. Take up slack over the shin, tapering off
     // before the knee. Expand around each leg axis, never the body origin.
     let y=bind.y+waist.x*travel;
@@ -460,7 +473,10 @@ fn fitted_world(position:vec3<f32>,bind:vec3<f32>,fit:vec3<f32>,
     // In a crouch, sampling the original (unlowered) denim height gives
     // adjacent rows opposite weights and folds the liner through the belt.
     let drop=select(0.,smoothstep(.005,.135,-waist.x),waist.w==1.);
-    let seam=1.-smoothstep(.0,mix(.086,.136,drop),abs(fit.x));
+    // Only widen the blend across the sewn gusset. Above it the leg
+    // must have the same influence as the fixed liner at this height.
+    let gusset=drop*select(1.-smoothstep(.744,.837,fit.y),1.,twist.z==2.);
+    let seam=1.-smoothstep(.0,mix(.086,.136,gusset),abs(fit.x));
     let opposite=select(leg.x,leg.y,left);
     let far_joint=select(opposite,select(twist.x,twist.y,left),select(twist.x,twist.y,left)>0.);
     let far_weight=select(255u,179u,opposite>0.);
@@ -468,7 +484,7 @@ fn fitted_world(position:vec3<f32>,bind:vec3<f32>,fit:vec3<f32>,
         vec4<u32>(u32(max(1.,far_joint)-1.),hips,hips,u32(max(1.,opposite)-1.)));
     // Identify the sewn bridge before moving it. A low waist can otherwise
     // put the entire first row below the bilateral blend, tearing it wide.
-    let saddle=mix(smoothstep(.60,.80,fit.y),smoothstep(.595,.752,bind.y),drop);
+    let saddle=mix(smoothstep(.60,.80,fit.y),smoothstep(.595,.752,bind.y),gusset);
     let inner=seam*saddle;
     let bilateral=mix(leg_pose,other,select(0.,.5*inner,far_joint>0.));
     let rear=1.-smoothstep(-.097,.068,fit.z);
@@ -493,6 +509,18 @@ fn fitted_world(position:vec3<f32>,bind:vec3<f32>,fit:vec3<f32>,
         let lost=clamp(target_len/max(.001,length(radial))-1.,0.,.44);
         let support=4.*anchor*(1.-anchor)*(.90-.57*inner);
         anchored+=vec4<f32>(radial*(lost*support),0.);
+        // On a bent hip the front of a fitted leg can fold inward directly
+        // under the strap. Recover the missing arc at the anatomical crease,
+        // measured from relative rotations so translation cannot puff it up.
+        if waist.w==1. && twist.z==1. {
+            let swing=(leg_pose.xyz-socket.xyz)-(torso.xyz-root.xyz);
+            let flex=smoothstep(.035,.128,length(swing));
+            let front=smoothstep(.018,.093,fit.z);
+            let crease=smoothstep(.764,.882,fit.y)*(1.-smoothstep(.882,.976,fit.y));
+            let panel=smoothstep(.028,.072,waist.z-fit.y);
+            let lift=.016*flex*front*crease*panel;
+            anchored+=vec4<f32>(radial*(lift/max(.080,length(radial))),0.);
+        }
     }
     // The same rest-pose rows always retain the authored knee weights.
     // The anatomical thigh/seat binding takes over above the joint.

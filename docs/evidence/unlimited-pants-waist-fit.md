@@ -46,3 +46,18 @@ On plaid OuterTorso a91ec5e3b9cf11fa, the shadow diagnostic showed no cascade tr
 In the shared Windows Vulkan test directory, compare runtime/fit-loop-shirtvan with fit-loop-shirtnew and fit-loop-shirtambient with fit-loop-ambientnew at 185 completions, Waterfront, Dynamic 23:00. The shelf and heavy band disappear. A fine fabric seam remains. Character, fitted caster and final-pass WGSL validated separately.
 
 The fit-loop-cuffjump capture (hippy-spin at completion 313, Skate 2 physics, 15:00) shows the dark lining of both mid-calf cuffs against the sky with no through-hole in this pose. The complete pants and shirt catalog was not surveyed.
+
+## 2026-12-16 Upper thigh with a lowered waistband
+
+This is a PC fit adjustment. No animation, bone matrix, body slider or physics input changed. The earlier long-pants travel ramp consumed 159.5 mm in a 290 mm region on the fitted jeans. Around 705 mm it left only 17.5% of the original vertical spacing. Lowering the waist carried the upper-thigh fabric toward the knee even with the hips fixed.
+
+For long pants below their authored height, keep vertical travel zero up to 626 mm. Ease in and out over 67 mm at each end with a linear middle. End the ramp 58 mm below the authored top. The wider two-leg blend still supports the lowered crotch and now fades back to the liner's width by 837 mm. These are fit choices, not recovered game constants. The full-height vertical travel curve, cuff levels, elastic and shorts remain unchanged. On slim jeans only, a separate correction restores up to 16 mm of material over the front hip crease. It uses relative joint motion about the socket and fades away before the belt. A uniform translation produces no lift.
+
+Validation on the native release using scratch saves and Vulkan
+
+- Compared crouches at Waterfront with right stick Y -32767 from frame 160, captured at 298. In the initial fit pass the fitted model a73c86be25b7126d was checked at waist 0, 0.5 and 1 on Skate 2 physics and 0 on Skate 3 physics. At frames 277 and 278 all twelve adjusted-pose trace lines matched between old and new for each pair. They also matched between 0 and 1 on Skate 2. The trace includes hip data, not every skinning matrix.
+- In a GPU probe of the shipping denim_travel function, swept 420 through 1020 mm in 1 mm steps across seven distinct long-pants rim heights at minimum waist. Adjacent rows retained at least 39.5% spacing. The fitted 705 mm row ended at 677.56 mm instead of 625.25 mm. Fixed-region travel and belt position errors stayed below 0.001 mm. Character and fitted shadow programs both passed standalone Naga validation.
+- The first scratch profile substitutions changed the wrong field and showed invalid materials. Excluded these runs. Use the marker layout in skate2-formats recipe/customizations.rs, key at byte 0, value at 4, model ID at 28. A cuff marker on its own does not load the Leg mesh. Use a saved cuffed outfit so the knee-down component is in the recipe.
+- Inspected uncuffed standing and takeoff frames in the first fit pass. After the crease adjustment, checked two saved mid-calf cuffed outfits at 3440 by 1440. The fitted jeans at 85% in frame 177 and Denim Pirate (dda123e20d7d7eb8) at minimum in frame 180 had continuous covered legs. Repeated the deep crouch at both stops under Skate 2 and at minimum under Skate 3. No full clothing catalog sweep or exact reproduction of the user's camera and slider combination.
+
+Release SHA-256 940C028A82C9F69B9542826EC5AF3B466C620B99EFC303CAC63605D648AAEE57. Rollback skate2-pc.pre-risebend.bak. No companion data changes.
