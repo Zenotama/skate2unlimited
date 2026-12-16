@@ -1,0 +1,253 @@
+use skate2_formats::render::{
+    DrawIndexedParameters, NativeMeshGeometry, NativeVertexAttribute, NativeVertexAttributeValues,
+    PRIMITIVE_TYPE_TRIANGLE_LIST, VERTEX_FORMAT_FLOAT2, VERTEX_FORMAT_SHORT4N,
+    VERTEX_FORMAT_UBYTE4, VertexSemantic,
+};
+
+pub const ATLAS_SIDE: usize = 256;
+pub const ATLAS_BYTES: usize = ATLAS_SIDE * ATLAS_SIDE * 4;
+pub const DONOR_ATLAS_SIDE: usize = 1024;
+
+#[derive(Clone, Copy)]
+enum Material {
+    Rubber,
+    Shell,
+    Metal,
+    Bevel,
+    Black,
+    Pearl,
+    Blue,
+    Accent,
+    Display,
+    Keys,
+    SkateBody,
+    SkateBezel,
+}
+
+impl Material {
+    fn uv(self, u: f32, v: f32, donor: bool) -> [f32; 2] {
+        let (x, y) = match self {
+            Self::SkateBody => return [(0.5 + 1023. * u) / 1024., (1023.5 - 511. * v) / 1024.],
+            Self::SkateBezel => return [(512.5 + 511. * u) / 1024., (383.5 - 383. * v) / 1024.],
+            Self::Display => (8.5 + 159. * u, 119.5 - 79. * v),
+            Self::Keys => (8.5 + 159. * u, 215.5 - 79. * v),
+            _ => (16. + 32. * self as u8 as f32, 16.),
+        };
+        let dimension = if donor { 512. } else { ATLAS_SIDE as f32 };
+        [x / dimension, y / dimension]
+    }
+}
+
+#[derive(Default)]
+struct Mesh {
+    positions: Vec<[f32; 3]>,
+    uv: Vec<[f32; 2]>,
+    indices: Vec<u32>,
+    joints: Vec<[u8; 4]>,
+    joint: u8,
+    donor: bool,
+}
+
+impl Mesh {
+    fn vertex(&mut self, p: [f32; 3], t: [f32; 2]) -> u32 {
+        let index = self.positions.len() as u32;
+        // The stock defaultcharacter vertex shader decodes POSITION0 as
+        // position * 2 + (0, 0.8, 0), including on a rigid palette joint.
+        self.positions
+            .push([p[0] * 0.5, p[1] * 0.5 - 0.4, p[2] * 0.5]);
+        self.uv.push(t);
+        self.joints.push([self.joint, 0, 0, 0]);
+        index
+    }
+
+    /// Rounded corners and bevels are geometry. Each ring faces the same way.
+    fn rounded(
+        &mut self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        radius: f32,
+        bottom: f32,
+        top: f32,
+        bevel: f32,
+        edge: Material,
+        face: Material,
+    ) {
+        let points = 20;
+        let tiers = [
+            (bottom, bevel),
+            (bottom + bevel, 0.),
+            (top - bevel, 0.),
+            (top, bevel),
+        ];
+        let mut rings = [[0; 20]; 4];
+        for (j, (z, inset)) in tiers.into_iter().enumerate() {
+            for corner in 0..4 {
+                let cx = x + if corner == 0 || corner == 3 {
+                    w / 2. - radius
+                } else {
+                    radius - w / 2.
+                };
+                let cy = y + if corner < 2 {
+                    h / 2. - radius
+                } else {
+                    radius - h / 2.
+                };
+                for step in 0..5 {
+                    let t = (corner as f32 + step as f32 / 4.) * std::f32::consts::FRAC_PI_2;
+                    let px = cx + (radius - inset) * t.cos();
+                    let py = cy + (radius - inset) * t.sin();
+                    let tex = if j == 3 { face } else { edge };
+                    let uv = tex.uv((px - x) / w + 0.5, (py - y) / h + 0.5, self.donor);
+                    rings[j][corner * 5 + step] = self.vertex([px, py, z], uv);
+                }
+            }
+        }
+        for j in 0..3 {
+            for i in 0..points {
+                let next = (i + 1) % points;
+                let [a, b, c, d] = [
+                    rings[j][i],
+                    rings[j][next],
+                    rings[j + 1][next],
+                    rings[j + 1][i],
+                ];
+                self.indices.extend([a, b, c, a, c, d]);
+            }
+        }
+        for ring in [0, 3] {
+            for i in 1..points - 1 {
+                let [a, b, c] = [rings[ring][0], rings[ring][i], rings[ring][i + 1]];
+                self.indices
+                    .extend(if ring == 0 { [a, c, b] } else { [a, b, c] });
+            }
+        }
+    }
+
+    fn key(&mut self, x: f32, y: f32, w: f32, h: f32, material: Material) {
+        self.rounded(
+            x,
+            y,
+            w,
+            h,
+            0.001,
+            0.003,
+            0.006,
+            0.0006,
+            Material::Black,
+            material,
+        );
+    }
+
+    fn finish(self) -> NativeMeshGeometry {
+        let weights = vec![[255, 0, 0, 0]; self.positions.len()];
+        NativeMeshGeometry {
+            positions: self.positions,
+            attributes: vec![
+                NativeVertexAttribute {
+                    semantic: VertexSemantic::TextureCoordinate(0),
+                    original_format: VERTEX_FORMAT_FLOAT2,
+                    values: NativeVertexAttributeValues::Float2(self.uv),
+                },
+                NativeVertexAttribute {
+                    semantic: VertexSemantic::BlendWeight(0),
+                    original_format: VERTEX_FORMAT_UBYTE4,
+                    values: NativeVertexAttributeValues::UnsignedByte4(weights),
+                },
+                NativeVertexAttribute {
+                    semantic: VertexSemantic::BlendIndices(0),
+                    original_format: VERTEX_FORMAT_UBYTE4,
+                    values: NativeVertexAttributeValues::UnsignedByte4(self.joints),
+                },
+            ],
+            draws: vec![DrawIndexedParameters {
+                primitive_type: PRIMITIVE_TYPE_TRIANGLE_LIST,
+                base_vertex_index: 0,
+                start_index: 0,
+                index_count: self.indices.len() as u32,
+            }],
+            indices: self.indices,
+            position_format: VERTEX_FORMAT_SHORT4N,
+        }
+    }
+}
+
+pub fn geometry(donor: bool) -> NativeMeshGeometry {
+    use Material::*;
+    let mut mesh = Mesh {
+        donor,
+        ..Mesh::default()
+    };
+    // 130 x 59 x 22 mm closed, with the trackball and four surrounding keys.
+    mesh.rounded(
+        0., 0., 0.130, 0.059, 0.017, -0.014, 0.002, 0.003, Rubber, Shell,
+    );
+    mesh.rounded(
+        0.,
+        0.,
+        0.127,
+        0.056,
+        0.015,
+        0.001,
+        0.004,
+        0.001,
+        Bevel,
+        if donor { SkateBody } else { Metal },
+    );
+    if !donor {
+        mesh.rounded(
+            0., 0., 0.085, 0.047, 0.003, 0.003, 0.005, 0.0005, Black, Keys,
+        );
+        mesh.rounded(
+            0.051, 0., 0.012, 0.012, 0.006, 0.004, 0.009, 0.0017, Bevel, Pearl,
+        );
+        mesh.rounded(
+            -0.050, 0., 0.014, 0.014, 0.0065, 0.004, 0.007, 0.0015, Bevel, Rubber,
+        );
+        mesh.key(-0.050, 0., 0.011, 0.003, Shell);
+        mesh.key(-0.050, 0., 0.003, 0.011, Shell);
+        for (x, color) in [(-0.049, Black), (0.049, Shell)] {
+            mesh.key(x, 0.014, 0.010, 0.0055, color);
+            mesh.key(
+                x,
+                -0.014,
+                0.010,
+                0.0055,
+                if x > 0. { Accent } else { color },
+            );
+        }
+    }
+    mesh.rounded(
+        -0.044, 0.011, 0.011, 0.011, 0.004, -0.015, -0.011, 0.001, Bevel, Black,
+    );
+    mesh.rounded(
+        -0.033, 0.011, 0.004, 0.004, 0.0015, -0.015, -0.013, 0.0007, Shell, Pearl,
+    );
+    mesh.rounded(
+        0., 0.016, 0.014, 0.014, 0.006, 0.004, 0.010, 0.001, Bevel, Metal,
+    );
+
+    mesh.joint = 1;
+    mesh.rounded(
+        0.,
+        0.032,
+        0.088,
+        0.049,
+        0.006,
+        0.0055,
+        0.011,
+        0.0016,
+        Shell,
+        if donor { SkateBezel } else { Metal },
+    );
+    if !donor {
+        mesh.rounded(
+            0., 0.032, 0.080, 0.041, 0.003, 0.010, 0.012, 0.0005, Black, Black,
+        );
+    }
+    mesh.rounded(
+        0., 0.032, 0.069, 0.033, 0.0008, 0.0115, 0.0124, 0.0003, Blue, Display,
+    );
+    mesh.finish()
+}
