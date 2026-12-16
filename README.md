@@ -12,6 +12,8 @@ Skate 2 Unlimited is based on the [Skate 2 Rust Port](https://github.com/skate67
 
 Online play is disabled until Unlimited has its own server. Open **Skate.Reel** from the main menu to browse local replays and photos.
 
+Hold **LB** in gameplay to pull out a T-Mobile Sidekick 3 and release it to put the phone away. The skater glances down and uses both free hands, or the free hand when carrying the deck. Unlimited includes a handset model with built-in artwork and swivel sounds. Install the optional local `custom/Sidekick Skate 1.big` companion beside the executable to use Skate 1's handset textures and swivel sounds.
+
 ### Mods from my previous build
 
 These features were mods I made for the rust port. I used an ASI loader and had each of these as separate modules in ASI format that could plug into the game and add to the code without touching the exe directly. This fork is doing direct exe editing instead, so that when the port gets updated it's easier to compare and I don't have a million individual modules to update and test if they broke or not.
@@ -21,7 +23,7 @@ Some mods require companion `.big` files that I can’t host directly on GitHub.
 | Mod | What it adds |
 | --- | --- |
 | **Skate 1 San Vanelona** | The first game's city with its Own the Spot challenges, Party Play, map settings and selectable Skate 1, Skate 2 or mixed pedestrians and traffic. In supported areas, **Time Travel** in the cell phone swaps cities without a loading screen and keeps you on or off the board. |
-| **HUD** | Widescreen HUD positioning, selectable Skate 1, Skate 2, Skate 3, Compact and Minimalist layouts, independent radar or map selection, and alternate menu themes. |
+| **HUD** | Optional widescreen HUD placement at the edges of the display. |
 | **Skate Lighting** | In-game controls for lighting and post-processing. |
 | **Custom Graphics** | Four local image slots for compatible decks, apparel and tattoos. **Graphic Adjust** moves, scales and rotates logos. Compatible clothing can carry one graphic per placement. Skate 2 logos, Skate 3 logos and custom graphics have separate lists. |
 | **Tattoos** | A Body Mods editor with move, scale and rotate controls, one design per placement, and separate face, neck and hand slots. Design pools include Skate 2 and Skate 3 art, logos and custom graphics. |

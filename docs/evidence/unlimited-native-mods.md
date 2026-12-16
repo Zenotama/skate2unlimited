@@ -1,5 +1,7 @@
 # Skate 2 Unlimited source ports
 
+See the [Skate 3 Community Edition comparison](unlimited-skate3-community-edition.md) for release-specific references on garment fitting, map collision, lighting, physics and replay testing.
+
 ## Skate 2 Beta Wardrobe
 
 The local wardrobe archive contains a combined Create-a-Skater catalog, a signature of the stock catalog, and display metadata keyed by model and material IDs. The native loader uses those same inputs as the v0.3.7 ASI. The editor lists the beta merchandise separately and uses the original editor actions and thumbnail renderer.
@@ -225,15 +227,9 @@ All 18 mods in the preserved installation have native ports. Their companion arc
 - Gameplay networking is disabled by a shared build policy. Sign-in returns before reading a server address or opening a connection, the in-game Online Hub stays closed, and both server launchers refuse to host. The main menu opens local Skate.Reel footage directly. Career, Free Skate and local Party Play remain available.
 - The Windows release test used the installed companions and a disposable profile with a saved Matrix Plaza replay and a loopback server address. The test opened the replay list, switched to Photos and back, and returned to the main menu. A matchmaking diagnostic was rejected and the listener recorded zero connections. Both the game's `--server` command and the standalone server returned a failure status with the offline message. A scratch replay with malformed metadata also allowed a return from the footage browser to the main menu.
 
-### No Pants
+### Underwear
 
-The optional local `No Pants.big` contains the replacement male lower-body mesh at LOD 0 and LOD 2. Edit Skater offers **None** in Bottoms when the pack is mounted. The option uses its own saved model ID, with the stock Retro Shorts as the fallback when the companion is absent. The male skin atlas and bind pose come from the selected leg model.
-
-The mesh retains the measured waist and thigh seam positions and skin weights. Gameplay reads the native scoring output on completed physics ticks. At a multiplier of 3× or higher, the mesh progressively blends to its raised shape and its acceleration-driven sway reduces. Dropping below 3× reverses the blend. Replay archives store the pose per frame, and earlier versions remain readable.
-
-The male Bottoms route selected and saved the option, and reopening the editor showed it equipped. The female Bottoms route omitted it. A waterfront run from the edited save used the game's scoring override on a scratch disc extraction and reached the fully raised shape after 17 simulation ticks. The motion tests cover the reverse transition, reduced sway, and a teleport reset. The revised mesh uses the stock bare-torso and thigh boundaries, including their skin weights, normals and diffuse UVs. The interior uses a continuous patch of the stock skin atlas and authored tangent frames in both poses. The new surface leaves its decal UVs closed so the skin shader does not sample unrelated tattoo art. The neighboring stock meshes keep their original decals.
-
-The revised archive was checked from the installed Skate2New executable with its usual companion archives and copied mod preferences. Waterfront captures at simulation tick 205 showed the rear crease was gone. High-speed wipeout captures at tick 348 showed the fitted mesh in both relaxed and raised poses. The native scoring override held 3× in the raised runs. Its trace reached the raised pose at tick 17. A shallow tonal transition at the waist can remain visible under hard lighting.
+The male skater wears the [same boxer layer](unlimited-pants-waist-fit.md) with Bottoms set to None and under adjustable jeans and shorts. Removed the optional body archive loader, reveal toggle and multiplier animation. Older saves keep their wearable item ID and default to fabric.
 
 ## Native mod expansion
 
@@ -244,3 +240,12 @@ The revised archive was checked from the installed Skate2New executable with its
 | Graphics and tattoos | The original four save slots store 256×128 BC3 with transparent padding. GIFs import frame zero. Appearance recipes carry a reduced-size representation through the stock serialization path. Tattoo placement covers ten regions. Extra regions use skin texture patches and depend on the skater mesh UVs, so larger hand art needs a surface and atlas pass before a higher-resolution gallery would help. |
 | October content | Beta Audio applies world replacements at startup. The callout mod listens to scoring events and plays success or opponent cues without modifying contest points. Each restored activity needs its own authored data and progression wiring. MondoCorp's door hull, state and unlock movie are separate companion records under Cut Activities. |
 | Other customization | The original paper-map HUD and Skate 3 menu previews are separate experiments from the installed HUD. Hair, Hoodie and both Wardrobes use catalog and recipe metadata, so import coverage and validation are the extension points. Animations owns the gesture catalog and preview rotation, while its playback runs through the selected physics mode. Board Size changes board-part transforms and can still intersect the couch at extreme preview angles. Revert Pop feedback listens to the existing physics result. Beta Skate Profile draws from shared statistics and a cached portrait. |
+
+### Mini Mega Redux Time Travel with Skate 3 physics, 2026-12-15
+
+The PC collision adapter rejected a collapsed triangle in the imported San Vanelona terrain. On the previous release two controlled Skate 2 to Skate 1 transfers stopped at ticks 534 and 535 with `Invalid host native triangle`. The trace for the corrected build records one collapsed face out of 15,075 in mesh 1 of operation 4, collision root 1. The alternate terrain export now compacts finite zero-plane faces and their contact features together after native topology validation, before partitioning either the initial world or streamed cache. The original Skate 2 queries and imported archive are untouched. A teleport also joins pending terrain work before choosing whether the current slot owners need an inline rebuild.
+
+There was a second, independent problem. The landmark survey covers near-detail archive meshes that the live pool did not publish. At (458.71732, 113.65111, -834.99316) the archive contained upward-facing surfaces at Y 113.60217 and 112.62808. The live triangle dump had neither. Both physics modes fell below the city at this point. On entry to Skate 1 the PC port now verifies landmark support after streaming. An unsupported mapped footprint can move to the nearest paired survey cell within 20 m in 3D with support at the center and four offsets. If no such cell exists, the original landing remains. This does not reconstruct missing parts of the imported map.
+
+The release check used a scratch save, the two linked retail data sources and the 17 installed custom archives. To reproduce use `--live-skating --live-controls-demo main-menu-gameplay --live-completions 900` with `SKATE2_DIAGNOSTIC_PHYSICS=Skate3`, `SKATE2_DIAGNOSTIC_TRAVEL_TICK=1180`, `SKATE2_DIAGNOSTIC_TRAVEL=1155.936,98.98,-373.109,0`, `SKATE2_DIAGNOSTIC_HOLD=lb:110:205:30;b:122:205:5` and `SKATE2_TRACE_TIME_TRAVEL=1`. The release landed at (462.71848, 101.672005, -842.99896) and returned on board to Skate 2. Isolated Rust checks also verified feature pairing, thin faces, retention of invalid inputs for validation and the supported replacement on the captured terrain.
+A second Skate 3 physics round trip from (1165.5951, 86.672, -375.6968) kept its exact supported landing and completed 900 ticks without redirection.
