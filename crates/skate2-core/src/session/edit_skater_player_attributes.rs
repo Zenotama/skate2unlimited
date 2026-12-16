@@ -119,10 +119,9 @@ fn apply_character_data(
         .retained_animation()
         .map_err(|e| e.to_string())?
         .ok_or("Actor SkaterAnim unavailable")?;
-    animation
-        .lock()
-        .map_err(|_| "Actor animation lock poisoned")?
-        .try_set_character_data(u32::from(!regular), gestures, pro)
+    let mut animation=animation.lock().map_err(|_| "Actor animation lock poisoned")?;
+    animation.set_local_style(player==0 && character==u64::MAX);
+    animation.try_set_character_data(u32::from(!regular), gestures, pro)
         .map_err(str::to_owned)?;
     Ok(())
 }

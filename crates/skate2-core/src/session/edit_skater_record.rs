@@ -108,11 +108,17 @@ pub(crate) fn limb_models(db: &CacPartDb, slot: u8, is_male: bool, material: u64
 /// GetDefaultPartID82b68f78: first matching gender/default, then first
 /// default wear style within the same gender/group; original part fallback.
 pub(crate) fn default_part(db: &CacPartDb, slot: u8, is_male: bool) -> Option<&CacPart> {
+    default_part_matching(db, slot, is_male, |_| true)
+}
+
+pub(crate) fn default_part_matching(
+    db: &CacPartDb, slot: u8, is_male: bool, allowed: impl Fn(&CacPart) -> bool,
+) -> Option<&CacPart> {
     let gender = index(db, if is_male { "male" } else { "female" });
     let male = index(db, "male");
     let female = index(db, "female");
     let p = db.parts_in_slot(slot).find(|p| {
-        truth(p.default)
+        allowed(p) && truth(p.default)
             && (p.attributes[GENDER] == gender
                 || (p.attributes[GENDER] != male && p.attributes[GENDER] != female))
     })?;
@@ -123,7 +129,7 @@ pub(crate) fn default_part(db: &CacPartDb, slot: u8, is_male: bool) -> Option<&C
     Some(
         db.parts_in_slot(slot)
             .find(|q| {
-                q.attributes[GENDER] == p.attributes[GENDER]
+                allowed(q) && q.attributes[GENDER] == p.attributes[GENDER]
                     && group(q) == g
                     && truth(q.default_wear_style)
             })
@@ -172,6 +178,31 @@ pub(crate) fn wear_part(
     {
         return Err("CAC inventory capacity reached".into());
     }
+    if slot == 23 && previous != next {
+        if db.find(23, previous.model, previous.material).is_some_and(|p| crate::hoodie::is_shirt(db, p)) {
+            let mut custom = CharacterCustomizations::parse_prefix(record.customizations_bytes()?)?.0;
+            crate::hoodie::remember_colour(&mut custom, previous);
+            record.replace_customizations(&custom.encode()?)?;
+        }
+        // Retain the roll when switching open/closed on the same garment.
+        // A different item must not inherit saved global adjustment rows.
+        let group = crate::ui::edit_skater::wear_style_group(choice);
+        let same_family = group != MISSING && db.find(23, previous.model, previous.material)
+            .is_some_and(|p| crate::ui::edit_skater::wear_style_group(p) == group);
+        if !same_family || !crate::hoodie::supports_sleeves(db, choice) {
+            let mut custom = CharacterCustomizations::parse_prefix(record.customizations_bytes()?)?.0;
+            let count = custom.colours.len();
+            custom.colours.retain(|c| !crate::appearance_finish::outer_fit(c));
+            if custom.colours.len() != count {
+                record.replace_customizations(&custom.encode()?)?;
+            }
+        }
+    }
+    if slot == crate::pants_fit::PANTS && previous != next && record.data.is_male {
+        let mut custom = CharacterCustomizations::parse_prefix(record.customizations_bytes()?)?.0;
+        crate::pants_fit::reset_fit(&mut custom, next.model);
+        record.replace_customizations(&custom.encode()?)?;
+    }
     record.owned_parts[slot] = owned;
     record.installed_parts[slot] = next;
     record.rebuild_unused_owned_slots(invalid)?;
@@ -181,7 +212,7 @@ pub(crate) fn wear_part(
 pub(crate) fn can_remove_part(slot: u8) -> bool {
     matches!(
         slot,
-        2 | 4 | 6 | 9 | 10 | 14 | 16 | 17 | 18 | 20 | 21 | 22 | 23 | 24 | 25
+        2 | 4 | 5 | 6 | 7 | 9 | 10 | 14 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23 | 24 | 25
     )
 }
 /// Removals use ExchangePart, not invalid WearPart.
@@ -205,7 +236,12 @@ pub(crate) fn remove_part(record: &mut CacRecord, db: &CacPartDb,
             .or_else(|| part(db, &undo.installed_parts, 23))
     } else { None };
     exchange_empty_part(record, slot)?;
-    if let Some(replacement) = replacement { wear_part(record, db, replacement)?; }
+    if let Some(replacement) = replacement {
+        wear_part(record, db, replacement)?;
+        let mut custom = CharacterCustomizations::parse_prefix(record.customizations_bytes()?)?.0;
+        crate::hoodie::pin(&mut custom, Some(CacPartId::invalid()));
+        record.replace_customizations(&custom.encode()?)?;
+    }
     Ok(())
 }
 
@@ -336,7 +372,15 @@ pub(crate) fn fresh_record(
     vault: &Arc<AttributeRuntimeVault>,
     is_male: bool,
 ) -> RecordResult<CacRecord> {
-    let installed = default_parts(db, is_male);
+    fresh_record_with_parts(db, vault, is_male, default_parts(db, is_male))
+}
+
+pub(crate) fn fresh_record_with_parts(
+    db: &CacPartDb,
+    vault: &Arc<AttributeRuntimeVault>,
+    is_male: bool,
+    installed: [CacPartId; 26],
+) -> RecordResult<CacRecord> {
     let mut custom = CharacterCustomizations {
         is_male,
         colour_capacity: 12,
@@ -466,6 +510,8 @@ pub(crate) fn switch_gender(
         custom.is_male = defaults.is_male;
         custom.colours.retain(|colour| {
             crate::beta_piercings::is_marker(colour) || crate::hoodie::is_shirt_note(colour)
+                || crate::appearance_finish::is_marker(colour) || crate::pants_fit::is_marker(colour)
+                || crate::belts::is_marker(colour)
         });
         custom.colours.extend(defaults.colours);
         custom.colour_capacity = custom.colour_capacity.max(custom.colours.len() as u32);
@@ -510,12 +556,12 @@ fn outfit_id(b: &[u8], n: usize) -> CacPartId {
     }
 }
 /// Outfit::Set82b6ab70 / Serialize82b64b68: packed size17060, no SIMD padding.
-fn store_outfit(record: &mut CacRecord, index: usize) -> RecordResult<()> {
+pub(crate) fn store_outfit(record: &mut CacRecord, index: usize) -> RecordResult<()> {
     let (c, _) = CharacterCustomizations::parse_prefix(record.customizations_bytes()?)?;
     if c.morph_bits.len() != 21 {
         return Err("CAC outfit requires21 morphs".into());
     }
-    let start = 16 + index * 17060;
+    let start = 16 + index * crate::female_model::OUTFIT_SIZE;
     let b = record
         .closet_and_customizations
         .get_mut(start..start + 17060)
@@ -600,7 +646,7 @@ fn store_outfit(record: &mut CacRecord, index: usize) -> RecordResult<()> {
     Ok(())
 }
 /// SwitchToOutfit82b6b1a8 leaves physics, gestures and owned inventory intact.
-fn restore_outfit(record: &mut CacRecord, b: &[u8]) -> RecordResult<()> {
+pub(crate) fn restore_outfit(record: &mut CacRecord, b: &[u8]) -> RecordResult<()> {
     use skate2_formats::recipe::customizations::TextureStamp;
     let (mut c, _) = CharacterCustomizations::parse_prefix(record.customizations_bytes()?)?;
     record.thumbnail = b[4..15004].to_vec();
@@ -739,7 +785,8 @@ pub(crate) fn assemble_parts(
             if let Some(p) = db
                 .parts_in_slot(3)
                 .filter(|p| {
-                    p.attributes[GENDER] == rostral.attributes[GENDER]
+                    p.model_id == rostral.model_id
+                        && p.attributes[GENDER] == rostral.attributes[GENDER]
                         && p.attributes[SKIN_TONE] == skin
                         && p.attributes[SHADOW_STYLE] == shadow
                         && p.attributes[SHADOW_COLOUR] == hair_colour
@@ -804,18 +851,25 @@ pub(crate) fn assemble_parts(
                 && p.attributes[SKIN_NORMAL] == normal
         })
     };
-    let arm = inner.and_then(|p| arm_for(p, 22)).or_else(|| arm_for(outer, 23));
+    use crate::appearance_finish::Finish;
+    let bare = fitted_lining && crate::hoodie::bare_lining(db, &custom);
+    let imported_top = custom.is_male && crate::beta_wardrobe::imported(outer.model_id, 23);
+    let rolled = crate::hoodie::supports_sleeves(db, outer) && [Finish::LeftSleeve, Finish::RightSleeve].into_iter()
+        .any(|f| f.read(&custom.colours, custom.is_male).1 != 0);
+    let torso = db.parts_in_slot(23).find(|p| truth(p.skinned) && p.attributes[GENDER] == outer.attributes[GENDER])
+        .map(|p| alternate_skin(db, p, skin, normal));
+    let arm = if (bare || rolled || imported_top) && torso.is_some() {
+        // The retail skinned whole torso includes hands and forearms.
+        torso.and_then(|p| arm_for(p, 23))
+    } else {
+        inner.and_then(|p| arm_for(p, 22)).or_else(|| arm_for(outer, 23))
+    };
     ids[23] = id(alternate_skin(db, outer, skin, normal));
     ids[22] = inner
         .map(|p| id(alternate_skin(db, p, skin, normal)))
         .unwrap_or(invalid);
     ids[0] = arm.map(id).unwrap_or(invalid);
-    // Skate 3's `CASAssembler::Correct` (0x8253f648) then clears the jewellery under a torso whose
-    // `IsNecklaceRemoved` is set (0x82540430), a flag only a linked Skate 3 data folder's parts
-    // carry.
-    if [22, 23].into_iter().any(|slot| part(db, &ids, slot).is_some_and(|p| truth(p.necklace_removed))) {
-        ids[25] = invalid;
-    }
+    // Keep slot 25 equipped. The coat can now occlude a tucked chain.
     if ids[21] != invalid {
         if let Some(arm) = part(db, &ids, 0) {
             if arm.attributes[WRIST] != index(db, "yes") {
@@ -824,16 +878,24 @@ pub(crate) fn assemble_parts(
         }
     }
     let pants = part(db, &ids, 15);
+    let shoeless=ids[5]==invalid;
+    if shoeless && ids[17]==invalid {
+        ids[17]=default_part(db,17,custom.is_male).or_else(||db.parts_in_slot(17).next()).map(id).unwrap_or(invalid);
+    }
     let sock = part(db, &ids, 17);
     ids[1] = invalid;
     if let Some(pants) = pants {
-        if pants.attributes[LEG_REQUIRED] == MISSING {
-            ids[17] = invalid;
+        let cuffed = crate::pants_cuffs::supported(pants.model_id)
+            && crate::pants_fit::cuffs(&custom.colours, custom.is_male, pants.model_id) != [0; 2];
+        // Baggy shorts use this same leg cut with bare, short-sock, and tube-sock versions.
+        let leg_type = if cuffed { index(db, "knee down") } else { pants.attributes[LEG_REQUIRED] };
+        if leg_type == MISSING {
+            if !shoeless {ids[17] = invalid;}
         } else {
             // GetLegPartForPants82b67b58 does NOT compare normalIndex.
-            let leg = limb_for(db, 1, 15, pants, |p| {
+            let leg_for = |sock: Option<&CacPart>| limb_for(db, 1, 15, pants, |p| {
                 p.attributes[GENDER] == pants.attributes[GENDER]
-                    && p.attributes[LEG_TYPE] == pants.attributes[LEG_REQUIRED]
+                    && p.attributes[LEG_TYPE] == leg_type
                     && p.attributes[SKIN_TONE] == skin
                     && match sock {
                         Some(sock) => p.attributes[SOCK_REQUIRED] == sock.attributes[SOCK_STYLE],
@@ -842,6 +904,14 @@ pub(crate) fn assemble_parts(
                                 || p.attributes[SOCK_REQUIRED] == index(db, "none")
                         }
                     }
+            });
+            let leg = leg_for(sock).or_else(|| {
+                if cuffed || shoeless {
+                    if !shoeless {ids[17] = invalid;}
+                    leg_for(None)
+                } else {
+                    None
+                }
             });
             ids[1] = leg.map(id).unwrap_or(invalid);
         }
@@ -904,6 +974,9 @@ pub(crate) fn assemble_parts(
                 record.installed_parts[22] = ids[22];
             }
         }
+    }
+    if (bare || rolled || imported_top) && let Some(body) = torso {
+        apply_colour(&mut custom, 5, id(body));
     }
     if part(db, &ids, 18).is_some_and(|p| truth(p.colourizable)) {
         apply_colour(&mut custom, 0, ids[18]);
@@ -1078,6 +1151,16 @@ fn apply_colour(custom: &mut CharacterCustomizations, key: i32, target: CacPartI
         c.material_id = target.material;
     }
 }
+// Old outfits can still have their skin colour bound to an arm or a
+// partial inner model. Resolve the whole torso from that same complexion.
+pub(crate) fn backing_body(db: &CacPartDb, parts: &[CacPartId; 26], male: bool) -> Option<CacPartId> {
+    let gender = index(db, if male { "male" } else { "female" });
+    let torso = db.parts_in_slot(23).find(|p| truth(p.skinned) && p.attributes[GENDER] == gender)?;
+    let reference = [0, 18, 22].into_iter().filter_map(|slot| part(db, parts, slot))
+        .find(|p| p.attributes[SKIN_TONE] != MISSING && p.attributes[SKIN_NORMAL] != MISSING)?;
+    Some(id(alternate_skin(db, torso, reference.attributes[SKIN_TONE], reference.attributes[SKIN_NORMAL])))
+}
+
 fn alternate_skin<'a>(db: &'a CacPartDb, p: &'a CacPart, skin: u16, normal: u16) -> &'a CacPart {
     // GetAlternateSkinColourPartID82b66d40 handles skinned OUTER only,
     // not INNER; its matching scan keeps the last result.

@@ -53,6 +53,10 @@ pub struct GripSurface {
     pub rectangle: [f32; 4],
     /// The mean over the top face of the diffuse squared, as the character programs read it.
     pub level: f32,
+    /// UV strips for the two exposed ply edges. An empty rectangle disables that edge.
+    pub rails: [[f32; 4]; 2],
+    /// Linear colour of the original wood for grip cutouts on untinted decks.
+    pub natural_ply: [f32; 3],
 }
 
 impl GripSurface {
@@ -63,7 +67,22 @@ impl GripSurface {
         let top = top_face(&geometry.positions, uv, &triangles)?;
         let diffuse = Diffuse::of(diffuse)?;
         let level = mean_square(uv, &triangles, &top.triangles, |uv| diffuse.at(uv))?;
-        Some(Self { rectangle: top.rectangle, level: level.max(DARKEST) })
+        let mut sum = [0.; 3];
+        let mut count = 0;
+        for [l, t, r, b] in top.rails {
+            if l >= r || t >= b { continue; }
+            for i in 1..16 {
+                let q = i as f32 / 16.;
+                let uv = if r - l > b - t { [l + q * (r-l), t.midpoint(b)] }
+                    else { [l.midpoint(r), t + q * (b-t)] };
+                if let Some(rgb) = diffuse.at(uv) {
+                    for (lane, value) in sum.iter_mut().zip(rgb) { *lane += value * value; }
+                    count += 1;
+                }
+            }
+        }
+        let natural_ply = if count == 0 { [0.52, 0.31, 0.14] } else { sum.map(|x| x / count as f32) };
+        Some(Self { rectangle: top.rectangle, level: level.max(DARKEST), rails: top.rails, natural_ply })
     }
 
     /// What the diffuse squared is multiplied by over the griptape for it to take `tint`, a
@@ -108,6 +127,7 @@ pub fn worn(tint: [f32; 3]) -> [f32; 3] {
 struct TopFace {
     triangles: Vec<usize>,
     rectangle: [f32; 4],
+    rails: [[f32; 4]; 2],
 }
 
 /// The islands of `triangles` (joined by the vertices they share) that lie flat on the higher
@@ -161,12 +181,19 @@ fn top_face(positions: &[[f32; 3]], uv: &[Uv], triangles: &[[usize; 3]]) -> Opti
         let lane = |lane: usize| corners.iter().map(move |corner| corner[lane]);
         [lane(0).fold(f32::INFINITY, f32::min), lane(1).fold(f32::INFINITY, f32::min), lane(0).fold(f32::NEG_INFINITY, f32::max), lane(1).fold(f32::NEG_INFINITY, f32::max)]
     };
-    let mut top = TopFace { triangles: Vec::new(), rectangle: [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY] };
+    let empty = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
+    let include = |a: [f32; 4], b: [f32; 4]| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])];
+    let intersects = |a: [f32; 4], b: [f32; 4]| a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
+    let mut top = TopFace { triangles: Vec::new(), rectangle: empty, rails: [[0.; 4]; 2] };
+    let mut edges = std::collections::HashMap::new();
     for (index, (triangle, island)) in triangles.iter().zip(&islands).enumerate() {
+        let rect = span(triangle);
         if on_top(island) {
-            let span = span(triangle);
-            top.rectangle = [top.rectangle[0].min(span[0]), top.rectangle[1].min(span[1]), top.rectangle[2].max(span[2]), top.rectangle[3].max(span[3])];
+            top.rectangle = include(top.rectangle, rect);
             top.triangles.push(index);
+        } else if sums.get(island).and_then(side_of).is_none() {
+            let edge = edges.entry(*island).or_insert(empty);
+            *edge = include(*edge, rect);
         }
     }
     let [left, up, right, down] = top.rectangle;
@@ -174,9 +201,17 @@ fn top_face(positions: &[[f32; 3]], uv: &[Uv], triangles: &[[usize; 3]]) -> Opti
         return None;
     }
     let reached = triangles.iter().zip(&islands).filter(|(_, island)| !on_top(island)).any(|(triangle, _)| {
-        let span = span(triangle);
-        span[0] <= right && span[2] >= left && span[1] <= down && span[3] >= up
+        intersects(span(triangle), top.rectangle)
     });
+    let mut rails: Vec<_> = edges.into_iter().filter_map(|(edge, rect)| {
+        // A side island may use an atlas region shared with the deck graphic.
+        // Only independently mapped strips are safe to recolor.
+        let clear = triangles.iter().zip(&islands)
+            .all(|(triangle, island)| *island == edge || !intersects(span(triangle), rect));
+        (clear && rect[0] < rect[2] && rect[1] < rect[3]).then_some(rect)
+    }).collect();
+    rails.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    for (slot, rect) in top.rails.iter_mut().zip(rails) { *slot = rect; }
     (!reached).then_some(top)
 }
 
@@ -342,7 +377,7 @@ mod tests {
         assert_eq!(mean_square(&uv, &triangles, &[], texel), None);
         // A colour within the knee is multiplied in as it is, over the mean; the fourth lane is
         // how much of the diffuse squared counts.
-        let surface = GripSurface { rectangle: [0.; 4], level: 0.25 };
+        let surface = GripSurface { rectangle: [0.; 4], level: 0.25, natural_ply: [0.; 3], rails: [[0.; 4]; 2] };
         assert_eq!(surface.gain([0.2, 0.1, 0.]), [0.8, 0.4, 0., 0.25 * GRAIN]);
     }
 

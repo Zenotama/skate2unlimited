@@ -129,6 +129,7 @@ pub(crate) struct SelectedPresentationRuntime {
     quaternions: Vec<[f32; 4]>,
     translations: Vec<[f32; 4]>,
     palette: CharacterPalette,
+    snow_shoe_bounds: Option<(usize, [f32; 2])>,
     origin: Arc<Mutex<[Option<AnimationMatrix>; 9]>>,
     base: OwnedAnimationSqtBuffer,
     replay: OwnedAnimationSqtBuffer,
@@ -210,6 +211,7 @@ impl SelectedPresentationRuntime {
             .restored
             .as_ref()
             .ok_or(E::Missing("restored base"))?;
+        let snow_shoe_bounds = Self::measure_snow_shoes(&palette);
         Ok(Self {
             policy,
             palette_template: Arc::new(palette.clone()),
@@ -217,6 +219,7 @@ impl SelectedPresentationRuntime {
             restore_rig: None,
             submitted: None,
             palette,
+            snow_shoe_bounds,
             producer: SelectedPresentationFrameProducer::new_uncompressed_host_policy(
                 animation,
                 policy.submission_capacity,
@@ -256,6 +259,41 @@ impl SelectedPresentationRuntime {
             Err(CharacterPaletteError::NotPublished)
         }
     }
+    fn measure_snow_shoes(palette: &CharacterPalette) -> Option<(usize, [f32; 2])> {
+        let scene = palette.scene();
+        let (part, selected) = palette.skinning().parts.iter().enumerate()
+            .find(|(_, selected)| scene.components[selected.component_index].name == "Feet")?;
+        let lod = scene.components[selected.component_index].models
+            .get(selected.model_index)?.lods.get(selected.lod_index)?;
+        let arena = &lod.arena;
+        let instance = arena.instances.iter().find(|instance| instance.guid == lod.asset_id)?;
+        let model = arena.models.get(instance.render_model?)?;
+        let mut min = [f32::INFINITY; 2];
+        let mut max = [f32::NEG_INFINITY; 2];
+        for link in &model.meshes {
+            for &[x, _, z] in &arena.meshes.get(link.mesh_index)?.geometry.positions {
+                // The left shoe lies on the negative side of the bind pose.
+                if x < 0. {
+                    min[0] = min[0].min(z);
+                    min[1] = min[1].min(x);
+                    max[0] = max[0].max(z);
+                    max[1] = max[1].max(x);
+                }
+            }
+        }
+        (max[0] > min[0] && max[1] > min[1]).then(|| (part, [max[0] - min[0], max[1] - min[1]]))
+    }
+
+    pub(crate) fn snow_shoe_size(&self) -> Option<[f32; 2]> {
+        let (part, size) = self.snow_shoe_bounds?;
+        let published = self.palette.mesh_rows(part, 0).ok()?;
+        let rows = published.rows.get(..3)?;
+        let axis_scale = |axis: usize| rows.iter().map(|row| row[axis].powi(2)).sum::<f32>().sqrt();
+        let [length, width] = [size[0] * axis_scale(2), size[1] * axis_scale(0)];
+        ((0.12..=0.40).contains(&length) && (0.035..=0.18).contains(&width))
+            .then_some([length, width])
+    }
+
     pub(crate) fn published_peer(&self)->Option<i64>{self.published_peer}
     pub(crate) fn set_cloth_tick(&mut self,tick:u32){self.cloth_tick=Some(tick);}
     /// `ClothUpdate` runs on the presentation side while the restore draws this skater.
@@ -469,7 +507,6 @@ impl SelectedPresentationRuntime {
         if !source.submit_in_actor_list().map_err(|error| E::Produce(PresentationFrameError::Source(error)))? {
             return Ok(());
         }
-        let multiplier = self.palette.no_pants_motion().map(|_| source.multiplier().unwrap_or(0.0));
         let animation = &presentation.animation;
         let frame = self
             .producer
@@ -598,14 +635,6 @@ impl SelectedPresentationRuntime {
             .pack_for_upload(local_to_world)
             .map_err(E::Palette)?;
         self.palette.update_bail_appearance(&header);
-        if let Some((motion, multiplier)) = self.palette.no_pants_motion().zip(multiplier) {
-            let previous = motion.pose();
-            motion.step(multiplier, local_to_world);
-            if previous != motion.pose() && crate::diagnostics::lean_trace::enabled() {
-                let [phase, x, y, z] = motion.pose();
-                crate::diagnostics::lean_trace::record("no_pants_motion", 0, 0, &[multiplier, phase, x, y, z]);
-            }
-        }
         self.submitted = Some((header, pose));
         self.published = true;
         self.published_peer=Some(i64::from_be_bytes(view.read_base[160..168].try_into().expect("validated frame header")));
@@ -685,13 +714,24 @@ impl SelectedPresentationRuntime {
             palette: Arc::clone(&self.palette_template),
             header: *header,
             dirt: self.palette.bail_appearance().dirt_byte(),
-            no_pants_pose: self.palette.no_pants_pose(),
             pose: pose.clone(),
             twist_ratios,
             materials: self.materials.clone(),
         }))
     }
 
+    // The compressed input face offsets are local to the face database.
+    // Use full-rig indices and the selected character's neutral pose instead.
+    pub(crate) fn quiet_face(&self, frame:&mut crate::presentation_restore::skater::SkaterFrame) {
+        let Ok((_,base))=self.base.read() else { return };
+        for part in &self.skeleton.parts {
+            if ["Face0","Face1","Face2"].iter().any(|name|part.name.eq_ignore_ascii_case(name))
+                && let Some(dst)=frame.pose.get_mut(part.bones.clone())
+                && let Some(src)=base.get(part.bones.clone()){
+                dst.clone_from_slice(src);
+            }
+        }
+    }
     /// The palette's inverse bind pose at a hierarchy bone.
     pub(crate) fn inverse_bind(&self, bone: usize) -> Option<crate::animation::AnimationMatrix> {
         self.palette.skinning().hierarchy_inverse_bind_pose.get(bone).copied()

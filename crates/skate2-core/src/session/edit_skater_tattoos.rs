@@ -11,7 +11,7 @@ use crate::unlimited_tattoos::{self as tattoos, Design, placement::Drag};
 
 #[derive(Default)]
 pub(super) struct Editor {
-    zone: u8,
+    pub(super) zone: u8,
     camera: Option<TattooPreviewCamera>,
     source: usize,
     designs: Vec<tattoos::Choice>,
@@ -30,8 +30,17 @@ impl EditSkaterFrontend {
     pub(super) fn refresh_body_mods(&mut self) {
         let mut rows = Menu::BackAlleyPete.initial_options().to_vec();
         rows.retain(|row| *row != Row::FacialHair || self.record.data.is_male);
+        if !self.record.data.is_male && self.female_model_available {
+            rows.insert(1, Row::FemaleModel);
+        }
+        self.controller.skate3_hair = !self.skate3_female()
+            && self.db.skate3_parts_in_slot(2).any(|part| crate::skate3::fits_skate2_head(&self.db, part));
+        rows.push(Row::FaceDetails);
         if tattoos::installed() {
             rows.push(Row::Tattoos);
+        }
+        if self.beta_wardrobe.available() {
+            rows.push(Row::Piercings);
         }
         self.controller.set_options(rows);
     }
@@ -48,7 +57,7 @@ impl EditSkaterFrontend {
             2 | 3 => Some(TattooPreviewCamera::Legs),
             6 => Some(TattooPreviewCamera::Face),
             7 => Some(TattooPreviewCamera::Neck),
-            8 | 9 => Some(TattooPreviewCamera::Hands),
+            8..=11 => Some(TattooPreviewCamera::Hands),
             _ => None,
         };
         if let Some(&key) = self.stamp_zones.get(row) {
@@ -146,7 +155,7 @@ impl EditSkaterFrontend {
 
     pub(super) fn tattoo_gallery_title(&self) -> &str {
         match self.controller.menu() {
-            Menu::TattooSources => "#Tattoo Categories",
+            Menu::TattooSources => if self.tattoos.zone>=tattoos::LAYER {"#Tattoos / Layer 2"}else{"#Tattoos / Layer 1"},
             Menu::TattooThumbnails => tattoos::SOURCES[self.tattoos.source],
             _ => self.controller.menu().title(),
         }
@@ -169,10 +178,18 @@ impl EditSkaterFrontend {
             let angle = i32::from(input.bumpers[0]) - i32::from(input.bumpers[1]);
             let aspect = adjust.patches.first().map_or(1.0, tattoos::LivePatch::aspect);
             let [x, y] = input.right_stick;
-            adjust.drag.step([x, y, input.left_stick_y], angle, aspect, steps)
+            let mut p=adjust.drag.step([x, y, input.left_stick_y], angle, aspect, steps);
+            let prev=adjust.worn.placement;
+            p.ink=(prev.ink+i16::from(input.dpad[3])-i16::from(input.dpad[2])).rem_euclid(6);
+            p.mirror=prev.mirror^input.misc;
+            p.opacity=prev.opacity;
+            if now.duration_since(adjust.rendered_at)>=Duration::from_millis(32){
+                p.opacity=(p.opacity+((input.triggers[1]-input.triggers[0])*3.).round() as i16).clamp(0,100);
+            }
+            p
         };
         if placement != adjust.worn.placement
-            && (input.option || finish || input.back || now.duration_since(adjust.rendered_at) >= Duration::from_millis(16))
+            && (input.misc || input.dpad.contains(&true) || input.option || finish || input.back || now.duration_since(adjust.rendered_at) >= Duration::from_millis(16))
         {
             adjust.worn.placement = placement;
             adjust.rendered_at = now;

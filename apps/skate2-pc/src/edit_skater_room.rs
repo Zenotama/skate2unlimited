@@ -33,7 +33,9 @@ pub(crate) struct EditSkaterRoomView {
     attributes: EditSkaterPresentationAttributes,
     animation: EditSkaterAnimation,
     bindings: Vec<SelectedCharacterGpuBinding>,
+    wardrobe_textures: selected_character_material::WardrobeTextures,
     live_decals: std::collections::BTreeMap<u64, Vec<crate::gpu_renderer::GpuTexture>>,
+    morph_streams: std::collections::BTreeMap<(usize, usize), Vec<u8>>,
     recipe: Option<Arc<skate2_formats::recipe::CharacterRecipe>>,
     previous: Instant,
     camera_blend: Option<StandingCameraBlend>,
@@ -60,7 +62,9 @@ impl EditSkaterRoomView {
                 if male { "CAC_male" } else { "CAC_female" },
             )?,
             bindings: vec![],
+            wardrobe_textures: Default::default(),
             live_decals: Default::default(),
+            morph_streams: Default::default(),
             recipe: None,
             previous: now,
             camera_blend: None,
@@ -162,6 +166,7 @@ impl EditSkaterRoomView {
                     skater_hips: hips, skater_bounds: bounds,
                 }, self.csm[&camera.postfx_csm_collection]);
         self.room.frame(renderer, scene, now)?;
+        scene.studio = editor_view.studio;
         self.lighting.update_frontend(self.room.light_probe_at(hips), dt);
         let relative = CameraRelativeClip::new(&clip, camera.position);
         let ghost = CharacterGhostState {
@@ -191,6 +196,7 @@ impl EditSkaterRoomView {
                 std::fs::write(path, output)?;
             }
             self.live_decals.clear();
+            self.morph_streams.clear();
             let created = selected_character_material::create_objects_with_decals(
                 renderer,
                 mounts,
@@ -202,6 +208,7 @@ impl EditSkaterRoomView {
                 self.room.frame_environment(),
                     self.lighting.coefficients,
                 Some(&mut self.live_decals),
+                Some(&mut self.wardrobe_textures),
             )?;
             if created.is_empty() {
                 return Err("CAS material admitted no GPU objects".into());
@@ -214,7 +221,31 @@ impl EditSkaterRoomView {
             }
             self.recipe = Some(Arc::clone(&character.recipe));
         } else {
+            static TRACE_MORPHS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            let trace_morphs = *TRACE_MORPHS.get_or_init(|| std::env::var_os("SKATE2_DIAGNOSTIC_CAS_MORPH").is_some());
+            let started = trace_morphs.then(std::time::Instant::now);
+            let morphs = character.take_morph_updates()?;
+            let updated_meshes = morphs.len();
+            for update in morphs {
+                let key = (update.part, update.mesh);
+                let index = self.bindings.iter().position(|binding| binding.part_mesh() == key)
+                    .ok_or("CAS morph has no retained draw")?;
+                let geometry = &character.materials.view(&character.palette, key.0, key.1)?.geometry.geometry;
+                let object = scene.objects.get(index).ok_or("CAS morph draw is missing")?;
+                renderer.update_editor_morph_vertices(
+                    object, geometry, &update.positions, self.morph_streams.entry(key).or_default(),
+                )?;
+                if trace_morphs {
+                    let changed = geometry.positions.iter().zip(&update.positions)
+                        .filter(|(original, current)| original != current).count();
+                    eprintln!("CAS live morph: part {} mesh {} moved {} of {} vertices", key.0, key.1, changed, update.positions.len());
+                }
+            }
+            if let Some(started) = started.filter(|_| updated_meshes != 0) {
+                eprintln!("CAS live morph frame: {updated_meshes} mesh uploads in {:.3} ms", started.elapsed().as_secs_f64() * 1000.0);
+            }
             for update in character.decal_updates.drain(..) {
+                self.wardrobe_textures.remove(&update.asset);
                 if let Some(textures) = self.live_decals.get(&update.asset) {
                     for texture in textures {
                         renderer.update_decal(texture, &update);
@@ -354,6 +385,7 @@ impl StandingCameraBlend {
 }
 
 fn standing_shot(camera: u64, face: bool, tattoo: Option<TattooPreviewCamera>) -> Option<[f32; 3]> {
+    if camera == 0x613e_62f9_184d_d337 { return Some([0.63, 1.61, 0.01]); }
     let face_shot = [0.95, 1.60, 0.02];
     let leg_shot = [1.67, 0.57, 0.23];
     if let Some(tattoo) = tattoo {
@@ -376,7 +408,7 @@ fn standing_shot(camera: u64, face: bool, tattoo: Option<TattooPreviewCamera>) -
         0x3d35_b410_f999_f142 => [1.10, 1.38, 0.07],
         0x379c_adec_e541_e342 | 0x7112_4c3f_5ace_75ad | 0xda76_0787_3f42_d5b9 |
         0x7881_f8cc_4470_218c | 0x0409_daae_c282_e767 | 0xac1a_6f46_2418_a291 |
-        0xdd27_eeb6_0dd0_c9e0 | 0x613e_62f9_184d_d337 | 0x1d2b_d97f_603c_84ce | 0x3d43_79d3_8e4e_834e |
+        0xdd27_eeb6_0dd0_c9e0 | 0x1d2b_d97f_603c_84ce | 0x3d43_79d3_8e4e_834e |
         0x2768_32c2_190b_b63e | 0xbc0b_d0d7_b560_df0f | 0xfcaa_f08a_6fa8_be00 |
         0xcf2b_1252_6927_baca | 0xd99e_3068_bf71_3c37 | 0x3e90_675c_017c_b7eb => face_shot,
         _ => return None,

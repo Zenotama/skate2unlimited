@@ -182,8 +182,35 @@ impl GpuRenderer {
             living_world,
         )?;
         if view.cpu_rows.is_some(){
-            self.validate_cpu_character_stream(&view.geometry.geometry)?;
-            self.update_cpu_character_vertices(object,&view.geometry.geometry,pose.source_generation)?;
+            // Ropa streams contain hips-relative simulated coordinates.
+            // Rigid debris needs the authored bind pose like the head itself.
+            // Hair reads the hat pose as a visibility switch only. It still
+            // needs its simulated coordinates while attached to the skull.
+            let loose_prop = matches!(view.finish[13][3], 15. | 16.);
+            let detached = object.character.as_ref().and_then(|c| c.injuries.as_deref())
+                .is_some_and(|r| (r[0][2] > 0. && r[27][3] == 2.)
+                    || (loose_prop && matches!(r[46][3], 27. | 28.)));
+            let overlay = if detached {
+                let mut rest=view.geometry.geometry.clone();
+                if rest.positions.len()!=view.rest_positions.len() {
+                    return Err("detached cloth rest layout mismatch".into());
+                }
+                rest.positions.copy_from_slice(view.rest_positions);
+                Some(rest)
+            } else {
+                materials.cloth_body_overlay(palette, binding.admission.part, binding.admission.mesh)?
+            };
+            let geometry = overlay.as_ref().unwrap_or(&view.geometry.geometry);
+            if overlay.is_some() {
+                static TRACE: std::sync::Once = std::sync::Once::new();
+                TRACE.call_once(|| {
+                    if std::env::var_os("SKATE2_TRACE_SIDEKICK").is_some() {
+                        eprintln!("Sidekick: adjusted simulated cloth");
+                    }
+                });
+            }
+            self.validate_cpu_character_stream(geometry)?;
+            self.update_cpu_character_vertices(object, geometry, pose.source_generation)?;
         }
         self.update_character_object(object, &pose)
     }

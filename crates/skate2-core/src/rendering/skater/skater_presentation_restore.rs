@@ -85,9 +85,18 @@ impl PresentationAnimation {
         let commands = Arc::clone(&playback.lock().map_err(|_| ActorFaceError::Lock)?.commands);
         runtime::begin_command_set(&commands)?;
         let playback = playback.lock().map_err(|_| ActorFaceError::Lock)?;
-        let mut pose = playback.get_pose(ActorGraphIntents::native_name(
-            recipe.schema_name.as_bytes(),
-        ))?;
+        let linked = crate::skate3::marquees::original_schema(&recipe.schema_name);
+        let name = ActorGraphIntents::native_name(linked.unwrap_or(&recipe.schema_name).as_bytes());
+        let mut pose = None;
+        if linked.is_some() && !individual_full && let Some(database) = &self.linked_faces {
+            let retained = database.lock().map_err(|_| ActorFaceError::Lock)?;
+            if let Some(&record_index) = retained.records_by_kind.get(&3).and_then(|names| names.get(&name)) {
+                pose = Some(super::AnimationPoseRef { database: Arc::clone(database), record_index });
+            }
+        }
+        if pose.is_none() {
+            pose = playback.get_pose(name)?;
+        }
         if pose.is_none() {
             // Raw827e6b70 compares recipe+44 directly with3 before IsMale.
             // The category is never inferred from the recipe name.

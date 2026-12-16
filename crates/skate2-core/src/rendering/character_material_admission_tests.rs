@@ -58,6 +58,7 @@ fn empty_mesh_scene() -> Arc<CharacterScene> {
         maximum: [0.; 4],
     };
     Arc::new(CharacterScene {
+        waist_size: 0.,
         customizations: None,
         schema_name: "tutorial_male".into(),
         category: 0,

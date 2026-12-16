@@ -47,13 +47,13 @@ pub(crate) struct SkaterRig {
 
 /// One tick's submitted skater: its `Data` header and `ReadSkater`'s decoding of the
 /// frame's pose, before the root move and expressions.
+#[derive(Clone)]
 pub(crate) struct SkaterFrame {
     pub(crate) rig: Arc<SkaterRig>,
     /// The skater's unposed palette, sharing the drawn palette's identity.
     pub(crate) palette: Arc<CharacterPalette>,
     pub(crate) header: [u8; HEADER_BYTES],
     pub(crate) dirt: u8,
-    pub(crate) no_pants_pose: [f32; 4],
     pub(crate) pose: Vec<AndaleSqt>,
     /// The four `animation_twistbones` ratios the expressions sample.
     pub(crate) twist_ratios: [f32; 4],
@@ -374,12 +374,6 @@ impl SkaterRestore {
         }
         self.materials.clone_from(&next.materials);
         self.palette.restore_bail_appearance(&next.header, next.dirt);
-        if let Some(motion) = self.palette.no_pants_motion() {
-            let before = root_source.map_or(next.no_pants_pose, |previous| previous.no_pants_pose);
-            motion.restore(std::array::from_fn(|i| {
-                before[i] * (1.0 - percent) + next.no_pants_pose[i] * percent
-            }));
-        }
         self.palette
             .pack_for_upload(local_to_world)
             .map_err(SkaterRestoreError::Palette)?;

@@ -6,6 +6,7 @@ pub(crate) struct Placement {
     pub y: i16,
     pub scale: i16,
     pub angle: i16,
+    pub ink:i16,pub opacity:i16,pub mirror:bool,
 }
 
 impl Default for Placement {
@@ -14,7 +15,7 @@ impl Default for Placement {
             x: 0,
             y: 0,
             scale: 100,
-            angle: 0,
+            angle: 0,ink:0,opacity:100,mirror:false,
         }
     }
 }
@@ -32,6 +33,9 @@ impl Placement {
                 y: y.clamp(-500, 500),
                 scale: scale.clamp(33, 500),
                 angle: angle.rem_euclid(360),
+                ink:next().unwrap_or_default().clamp(0,5),
+                opacity:next().unwrap_or(100).clamp(0,100),
+                mirror:next()==Some(1),
             },
             _ => Self::default(),
         }
@@ -39,8 +43,8 @@ impl Placement {
 
     pub fn write(self) -> String {
         format!(
-            "tattoo/1/{},{},{},{}",
-            self.x, self.y, self.scale, self.angle
+            "tattoo/1/{},{},{},{},{},{},{}",
+            self.x, self.y, self.scale, self.angle,self.ink,self.opacity,u8::from(self.mirror)
         )
     }
 
@@ -82,7 +86,7 @@ impl Drag {
             x: x.round() as i16,
             y: y.round() as i16,
             scale: (500. / *inverse).round() as i16,
-            angle: (angle.round() as i16).rem_euclid(360),
+            angle: (angle.round() as i16).rem_euclid(360),..Default::default()
         };
         let [w, h] = half_size(p, aspect);
         let (sin, cos) = p.rotation();
@@ -111,6 +115,7 @@ fn half_size(p: Placement, aspect: f32) -> [f32; 2] {
 }
 
 pub(super) struct Ink {
+    pub(super) other:Option<(Box<Ink>,Placement,bool)>,
     pub image: Image,
     origin: [usize; 2],
     size: [usize; 2],
@@ -121,7 +126,7 @@ impl Ink {
         let (origin, end) = ink_bounds(&image)?;
         let size = std::array::from_fn(|i| end[i] - origin[i] + 1);
         Some(Self {
-            image,
+            other:None, image,
             origin,
             size,
         })
@@ -132,6 +137,21 @@ impl Ink {
     }
 
     pub fn brush(&self, p: Placement) -> impl Fn([f32; 2]) -> [u8; 4] + '_ {
+        let base=self.single(p);
+        let other=self.other.as_ref().map(|(ink,place,over)|(ink.single(*place),*over));
+        move |xy|{
+            let pixel=base(xy);
+            let Some((brush,over))=&other else{return pixel};
+            let (a,b)=if *over{(brush(xy),pixel)}else{(pixel,brush(xy))};
+            let front=u32::from(a[3])*255;
+            let back=u32::from(b[3])*(255-u32::from(a[3]));
+            let sum=front+back;
+            if sum==0{return [0;4]}
+            std::array::from_fn(|i|if i==3{(sum/255) as u8}else{((front*u32::from(a[i])+back*u32::from(b[i]))/sum) as u8})
+        }
+    }
+
+    fn single(&self,p:Placement)->impl Fn([f32;2])->[u8;4]+'_ {
         let [w, h] = half_size(p, self.aspect());
         let (sin, cos) = p.rotation();
         let dx = f32::from(p.x) / 1000.;
@@ -139,6 +159,7 @@ impl Ink {
         move |[x, y]| {
             let (x, y) = (x - 0.5 - dx, 0.5 - y - dy);
             let u = 0.5 + (cos * x + sin * y) / (2. * w);
+            let u=if p.mirror{1.-u}else{u};
             let v = 0.5 - (-sin * x + cos * y) / (2. * h);
             if !(0. ..1.).contains(&u) || !(0. ..1.).contains(&v) {
                 return [0; 4];
@@ -160,11 +181,18 @@ impl Ink {
                 get(right, bottom),
             ];
             let [sx, sy] = [x.fract(), y.fract()];
-            std::array::from_fn(|i| {
+            let mut rgba:[u8;4]=std::array::from_fn(|i| {
                 ((f32::from(a[i]) * (1. - sx) + f32::from(b[i]) * sx) * (1. - sy)
                     + (f32::from(c[i]) * (1. - sx) + f32::from(d[i]) * sx) * sy)
                     .round() as u8
-            })
+            });
+            if p.ink>0{
+                let colour=[[22,22,26],[116,29,40],[29,59,103],[28,87,78],[99,60,39]][p.ink as usize-1];
+                let amount=0.82+f32::from(rgba[1])*0.001;
+                for i in 0..3{rgba[i]=(colour[i] as f32*amount) as u8;}
+            }
+            rgba[3]=(i32::from(rgba[3])*i32::from(p.opacity)/100) as u8;
+            rgba
         }
     }
 }

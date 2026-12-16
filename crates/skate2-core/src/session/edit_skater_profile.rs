@@ -139,6 +139,17 @@ impl AudioProfile<'_> {
         Ok(())
     }
 }
+const FEMALE_OUTFIT_LEAF: &str = "SK82_PC::OtherFemaleOutfit";
+
+fn outfit_leaf(profile: &SkaterProfile) -> Result<Option<Vec<u8>>, ProfileError> {
+    let Some(leaf) = profile.leaf("SK82_PC", FEMALE_OUTFIT_LEAF)? else { return Ok(None) };
+    let [outfit] = leaf.tuples.as_slice() else { return Err(ProfileError("invalid female outfit tuples")) };
+    if leaf.version != 1 || outfit.len() != crate::female_model::OUTFIT_SIZE {
+        return Err(ProfileError("invalid female outfit payload"));
+    }
+    Ok(Some(outfit.clone()))
+}
+
 impl EditSkaterProfileStore {
     /// PC user-data location. Original mounted game assets are always read-only.
     pub fn default_path() -> Result<PathBuf, io::Error> {
@@ -169,6 +180,10 @@ impl EditSkaterProfileStore {
             .map(Option::flatten)
             .map_err(Into::into)
     }
+    pub(crate) fn load_other_female_outfit(&self) -> Result<Option<Vec<u8>>, EditSkaterProfileError> {
+        self.profile.as_ref().map(outfit_leaf).transpose().map(Option::flatten).map_err(Into::into)
+    }
+
     pub(crate) fn load_graphics(&self) -> Result<crate::custom_graphics::Slots, EditSkaterProfileError> {
         self.profile.as_ref().map_or(Ok(Default::default()), crate::custom_graphics::load).map_err(Into::into)
     }
@@ -363,7 +378,7 @@ impl EditSkaterProfileStore {
         record: &CacRecord,
         gestures: Option<skate2_formats::skater_profile::PcGestureSettings>,
     ) -> Result<(), EditSkaterProfileError> {
-        self.save_record_and_mod_preferences(record, gestures, None)
+        self.save_record_and_mod_preferences(record, gestures, None, None)
     }
     /// Merge native CAC, gestures and animation choices in one verified save,
     /// reading the latest career/autosave before applying the edit.
@@ -372,12 +387,16 @@ impl EditSkaterProfileStore {
         record: &CacRecord,
         gestures: Option<skate2_formats::skater_profile::PcGestureSettings>,
         style: Option<skate2_formats::skater_profile::PcSkate3Style>,
+        other_female_outfit: Option<&[u8]>,
     ) -> Result<(), EditSkaterProfileError> {
         let _file = access();
         let mut next = Self::read(self.path.clone())?.profile.unwrap_or_else(SkaterProfile::new_empty);
         next.set_cac_record(record)?;
         if let Some(gestures) = gestures { next.set_gesture_settings(gestures)?; }
         if let Some(style) = style { next.set_skate3_style(style)?; }
+        if let Some(outfit) = other_female_outfit {
+            next.set_leaf("SK82_PC", &["SKATER_PROFILE", "SKATER_CAC"], FEMALE_OUTFIT_LEAF, 1, &[outfit.to_vec()])?;
+        }
         let bytes = next.encode()?;
         let validated = SkaterProfile::parse(&bytes)?;
         if let Some(gestures) = gestures {
@@ -389,6 +408,11 @@ impl EditSkaterProfileStore {
             if validated.skate3_style()? != style {
                 return Err(ProfileError("Skate 3 style read-back mismatch").into());
             }
+        }
+        if let Some(outfit) = other_female_outfit
+            && outfit_leaf(&validated)?.as_deref() != Some(outfit)
+        {
+            return Err(ProfileError("female outfit read-back mismatch").into());
         }
         if validated.cac_record()?.as_ref() != Some(record) {
             return Err(skate2_formats::skater_profile::ProfileError(

@@ -3,7 +3,8 @@ use crate::animation::AnimationMatrix;
 use skate2_formats::andale::AndaleHierarchy;
 use std::{fs, io, path::PathBuf};
 
-const STOCK: u8 = 100;
+// Hundredths of a percent preserve the native slider's small normalized steps.
+const STOCK: u16 = 10_000;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Dimension {
@@ -11,68 +12,84 @@ pub(crate) enum Dimension {
     Width,
     Depth,
     Head,
+    Shoulders,
+    LeftArm,
+    RightArm,
+    LeftThigh,
+    RightThigh,
+    Muscle,
 }
 
-const DIMENSIONS: [Dimension; 4] = [
+const DIMENSIONS: [Dimension; 10] = [
     Dimension::Height,
     Dimension::Width,
     Dimension::Depth,
     Dimension::Head,
+    Dimension::Shoulders,
+    Dimension::LeftArm,
+    Dimension::RightArm,
+    Dimension::LeftThigh,
+    Dimension::RightThigh,
+    Dimension::Muscle,
 ];
 
 impl Dimension {
-    fn limits(self) -> (u8, u8) {
+    fn limits(self) -> (u16, u16) {
         match self {
-            Self::Height => (94, 106),
-            Self::Width | Self::Depth | Self::Head => (90, 110),
+            Self::LeftArm | Self::RightArm => (9_500,10_500),
+            Self::Shoulders | Self::LeftThigh | Self::RightThigh | Self::Muscle => (9_200,10_800),
+            Self::Height => (9_400, 10_600),
+            Self::Width | Self::Depth | Self::Head => (9_000, 11_000),
         }
     }
 
-    pub(crate) fn slider_value(self, percent: u8) -> i32 {
+    pub(crate) fn slider_value(self, percent: u16) -> i32 {
         let (min, max) = self.limits();
         i32::from(percent - min) * 100 / i32::from(max - min)
     }
 
-    fn parse(self, value: Option<&str>) -> u8 {
+    fn parse(self, value: Option<&str>) -> u16 {
         let (min, max) = self.limits();
         value
-            .and_then(|word| word.parse::<u8>().ok())
-            .filter(|value| (min..=max).contains(value))
-            .unwrap_or(STOCK)
+            .and_then(|word| word.parse::<f32>().ok())
+            .map(|percent| (percent * 100.0).round())
+            .filter(|scaled| (f32::from(min)..=f32::from(max)).contains(scaled))
+            .map_or(STOCK, |scaled| scaled as u16)
     }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Scales([u8; 4]);
+pub(crate) struct Scales([u16; 10]);
 
 impl Default for Scales {
     fn default() -> Self {
-        Self([STOCK; 4])
+        Self([STOCK; 10])
     }
 }
 
 impl Scales {
-    pub(crate) fn get(self, dimension: Dimension) -> u8 {
+    pub(crate) fn get(self, dimension: Dimension) -> u16 {
         self.0[dimension as usize]
     }
 
-    pub(crate) fn step(&mut self, dimension: Dimension, forward: bool) {
+    pub(crate) fn adjust(&mut self, dimension: Dimension, normalized_delta: f32) -> (bool, bool) {
         let (min, max) = dimension.limits();
         let value = &mut self.0[dimension as usize];
-        *value = if forward {
-            (*value + 1).min(max)
-        } else {
-            (*value - 1).max(min)
-        };
+        let step = f32::from(max - min) * normalized_delta;
+        let requested = f32::from(*value) + step;
+        let next = requested.clamp(f32::from(min), f32::from(max)).round() as u16;
+        let changed = next != *value;
+        *value = next;
+        (changed, !(f32::from(min)..=f32::from(max)).contains(&requested))
     }
 
     fn delta(self, dimension: Dimension) -> f32 {
-        f32::from(i16::from(self.get(dimension)) - i16::from(STOCK)) / 100.0
+        (f32::from(self.get(dimension)) - f32::from(STOCK)) / 10_000.0
     }
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct Preferences([Scales; 2]);
+pub(crate) struct Preferences([Scales; 3]);
 
 impl Preferences {
     pub(crate) fn load() -> Self {
@@ -85,7 +102,7 @@ impl Preferences {
             }
         } else if let Ok(contents) = fs::read_to_string(root.join("skate2-body-height.txt")) {
             let mut heights = contents.split_whitespace();
-            for scales in &mut result.0 {
+            for scales in &mut result.0[..2] {
                 scales.0[Dimension::Height as usize] = Dimension::Height.parse(heights.next());
             }
         }
@@ -96,10 +113,12 @@ impl Preferences {
         let root = save_root();
         fs::create_dir_all(&root)?;
         let temporary = root.join("skate2-body-scale.tmp");
-        let [male, female] = self
+        let [male, female, skate3_female] = self
             .0
-            .map(|Scales([height, width, depth, head])| format!("{height} {width} {depth} {head}"));
-        fs::write(&temporary, format!("{male}\n{female}\n"))?;
+            .map(|Scales(values)| {
+                values.map(|value|format!("{:.2}",f32::from(value)/100.)).join(" ")
+            });
+        fs::write(&temporary, format!("{male}\n{female}\n{skate3_female}\n"))?;
         fs::rename(temporary, root.join("skate2-body-scale.txt"))
     }
 
@@ -107,8 +126,13 @@ impl Preferences {
         self.0[usize::from(!male)]
     }
 
-    pub(crate) fn get_mut(&mut self, male: bool) -> &mut Scales {
-        &mut self.0[usize::from(!male)]
+    pub(crate) fn for_appearance(self, male: bool, skate3_female: bool) -> Scales {
+        if skate3_female { self.0[2] } else { self.get(male) }
+    }
+
+    pub(crate) fn for_appearance_mut(&mut self, male: bool, skate3_female: bool) -> &mut Scales {
+        let index = if skate3_female { 2 } else { usize::from(!male) };
+        &mut self.0[index]
     }
 }
 
@@ -145,6 +169,7 @@ enum Region {
 #[derive(Clone)]
 pub(crate) struct Rig {
     regions: Vec<Region>,
+    limbs: Vec<Option<(usize,Anchor,Anchor)>>,
     toes: [Option<Anchor>; 2],
     head: Option<Anchor>,
     horizontal: Option<[Point; 2]>,
@@ -167,7 +192,7 @@ impl Rig {
         let head = find("Head");
         let feet = [find("LeftFoot"), find("RightFoot")];
         let shins = [find("LeftLeg"), find("RightLeg")];
-        let regions = hierarchy
+        let regions:Vec<Region> = hierarchy
             .bone_names
             .iter()
             .enumerate()
@@ -194,6 +219,18 @@ impl Rig {
                 Region::Body
             })
             .collect();
+        // Track the proximal joint and the current bone, including twist bones.
+        let roots=["LeftArm","RightArm","LeftUpLeg","RightUpLeg"].map(find);
+        let limbs=(0..regions.len()).map(|index|{
+            let mut bone=index;
+            for _ in 0..hierarchy.parents.len(){
+                if let Some(side)=roots.iter().position(|&root|root==Some(bone)){
+                    return Some((side,anchor(bone)?,anchor(index)?));
+                }
+                bone=usize::try_from(*hierarchy.parents.get(bone)?).ok()?;
+            }
+            None
+        }).collect();
         let horizontal = find("Hips")
             .and_then(|bone| inverse.get(bone))
             .and_then(|hips| {
@@ -206,6 +243,7 @@ impl Rig {
             });
         Self {
             regions,
+            limbs,
             toes: [
                 find("LeftToeBase").or(feet[0]).and_then(anchor),
                 find("RightToeBase").or(feet[1]).and_then(anchor),
@@ -261,7 +299,47 @@ impl Rig {
             })
         });
         let mut output = pose.to_vec();
-        for (matrix, region) in output.iter_mut().zip(&self.regions) {
+        let shoulder_center = [0,1].map(|side|self.limbs.iter().flatten()
+            .find(|(s,_,_)| *s==side).and_then(|(_,a,_)|a.posed(pose)));
+        let muscle=scales.delta(Dimension::Muscle);
+        for (index,(matrix, region)) in output.iter_mut().zip(&self.regions).enumerate() {
+            if let Some((side,root,local))=self.limbs[index]
+                && let Some(pivot)=root.posed(pose)
+                && let Some(joint)=local.posed(pose)
+                && *region!=Region::Foot {
+                let delta=scales.delta([Dimension::LeftArm,Dimension::RightArm,Dimension::LeftThigh,Dimension::RightThigh][side]);
+                let shift:Point=if side<2 && let Some(other)=shoulder_center[1-side]{
+                    std::array::from_fn(|i|(pivot[i]-other[i])*0.5*scales.delta(Dimension::Shoulders))
+                }else{[0.;3]};
+                // Limb length follows the animated shoulder. Thigh volume uses
+                // local joints, leaving both ankles and the board contacts fixed.
+                let length=if side<2{delta}else{0.};
+                // Scale thigh girth about the full leg axis. Scaling the Y
+                // column as well lengthens the femur and pulls at the knee.
+                if side>=2 {
+                    let (axis,bulk)=if *region==Region::Body {
+                        (root.bind,muscle+delta)
+                    }else{
+                        (local.bind,muscle*0.32)
+                    };
+                    for i in 0..3 {
+                        let dx=matrix[i]*bulk;
+                        let dz=matrix[8+i]*bulk;
+                        matrix[i]+=dx;
+                        matrix[8+i]+=dz;
+                        matrix[12+i]-=axis[0]*dx+axis[2]*dz;
+                    }
+                }
+                let bulk=if side>=2 {0.}else{muscle*if local.bone==root.bone{1.}else{0.32}};
+                for (column,lanes) in matrix.chunks_exact_mut(4).enumerate(){
+                    for i in 0..3{
+                        let translated=column==3;
+                        lanes[i]+=(lanes[i]-if translated{pivot[i]}else{0.})*length
+                            +(lanes[i]-if translated{joint[i]}else{0.})*bulk
+                            +if translated{shift[i]}else{0.};
+                    }
+                }
+            }
             match region {
                 Region::Head => {
                     if let Some(pivot) = head_pivot {

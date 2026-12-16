@@ -181,6 +181,49 @@ impl SkaterRopaRuntime {
         let p = self.parts.iter().find(|p| p.index == part && p.published)?;
         Some((p.meshes.get(mesh)?, p.rows.get(mesh)?.as_slice()))
     }
+
+    /// Applies the change in skinning to the published CPU cloth vertices for a draw.
+    /// Drivers and particle history continue to use the simulation pose.
+    pub(crate) fn body_overlay(
+        &self,
+        palette: &CharacterPalette,
+        part: usize,
+        mesh: usize,
+    ) -> Result<Option<NativeMeshGeometry>> {
+        let Some((before, after)) = palette.cloth_body_overlay(part) else {
+            return Ok(None);
+        };
+        let Some(part) = self.parts.iter().find(|p| p.index == part && p.published) else {
+            return Ok(None);
+        };
+        let mut geometry = part.meshes.get(mesh).ok_or("cloth mesh absent")?.geometry.clone();
+        let stock = blends(&part.source, &part.matrix_offsets, before)?;
+        let posed = blends(&part.source, &part.matrix_offsets, after)?;
+        for (((position, source), before), after) in
+            geometry.positions.iter_mut().zip(&part.source.positions).zip(&stock).zip(&posed)
+        {
+            if before == after {
+                continue;
+            }
+            let expanded = std::array::from_fn(|i| source[i].mul_add(self.offset[3], self.offset[i]));
+            let before = transform(*before, expanded, 1.);
+            let after = transform(*after, expanded, 1.);
+            for axis in 0..3 {
+                position[axis] = short(position[axis] + (after[axis] - before[axis]) / self.offset[3]);
+            }
+        }
+        for destination in &mut geometry.attributes {
+            match destination.semantic {
+                Semantic::Normal(0) | Semantic::Tangent(0) | Semantic::Other { usage: 7, index: 0 } => {
+                    let source = vectors(&part.source, destination.semantic)?;
+                    let values = source.iter().zip(&posed).map(|(&vector, &matrix)| packed_surface(matrix, vector));
+                    destination.values = Values::Float3(values.collect());
+                }
+                _ => {}
+            }
+        }
+        Ok(Some(geometry))
+    }
     /// `ClothUpdate` 0x827d24f8 for a completed tick: one step, published whole.
     pub(crate) fn update(
         &mut self,
@@ -356,10 +399,7 @@ impl SkaterRopaRuntime {
                             let values = source
                                 .iter()
                                 .zip(&transforms)
-                                .map(|(v, m)| {
-                                    let v = transform(*m, *v, 0.);
-                                    [hend(v[0], 1023.), hend(v[1], 1023.), hend(v[2], 511.)]
-                                })
+                                .map(|(&v, &m)| packed_surface(m, v))
                                 .collect();
                             destination.values = Values::Float3(values);
                         }
@@ -808,6 +848,11 @@ fn transform(m: [f32; 16], v: [f32; 3], w: f32) -> [f32; 3] {
         )
     })
 }
+fn packed_surface(matrix: AnimationMatrix, vector: [f32; 3]) -> [f32; 3] {
+    let [x, y, z] = transform(matrix, vector, 0.);
+    [hend(x, 1023.), hend(y, 1023.), hend(z, 511.)]
+}
+
 fn short(v: f32) -> f32 {
     // vec_put_short4_clamped8285a060: clamp, VCFPSXWS31 (signed32
     // saturation/truncation), shift16, then retain the low halfword. Negative

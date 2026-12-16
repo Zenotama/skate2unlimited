@@ -144,7 +144,7 @@ pub(super) fn paste(dst: &mut Image, [x, y]: [usize; 2], source: &Image) {
     }
 }
 
-fn upscale(source: Image, [width, height]: [usize; 2]) -> Image {
+pub(super) fn upscale(source: Image, [width, height]: [usize; 2]) -> Image {
     if [source.width, source.height] == [width, height] {
         return source;
     }
@@ -240,8 +240,8 @@ fn skin_maps(
     for component in &recipe.components {
         let (colour_key, zones): (_, &[usize]) = match component.name.as_str() {
             "Rostral" => (2, &[6, 7]),
-            "Arm" => (3, &[8, 9]),
-            "OuterTorso" => (5, &[FRONT_TORSO, 8, 9]),
+            "Arm" => (3, &[8, 9, 10, 11]),
+            "OuterTorso" => (5, &[FRONT_TORSO, 8, 9, 10, 11]),
             _ => continue,
         };
         if zones.iter().all(|&zone| designs[zone].is_none()) {
@@ -321,16 +321,12 @@ fn skin_maps(
                     continue;
                 };
                 let texture = &scene.textures[index].texture;
-                let high_detail = colour_key != 2 && designs[8..10].iter().any(Option::is_some);
-                let scale = if high_detail {
-                    4
-                } else if colour_key == 5 && designs[FRONT_TORSO].is_some() {
-                    2
-                } else {
-                    1
-                };
+                let high_detail = colour_key != 2 && designs[8..].iter().any(Option::is_some);
+                // Increase diffuse resolution only for decorated surfaces. Keep
+                // the higher frequency of new ink without resampling the base twice.
+                let scale = if high_detail { 6 } else { 4 };
                 let proposed = [texture.width, texture.height]
-                    .map(|v| v.saturating_mul(scale).min(v.max(1024)) as usize);
+                    .map(|v| v.saturating_mul(scale).min(v.max(2048)) as usize);
                 let (dims, maps) = mapped
                     .entry(index)
                     .or_insert_with(|| (proposed, BTreeMap::new()));
@@ -429,7 +425,9 @@ fn project(
             let [depth, width] = hands[side];
             let dorsal = fraction(p[1], depth);
             let across = fraction(p[2], width);
-            (reach > 0.78 && dorsal > 0.38).then_some((8 + side, [across, (1. - reach) / 0.22]))
+            if reach <= 0.78 { None }
+            else if dorsal > 0.38 { Some((8 + side,[across,(1.-reach)/0.22])) }
+            else { Some((10 + side,[1.-across,(1.-reach)/0.22])) }
         }
     };
     for draw in &geometry.draws {

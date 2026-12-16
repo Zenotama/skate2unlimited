@@ -34,6 +34,7 @@ fn publication() -> CharacterPalette {
     CharacterPalette {
         identity: CharacterPaletteIdentity(Arc::new(())),
         scene: Arc::new(CharacterScene {
+            waist_size: 0.,
             customizations: None, schema_name: "test".into(),
             category: 0,
             components: vec![],
@@ -48,21 +49,23 @@ fn publication() -> CharacterPalette {
         parts: vec![PalettePart {
             matrices: Some(vec![identity(), identity()]),
             packed: None,
+            body_overlay: None,
             rows: None,
             meshes: vec![0..3, 3..6],
         }],
         generation: 0,
         published: false,
-        world_root: None,
+        world_transform: None,
+        skater_pose: None,
         transforms_complete: true,
         deck_bone: None,
         deck_matrix: None,
         deck_world: None,
         board_size_preview: false,
+        baked_board_size: None,
         body_scales: crate::body_scale::Scales::default(),
         body_scale_rig: None,
         bail_appearance: BailAppearance::default(),
-        no_pants: None,
     }
 }
 #[test]
@@ -114,6 +117,7 @@ fn later_missing_part_retains_earlier_rows_without_publishing_them() {
     palette.parts.push(PalettePart {
         matrices: None,
         packed: None,
+        body_overlay: None,
         rows: None,
         meshes: vec![],
     });

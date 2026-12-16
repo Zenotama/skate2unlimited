@@ -64,6 +64,7 @@ fn session_registry_retains_parsed_prefix_and_rejects_real_occupants() {
         matches!(registry.retain_other_asset(id,0xffff),Err(MountedRecipeError::RegistryOccupied(actual)) if actual==id)
     );
     let scene = Arc::new(CharacterScene {
+        waist_size: 0.,
         customizations: None, schema_name: "fixture".into(),
         category: 0,
         components: vec![],
@@ -97,6 +98,7 @@ fn registered_skater_schema_is_shared_with_a_reference() {
         packed_size: 0,
     });
     let scene = Arc::new(CharacterScene {
+        waist_size: 0.,
         customizations: None,
         schema_name: "fixture".into(),
         category: 0,

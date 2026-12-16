@@ -104,6 +104,7 @@ pub(crate) fn board_component(name: &str) -> bool {
     matches!(name, "SkateBoard" | "SkateTruck" | "SkateWheel")
 }
 
+#[derive(Clone, Copy)]
 pub(crate) struct BoardScale {
     pivot: Point,
     factors: Point,
@@ -121,11 +122,12 @@ impl BoardScale {
         })
     }
 
-    // Reposition each wheel with the scaled deck while preserving the shape
-    // of the spinning tread. Nonuniform vertex scaling rotates with the wheel.
-    pub(crate) fn apply_wheel(&self, matrix: &mut Matrix, center: Point) {
-        let offset = direction(matrix, std::array::from_fn(|i| {
-            (center[i] - self.pivot[i]) * (self.factors[i] - 1.0)
+    // Measure the axle offset in the deck's bind axes. The wheel's own
+    // basis spins around the axle and would rotate part of this offset.
+    pub(crate) fn apply_wheel(&self, matrix: &mut Matrix, center: Point, deck: &Matrix, baked: bool) {
+        let offset = direction(deck, std::array::from_fn(|i| {
+            let distance = (center[i] - self.pivot[i]) * (self.factors[i] - 1.0);
+            if baked { distance / self.factors[i] } else { distance }
         }));
         for (lane, offset) in matrix[12..15].iter_mut().zip(offset) {
             *lane += offset;

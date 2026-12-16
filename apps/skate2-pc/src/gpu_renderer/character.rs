@@ -23,8 +23,11 @@ use skate2_formats::render::{
 use std::{error::Error, fmt};
 use wgpu::util::DeviceExt;
 
-const MAX_BONES: usize = 61;
-const CITY_SHADOW_OFFSET: usize = (MAX_BONES * 3 + 5) * 16;
+// Character vertices store bone indices as unsigned bytes. Some Skate 3
+// palettes use more than the 61 bones supported by the original shader.
+const MAX_BONES: usize = 256;
+const LIVING_WORLD_OFFSET: usize = MAX_BONES * 3 * 16;
+const CITY_SHADOW_OFFSET: usize = LIVING_WORLD_OFFSET + 5 * 16;
 const ROW_BYTES: usize = CITY_SHADOW_OFFSET + 3 * 16;
 #[path = "character_stamp.rs"]
 pub(crate) mod stamp;
@@ -134,7 +137,6 @@ pub(super) struct CharacterBinding {
     palette_count: u16,
     pub(super) family: CharacterShaderFamily,
     generation: u64,
-    no_pants_pose: std::cell::Cell<[f32; 4]>,
     ghosted: bool,
     /// defaulthair's `i_alpha` (group 3).
     pub(super) alpha: Option<wgpu::BindGroup>,
@@ -142,6 +144,9 @@ pub(super) struct CharacterBinding {
     /// The material's `InstanceSortKey` draw-order byte (skater 9, hair
     /// 10); zero until the selected binding supplies it.
     pub(super) draw_order: u8,
+    pub(super) chain_swing: [f32;2],
+    pub(super) injuries: Option<Box<crate::live_injuries::Rows>>,
+    pub(super) deck_break: skate2_core::deck_break::Pose,
 }
 
 /// Retain the native input independently of a PC display override. Updating
@@ -371,11 +376,13 @@ impl GpuRenderer {
             palette_count,
             family,
             generation: pose.source_generation,
-            no_pants_pose: [0.0; 4].into(),
             ghosted: pose.ghost.ghosted,
             alpha,
             stamp: None,
             draw_order: 0,
+            chain_swing: [0.;2],
+            injuries: None,
+            deck_break: Default::default(),
         });
         if !matches!(family,CharacterShaderFamily::LivingWorld|CharacterShaderFamily::LivingWorldStamp) { eprintln!(
             "diagnostic unlit diffuse character: {family:?}, {palette_count} palette bones, source generation {}; original material shading pending",
@@ -395,7 +402,13 @@ impl GpuRenderer {
             .as_mut()
             .ok_or(CharacterGpuError::NotCharacterObject)?;
         let data = row_bytes(character.palette_count, character.family, pose)?;
-        self.character_uploads.write(&character.rows, 0, &data);
+        let pose_bytes = pose.rows.len() * 16;
+        self.character_uploads.write(&character.rows, 0, &data[..pose_bytes]);
+        self.character_uploads.write(
+            &character.rows,
+            LIVING_WORLD_OFFSET as u64,
+            &data[LIVING_WORLD_OFFSET..],
+        );
         character.living_exposure.supplied(pose.living_world.map_or(1., |p| p[4][1]));
         character.generation = pose.source_generation;
         character.ghosted = pose.ghost.ghosted;
@@ -545,8 +558,6 @@ fn row_bytes(
             actual: pose.rows.len(),
         });
     }
-    // The checked maximum is fixed: 61 bones * three float4 rows. Retain the
-    // same zero padding and byte order without a Vec allocation/reallocation.
     // Each row's translation lane is rebased at the camera, so the skinned
     // positions are the camera-relative ones `world_to_clip` expects.
     let mut bytes = [0; ROW_BYTES];
@@ -559,7 +570,7 @@ fn row_bytes(
         destination.copy_from_slice(&value.to_ne_bytes());
     }
     if let Some(parameters)=pose.living_world {
-        for (destination,value) in bytes[MAX_BONES*3*16..].chunks_exact_mut(4).zip(parameters.into_iter().flatten()){
+        for (destination,value) in bytes[LIVING_WORLD_OFFSET..CITY_SHADOW_OFFSET].chunks_exact_mut(4).zip(parameters.into_iter().flatten()){
             destination.copy_from_slice(&value.to_ne_bytes());
         }
     } else if matches!(family,CharacterShaderFamily::LivingWorld|CharacterShaderFamily::LivingWorldStamp) {
@@ -803,7 +814,8 @@ fn character_pipeline(
 /// `OffsetPos(half4(0, 0.8, 0, 2), In.Pos)`); the including shader declares
 /// its own `palette` binding.
 pub(super) const SKINNING: &str = r"
-struct Palette { rows: array<vec4<f32>, 183>, living_world: array<vec4<f32>,5>, city_shadow: array<vec4<u32>,3> }
+// Keep the row count at three rows per MAX_BONES in the Rust buffer layout.
+struct Palette { rows: array<vec4<f32>, 768>, living_world: array<vec4<f32>,5>, city_shadow: array<vec4<u32>,3> }
 fn blend_row(indices: vec4<u32>, weights: vec4<f32>, row: u32) -> vec4<f32> {
     var value = weights.x * palette.rows[indices.x + row];
     value += weights.y * palette.rows[indices.y + row];
@@ -892,6 +904,44 @@ impl GpuRenderer {
     pub(crate) fn update_cpu_character_vertices(&self,object:&GpuObject,geometry:&NativeMeshGeometry,generation:u64)->RenderResult<()> {
         let c=object.character.as_ref().ok_or(CharacterGpuError::NotCharacterObject)?;
         if generation==c.generation{return Ok(());}
+        let bytes = Self::current_character_vertex_layout(object, geometry)?;
+        if bytes.len() as u64!=object.mesh.vertices.size(){return Err("CPU cloth vertex update changed allocated layout/size".into());}
+        self.queue.write_buffer(&object.mesh.vertices,0,&bytes);
+        Ok(())
+    }
+
+    pub(crate) fn update_editor_morph_vertices(
+        &self,
+        object: &GpuObject,
+        geometry: &NativeMeshGeometry,
+        positions: &[[f32; 3]],
+        packed: &mut Vec<u8>,
+    ) -> RenderResult<()> {
+        if packed.is_empty() {
+            *packed = Self::current_character_vertex_layout(object, geometry)?;
+        }
+        if positions.is_empty() || positions.len() != geometry.positions.len()
+            || packed.len() as u64 != object.mesh.vertices.size()
+        {
+            return Err("CAS morph changed the existing vertex layout".into());
+        }
+        // CAS derives its shading frame from the authored tangent and binormal.
+        // Keep those and the skin indices/weights in the original packed stream.
+        let stride = packed.len() / positions.len();
+        if stride < 12 || packed.len() % positions.len() != 0 {
+            return Err("CAS morph vertex stride does not match the packed stream".into());
+        }
+        for (vertex, position) in packed.chunks_exact_mut(stride).zip(positions) {
+            for (channel, coordinate) in vertex[..12].chunks_exact_mut(4).zip(position) {
+                channel.copy_from_slice(&coordinate.to_ne_bytes());
+            }
+        }
+        self.queue.write_buffer(&object.mesh.vertices, 0, packed);
+        Ok(())
+    }
+
+    fn current_character_vertex_layout(object: &GpuObject, geometry: &NativeMeshGeometry) -> RenderResult<Vec<u8>> {
+        let c = object.character.as_ref().ok_or(CharacterGpuError::NotCharacterObject)?;
         let bytes=if c.stamp.as_ref().is_some_and(|s|s.cas) {
             cas::cas_vertex_bytes(geometry,c.palette_count,c.family)?
         }else if c.stamp.is_some() && matches!(c.family,CharacterShaderFamily::Character|CharacterShaderFamily::Hair|CharacterShaderFamily::HairRopa|CharacterShaderFamily::Ropa) {
@@ -906,71 +956,8 @@ impl GpuRenderer {
             }
             bytes
         }else {vertex_bytes(geometry,c.palette_count,c.family)?};
-        if bytes.len() as u64!=object.mesh.vertices.size(){return Err("CPU cloth vertex update changed allocated layout/size".into());}
-        self.queue.write_buffer(&object.mesh.vertices,0,&bytes);
-        Ok(())
+        Ok(bytes)
     }
-    pub(crate) fn update_no_pants_vertices(
-        &self, object: &GpuObject, source: &NativeMeshGeometry, pose: [f32; 4],
-    ) -> RenderResult<()> {
-        let Some(NativeVertexAttributeValues::Float4(deltas)) = source.attributes.iter()
-            .find(|attribute| attribute.semantic == VertexSemantic::Sample(8)).map(|attribute| &attribute.values)
-        else { return Ok(()); };
-        let character = object.character.as_ref().ok_or(CharacterGpuError::NotCharacterObject)?;
-        if character.no_pants_pose.get() == pose {
-            return Ok(());
-        }
-        let NativeVertexAttributeValues::Float3(rest_normals) = &attribute(source, VertexSemantic::Normal(0))?.values
-        else { return Err("lower-body rest normals absent".into()); };
-        let NativeVertexAttributeValues::Float3(normal_changes) = &attribute(source, VertexSemantic::Sample(9))?.values
-        else { return Err("lower-body normal changes absent".into()); };
-        let (rest_tangents, rest_binormals) = stamp::vectors(source)?;
-        let authored_deltas = source.attributes.iter().find_map(|attribute| match &attribute.values {
-            NativeVertexAttributeValues::Float3(values) if attribute.semantic == VertexSemantic::Sample(10) => Some(values),
-            _ => None,
-        });
-        let [phase, x, y, z] = pose;
-        let sway = [x, y, z];
-        let mut geometry = source.clone();
-        let mut tangents = Vec::with_capacity(geometry.positions.len());
-        let mut binormals = Vec::with_capacity(geometry.positions.len());
-        for (index, (position, delta)) in geometry.positions.iter_mut().zip(deltas).enumerate() {
-            if delta[3] == 0.0 {
-                tangents.push(rest_tangents[index]);
-                binormals.push(rest_binormals[index]);
-                continue;
-            }
-            for axis in 0..3 {
-                position[axis] += phase * delta[axis] + sway[axis] * delta[3];
-            }
-            let normal: [f32; 3] = std::array::from_fn(|i| rest_normals[index][i] + normal_changes[index][i] * phase);
-            let norm2 = normal.iter().map(|v| v * v).sum::<f32>();
-            let normal = if norm2 > 1e-8 { normal.map(|v| v / norm2.sqrt()) } else { rest_normals[index] };
-            let (tangent, binormal) = if let Some(deltas) = authored_deltas {
-                let hint = std::array::from_fn(|i| rest_tangents[index][i] + phase * deltas[index][i]);
-                skate2_core::no_pants::authored_tangent_frame(normal, hint)
-            } else {
-                skate2_core::no_pants::tangent_frame(normal)
-            };
-            tangents.push(tangent);
-            binormals.push(binormal);
-        }
-        for attribute in &mut geometry.attributes {
-            match attribute.semantic {
-                VertexSemantic::Tangent(0) => attribute.values = NativeVertexAttributeValues::Float3(std::mem::take(&mut tangents)),
-                VertexSemantic::Other { usage: 7, index: 0 } => attribute.values = NativeVertexAttributeValues::Float3(std::mem::take(&mut binormals)),
-                _ => {}
-            }
-        }
-        let bytes = cas::cas_vertex_bytes(&geometry, character.palette_count, character.family)?;
-        if bytes.len() as u64 != object.mesh.vertices.size() {
-            return Err("lower-body deformation changed vertex layout".into());
-        }
-        self.queue.write_buffer(&object.mesh.vertices, 0, &bytes);
-        character.no_pants_pose.set(pose);
-        Ok(())
-    }
-
     pub(crate) fn validate_cpu_character_stream(&self,geometry:&NativeMeshGeometry)->RenderResult<()> {
         let weights=byte_attribute(geometry,VertexSemantic::BlendWeight(0))?;
         let indices=byte_attribute(geometry,VertexSemantic::BlendIndices(0))?;

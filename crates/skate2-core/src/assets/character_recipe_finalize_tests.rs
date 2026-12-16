@@ -40,6 +40,7 @@ fn component(name: &str, id: u64) -> CharacterComponentAsset {
 #[test]
 fn clone_three_keeps_same_instance_and_native_hash_order_excludes_beard() {
     let scene = Arc::new(CharacterScene {
+        waist_size: 0.,
         customizations: None, schema_name: "fixture".into(),
         category: 0,
         components: vec![
@@ -72,6 +73,7 @@ fn mismatched_registry_id_and_missing_lod_zero_do_not_publish_ready() {
     let mut part = component("Arm", 1);
     part.models[0].lods[0].asset_id = 2;
     let mut finalized = FinalizedRecipeScene::new(Arc::new(CharacterScene {
+        waist_size: 0.,
         customizations: None, schema_name: "fixture".into(),
         category: 0,
         components: vec![part],
@@ -88,6 +90,7 @@ fn mismatched_registry_id_and_missing_lod_zero_do_not_publish_ready() {
     let mut part = component("Arm", 1);
     part.models[0].lods[0].level = 1;
     let mut finalized = FinalizedRecipeScene::new(Arc::new(CharacterScene {
+        waist_size: 0.,
         customizations: None, schema_name: "fixture".into(),
         category: 0,
         components: vec![part],
@@ -114,6 +117,7 @@ fn later_missing_registry_instance_retains_resolved_prefix() {
     });
     first.models[1].lods[0].asset_id = 3;
     let scene = Arc::new(CharacterScene {
+        waist_size: 0.,
         customizations: None, schema_name: "fixture".into(),
         category: 0,
         components: vec![first],

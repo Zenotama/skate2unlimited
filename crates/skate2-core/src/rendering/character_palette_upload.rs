@@ -49,6 +49,7 @@ struct PalettePart {
     matrices: Option<Vec<AnimationMatrix>>,
     /// The matrices the published rows were packed from.
     packed: Option<Vec<AnimationMatrix>>,
+    body_overlay: Option<Vec<AnimationMatrix>>,
     rows: Option<Vec<[f32; 4]>>,
     meshes: Vec<Range<usize>>,
 }
@@ -65,7 +66,8 @@ pub struct CharacterPalette {
     parts: Vec<PalettePart>,
     generation: u64,
     published: bool,
-    world_root: Option<[f32; 3]>,
+    world_transform: Option<AnimationMatrix>,
+    skater_pose: Option<Arc<[AnimationMatrix]>>,
     transforms_complete: bool,
     /// `mSkateboardBone`: the hierarchy index of `skateboard_root` (`HierarchyData::GetBone`).
     deck_bone: Option<usize>,
@@ -75,10 +77,10 @@ pub struct CharacterPalette {
     /// The deck's world matrix the last publication placed it at.
     deck_world: Option<AnimationMatrix>,
     board_size_preview: bool,
+    baked_board_size: Option<crate::board_size::BoardScale>,
     body_scales: crate::body_scale::Scales,
     body_scale_rig: Option<Arc<crate::body_scale::Rig>>,
     bail_appearance: BailAppearance,
-    no_pants: Option<crate::no_pants::Motion>,
 }
 /// Host publication ownership; distinct palettes may share the same asset scene.
 #[derive(Clone, Debug)]
@@ -145,18 +147,12 @@ impl CharacterPalette {
         self.bail_appearance
     }
 
-    #[must_use]
-    pub fn no_pants_pose(&self) -> [f32; 4] {
-        self.no_pants.as_ref().map_or([0.0; 4], crate::no_pants::Motion::pose)
-    }
-
-    pub(crate) fn no_pants_motion(&mut self) -> Option<&mut crate::no_pants::Motion> {
-        self.no_pants.as_mut()
-    }
-
     pub(crate) fn update_bail_appearance(&mut self, header: &[u8; 208]) {
         let mut appearance = BailAppearance::from_frame(header, self.bail_appearance.dirt);
-        appearance.dirt = appearance.dirt.max(appearance.peak());
+        // Accumulate the rising edge only. A long slide or a high frame
+        // rate must not immediately wear out the entire outfit.
+        let rise=appearance.peak().saturating_sub(self.bail_appearance.peak());
+        appearance.dirt = appearance.dirt.saturating_add(rise.div_ceil(5));
         if crate::diagnostics::lean_trace::enabled()
             && (appearance.areas != self.bail_appearance.areas
                 || appearance.dirt != self.bail_appearance.dirt)
@@ -266,12 +262,11 @@ impl CharacterPalette {
             parts.push(PalettePart {
                 matrices: None,
                 packed: None,
+                body_overlay: None,
                 rows: None,
                 meshes,
             });
         }
-        let no_pants = scene.components.iter().flat_map(|component| &component.models)
-            .any(|model| model.asset_id == crate::no_pants::MODEL).then(crate::no_pants::Motion::default);
         Ok(Self {
             identity: CharacterPaletteIdentity(Arc::new(())),
             scene,
@@ -280,16 +275,17 @@ impl CharacterPalette {
             parts,
             generation: 0,
             published: false,
-            world_root: None,
+            world_transform: None,
+            skater_pose: None,
             transforms_complete: false,
             deck_bone,
             deck_matrix: None,
             deck_world: None,
             board_size_preview: false,
+            baked_board_size: None,
             body_scales: crate::body_scale::Scales::default(),
             body_scale_rig: None,
             bail_appearance: BailAppearance::default(),
-            no_pants,
         })
     }
     #[must_use]
@@ -339,6 +335,14 @@ impl CharacterPalette {
             .ok_or(CharacterPaletteError::MissingMatrices(part))
     }
 
+    pub(crate) fn cloth_body_overlay(
+        &self,
+        part: usize,
+    ) -> Option<(&[AnimationMatrix], &[AnimationMatrix])> {
+        let part = self.parts.get(part)?;
+        part.packed.as_deref().zip(part.body_overlay.as_deref())
+    }
+
     /// Pedestrian SwitchLOD82806528 calls RemapBones again, while the existing
     /// shared inverse-bind allocation remains unchanged. The caller must then
     /// repack from the synchronized hierarchy pose, not evaluate animation.
@@ -364,7 +368,9 @@ impl CharacterPalette {
         hips: &AnimationMatrix,
     ) -> Result<(), CharacterPaletteError> {
         let body_pose = self.body_scale_rig.as_ref().and_then(|rig| rig.deform(self.body_scales, matrices, hips));
-        self.update_bone_transforms_with_body_pose(matrices, body_pose.as_deref())
+        self.update_bone_transforms_with_body_pose(matrices, body_pose.as_deref())?;
+        self.skater_pose = Some(Arc::from(body_pose.as_deref().unwrap_or(matrices)));
+        Ok(())
     }
 
     pub(crate) fn set_board_size_preview(&mut self) {
@@ -382,6 +388,7 @@ impl CharacterPalette {
 
     pub(crate) fn bake_board_size(&mut self) {
         let Some(scale) = self.board_scale() else { return };
+        self.baked_board_size = Some(scale);
         let mut uses = vec![0; self.skinning.hierarchy_inverse_bind_pose.len()];
         for part in &self.skinning.parts {
             let component = &self.scene.components[part.component_index];
@@ -397,14 +404,8 @@ impl CharacterPalette {
             }
         }
         for (matrix, used) in Arc::make_mut(&mut self.skinning.hierarchy_inverse_bind_pose).iter_mut().zip(uses) {
-            if used & 4 == 0 {
-                if used & 1 != 0 {
-                    if let Some(center) = crate::board_size::bind_origin(matrix) {
-                        scale.apply_wheel(matrix, center);
-                    }
-                } else if used & 2 != 0 {
-                    scale.apply(matrix);
-                }
+            if used & 5 == 0 && used & 2 != 0 {
+                scale.apply(matrix);
             }
         }
     }
@@ -438,24 +439,37 @@ impl CharacterPalette {
         }
         self.published = false;
         self.transforms_complete = false;
+        self.skater_pose = None;
         self.deck_matrix = self.deck_bone.and_then(|bone| matrices.get(bone).copied());
         let preview = if self.board_size_preview { self.board_scale() } else { None };
         for (index, part) in self.parts.iter_mut().enumerate() {
+            part.body_overlay = None;
             let component = &self.scene.components[self.skinning.parts[index].component_index];
             let board = crate::board_size::board_component(&component.name);
             let pose = if board { matrices } else { body_pose.unwrap_or(matrices) };
-            let mut packed = self.scene.pack_skin_matrices(&self.skinning, index, pose)?;
-            if let Some(scale) = &preview && board {
-                for (matrix, bone) in packed.iter_mut().zip(&self.skinning.parts[index].bone_remap) {
-                    if component.name == "SkateWheel" {
-                        if let Some(center) = self.skinning.hierarchy_inverse_bind_pose.get(*bone)
-                            .and_then(crate::board_size::bind_origin)
-                        {
-                            scale.apply_wheel(matrix, center);
-                        }
-                    } else {
-                        scale.apply(matrix);
+            let mut wheel_pose;
+            let pose = if component.name == "SkateWheel"
+                && let Some(scale) = preview.or(self.baked_board_size)
+                && let Some(deck) = &self.deck_matrix
+            {
+                wheel_pose = pose.to_vec();
+                for &bone in &self.skinning.parts[index].bone_remap {
+                    if let Some((original, center)) = pose.get(bone).zip(
+                        self.skinning.hierarchy_inverse_bind_pose.get(bone).and_then(crate::board_size::bind_origin),
+                    ) {
+                        let mut wheel = *original;
+                        scale.apply_wheel(&mut wheel, center, deck, self.baked_board_size.is_some());
+                        wheel_pose[bone] = wheel;
                     }
+                }
+                &wheel_pose
+            } else {
+                pose
+            };
+            let mut packed = self.scene.pack_skin_matrices(&self.skinning, index, pose)?;
+            if let Some(scale) = &preview && board && component.name != "SkateWheel" {
+                for matrix in &mut packed {
+                    scale.apply(matrix);
                 }
             }
             part.matrices = Some(packed);
@@ -492,7 +506,7 @@ impl CharacterPalette {
             .generation
             .checked_add(1)
             .ok_or(CharacterPaletteError::GenerationOverflow)?;
-        self.world_root = Some([local_to_world[12], local_to_world[13], local_to_world[14]]);
+        self.world_transform = Some(local_to_world);
         self.published = true;
         Ok(())
     }
@@ -521,7 +535,7 @@ impl CharacterPalette {
             .generation
             .checked_add(1)
             .ok_or(CharacterPaletteError::GenerationOverflow)?;
-        self.world_root = Some([local_to_world[12], local_to_world[13], local_to_world[14]]);
+        self.world_transform = Some(local_to_world);
         Ok(())
     }
 
@@ -545,7 +559,44 @@ impl CharacterPalette {
     /// The actor origin under which the current mesh palettes were published.
     #[must_use]
     pub fn world_root(&self) -> Option<[f32; 3]> {
-        self.world_root.filter(|_| self.published)
+        self.world_transform().map(|world| [world[12], world[13], world[14]])
+    }
+
+    /// The skater's published presentation pose after body scaling, in skinning space.
+    #[must_use]
+    pub fn skater_pose(&self) -> Option<&[AnimationMatrix]> {
+        self.skater_pose.as_deref().filter(|_| self.published)
+    }
+
+    /// The complete placement shared by the model's skin rows and held props.
+    #[must_use]
+    pub fn world_transform(&self) -> Option<AnimationMatrix> {
+        self.world_transform.filter(|_| self.published)
+    }
+
+    /// Repacks the body of a render-only copy under the existing world placement.
+    /// Board meshes keep the published rows, including board-size and wheel adjustments.
+    ///
+    /// # Errors
+    /// Returns an error for an unpublished palette or a pose that cannot feed its meshes.
+    pub fn with_skater_body_pose(&self, pose: &[AnimationMatrix]) -> Result<Self, CharacterPaletteError> {
+        let world = self.world_transform().ok_or(CharacterPaletteError::NotPublished)?;
+        let mut result = self.clone();
+        for (index, part) in result.parts.iter_mut().enumerate() {
+            let component = &self.scene.components[self.skinning.parts[index].component_index];
+            if crate::board_size::board_component(&component.name) {
+                continue;
+            }
+            let matrices = self.scene.pack_skin_matrices(&self.skinning, index, pose)?;
+            if part.packed.as_deref() != Some(matrices.as_slice()) {
+                pack_rows_into(&matrices, world, part.rows.get_or_insert_with(Vec::new));
+                part.body_overlay = Some(matrices);
+            }
+        }
+        // Tick palettes and presentation restores use separate ranges below this bit.
+        // A renderer switching to or from the overlay must upload even on the same tick.
+        result.generation |= 1 << 63;
+        Ok(result)
     }
 
     pub(crate) fn has_deck_bone(&self) -> bool {

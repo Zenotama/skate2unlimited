@@ -14,7 +14,7 @@ impl GpuRenderer {
         if !matches!(character.family,CharacterShaderFamily::Character|CharacterShaderFamily::Hair|CharacterShaderFamily::HairRopa|CharacterShaderFamily::Ropa){
             return Err("character surface material family".into());
         }
-        if hair!=alpha.is_some(){return Err(CharacterGpuError::HairAlphaBinding.into());}
+        if hair && alpha.is_none(){return Err(CharacterGpuError::HairAlphaBinding.into());}
         let base=vertex_bytes(geometry,character.palette_count,character.family)?;
         let (tangent,binormal)=stamp::vectors(geometry)?;
         let mut vertices=Vec::with_capacity(geometry.positions.len()*if hair{60}else{52});
@@ -36,19 +36,21 @@ impl GpuRenderer {
 pub(super) const SHADER:&str=r"
 @group(3) @binding(8) var surface_alpha:texture_2d<f32>;
 @group(3) @binding(9) var surface_alpha_sampler:sampler;
-@vertex fn vs_surface_hair(@location(0) position:vec3<f32>,@location(1) uv:vec2<f32>,
+@vertex fn vs_surface_hair(@builtin(instance_index) piece:u32,@location(0) position:vec3<f32>,@location(1) uv:vec2<f32>,
     @location(2) weights:vec4<u32>,@location(3) indices:vec4<u32>,
     @location(4) tangent:vec3<f32>,@location(5) binormal:vec3<f32>,@location(6) alpha_uv:vec2<f32>)->Output {
-    var result=surface_vertex(position,uv,weights,indices,tangent,binormal);
+    var result=surface_vertex(position,uv,weights,indices,tangent,binormal,piece);
     result.uv=vec4<f32>(uv,alpha_uv);return result;
 }
 fn surface_colour(input:Output,hair:bool,hair_ropa:bool)->vec4<f32>{
-    let sample=textureSample(diffuse,normal_sampler,input.uv.xy);
+    let sample=textureSample(diffuse,normal_sampler,grip_uv(input.uv.xy,input.bind_position));
     var colour=sample*sample;
     // PC port: Edit Griptape's colour over a deck's top face, as `cas_colour` lays it.
     if stamp.custom[2].w>0. && all(input.uv.xy>=stamp.custom[3].xy) && all(input.uv.xy<=stamp.custom[3].zw) {
         colour=vec4<f32>(min(colour.xyz,vec3<f32>(stamp.custom[2].w))*stamp.custom[2].xyz,colour.a);
     }
+    colour=vec4<f32>(board_finish(face_finish(iris_finish(colour.xyz,input.uv.xy,input.bind_position.x),input.bind_position),input.uv.xy,sample.xyz,input.bind_position,surface_alpha,surface_alpha_sampler),colour.a);
+    if !hair {colour=vec4<f32>(wound_colour(colour.rgb,input.bind_position).xyz,colour.a);}
     let packed=textureSample(normal_map,normal_sampler,input.uv.xy);
     let xy=packed.ag*2.-vec2<f32>(1.);
     let z=sqrt(abs(1.-dot(xy,xy)));
@@ -61,14 +63,28 @@ fn surface_colour(input:Output,hair:bool,hair_ropa:bool)->vec4<f32>{
     let facing=1.-clamp(dot(n,view),0.,1.);
     let key_fresnel=pow(facing,stamp.material[1].w);
     let rim_fresnel=pow(facing,stamp.material[0].z);
-    let key_diffuse=clamp(dot(n,light),0.,1.)*stamp.material[1].xyz*shadow;
+    let key_diffuse=character_key(input.relative+stamp.camera_lod.xyz)*clamp(dot(n,light),0.,1.)*stamp.material[1].xyz*shadow;
     let rim_diffuse=clamp(dot(n,rim)*rim_fresnel,0.,1.)*stamp.material[6].xyz;
     let ambient=irradiance(n)*stamp.material[5].w;
     let key_spec=pow(clamp(dot(view,reflect(-light,n)),0.,1.),stamp.material[2].w)*shadow;
     let rim_spec=pow(clamp(dot(view,reflect(-rim,n)),0.,1.),stamp.material[3].w);
     // Final defaulthair_ropa_defaultPS pc61 squares RGB only; pc67 uses
     // the original diffuse alpha. Ordinary hair squares all four lanes.
-    let specular_mask=select(colour.a,sample.a,hair_ropa);
+    var specular_mask=select(colour.a,sample.a,hair_ropa);
+    let separate=textureSample(surface_alpha,surface_alpha_sampler,input.uv.xy).r;
+    // Mean squared coverage of Jake Brown's Skate 2 body and face
+    // gloss channels, used only for the imported constant grey mask.
+    // Deck custom[12].y identifies the bolt design. Its auxiliary texture
+    // holds artwork, never a full-surface gloss map.
+    if stamp.custom[12].w==3. {
+        specular_mask=colour.a;
+    } else if stamp.custom[12].y==2. {
+        specular_mask=mix(.0105,.0367,smoothstep(1.42,1.54,input.bind_position.y));
+    } else if stamp.custom[12].y>0. {
+        specular_mask=separate*separate;
+    } else if stamp.custom[12].y<0. && sample.a>=.999 {
+        specular_mask=.012;
+    }
     let spec=clamp((key_spec*stamp.material[2].xyz*key_fresnel+rim_spec*stamp.material[3].xyz*rim_fresnel)*specular_mask,vec3<f32>(0.),vec3<f32>(1.));
     if CHARACTER_LIGHT_VIEW>=4u && CHARACTER_LIGHT_VIEW<=6u {
         let p=vec2<f32>(dot(world_shadow.rows[0],world),dot(world_shadow.rows[1],world));
@@ -82,17 +98,22 @@ fn surface_colour(input:Output,hair:bool,hair_ropa:bool)->vec4<f32>{
         return vec4<f32>(p*.5+vec2<f32>(.5),clamp(depth,0.,1.),object.color.a);
     }
     if CHARACTER_LIGHT_VIEW==1u {return vec4<f32>(select(csm_shadow(world),1.,hair),world_shadow_value(world),clamp(dot(n,light),0.,1.),object.color.a);}
-    let lit=colour.xyz*(key_diffuse+ambient+rim_diffuse)+spec;
+    let lit=colour.xyz*(key_diffuse+ambient+rim_diffuse)+spec+artificial_light(world.xyz,n,colour.xyz);
     let x=(lit*(stamp.material[0].y*input.fog.a)+input.fog.xyz)*stamp.attributes[2].z;
     let low=clamp(vec3<f32>(1.)-x,vec3<f32>(0.),vec3<f32>(1.));
     let mapped=(max(x*.25+vec3<f32>(.75),vec3<f32>(1.))-low*low)*.5;
     var alpha=object.color.a;
     if hair {alpha*=textureSample(surface_alpha,surface_alpha_sampler,input.uv.zw).r;}
+    if stamp.custom[20].w==12. && input.uv.x < -14. {
+        return vec4<f32>(sqrt(max(vec3<f32>(.005)*input.fog.a+input.fog.xyz,vec3<f32>(0.))),object.color.a);
+    }
     return vec4<f32>(sqrt(abs(mapped)),alpha);
 }
-@fragment fn fs_surface(input:Output)->@location(0) vec4<f32>{return surface_colour(input,false,false);}
+@fragment fn fs_surface(input:Output)->@location(0) vec4<f32>{
+    let colour=surface_colour(input,false,false);if fractured(input) || gauge_opening(input.bind_position){discard;}return colour;
+}
 @fragment fn fs_surface_ghost(input:Output)->@location(0) vec4<f32>{
-    let colour=surface_colour(input,false,false);if object.color.a<.0039215689{discard;}return colour;
+    let colour=surface_colour(input,false,false);if object.color.a<.0039215689 || fractured(input) || gauge_opening(input.bind_position){discard;}return colour;
 }
 @fragment fn fs_surface_hair(input:Output)->@location(0) vec4<f32>{return surface_colour(input,true,false);}
 @fragment fn fs_surface_hair_ropa(input:Output)->@location(0) vec4<f32>{return surface_colour(input,true,true);}

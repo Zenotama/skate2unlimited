@@ -23,8 +23,13 @@ pub(crate) fn create_objects(
     frame: crate::gpu_renderer::FrameEnvironment,
     irradiance: skate2_formats::irradiance::Coefficients,
 ) -> RenderResult<Vec<(SelectedCharacterGpuBinding, GpuObject)>> {
-    create_objects_with_decals(renderer, mounts, palette, materials, camera, ghost, environment, frame, irradiance, None)
+    create_objects_with_decals(renderer, mounts, palette, materials, camera, ghost, environment, frame, irradiance, None, None)
 }
+
+// Scope uploads to one room and the most recent outfit. A GUID alone is
+// insufficient since tattoos and imported graphics change the pixel data.
+pub(crate) type WardrobeTextures = std::collections::BTreeMap<u64,
+    (skate2_core::texture::NativeTexture, crate::gpu_renderer::GpuTexture)>;
 
 pub(crate) fn create_objects_with_decals(
     renderer: &GpuRenderer,
@@ -37,6 +42,7 @@ pub(crate) fn create_objects_with_decals(
     frame: crate::gpu_renderer::FrameEnvironment,
     irradiance: skate2_formats::irradiance::Coefficients,
     mut retained_decals: Option<&mut std::collections::BTreeMap<u64, Vec<crate::gpu_renderer::GpuTexture>>>,
+    mut cache: Option<&mut WardrobeTextures>,
 ) -> RenderResult<Vec<(SelectedCharacterGpuBinding, GpuObject)>> {
     // `CreateEffectListFromMaterialKey` 0x82e203f8: each material's
     // `DrawOrder` RefSpec GUID is the first `InstanceSortKey` byte.
@@ -45,6 +51,24 @@ pub(crate) fn create_objects_with_decals(
         .map(|(part, mesh)| Ok(materials.view(palette, part, mesh)?.material_key))
         .collect::<RenderResult<BTreeSet<_>>>()?;
     let bindings = crate::load_material_attribute_bindings(mounts, &keys)?;
+    let trace = (cache.is_some() && std::env::var_os("SKATE2_DIAGNOSTIC_CAS_MORPH").is_some())
+        .then(std::time::Instant::now);
+    let (mut reused, mut uploaded) = (0, 0);
+    let mut used = BTreeSet::new();
+    let mut upload = |source: &skate2_core::texture::NativeTexture| -> RenderResult<crate::gpu_renderer::GpuTexture> {
+        if let Some(cache) = cache.as_deref_mut() {
+            used.insert(source.guid);
+            if let Some((previous, gpu)) = cache.get(&source.guid) && previous == source {
+                reused += 1;
+                return Ok(gpu.clone());
+            }
+            uploaded += 1;
+            let gpu = renderer.upload_native_texture(source)?;
+            cache.insert(source.guid, (source.clone(), gpu.clone()));
+            return Ok(gpu);
+        }
+        renderer.upload_native_texture(source)
+    };
     let mut output = Vec::new();
     for (part, mesh) in materials.meshes() {
         let view = materials.view(palette, part, mesh)?;
@@ -55,7 +79,7 @@ pub(crate) fn create_objects_with_decals(
             .draw_order;
         let draw_order = u8::try_from(order)
             .map_err(|_| format!("character draw order {order} is not a sort-key byte"))?;
-        let texture = renderer.upload_native_texture(view.texture)?;
+        let texture = upload(view.texture)?;
         if let Some(retained) = &mut retained_decals {
             // Torso, face, neck, and hand tattoos are painted on diffuse textures.
             retained.entry(view.texture.guid).or_default().push(texture.clone());
@@ -64,12 +88,12 @@ pub(crate) fn create_objects_with_decals(
         // program samples (`character_material_admission`): hair drawn whole, CAS skin, face and
         // shift with no tattoo regions.
         let alpha = match view.alpha {
-            Some(alpha) => Some(renderer.upload_native_texture(alpha)?),
+            Some(alpha) => Some(upload(alpha)?),
             None if matches!(view.effect, "defaulthair" | "defaulthair_ropa" | "cac_hair" | "cac_hair_ropa") => {
-                Some(renderer.upload_native_texture(&crate::render_inspection::solid_texture("hair alpha", [255; 4]))?)
+                Some(upload(&crate::render_inspection::solid_texture("hair alpha", [255; 4]))?)
             }
             None if matches!(view.effect, "cacstamp_skin" | "cacstamp_face" | "cacstamp_shift") => {
-                Some(renderer.upload_native_texture(&crate::render_inspection::solid_texture("CAS alpha", [0; 4]))?)
+                Some(upload(&crate::render_inspection::solid_texture("CAS alpha", [0; 4]))?)
             }
             None => None,
         };
@@ -103,20 +127,20 @@ pub(crate) fn create_objects_with_decals(
             // (`character_material_admission`): a flat normal (the CAS programs read its alpha
             // and green), no decal or dirt, and skin's tattoo layer white.
             let normal = match view.normal {
-                Some(t) => renderer.upload_native_texture(t)?,
-                None => renderer.upload_native_texture(&crate::render_inspection::solid_texture("CAS normal", [128, 128, 128, 128]))?,
+                Some(t) => upload(t)?,
+                None => upload(&crate::render_inspection::solid_texture("CAS normal", [128, 128, 128, 128]))?,
             };
             let decal = match view.decal {
-                Some(t) => Some(renderer.upload_native_texture(t)?),
-                None if mode == 1. => Some(renderer.upload_native_texture(&crate::render_inspection::solid_texture("CAS tattoo", [255; 4]))?),
-                None => Some(renderer.upload_native_texture(&crate::render_inspection::solid_texture("CAS decal", [0; 4]))?),
+                Some(t) => Some(upload(t)?),
+                None if mode == 1. => Some(upload(&crate::render_inspection::solid_texture("CAS tattoo", [255; 4]))?),
+                None => Some(upload(&crate::render_inspection::solid_texture("CAS decal", [0; 4]))?),
             };
             if let (Some(retained), Some(texture), Some(source)) = (&mut retained_decals, &decal, view.decal) {
                 retained.entry(source.guid).or_default().push(texture.clone());
             }
             let decal2 = match view.decal2 {
-                Some(t) => Some(renderer.upload_native_texture(t)?),
-                None => Some(renderer.upload_native_texture(&crate::render_inspection::solid_texture("CAS dirt", [0; 4]))?),
+                Some(t) => Some(upload(t)?),
+                None => Some(upload(&crate::render_inspection::solid_texture("CAS dirt", [0; 4]))?),
             };
             let inputs = cas_inputs(&view, environment, frame, irradiance, camera)?;
             renderer.bind_cas_surface(
@@ -130,16 +154,22 @@ pub(crate) fn create_objects_with_decals(
                 cas_custom(&view, mode, palette.bail_appearance()),
             )?;
         } else {
-            let normal=renderer.upload_native_texture(view.normal.ok_or("character normal channel absent")?)?;
+            let normal=upload(view.normal.ok_or("character normal channel absent")?)?;
             let inputs = cas_inputs(&view, environment, frame, irradiance, camera)?;
             renderer.bind_character_surface(&mut object, &view.geometry.geometry, &normal, alpha.as_ref(), &inputs)?;
             // PC port: a deck's griptape colour (`surface_custom`).
-            if view.grip.is_some() {
+            if view.grip.is_some() || view.finish.iter().flatten().any(|&value| value != 0.0) {
                 renderer.update_character_surface_constants(&object, &inputs, surface_custom(&view))?;
             }
         }
         renderer.set_character_fog(&object, frame)?;
         output.push((binding, object));
+    }
+    if let Some(cache) = cache {
+        cache.retain(|id, _| used.contains(id));
+    }
+    if let Some(start) = trace {
+        eprintln!("Wardrobe GPU setup {:.2} ms, {reused} texture hits, {uploaded} uploads", start.elapsed().as_secs_f64()*1000.);
     }
     Ok(output)
 }
@@ -167,7 +197,6 @@ pub(crate) fn update_object(
         living_world_constants(&view, environment, frame)?,
     )?;
     if let Some(mode) = crate::gpu_renderer::character::cas::mode(view.effect) {
-        renderer.update_no_pants_vertices(object, &view.geometry.geometry, palette.no_pants_pose())?;
         renderer.update_character_cas_constants(
             object,
             &cas_inputs(&view, environment, frame, irradiance, camera)?,
@@ -288,7 +317,7 @@ fn cas_custom(
     view: &skate2_core::character::material_admission::CharacterMaterialView<'_>,
     mode: f32,
     bail: skate2_core::character::palette::BailAppearance,
-) -> [[f32; 4]; 7] {
+) -> [[f32; 4]; 22] {
     // PC port: the cloth and shift programs read no tattoo rows; a deck's griptape colour takes
     // their place (`grip_rows`).
     let [third, fourth] = if mode == 0. || mode == 3. { grip_rows(view) } else { view.tattoos };
@@ -297,15 +326,18 @@ fn cas_custom(
         2.0 => [bail.face_row(), [0.0; 4]],
         _ => [[0.0; 4]; 2],
     };
-    [
+    let mut custom = [[0.0; 4]; 22];
+    custom[..7].copy_from_slice(&[
         view.colours[0],
         view.colours[1],
         third,
         fourth,
-        [mode, bail.dirt(), skin_specular_mask(view, mode), 0.],
+        [mode, bail.dirt(), skin_specular_mask(view, mode), if mode == 2. && view.decal2.is_some() { 1. } else { 0. }],
         damage_a,
         damage_b,
-    ]
+    ]);
+    custom[7..].copy_from_slice(&view.finish);
+    custom
 }
 
 /// PC port: Edit Griptape's colour as two custom rows: what the diffuse squared is multiplied by
@@ -313,14 +345,16 @@ fn cas_custom(
 /// none on a deck with a colour), then the rectangle of the first texture coordinate set that
 /// holds that face. Both zero on any other mesh and on a deck with none.
 fn grip_rows(view: &skate2_core::character::material_admission::CharacterMaterialView<'_>) -> [[f32; 4]; 2] {
-    view.grip.map_or([[0.; 4]; 2], |(gain, rectangle)| [gain, rectangle])
+    view.grip.map_or([[0.; 4], view.grip_bounds], |(gain, rectangle)| [gain, rectangle])
 }
 
 /// PC port: the custom rows of a character surface (`defaultcharacter`), which reads a deck's
 /// griptape colour from them and nothing else.
-fn surface_custom(view: &skate2_core::character::material_admission::CharacterMaterialView<'_>) -> [[f32; 4]; 7] {
-    let [third, fourth] = grip_rows(view);
-    [[0.; 4], [0.; 4], third, fourth, [0.; 4], [0.; 4], [0.; 4]]
+fn surface_custom(view: &skate2_core::character::material_admission::CharacterMaterialView<'_>) -> [[f32; 4]; 22] {
+    let mut custom = [[0.0; 4]; 22];
+    custom[2..4].copy_from_slice(&grip_rows(view));
+    custom[7..].copy_from_slice(&view.finish);
+    custom
 }
 
 /// The specular mask `cacstamp_skin` reads from its diffuse's alpha (squared), as Skate 2's skin
@@ -349,6 +383,9 @@ fn cas_inputs(
     irradiance: skate2_formats::irradiance::Coefficients,
     camera: &CameraRelativeClip,
 ) -> RenderResult<crate::gpu_renderer::character::stamp::Inputs> {
+    let mut attributes = environment.frame_character_attributes(frame)?;
+    // Reserve the unused lane next to exposure for the close-up shadow filter.
+    attributes[2][3] = if frame.frontend { 1.0 } else { 0.0 };
     Ok(crate::gpu_renderer::character::stamp::Inputs {
         material: environment
             .material_parameter_array(view.material_key.0, view.material_key.1)
@@ -356,7 +393,7 @@ fn cas_inputs(
             .ok_or("CAS character seven material rows absent")?
             .try_into()?,
         irradiance,
-        attributes: environment.frame_character_attributes(frame)?,
+        attributes,
         light: frame.light_direction,
         csm: frame.shadows.globals(),
         camera: camera.camera,

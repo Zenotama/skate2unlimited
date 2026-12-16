@@ -180,6 +180,14 @@ impl PlayerAttributeServices {
     /// null layout; hat uses `GetAttributePointer82cfea24` and `DefaultDataArea4`.
     pub(crate) fn apply_marquee(&self, definition_id: u64, player: u32) -> Result<(), PlayerAttributesError> {
         use PlayerAttributesError as E;
+        let definition_id = if let Some(original) = crate::skate3::marquees::original_id(definition_id) {
+            if self.vault.instance(MARQUEE_CLASS, original).try_cached_layout_text(0)
+                .map_err(E::Attribute)?.is_some() {
+                original
+            } else {
+                super::DEFAULT_MARQUEE_ID
+            }
+        } else { definition_id };
         let regular = {
             let instance = self.vault.instance(MARQUEE_CLASS, definition_id);
             instance

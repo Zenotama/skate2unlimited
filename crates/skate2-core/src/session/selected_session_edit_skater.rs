@@ -130,7 +130,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             let body = e.frontend.body_key();
             let camera = e.frontend.camera_key();
             let gesture=e.frontend.skate3_gesture_preview();
-            e.character.palette.set_body_scales(e.frontend.body_scales.get(male));
+            e.character.palette.set_body_scales(e.frontend.current_body_scales());
             (&mut e.character, male, body, camera, gesture, e.turn_angle)
         })
     }
@@ -289,9 +289,13 @@ impl<T, C> SelectedLiveSession<T, C> {
             .as_mut()
             .ok_or_else(|| error("CAC owner absent"))?;
         let record = editor.gameplay_record().map_err(error)?;
+        if editor.frontend.tricks_changed {
+            crate::unlimited_animations::trick_styles::save(editor.frontend.trick_styles).map_err(error)?;
+        }
         if editor.frontend.push_style_changed {
             crate::unlimited_animations::save_styles(editor.frontend.push_styles).map_err(error)?;
         }
+        let deck_changed = editor.original_deck != record.installed_parts[11];
         let gender_changed = record.data.is_male != editor.originally_male;
         let player = self
             .inner
@@ -329,6 +333,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             ));
         };
         player.registration_request = registration;
+        if deck_changed { self.deck_break = Default::default(); }
         owners.try_restore_replaced_recipe().map_err(error)?;
         let scene = Arc::clone(
             owners
@@ -352,7 +357,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             .map_err(error)?;
         self.inner.presentation_runtime.as_mut()
             .ok_or_else(|| error("CAC runtime absent"))?
-            .set_body_scales(editor.frontend.body_scales.get(record.data.is_male));
+            .set_body_scales(editor.frontend.current_body_scales());
         // Resolve material/texture admission before committing the disk profile.
         // The regular frame observes this same bound owner on resume.
         let finalized = owners
@@ -372,7 +377,12 @@ impl<T, C> SelectedLiveSession<T, C> {
             )
             .map_err(error)?;
         // Commit the native profile only after its return-to-game assets are ready.
-        editor.store.save_record_and_mod_preferences(&record, Some(editor.frontend.gesture_settings), Some(editor.frontend.skate3_style)).map_err(error)?;
+        editor.store.save_record_and_mod_preferences(
+            &record,
+            Some(editor.frontend.gesture_settings),
+            Some(editor.frontend.skate3_style),
+            editor.frontend.other_female_outfit.as_deref(),
+        ).map_err(error)?;
         #[cfg(feature = "skate3-runtime")]
         if let Some(tick)=self.inner.selected_tick.as_mut(){tick.gesture_preferences=None;tick.style_preferences=None;}
         if editor.frontend.body_scales != editor.saved_body_scales

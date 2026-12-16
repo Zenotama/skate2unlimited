@@ -16,7 +16,10 @@ use std::sync::Arc;
 
 #[path = "edit_skater_colour_picker.rs"]
 mod custom_colour;
+#[path = "edit_skater_outfits.rs"]
+mod outfits;
 use custom_colour::ColourPicker;
+use crate::appearance_finish::{Finish, GRIP_STYLES};
 #[path = "edit_skater_colour_filter.rs"]
 mod colour_filter;
 #[path = "edit_skater_graphic_adjust.rs"]
@@ -28,6 +31,7 @@ use crate::unlimited_tattoos as tattoos;
 #[derive(Default, Debug)]
 pub(crate) struct EditSkaterEffects {
     pub recipe_changed: bool,
+    pub face_morph_changed: bool,
     pub finish: bool,
     pub gesture: Option<u32>,
     pub decal_updates: Vec<crate::custom_graphics::DecalUpdate>,
@@ -35,10 +39,18 @@ pub(crate) struct EditSkaterEffects {
 pub(crate) struct EditSkaterFrontend {
     pub controller: EditSkaterController,
     pub record: CacRecord,
+    source: usize,
+    unified: bool,
+    pub(crate) other_female_outfit: Option<Vec<u8>>,
+    female_model_available: bool,
     pub(crate) gesture_settings: PcGestureSettings,
     pub(crate) skate3_style: PcSkate3Style,
     pub(crate) push_styles: [u8; 2],
     pub(crate) push_style_changed: bool,
+    pub(crate) trick_styles: crate::unlimited_animations::trick_styles::Choices,
+    pub(crate) tricks_changed: bool,
+    outfit: u8,
+    outfit_status: Option<&'static str>,
     pub(crate) graphics: crate::custom_graphics::Slots,
     pub(crate) graphic_request: Option<usize>,
     pub(crate) graphic_delete: Option<usize>,
@@ -83,7 +95,7 @@ pub(crate) struct EditSkaterFrontend {
     sounds: Vec<FeSoundRequest>,
     /// `+0x12EE`: the morph slider's looping cas_slider is playing.
     slider: bool,
-    body_size_pending: bool,
+    baked_morph_pending: bool,
     pub(crate) body_scales: crate::body_scale::Preferences,
     scales_before_edit: crate::body_scale::Scales,
     /// The shop and its receipt (`mpReceiptState`).
@@ -98,6 +110,7 @@ const MAIN: u64 = 0xad45_4a0e_cd0e_2edf;
 const SHOP: u64 = 0xb5c3_cac4_b3dc_0165;
 /// PC port: the image a linked Skate 3 data folder's part without a thumbnail shows.
 const GENERIC_THUMBNAIL: &str = "fe\\cas\\general\\remove";
+const SOURCES: [&str; 7] = ["All games", "Skate 2", "Skate 2 Beta", "Skate 3", "Skate 3 Beta", "Skate 2 NPC", "Skate 1"];
 const PETE: u64 = 0xe986_20ed_39c8_3b7a;
 const STAMP_ZONE: u64 = 0xbd77_229e_4122_863e;
 const STAMP: u64 = 0x0d71_da87_70e0_9cbc;
@@ -214,7 +227,7 @@ mod parity_tests {
             EditSkaterPolicy { unlock_all_clothing: true }, shop, false).unwrap();
         let option = EditSkaterOption::HairColour;
         assert!(frontend.colour_pickable(option).unwrap());
-        assert!(!frontend.colour_pickable(EditSkaterOption::EyesColour).unwrap(), "an eye colour is a part of its own");
+        assert!(frontend.colour_pickable(EditSkaterOption::EyesColour).unwrap());
         let slot = frontend.colour_slot(option).unwrap();
         let own = frontend.colours(option).unwrap();
         let tints: Vec<_> = own
@@ -519,10 +532,16 @@ impl EditSkaterFrontend {
             controller: EditSkaterController::default(),
             undo: record.clone(),
             record,
+            other_female_outfit: None,
+            female_model_available: crate::female_model::available(&db),
             gesture_settings: PcGestureSettings::default(),
             skate3_style: PcSkate3Style::default(),
             push_styles: crate::unlimited_animations::push_styles(),
             push_style_changed: false,
+            trick_styles: crate::unlimited_animations::trick_styles::load(),
+            tricks_changed: false,
+            outfit: 0,
+            outfit_status: None,
             graphics: Default::default(),
             graphic_request: None,
             graphic_delete: None,
@@ -547,6 +566,7 @@ impl EditSkaterFrontend {
             policy,
             parts: Vec::new(),
             part_rows: Default::default(),
+            source: 0, unified: false,
             beta_wardrobe: Default::default(),
             hair_variant: HairVariant::Normal,
             wear_styles: Vec::new(),
@@ -562,7 +582,7 @@ impl EditSkaterFrontend {
             exit_confirmation: None,
             sounds: Vec::new(),
             slider: false,
-            body_size_pending: false,
+            baked_morph_pending: false,
             body_scales: crate::body_scale::Preferences::default(),
             scales_before_edit: crate::body_scale::Scales::default(),
             shop,
@@ -573,8 +593,34 @@ impl EditSkaterFrontend {
         s.action(a, &mut EditSkaterEffects::default())?;
         Ok(s)
     }
+    pub(crate) fn restore_female_model_settings(&mut self, other: Option<Vec<u8>>) -> RecordResult<()> {
+        self.other_female_outfit = other;
+        self.ensure_female_model_available()?;
+        if self.controller.menu() == EditSkaterMenu::BackAlleyPete {
+            self.refresh_body_mods();
+        }
+        Ok(())
+    }
+
+    fn ensure_female_model_available(&mut self) -> RecordResult<()> {
+        if self.skate3_female() && !self.female_model_available {
+            crate::female_model::swap(&mut self.record, &mut self.other_female_outfit, &self.db, &self.vault)?;
+            self.undo = self.record.clone();
+        }
+        Ok(())
+    }
+
+    pub(crate) fn skate3_female(&self) -> bool {
+        crate::female_model::wearing(&self.record)
+    }
+
+    pub(crate) fn current_body_scales(&self) -> crate::body_scale::Scales {
+        self.body_scales.for_appearance(self.record.data.is_male, self.skate3_female())
+    }
+
     /// DLC availability is separate from the temporary clothing unlock policy.
     pub(crate) fn set_beta_wardrobe(&mut self, wardrobe: crate::beta_wardrobe::Wardrobe) {
+        self.controller.skate1_merchandise = wardrobe.has_skate1() && self.record.data.is_male;
         self.controller.skate2_beta_merchandise = wardrobe.available();
         self.beta_wardrobe = wardrobe;
     }
@@ -593,6 +639,21 @@ impl EditSkaterFrontend {
         self.preview.as_mut().unwrap_or(&mut self.record)
     }
     pub(crate) fn camera_key(&self) -> u64 {
+        if self.controller.turn_scope().contains(&EditSkaterMenu::Piercings) {
+            return 0x613e_62f9_184d_d337;
+        }
+        use EditSkaterOption as O;
+        if matches!(self.controller.menu(), EditSkaterMenu::Slappys | EditSkaterMenu::Accessories | EditSkaterMenu::BackAlleyPete | EditSkaterMenu::FaceMod)
+            && let Some(option) = self.controller.selected_option()
+        {
+            return match option {
+                O::Necklaces => 0x1cdb_c33d_837b_77bf,
+                O::Rings | O::WalletChains | O::Underwear => 0x1b01_2076_1b96_12cb,
+                O::Backpacks => 0x1cdb_c33d_837b_77bf,
+                O::Piercings => 0x613e_62f9_184d_d337,
+                _ => option.camera_key().unwrap_or(self.camera),
+            };
+        }
         self.camera
     }
     /// PC port: Edit Griptape's menu is up, where the deck shows its top face
@@ -613,6 +674,21 @@ impl EditSkaterFrontend {
     /// GetStringValue 0x826775f0, PlayGestureAnimation 0x82649a98 and
     /// ReceiveInput 0x8268dd2c..0x8268e088 use index zero when the equipped
     /// gesture is absent from the available list, without rewriting the slot.
+    // Stored order is up, down, left, right. Both catalogs use different IDs.
+    fn gesture_presets(&self)->[(&'static str,[u32;4]);3] {
+        match self.gesture_settings.selected {
+            GestureSet::Skate2=>[("#Celebrate",[4,8,13,14]),("#Showboat",[16,17,18,15]),("#Reactions",[1,3,7,5])],
+            GestureSet::Skate3=>[("#Celebrate",[18,19,21,24]),("#Showboat",[0,1,10,29]),("#Reactions",[7,34,25,12])],
+        }
+    }
+    fn preset_index(&self)->Option<usize>{
+        let slots=match self.gesture_settings.selected {
+            GestureSet::Skate2=>self.record.data.gestures,
+            GestureSet::Skate3=>self.gesture_settings.skate3,
+        };
+        self.gesture_presets().iter().position(|(_,ids)|*ids==slots)
+    }
+
     fn gesture_index(&self, slot: usize) -> usize {
         let selected = match self.gesture_settings.selected {
             GestureSet::Skate2 => self.record.data.gestures[slot],
@@ -645,6 +721,45 @@ impl EditSkaterFrontend {
         }
         Ok(())
     }
+    fn preview_outfit(&mut self) -> bool {
+        let path = self.outfit_path();
+        let mut preview = self.record.clone();
+        self.preview = None;
+        self.outfit_status = Some(if !path.is_file() {
+            "Empty"
+        } else if outfits::load(&path, &mut preview, &self.db, &self.available_parts, self.policy.unlock_all_clothing).is_ok() {
+            self.preview = Some(preview);
+            "Preview"
+        } else {
+            "Unavailable"
+        });
+        true
+    }
+
+    fn layering(&self) -> bool {
+        let outer = self.record.installed_parts[23];
+        self.controller.category == Some(EditSkaterOption::TShirts)
+            && self.db.find(23, outer.model, outer.material).is_some_and(|p| crate::hoodie::has_fitted_lining(&self.db, p))
+    }
+
+    fn layer_tee(&mut self, index: Option<usize>, preview: bool) -> RecordResult<()> {
+        let mut next = self.record.clone();
+        let mut custom = CharacterCustomizations::parse_prefix(next.customizations_bytes()?)?.0;
+        let id = index.map(|i| {
+            let p = &self.db.parts[i];
+            CacPartId { model: p.model_id, material: p.material_id }
+        }).unwrap_or_else(CacPartId::invalid);
+        crate::hoodie::pin(&mut custom, Some(id));
+        next.replace_customizations(&custom.encode()?)?;
+        if preview {
+            self.preview = Some(next);
+        } else {
+            self.record = next;
+            self.preview = None;
+        }
+        Ok(())
+    }
+
     /// `SetScreenState(24)` (`0x82684b40`), entering the wear styles menu or coming back to it:
     /// `mCurrentPart`'s colour when it is colourizable; unless it is a deck, its wear styles
     /// (`GetWearStyleAlternates`, which lists the part first, where `GetPartIndex` finds it) when
@@ -658,7 +773,7 @@ impl EditSkaterFrontend {
             // PC port: Edit Griptape's menu holds the griptape's colour alone, the deck turned
             // its top face to the camera (`board_grip_view`).
             self.wear_styles = Vec::new();
-            self.controller.set_options(vec![O::WearStylesFilter]);
+            self.controller.set_options(vec![O::WearStylesFilter, O::GripPattern, O::PlyColour, O::BoltColour, O::BoltHead, O::FrontLeftWheel, O::FrontRightWheel, O::RearLeftWheel, O::RearRightWheel, O::GripArt]);
             return Ok(());
         }
         if flag(part.colourizable) && category_has_colour(self.controller.category) {
@@ -675,11 +790,33 @@ impl EditSkaterFrontend {
                 options.push(O::WearStylesStyle);
             }
         }
+        if part.slot == 25 { options.push(O::ChainLayer); }
+        if part.slot == 23 && !crate::beta_wardrobe::imported(part.model_id, 23) && crate::hoodie::is_shirt(&self.db, part) {
+            options.push(O::ShirtFit);
+        }
+        if part.slot == 23 && (crate::hoodie::has_fitted_lining(&self.db, part)
+            || self.wear_styles.iter().any(|&i| crate::hoodie::has_fitted_lining(&self.db, &self.db.parts[i])))
+        {
+            Self::outer_rows(&self.db, index, &mut options);
+        }
         if flag(part.logoable) {
             options.push(O::WearStylesGraphic);
         }
+        if self.record.data.is_male && part.slot as usize == crate::pants_fit::PANTS && crate::pants_fit::Fit::of(part.model_id).is_some() {
+            options.push(O::WaistHeight);
+            if crate::pants_cuffs::supported(part.model_id) {
+                options.extend([O::LeftCuff, O::RightCuff]);
+            }
+        }
         self.controller.set_options(options);
         Ok(())
+    }
+    fn outer_rows(db: &skate2_formats::cac_parts::CacPartDb,index:usize,rows:&mut Vec<EditSkaterOption>) {
+        use EditSkaterOption as O;
+        let part = &db.parts[index];
+        if crate::hoodie::supports_sleeves(db, part) {
+            rows.extend([O::LeftSleeve, O::RightSleeve]);
+        }
     }
     fn gesture_presentation(&mut self) {
         if self.gesture_settings.selected == GestureSet::Skate3 {
@@ -787,6 +924,28 @@ impl EditSkaterFrontend {
             return Ok(e);
         }
 
+        if input.misc && !self.controller.busy && self.controller.menu()==EditSkaterMenu::LogoSources && self.graphic_uses_locations() {
+            self.logo_zone ^= 4;
+            self.sounds.push(FeSoundRequest::Play("FE_SOUND_CORE_NAV_RIGHT"));
+            return Ok(e);
+        }
+        if input.misc && !self.controller.busy && self.controller.menu()==EditSkaterMenu::TattooSources {
+            self.tattoos.zone=(self.tattoos.zone+tattoos::LAYER)%(2*tattoos::LAYER);
+            self.sounds.push(FeSoundRequest::Play("FE_SOUND_CORE_NAV_RIGHT"));
+            return Ok(e);
+        }
+        if input.misc && self.can_filter() && !self.controller.busy {
+            let category = self.controller.category.unwrap();
+            for _ in 0..SOURCES.len() {
+                self.source = (self.source + 1) % SOURCES.len();
+                self.action(EditSkaterAction::LoadParts(category), &mut e)?;
+                if self.parts.iter().flatten().any(|&i| self.db.parts[i].model_id != crate::underwear::MODEL) { break; }
+            }
+            self.preview = None;
+            e.recipe_changed = true;
+            self.sounds.push(FeSoundRequest::Play("FE_SOUND_CORE_NAV_RIGHT"));
+            return Ok(e);
+        }
         let previous_option = self.controller.selected_option();
         let previous_menu = self.controller.menu();
         let accepting = self.controller.visible && !self.controller.busy;
@@ -797,7 +956,9 @@ impl EditSkaterFrontend {
         for action in actions {
             self.action(action, &mut e)?;
         }
-        if tattoos::installed() && self.controller.menu().is_tattoo_menu() != previous_menu.is_tattoo_menu() {
+        if (tattoos::installed() && self.controller.menu().is_tattoo_menu() != previous_menu.is_tattoo_menu())
+            || (self.controller.menu() == EditSkaterMenu::Underwear) != (previous_menu == EditSkaterMenu::Underwear)
+        {
             e.recipe_changed = true;
         }
         // createskater SetSelection, behind every style and morph Up/Down, calls
@@ -820,12 +981,12 @@ impl EditSkaterFrontend {
         {
             self.action(a, &mut e)?;
         }
-        let mut resizing = false;
+        let mut adjusting_baked_morph = false;
         if self.controller.visible && !self.controller.busy {
             if let Some(o) = self
                 .controller
                 .selected_option()
-                .filter(|o| o.definition().kind == "morph" && o.body_scale().is_none())
+                .filter(|o| o.definition().kind == "morph")
             {
                 let settings = self
                     .vault
@@ -852,27 +1013,40 @@ impl EditSkaterFrontend {
                 // OnUpdate82670400 loops cas_slider while the stick moves the morph, and stops
                 // it at a clamped bound or once the stick is back inside the threshold.
                 if direction != 0.0 {
-                    let (changed, clamped) = self.adjust_morph(o, step * direction)?;
+                    let normalized_delta = step * direction;
+                    let (changed, clamped) = if let Some(dimension) = o.body_scale() {
+                        let skate3_female = self.skate3_female();
+                        self.body_scales.for_appearance_mut(self.record.data.is_male, skate3_female)
+                            .adjust(dimension, normalized_delta)
+                    } else if o == EditSkaterOption::GaugeSize {
+                        self.adjust_gauge(normalized_delta, false)?
+                    } else if o == EditSkaterOption::WaistHeight {
+                        self.adjust_waist(normalized_delta)?
+                    } else {
+                        self.adjust_morph(o, normalized_delta)?
+                    };
                     if clamped {
                         self.stop_slider();
                     } else if !self.slider {
                         self.slider = true;
                         self.sounds.push(FeSoundRequest::Loop("FE_SOUND_CAS_SLIDER"));
                     }
-                    if o == EditSkaterOption::BodyShapeSize {
-                        // Body size morphs the outfit and body together. Keep the slider
-                        // responsive and rebuild the complete preview once it settles.
-                        resizing = !clamped;
-                        self.body_size_pending |= changed;
-                    } else {
+                    if matches!(o, EditSkaterOption::BodyShapeSize | EditSkaterOption::BodyShapeThin) {
+                        // Body morphs also alter the fitted clothing and still use the recipe preview.
+                        adjusting_baked_morph = !clamped
+                            && self.gender_confirmation.is_none() && self.exit_confirmation.is_none();
+                        self.baked_morph_pending |= changed;
+                    } else if matches!(o, EditSkaterOption::GaugeSize | EditSkaterOption::WaistHeight) {
                         e.recipe_changed |= changed;
+                    } else if o.body_scale().is_none() {
+                        e.face_morph_changed |= changed;
                     }
                 } else {
                     self.stop_slider();
                 }
             }
         }
-        if (!resizing || e.recipe_changed) && std::mem::take(&mut self.body_size_pending) {
+        if (!adjusting_baked_morph || e.recipe_changed) && std::mem::take(&mut self.baked_morph_pending) {
             e.recipe_changed = true;
         }
         Ok(e)
@@ -901,6 +1075,11 @@ impl EditSkaterFrontend {
         }
         Ok(())
     }
+    fn can_filter(&self) -> bool {
+        self.controller.menu() == EditSkaterMenu::PartThumbnails && self.controller.pooled_grid()
+            && self.piercing_location().is_none() && self.controller.category.is_some_and(|o| clothing_slot(o).is_some())
+    }
+
     fn action(&mut self, a: EditSkaterAction, e: &mut EditSkaterEffects) -> RecordResult<()> {
         use EditSkaterAction as A;
         use EditSkaterMenu as M;
@@ -936,6 +1115,7 @@ impl EditSkaterFrontend {
             }
             A::EnterMenu(m) => {
                 match m {
+                    M::Outfits => e.recipe_changed |= self.preview_outfit(),
                     M::Tattoos => {
                         self.stamp_zones = Vec::new();
                         for slot in [0, 1, 23] {
@@ -971,8 +1151,25 @@ impl EditSkaterFrontend {
                         self.body = MAIN;
                         self.undo = self.record.clone();
                     }
-                    M::BodyShape => self.scales_before_edit = self.body_scales.get(self.record.data.is_male),
+                    M::BodyShape => {
+                        self.scales_before_edit = self.current_body_scales();
+                        if self.skate3_female() {
+                            let mut rows = M::BodyShape.initial_options().to_vec();
+                            rows.insert(1, O::BodyShapeThin);
+                            self.controller.set_options(rows);
+                        }
+                    }
                     M::Slappys | M::MerchandisePools => {
+                        self.unified = self.controller.turn_scope().get(1) == Some(&M::Slappys)
+                            && !self.controller.skate1_pool && !self.controller.skate2_beta_pool && !self.controller.skate3_pool && !self.controller.skate2_npc_pool;
+                        self.source = if self.unified { 0 } else if self.controller.skate1_pool { 6 } else if self.controller.skate2_npc_pool { 5 }
+                            else if self.controller.skate3_beta_pool { 4 } else if self.controller.skate3_pool { 3 }
+                            else if self.controller.skate2_beta_pool { 2 } else { 1 };
+                        if m == M::Slappys && (!self.record.data.is_male || self.controller.skate3_pool) {
+                            let rows = self.controller.options().iter().copied()
+                                .filter(|row| *row != O::Underwear).collect();
+                            self.controller.set_options(rows);
+                        }
                         self.camera = SHOP;
                         self.body = SHOP;
                     }
@@ -989,15 +1186,42 @@ impl EditSkaterFrontend {
                         self.camera = 0xa9a4_a1c4_34a3_e055;
                     }
                     M::WearStyles => self.wear_styles_menu()?,
-                    M::Hair => self.hair_variant = self.installed_hair().and_then(|p| HairVariant::of(&self.db, p)).unwrap_or(HairVariant::Normal),
+                    M::Belts | M::Buckles => {
+                        if let Some(key) = O::Belts.camera_key() {
+                            self.camera = key;
+                        }
+                    }
+                    M::Underwear => {
+                        self.controller.select_option(O::UnderwearStyle);
+                        if let Some(key) = O::Legs.camera_key() {
+                            self.camera = key;
+                        }
+                    }
+                    M::Hair => {
+                        if self.skate3_female() {
+                            self.controller.skate3_hair_pool = true;
+                        }
+                        self.hair_variant = self.installed_hair().and_then(|p| HairVariant::of(&self.db, p)).unwrap_or(HairVariant::Normal);
+                    }
                     M::BackAlleyPete => {
+                        self.controller.skate2_npc_pool = false;
                         self.camera = PETE;
                         self.body = PETE;
                         self.refresh_body_mods();
                     }
-                    M::Accessories if tattoos::installed() => {
+                    M::Accessories => {
+                        self.camera = SHOP;
+                        self.body = SHOP;
+                        if self.controller.turn_scope().get(1) == Some(&M::Accessories) {
+                            self.source = 0;
+                            self.unified = true;
+                        }
                         self.controller.set_options(M::Accessories.initial_options().iter().copied()
-                            .filter(|option| *option != O::Tattoos).collect());
+                            .chain([O::Backpacks, O::Rings, O::Necklaces, O::WalletChains].into_iter()
+                                .filter(|o| !M::Accessories.initial_options().contains(o) && self.unified && self.controller.skate2_npc_merchandise))
+                            .filter(|option| *option != O::Tattoos || !tattoos::installed())
+                            .filter(|option| *option != O::Belts || (self.record.data.is_male && !self.controller.skate3_pool))
+                            .collect());
                     }
                     _ => {}
                 }
@@ -1017,6 +1241,7 @@ impl EditSkaterFrontend {
                 let skate3 = self.controller.skate3_pool;
                 let beta = self.beta_wardrobe.available() && self.controller.skate2_beta_pool;
                 let beta3 = self.controller.skate3_beta_pool;
+                let npc = self.controller.skate2_npc_pool;
                 let skate3_data = crate::skate3::linked();
                 let indices = clothing_parts(&self.db, o, self.record.data.is_male, |p| {
                     self.db
@@ -1024,11 +1249,30 @@ impl EditSkaterFrontend {
                         .iter()
                         .position(|q| std::ptr::eq(p, q))
                         .is_some_and(|i| {
+                            if let Some((_, low)) = crate::beta_wardrobe::waist_style(&self.db, p)
+                                && let Some(other) = self.waist_partner(i) {
+                                // Represent a saved Low selection with its own part so
+                                // re-entering the grid cannot preview the Hip cut over it.
+                                let low_part = if low { p } else { &self.db.parts[other] };
+                                let worn = self.record.installed_parts[15];
+                                let prefer_low = (worn.model, worn.material) == (low_part.model_id, low_part.material_id);
+                                if low != prefer_low { return false; }
+                            }
+                            if self.can_filter() {
+                                if !self.available_parts[i] || crate::npc_accessories::is_skate3(p.model_id) { return false; }
+                                let pool = if crate::npc_accessories::label(p.model_id).is_some() { 5 }
+                                    else if let Some(d) = self.beta_wardrobe.display(p) { if !d.selectable { return false; } if d.skate1 { 6 } else { 2 } }
+                                    else if let Some(d) = skate3_data.as_ref().and_then(|d| d.beta_part(p)) { if !d.selectable { return false; } 4 }
+                                    else if self.db.is_skate3(i) { 3 } else { 1 };
+                                return self.source == 0 || pool == self.source;
+                            }
                             self.available_parts[i]
+                                && (crate::npc_accessories::label(p.model_id).is_some() == npc)
+                                && !crate::npc_accessories::is_skate3(p.model_id)
                                 && (!pooled || self.db.is_skate3(i) == skate3)
                                 && match self.beta_wardrobe.display(p) {
-                                    Some(display) => beta && display.selectable,
-                                    None => !beta,
+                                    Some(display) => display.selectable && (if display.skate1 { self.controller.skate1_pool } else { beta }),
+                                    None => !beta && !self.controller.skate1_pool,
                                 }
                                 && match skate3_data.as_ref().and_then(|data| data.beta_part(p)) {
                                     Some(display) => beta3 && display.selectable,
@@ -1061,12 +1305,11 @@ impl EditSkaterFrontend {
                         self.parts.insert(0, worn);
                     }
                 }
-                if slot == 15 && self.record.data.is_male
-                    && let Some(index) = self.db.slot_range(slot).find(|&i| self.db.parts[i].model_id == crate::no_pants::MODEL)
+                if slot == 15 && self.record.data.is_male && self.source <= 2
+                    && let Some(index) = self.db.slot_range(slot).find(|&i| self.db.parts[i].model_id == crate::underwear::MODEL)
                 {
-                    let selected = self.record.installed_parts[usize::from(slot)].model == crate::no_pants::MODEL;
                     self.parts.retain(|part| *part != Some(index));
-                    self.parts.insert(usize::from(!selected && !self.parts.is_empty()), Some(index));
+                    self.parts.insert(0, Some(index));
                 }
                 self.controller.set_part_count(self.parts.len(), Some(0));
                 if let Some(key) = o.camera_key() {
@@ -1074,7 +1317,9 @@ impl EditSkaterFrontend {
                 }
             }
             A::PreviewPart(row) => {
-                if let Some(placement) = self.piercing_location() {
+                if self.layering() {
+                    self.layer_tee(*self.parts.get(row).ok_or("CAC shirt row out of range")?, true)?;
+                } else if let Some(placement) = self.piercing_location() {
                     let choice = self.piercing_choice(row)?;
                     let mut preview = self.record.clone();
                     placement.apply(&self.db, &mut preview, choice)?;
@@ -1110,6 +1355,13 @@ impl EditSkaterFrontend {
                     self.preview = None;
                     self.sounds.push(FeSoundRequest::Play("FE_SOUND_CORE_A_BUTTON"));
                     e.recipe_changed = true;
+                    if choice.is_some_and(|id| beta_piercings::GaugeEar::adjustment(id.model).is_some()) {
+                        let a = self.controller.push(M::EarStretch);
+                        if self.gauge_ear()? == beta_piercings::GaugeEar::Septum {
+                            self.controller.set_options(vec![O::GaugeSize]);
+                        }
+                        self.action(a, e)?;
+                    }
                 } else {
                     self.colour_filter = false;
                     self.select_part(row, e)?;
@@ -1117,13 +1369,14 @@ impl EditSkaterFrontend {
             }
             // PC port: Apply Color on a row of a shirt or pants list. A part with a colour of its
             // own opens its colour row, as A does; any other opens the colour filter's. The
-            // remove row has neither. On a row of the deck list it is Edit Griptape, which opens
-            // the griptape's colour on any deck (`wear_styles_menu`).
+            // remove row and standalone underwear have neither.
             A::ApplyColour(row) => {
+                if self.layering() { return Ok(()); }
                 let Some(i) = *self.parts.get(row).ok_or("CAC selected row out of range")? else {
                     return Ok(());
                 };
                 let part = &self.db.parts[i];
+                if part.model_id == crate::underwear::MODEL { return Ok(()); }
                 self.colour_filter = part.slot == SKATE_DECK
                     || (!(flag(part.colourizable) && category_has_colour(self.controller.category))
                         && record_ops::part_filter(part.slot).is_some());
@@ -1147,13 +1400,23 @@ impl EditSkaterFrontend {
                 e.recipe_changed |= self.set_hair(next);
             }
             A::AdjustOption { option, forward } => {
-                if let Some(dimension) = option.body_scale() {
-                    self.body_scales.get_mut(self.record.data.is_male).step(dimension, forward);
-                } else if self.adjust(option, forward, e)? {
+                if self.adjust(option, forward, e)? {
                     e.recipe_changed = true;
                 }
             }
             A::ActivateOption(o) => match o {
+                o if buckle_index(o).is_some() => {
+                    let index = buckle_index(o).expect("buckle row");
+                    let mut custom = CharacterCustomizations::parse_prefix(self.record.customizations_bytes()?)?.0;
+                    let mut belt = crate::belts::Belt::read(&custom.colours, custom.is_male);
+                    if belt.buckle != index || belt.strap == 0 {
+                        belt.buckle = index;
+                        belt.strap = belt.strap.max(1);
+                        belt.write(&mut custom);
+                        self.record.replace_customizations(&custom.encode()?)?;
+                        e.recipe_changed = true;
+                    }
+                }
                 o if o.graphic_slot().is_some() => {
                     self.graphic_slot = o.graphic_slot().expect("selected graphic slot");
                     self.graphic_error = None;
@@ -1176,6 +1439,19 @@ impl EditSkaterFrontend {
                     let a = self.controller.push(M::GraphicThumbnails);
                     self.action(a, e)?;
                 }
+                O::Grips => {
+                    let deck = self.record.installed_parts[SKATE_DECK as usize];
+                    self.current_part = self.db.slot_range(SKATE_DECK).find(|&index| {
+                        let part = &self.db.parts[index];
+                        part.model_id == deck.model && part.material_id == deck.material
+                    });
+                    if self.current_part.is_some() {
+                        self.controller.category = Some(O::Boards);
+                        self.colour_filter = true;
+                        let action = self.controller.push(M::WearStyles);
+                        self.action(action, e)?;
+                    }
+                }
                 O::Finished => self.action(A::Finish, e)?,
                 O::WearStylesAccept => {
                     for a in self.controller.update(EditSkaterInput {
@@ -1185,6 +1461,27 @@ impl EditSkaterFrontend {
                         self.action(a, e)?;
                     }
                 }
+                O::OutfitSave | O::OutfitLoad => {
+                    let path = self.outfit_path();
+                    let save = o == O::OutfitSave;
+                    let result = if save {
+                        outfits::save(&path, &self.record)
+                    } else {
+                        outfits::load(&path, &mut self.record, &self.db, &self.available_parts, self.policy.unlock_all_clothing)
+                    };
+                    self.outfit_status = Some(match result {
+                        Ok(()) if save => { e.recipe_changed |= self.preview.take().is_some(); "Saved" },
+                        Ok(()) => {
+                            self.preview = None;
+                            e.recipe_changed = true;
+                            "Equipped"
+                        }
+                        Err(err) => {
+                            eprintln!("Outfit slot {}: {err}", self.outfit + 1);
+                            if save { "Save failed" } else if path.is_file() { "Unavailable" } else { "Empty" }
+                        }
+                    });
+                }
                 O::PartUndo => {
                     self.record = self.undo.clone();
                     self.preview = None;
@@ -1192,7 +1489,8 @@ impl EditSkaterFrontend {
                 }
                 O::MorphingUndo => {
                     if self.controller.menu() == M::BodyShape {
-                        *self.body_scales.get_mut(self.record.data.is_male) = self.scales_before_edit;
+                        let skate3_female = self.skate3_female();
+                        *self.body_scales.for_appearance_mut(self.record.data.is_male, skate3_female) = self.scales_before_edit;
                     }
                     let (mut custom, _) =
                         CharacterCustomizations::parse_prefix(self.record.customizations_bytes()?)?;
@@ -1202,6 +1500,28 @@ impl EditSkaterFrontend {
                     self.record.replace_customizations(&custom.encode()?)?;
                     e.recipe_changed = true;
                 }
+                O::RestoreBodyDefaults => {
+                    let skate3_female = self.skate3_female();
+                    let male = self.record.data.is_male;
+                    let defaults = record_ops::morph_defaults(&self.morph_vault()?, male)?;
+                    let (mut custom, _) =
+                        CharacterCustomizations::parse_prefix(self.record.customizations_bytes()?)?;
+                    for option in [O::BodyShapeSize, O::BodyShapeThin] {
+                        if option == O::BodyShapeThin && !skate3_female {
+                            continue;
+                        }
+                        let zone = self.morph_zone(option)?;
+                        let value = custom.morph_bits.get_mut(zone).ok_or("CAC morph zone out of range")?;
+                        let default = *defaults.get(zone).ok_or("CAC morph default out of range")?;
+                        e.recipe_changed |= *value != default;
+                        *value = default;
+                    }
+                    if e.recipe_changed {
+                        self.record.replace_customizations(&custom.encode()?)?;
+                    }
+                    *self.body_scales.for_appearance_mut(male, skate3_female) = crate::body_scale::Scales::default();
+                }
+                O::FemaleModel => e.recipe_changed |= self.switch_female_model()?,
                 O::Gender => {
                     // OnMenuSelect8268b408 opens the GenderSwitch popup, whose
                     // FrontEndState_Popup::OnEnter82658474 sounds core_popup.
@@ -1209,7 +1529,7 @@ impl EditSkaterFrontend {
                     self.sounds.push(FeSoundRequest::Play("FE_SOUND_CORE_POPUP"));
                 }
                 // PC port: A on a colour row of tints opens the colour picker on its colour.
-                _ if o.definition().kind == "color" => {
+                _ if o.definition().kind == "color" || Finish::for_row(o).is_some() => {
                     if self.colour_pickable(o)? {
                         self.open_colour_picker(o)?;
                     }
@@ -1234,6 +1554,7 @@ impl EditSkaterFrontend {
             db: &self.db,
             available: &self.available_parts,
             skate3: self.controller.skate3_hair_pool,
+            skate3_female: self.skate3_female(),
         }
     }
 
@@ -1247,8 +1568,48 @@ impl EditSkaterFrontend {
         false
     }
 
+    fn shirt_fit_state(&self, custom: &CharacterCustomizations) -> (u64, bool, u8) {
+        let shirt = self.record.installed_parts[23].model;
+        let pants = self.record.installed_parts[crate::pants_fit::PANTS].model;
+        let raised = custom.is_male && crate::pants_fit::Fit::of(pants)
+            .is_some_and(|fit| fit.position(&custom.colours, true, pants) >= 0.9999);
+        (shirt, raised, Finish::shirt_fit(&custom.colours, custom.is_male, shirt, raised))
+    }
+
+    fn adjust_waist(&mut self, delta: f32) -> RecordResult<(bool, bool)> {
+        let model = self.record.installed_parts[crate::pants_fit::PANTS].model;
+        let Some(fit) = crate::pants_fit::Fit::of(model) else { return Ok((false, true)); };
+        let mut custom = CharacterCustomizations::parse_prefix(self.record.customizations_bytes()?)?.0;
+        let old = fit.position(&custom.colours, custom.is_male, model);
+        let next = (old + delta).clamp(0., 1.);
+        if next != old {
+            crate::pants_fit::write_position(&mut custom, model, next);
+            self.record.replace_customizations(&custom.encode()?)?;
+        }
+        Ok((next != old, next <= 0. || next >= 1.))
+    }
+
+    fn gauge_ear(&self) -> RecordResult<beta_piercings::GaugeEar> {
+        self.controller.category.and_then(Placement::from_option)
+            .and_then(beta_piercings::GaugeEar::from_placement).ok_or_else(|| "CAC plug ear missing".into())
+    }
+
+    fn adjust_gauge(&mut self, delta: f32, switch_style: bool) -> RecordResult<(bool, bool)> {
+        let ear = self.gauge_ear()?;
+        let mut custom = CharacterCustomizations::parse_prefix(self.record.customizations_bytes()?)?.0;
+        let mut gauge = ear.read(&custom.colours, custom.is_male);
+        let next = gauge.stretch + delta;
+        gauge.stretch = next.clamp(0., 1.);
+        gauge.tunnel ^= switch_style;
+        let changed = ear.write(&mut custom, gauge);
+        if changed {
+            self.record.replace_customizations(&custom.encode()?)?;
+        }
+        Ok((changed, next <= 0. || next >= 1.))
+    }
+
     fn piercing_location(&self) -> Option<Placement> {
-        if self.controller.skate2_beta_pool && self.controller.menu() == EditSkaterMenu::PartThumbnails {
+        if self.controller.menu() == EditSkaterMenu::PartThumbnails {
             self.controller.category.and_then(Placement::from_option)
         } else {
             None
@@ -1262,6 +1623,11 @@ impl EditSkaterFrontend {
         }))
     }
 
+    fn outfit_path(&self) -> std::path::PathBuf {
+        let model = if self.record.data.is_male { "male" } else if self.skate3_female() { "female3" } else { "female" };
+        crate::unlimited_animations::settings_root().join(format!("outfit-{model}-{}.bin", self.outfit + 1))
+    }
+
     fn load_piercings(&mut self, option: EditSkaterOption, placement: Placement) -> RecordResult<()> {
         let installed = placement.installed(&self.db, &self.record)?;
         let mut selected = 0;
@@ -1270,9 +1636,11 @@ impl EditSkaterFrontend {
         self.parts.push(None);
         for index in self.db.slot_range(beta_piercings::SLOT) {
             let part = &self.db.parts[index];
-            if self.beta_wardrobe.display(part).is_some_and(|display| display.selectable)
-                && Placement::authored(&self.db, part) == Some(placement)
-                && self.db.attribute(part, 15)? == gender
+            let npc = self.controller.skate2_npc_pool && part.model_id == crate::npc_accessories::SAMMY_PIERCING;
+            let beta = self.controller.turn_scope().contains(&EditSkaterMenu::BackAlleyPete)
+                && self.beta_wardrobe.display(part).is_some_and(|display| display.selectable);
+            if Placement::authored(&self.db, part) == Some(placement)
+                && (npc || (beta && self.db.attribute(part, 15)? == gender))
             {
                 if installed.model == part.model_id && installed.material == part.material_id {
                     selected = self.parts.len();
@@ -1297,6 +1665,7 @@ impl EditSkaterFrontend {
         // sounds core_error and stays off; a new part joins the receipt (cas_accept)
         // before it is worn.
         let verdict = match p {
+            Some(i) if self.db.parts[i].model_id == crate::underwear::MODEL => ShopSelection::Wear,
             Some(i) if !self.policy.unlock_all_clothing => self.shop.select(&self.db, &self.record, i),
             _ => ShopSelection::Wear,
         };
@@ -1313,6 +1682,11 @@ impl EditSkaterFrontend {
             ShopSelection::AddedToReceipt => self.sounds.push(FeSoundRequest::Play("FE_SOUND_CAS_ACCEPT")),
             ShopSelection::Wear => self.sounds.push(FeSoundRequest::Play("FE_SOUND_CORE_A_BUTTON")),
         }
+        if self.layering() {
+            self.layer_tee(p, false)?;
+            e.recipe_changed = true;
+            return Ok(());
+        }
         self.preview = None;
         if let Some(i) = p {
             // A colourizable or logoable part, or one with other wear styles, opens its
@@ -1324,7 +1698,8 @@ impl EditSkaterFrontend {
             let mut wear = Some(part);
             let alternates = self.wear_style_alternates(i).len();
             let colour = flag(part.colourizable) && category_has_colour(self.controller.category);
-            if colour || alternates > 1 || flag(part.logoable) || self.colour_filter {
+            let waist_fit = self.record.data.is_male && part.slot as usize == crate::pants_fit::PANTS && crate::pants_fit::Fit::of(part.model_id).is_some();
+            if part.slot == 25 || (part.slot == 23 && !crate::beta_wardrobe::imported(part.model_id, 23) && crate::hoodie::is_shirt(&db, part)) || colour || alternates > 1 || (part.slot == 23 && crate::hoodie::has_fitted_lining(&db, part)) || flag(part.logoable) || self.colour_filter || waist_fit {
                 self.current_part = Some(i);
                 let a = self.controller.push(M::WearStyles);
                 self.action(a, e)?;
@@ -1469,14 +1844,36 @@ impl EditSkaterFrontend {
     }
     fn switch_gender(&mut self) -> RecordResult<()> {
         record_ops::switch_gender(&mut self.record, &self.db, &self.vault)?;
+        self.ensure_female_model_available()?;
         self.undo = self.record.clone();
         self.refresh_body_mods();
 
         Ok(())
     }
+    fn switch_female_model(&mut self) -> RecordResult<bool> {
+        if self.record.data.is_male || !self.female_model_available {
+            return Ok(false);
+        }
+        crate::female_model::swap(&mut self.record, &mut self.other_female_outfit, &self.db, &self.vault)?;
+        self.undo = self.record.clone();
+        self.preview = None;
+        self.refresh_body_mods();
+        self.controller.select_option(EditSkaterOption::FemaleModel);
+        Ok(true)
+    }
+
+    fn morph_vault(&self) -> RecordResult<Arc<AttributeRuntimeVault>> {
+        if self.skate3_female() {
+            Ok(crate::female_model::morph_vault()?)
+        } else {
+            Ok(Arc::clone(&self.vault))
+        }
+    }
+
     fn morph_zone(&self, o: EditSkaterOption) -> RecordResult<usize> {
         let key = o.morph_key().ok_or("CAC morph collection missing")?;
-        Ok(word(&self.vault.instance(MORPH_CLASS, key), 8)? as usize)
+        let offset = if self.skate3_female() { 4 } else { 8 };
+        Ok(word(&self.morph_vault()?.instance(MORPH_CLASS, key), offset)? as usize)
     }
     /// Whether the stored value changed and whether the step passed a bound.
     fn adjust_morph(&mut self, o: EditSkaterOption, delta: f32) -> RecordResult<(bool, bool)> {
@@ -1504,8 +1901,9 @@ impl EditSkaterFrontend {
         let offset = if self.record.data.is_male { 12 } else { 24 };
         let mut fallback = None;
         let mut exact = None;
-        for key in self.vault.collections_sorted(MORPH_CLASS)? {
-            let i = self.vault.instance(MORPH_CLASS, key);
+        let vault = self.morph_vault()?;
+        for key in vault.collections_sorted(MORPH_CLASS)? {
+            let i = vault.instance(MORPH_CLASS, key);
             let z = word(&i, 4)? as usize;
             let bounds = (
                 f32::from_bits(word(&i, offset)?),
@@ -1530,6 +1928,89 @@ impl EditSkaterFrontend {
         e: &mut EditSkaterEffects,
     ) -> RecordResult<bool> {
         use EditSkaterOption as O;
+        if o == O::OutfitSlot {
+            self.outfit = (self.outfit + if forward { 1 } else { 5 }) % 6;
+            return Ok(self.preview_outfit());
+        }
+        if o == O::Studio {
+            crate::hud_theme::adjust(crate::hud_theme::Setting::Studio, forward)?;
+            return Ok(false);
+        }
+        if o == O::WaistHeight {
+            return Ok(self.adjust_waist(if forward { 0.05 } else { -0.05 })?.0);
+        }
+        if matches!(o, O::LeftCuff | O::RightCuff) {
+            let model = self.record.installed_parts[crate::pants_fit::PANTS].model;
+            let mut custom = CharacterCustomizations::parse_prefix(self.record.customizations_bytes()?)?.0;
+            let mut cuffs = crate::pants_fit::cuffs(&custom.colours, custom.is_male, model);
+            let side = usize::from(o == O::RightCuff);
+            let next = if forward { (cuffs[side] + 1).min(3) } else { cuffs[side].saturating_sub(1) };
+            if next == cuffs[side] {
+                return Ok(false);
+            }
+            cuffs[side] = next;
+            crate::pants_fit::write_cuffs(&mut custom, model, cuffs);
+            self.record.replace_customizations(&custom.encode()?)?;
+            return Ok(true);
+        }
+        if matches!(o, O::BeltStyle | O::BeltCut) {
+            let mut custom = CharacterCustomizations::parse_prefix(self.record.customizations_bytes()?)?.0;
+            let mut belt = crate::belts::Belt::read(&custom.colours, custom.is_male);
+            if o == O::BeltCut {
+                belt.cut = cycle(usize::from(belt.cut), crate::belts::CUTS.len(), forward) as u8;
+                belt.strap = belt.strap.max(1);
+            } else {
+                belt.strap = cycle(usize::from(belt.strap), crate::belts::STRAPS.len(), forward) as u8;
+            }
+            belt.write(&mut custom);
+            self.record.replace_customizations(&custom.encode()?)?;
+            return Ok(true);
+        }
+        if o == O::UnderwearStyle {
+            let mut custom = CharacterCustomizations::parse_prefix(self.record.customizations_bytes()?)?.0;
+            let index = crate::pants_fit::underwear(&custom.colours, custom.is_male);
+            let style = cycle(usize::from(index), crate::pants_fit::STYLES.len(), forward);
+            crate::pants_fit::write_underwear(&mut custom, style as u8);
+            self.record.replace_customizations(&custom.encode()?)?;
+            return Ok(true);
+        }
+        if o == O::GaugeStyle {
+            return Ok(self.adjust_gauge(0., true)?.0);
+        }
+        if o == O::GaugeSize {
+            return Ok(self.adjust_gauge(if forward { 0.05 } else { -0.05 }, false)?.0);
+        }
+        if let Some(finish) = Finish::for_row(o).filter(|&finish| finish != Finish::Iris) {
+            let mut custom = CharacterCustomizations::parse_prefix(self.record.customizations_bytes()?)?.0;
+            if finish == Finish::ShirtFit {
+                let (model, raised, old) = self.shirt_fit_state(&custom);
+                let step = cycle(old as usize, if raised { 4 } else { 3 }, forward);
+                Finish::set_shirt_fit(&mut custom, model, step as u8);
+                self.record.replace_customizations(&custom.encode()?)?;
+                return Ok(true);
+            }
+            let (rgb, old) = finish.read(&custom.colours, custom.is_male);
+            let step = match finish {
+                Finish::GripArt => {
+                    let mut next = usize::from(old);
+                    loop {
+                        next=cycle(next,17,forward);
+                        if next==0 || self.graphics[(next-1)%8].is_some(){break next as u8;}
+                    }
+                }
+                Finish::DeckWear => cycle(usize::from(old), 6, forward) as u8,
+                Finish::DeckShape | Finish::BoltHead => cycle(usize::from(old), 5, forward) as u8,
+                Finish::GripStyle => cycle(usize::from(old), GRIP_STYLES.len(), forward) as u8,
+                Finish::ChainLayer | Finish::Freckles => u8::from(old == 0),
+                Finish::SecondIris | Finish::Rails | Finish::Bolts | Finish::FrontLeft | Finish::FrontRight | Finish::RearLeft | Finish::RearRight | Finish::FacePaint => if old == 0 { 4 } else { 0 },
+                _ => if forward { old.saturating_add(1).min(4) } else { old.saturating_sub(1) },
+            };
+            if step != old {
+                finish.write(&mut custom, rgb, step);
+                self.record.replace_customizations(&custom.encode()?)?;
+            }
+            return Ok(step != old);
+        }
         if o.definition().kind == "color" {
             self.adjust_colour(o, forward)?;
             return Ok(true);
@@ -1552,6 +2033,16 @@ impl EditSkaterFrontend {
             return Ok(true);
         }
         match o {
+            O::FemaleModel => return self.switch_female_model(),
+            O::GesturePreset => {
+                let picks=self.gesture_presets();
+                let index=self.preset_index().map_or(if forward{0}else{picks.len()-1}, |i|cycle(i,picks.len(),forward));
+                match self.gesture_settings.selected {
+                    GestureSet::Skate2=> self.record.data.gestures=picks[index].1,
+                    GestureSet::Skate3=> self.gesture_settings.skate3=picks[index].1,
+                }
+                self.gesture_presentation();
+            }
             O::GestureSet => self.set_gesture_settings(PcGestureSettings {
                 selected: self.gesture_settings.selected.toggle(), ..self.gesture_settings
             })?,
@@ -1577,8 +2068,22 @@ impl EditSkaterFrontend {
             O::EditPosture => {
                 let preference = &mut self.push_styles[usize::from(!self.record.data.is_male)];
                 *preference = crate::unlimited_animations::step_push_style(self.record.data.style, *preference, forward);
-                self.record.data.style = 1;
+                self.record.data.style = if *preference<3{u32::from(*preference)}else{1};
                 self.push_style_changed = true;
+            }
+            option if crate::unlimited_animations::trick_styles::row(option).is_some() => {
+                let i=crate::unlimited_animations::trick_styles::row(option).unwrap();
+                crate::unlimited_animations::trick_styles::step(i,&mut self.trick_styles,forward);
+                self.tricks_changed=true;
+                return Ok(false);
+            }
+            O::RunMount | O::AirMount => {
+                crate::unlimited_animations::step_mount(o==O::AirMount,forward)?;
+                return Ok(false);
+            }
+            O::WalkBank | O::RunBank | O::RestBank => {
+                crate::unlimited_animations::cycle_motion(crate::unlimited_animations::movement(o),forward)?;
+                return Ok(false);
             }
             O::IdleAnimation | O::FacialAnimation => {
                 crate::unlimited_animations::toggle(o == O::FacialAnimation)?;
@@ -1631,6 +2136,17 @@ impl EditSkaterFrontend {
                 let slot = self.db.parts[index].slot;
                 let previous = self.record.installed_parts[usize::from(slot)];
                 record_ops::wear_part(&mut self.record, &self.db, &self.db.parts[index])?;
+                if slot == 15 && crate::beta_wardrobe::imported(self.db.parts[index].model_id, 15)
+                    && let Some(row) = self.parts.iter_mut().find(|row| row.is_some_and(|i| self.wear_styles.contains(&i))) {
+                    *row = Some(index);
+                }
+                if slot == 23 && self.wear_styles.iter().any(|&i| crate::hoodie::has_fitted_lining(&self.db,&self.db.parts[i])) {
+                    let mut rows = self.controller.options().to_vec();
+                    rows.retain(|r| !matches!(r, O::UndershirtTint | O::Zipper | O::LeftSleeve | O::RightSleeve));
+                    Self::outer_rows(&self.db,index,&mut rows);
+                    self.controller.set_options(rows);
+                    self.controller.select_option(O::WearStylesStyle);
+                }
                 // PC port: the garment's colour filter goes on with the style worn.
                 self.move_filter(slot, previous)?;
             }
@@ -1676,9 +2192,11 @@ impl EditSkaterFrontend {
                 // The game's whose Hair Pools row was chosen: Skate 2's, else the Skate 3 styles
                 // that joined (`Skate3Data::clothing_for`; Skate 3's other hair does not fit the
                 // Skate 2 heads).
-                p.slot == 2 && self.db.string(p.attributes[16])? == "full" && self.db.is_skate3(i) == self.controller.skate3_hair_pool
+                p.slot == 2 && self.db.string(p.attributes[16])? == "full"
+                    && self.db.is_skate3(i) == self.controller.skate3_hair_pool
+                    && (self.skate3_female() || !self.db.is_skate3(i) || crate::skate3::fits_skate2_head(&self.db, p))
             } else {
-                p.slot == 3
+                p.slot == 3 && p.model_id == base.model_id
                     && [13, 35, 14, 15]
                         .iter()
                         .all(|&a| p.attributes[a] == base.attributes[a])
@@ -1962,6 +2480,9 @@ impl EditSkaterFrontend {
             c.base_rgb_bits = base;
             c.highlight_rgb_bits = highlight;
         }
+        if slot == 6 {
+            Finish::Iris.write(&mut custom, Finish::Iris.default_colour(), 0);
+        }
         if slot == 6 || slot == 11 {
             let colour = self.vault.instance(record_ops::COLOUR_CLASS, key);
             let name = colour
@@ -1983,7 +2504,7 @@ impl EditSkaterFrontend {
                     .ok_or("CAC eyes absent")?;
                 if old.attributes[PART_EYE_COLOUR] == value { Some(old) } else { self.db
                     .parts_in_slot(9)
-                    .find(|p| p.attributes[13] == old.attributes[13] && p.attributes[PART_EYE_COLOUR] == value) }
+                    .find(|p| p.model_id == old.model_id && p.attributes[13] == old.attributes[13] && p.attributes[PART_EYE_COLOUR] == value) }
             } else {
                 self.db
                     .parts_in_slot(11)
@@ -2100,7 +2621,7 @@ impl EditSkaterFrontend {
                     row
                 } else {
                     EditSkaterRow {
-                        title: "ID_CAC_REMOVE_PART".into(),
+                        title: if self.layering() { "#None".into() } else { "ID_CAC_REMOVE_PART".into() },
                         description: "ID_CAC_REMOVE_PART".into(),
                         texture: Some("fe\\cas\\general\\remove".into()),
                         status: "owned".into(),
@@ -2125,19 +2646,29 @@ impl EditSkaterFrontend {
                         GestureSet::Skate3 => SKATE3_GESTURE_HAL[gesture as usize].into(),
                     };
                 }
+                if let Some(i)=crate::unlimited_animations::trick_styles::row(o) {
+                    row.subtitle=crate::unlimited_animations::trick_styles::label(i,&self.trick_styles).into();
+                }
                 match o {
+                    EditSkaterOption::GesturePreset => row.subtitle=self.preset_index().map_or("#Custom",|i|self.gesture_presets()[i].0).into(),
                     EditSkaterOption::GestureSet => row.subtitle = format!("#{}", self.gesture_settings.selected.label()),
+                    EditSkaterOption::RunMount | EditSkaterOption::AirMount => {
+                        row.subtitle = crate::unlimited_animations::mount_label(o==EditSkaterOption::AirMount).into();
+                    }
+                    EditSkaterOption::WalkBank | EditSkaterOption::RunBank | EditSkaterOption::RestBank => {
+                        row.subtitle=crate::unlimited_animations::motion_label(crate::unlimited_animations::movement(o)).into();
+                    }
                     EditSkaterOption::IdleAnimation | EditSkaterOption::FacialAnimation => {
                         let bank = if crate::unlimited_animations::enabled(o == EditSkaterOption::FacialAnimation) {
                             "Beta"
                         } else {
                             "Standard"
                         };
-                        row.subtitle = format!("{}  {bank}", row.title);
+                        row.subtitle = format!("#{bank}");
                     }
                     EditSkaterOption::EditPosture => {
                         row.title = "#Push Style".into();
-                        row.description = "#Choose a pro skater's push animation.".into();
+                        row.description = "#Choose a standard or pro push animation.".into();
                         row.subtitle = crate::unlimited_animations::push_style_label(
                             self.record.data.style, self.push_styles[usize::from(!self.record.data.is_male)],
                         ).into();
@@ -2168,6 +2699,46 @@ impl EditSkaterFrontend {
                                 .unwrap(),
                         );
                     }
+                }
+                if self.board_grip_view() && o == EditSkaterOption::WearStylesFilter {
+                    row.title = "#Grip Color".into();
+                }
+                if let Some(finish) = Finish::for_row(o) {
+                    let custom = CharacterCustomizations::parse_prefix(self.record.customizations_bytes()?)?.0;
+                    let (rgb, step) = finish.read(&custom.colours, custom.is_male);
+                    if finish != Finish::Iris {
+                        row.value = i32::from(step);
+                    }
+                    match finish {
+                        Finish::Iris if step != 0 => {
+                            if let Some(swatch) = row.colours.get_mut(row.value as usize) {
+                                *swatch = rgb.map(|v| (v * 255.0).round() as u8);
+                            }
+                        }
+                        Finish::Iris => {}
+                        Finish::GripArt => row.subtitle=if step==0 {
+                            if self.graphics.iter().all(Option::is_none){"#Add graphics first"}else{"#Off"}.into()
+                        }else{format!("#{} {}",if step<=8{"Print"}else{"Cutout"},(step-1)%8+1)},
+                        Finish::DeckWear => row.subtitle = ["#Automatic","#Fresh","#25%","#50%","#75%","#100%"][usize::from(step)].into(),
+                        Finish::ShirtFit => {
+                            let (_, _, active) = self.shirt_fit_state(&custom);
+                            row.value = i32::from(active);
+                            row.subtitle = ["#Original", "#Cropped", "#Long", "#Tucked"][active as usize].into();
+                        }
+                        Finish::ChainLayer => row.subtitle = if step == 0 { "#Over Coat" } else { "#Under Coat" }.into(),
+                        Finish::Zipper => row.subtitle = ["#Open","#Quarter","#Half","#Three quarters","#Closed"][usize::from(step)].into(),
+                        Finish::LeftSleeve | Finish::RightSleeve => row.subtitle = ["#Down","#Wrist","#Forearm","#High","#Elbow"][usize::from(step)].into(),
+                        Finish::DeckShape => row.subtitle = ["#Standard","#Football","#Shaped","#Old School","#Cruiser"][usize::from(step)].into(),
+                        Finish::BoltHead => row.subtitle = ["#Stock","#Cross","#Slot","#Hex","#Black Cap"][usize::from(step)].into(),
+                        Finish::GripStyle => row.subtitle = format!("#{}", GRIP_STYLES[usize::from(step)]),
+                        Finish::SecondIris | Finish::Freckles | Finish::FacePaint => row.subtitle = if step == 0 { "#Off" } else { "#On" }.into(),
+                        Finish::Rails => row.subtitle = if step == 0 { "#Natural" } else { "#Custom" }.into(),
+                        Finish::FrontLeft | Finish::FrontRight | Finish::RearLeft | Finish::RearRight | Finish::Bolts => row.subtitle = if step == 0 { "#Stock" } else { "#Custom" }.into(),
+                        _ => row.subtitle = if step == 0 { "#Off".into() } else { format!("#{}%", step * 25) },
+                    }
+                }
+                if menu == EditSkaterMenu::Board && matches!(o, EditSkaterOption::Boards | EditSkaterOption::Trucks | EditSkaterOption::Wheels) {
+                    row.kind = "option".into();
                 }
                 match o {
                     EditSkaterOption::HairStyle
@@ -2209,7 +2780,16 @@ impl EditSkaterFrontend {
                         row.value = i32::from(enabled);
                     }
                     EditSkaterOption::WearStylesStyle => {
-                        row.subtitle = format!("ID_CAC_WEAR_STYLE_OPTION_{}", self.wear_style_index + 1);
+                        if let Some((name, _)) = self.wear_styles.get(self.wear_style_index)
+                            .and_then(|&i| crate::beta_wardrobe::waist_style(&self.db, &self.db.parts[i])) {
+                            row.title = "#Waist Height".into();
+                            row.subtitle = name.into();
+                        } else {
+                            row.subtitle = format!("ID_CAC_WEAR_STYLE_OPTION_{}", self.wear_style_index + 1);
+                        }
+                    }
+                    EditSkaterOption::FemaleModel => {
+                        row.subtitle = if self.skate3_female() { "#Skate 3" } else { "#Skate 2" }.into();
                     }
                     EditSkaterOption::Gender => {
                         row.title = if self.record.data.is_male {
@@ -2240,11 +2820,68 @@ impl EditSkaterFrontend {
                         }
                         .into()
                     }
+                    EditSkaterOption::WaistHeight => {
+                        let model = self.record.installed_parts[crate::pants_fit::PANTS].model;
+                        if let Some(fit) = crate::pants_fit::Fit::of(model) {
+                            let custom = CharacterCustomizations::parse_prefix(self.record.customizations_bytes()?)?.0;
+                            row.value = (100. * fit.position(&custom.colours, custom.is_male, model)).round() as i32;
+                        }
+                    }
+                    EditSkaterOption::LeftCuff | EditSkaterOption::RightCuff => {
+                        let model = self.record.installed_parts[crate::pants_fit::PANTS].model;
+                        let custom = CharacterCustomizations::parse_prefix(self.record.customizations_bytes()?)?.0;
+                        let cuffs = crate::pants_fit::cuffs(&custom.colours, custom.is_male, model);
+                        let level = cuffs[usize::from(o == EditSkaterOption::RightCuff)];
+                        row.value = i32::from(level);
+                        row.subtitle = crate::pants_cuffs::LABELS[usize::from(level)].into();
+                    }
+                    EditSkaterOption::BeltCut => {
+                        let custom = CharacterCustomizations::parse_prefix(self.record.customizations_bytes()?)?.0;
+                        let belt = crate::belts::Belt::read(&custom.colours, custom.is_male);
+                        row.value = i32::from(belt.cut);
+                        row.subtitle = crate::belts::CUTS[usize::from(belt.cut)].into();
+                    }
+                    EditSkaterOption::BeltStyle => {
+                        let custom = CharacterCustomizations::parse_prefix(self.record.customizations_bytes()?)?.0;
+                        let belt = crate::belts::Belt::read(&custom.colours, custom.is_male);
+                        row.value = i32::from(belt.strap);
+                        row.subtitle = crate::belts::STRAPS[usize::from(belt.strap)].into();
+                    }
+                    o if buckle_index(o).is_some() => {
+                        let index = buckle_index(o).expect("buckle row");
+                        let custom = CharacterCustomizations::parse_prefix(self.record.customizations_bytes()?)?.0;
+                        let belt = crate::belts::Belt::read(&custom.colours, custom.is_male);
+                        if belt.strap != 0 && index == belt.buckle {
+                            row.title.push_str(" (Equipped)");
+                        }
+                    }
+                    EditSkaterOption::OutfitSlot => {
+                        let state = self.outfit_status.unwrap_or_else(|| if self.outfit_path().is_file() { "Saved" } else { "Empty" });
+                        row.subtitle = format!("#{} / 6   {}", self.outfit + 1, state);
+                    }
+                    EditSkaterOption::Studio => {
+                        row.subtitle = format!("#{}", crate::hud_theme::current().label(crate::hud_theme::Setting::Studio));
+                    }
+                    EditSkaterOption::UnderwearStyle => {
+                        let custom = CharacterCustomizations::parse_prefix(self.record.customizations_bytes()?)?.0;
+                        let style = crate::pants_fit::underwear(&custom.colours, custom.is_male);
+                        row.value = i32::from(style);
+                        row.subtitle = crate::pants_fit::STYLES[usize::from(style)].into();
+                    }
+                    EditSkaterOption::GaugeSize | EditSkaterOption::GaugeStyle => {
+                        let custom = CharacterCustomizations::parse_prefix(self.record.customizations_bytes()?)?.0;
+                        let gauge = self.gauge_ear()?.read(&custom.colours, custom.is_male);
+                        if o == EditSkaterOption::GaugeSize {
+                            row.value = (gauge.stretch * 100.).round() as i32;
+                        } else {
+                            row.value = i32::from(gauge.tunnel);
+                            row.subtitle = if gauge.tunnel { "#Tunnel" } else { "#Plug" }.into();
+                        }
+                    }
                     _ if o.body_scale().is_some() => {
                         let dimension = o.body_scale().expect("body scale row");
-                        let percent = self.body_scales.get(self.record.data.is_male).get(dimension);
+                        let percent = self.current_body_scales().get(dimension);
                         row.value = dimension.slider_value(percent);
-                        row.title = format!("{} ({percent}%)", d.title);
                     }
                     _ if d.kind == "morph" => {
                         let zone = self.morph_zone(o)?;
@@ -2276,6 +2913,8 @@ impl EditSkaterFrontend {
             "ID_COMMON_ACCEPT"
         } else if picking {
             "ID_COMMON_ACCEPT"
+        } else if self.controller.selected_option().and_then(Finish::for_row).is_some_and(|finish| !matches!(finish,Finish::GripStyle|Finish::BoltHead|Finish::GripArt|Finish::DeckShape|Finish::DeckWear|Finish::Zipper|Finish::LeftSleeve|Finish::RightSleeve|Finish::ChainLayer|Finish::ShirtFit)) {
+            "#Pick Color"
         } else if matches!(menu.movie_mode(), "list" | "thumbs")
             || self
                 .controller
@@ -2288,13 +2927,15 @@ impl EditSkaterFrontend {
         } else {
             "#"
         };
-        // PC port: Apply Color on a part of a shirt or pants list, Edit Griptape on a deck.
+        // Apply Color is only available on actual shirts and pants.
         let help_y = if !picking
             && menu == EditSkaterMenu::PartThumbnails
+            && !self.layering()
             && self.controller.category.is_some_and(colour_filter_category)
-            && self.parts.get(self.controller.selected()).is_some_and(Option::is_some)
+            && self.parts.get(self.controller.selected()).copied().flatten()
+                .is_some_and(|i| self.db.parts[i].model_id != crate::underwear::MODEL)
         {
-            if self.controller.category.and_then(clothing_slot) == Some(SKATE_DECK) { "#Edit Griptape" } else { "#Apply Color" }
+            "#Apply Color"
         } else {
             "#"
         };
@@ -2307,14 +2948,22 @@ impl EditSkaterFrontend {
             rows = [move_label, scale_label, "#   Rotate Left", "#   Rotate Right", "#   Reset"]
                 .into_iter().map(|title| EditSkaterRow { title: title.into(), ..Default::default() }).collect();
         }
-        let title = if menu == EditSkaterMenu::GraphicSlot {
+        let title = if menu == EditSkaterMenu::LogoSources && self.graphic_uses_locations() {
+            if self.logo_zone >= 4 {"#Add Logo / Layer 2"} else {"#Add Logo / Layer 1"}
+        } else if menu == EditSkaterMenu::GraphicSlot {
             self.graphic_error.as_deref().unwrap_or(if self.graphic_importing {
                 "#Importing image..."
             } else {
-                ["#Graphic 1", "#Graphic 2", "#Graphic 3", "#Graphic 4"][self.graphic_slot]
+                ["#Graphic 1", "#Graphic 2", "#Graphic 3", "#Graphic 4","#Graphic 5","#Graphic 6","#Graphic 7","#Graphic 8"][self.graphic_slot]
             })
+        } else if menu == EditSkaterMenu::EarStretch && self.gauge_ear()? == beta_piercings::GaugeEar::Septum {
+            "#Septum Size"
         } else if picking {
             "#Pick Color"
+        } else if menu == EditSkaterMenu::Skateboards {
+            self.controller.category.map_or(menu.title(), |option| option.definition().title)
+        } else if menu == EditSkaterMenu::Slappys && self.controller.skate2_npc_pool {
+            "#Skate 2 NPC"
         } else if tattoos::installed() && menu.is_tattoo_menu() {
             self.tattoo_gallery_title()
         } else if menu == EditSkaterMenu::GraphicThumbnails && self.logo_target.is_some() {
@@ -2329,7 +2978,7 @@ impl EditSkaterFrontend {
                 .map(|o| o.definition().title)
                 .unwrap_or(menu.title())
         } else if self.board_grip_view() {
-            "#Edit Griptape"
+            "#Grips"
         } else if menu == EditSkaterMenu::WearStyles
             // GetTitleText 0x82649408: the wear styles of a deck.
             && self.current_part.is_some_and(|part| self.db.parts[part].slot == SKATE_DECK)
@@ -2339,6 +2988,8 @@ impl EditSkaterFrontend {
             menu.title()
         };
         Ok(EditSkaterView {
+            studio: crate::hud_theme::current().studio(),
+            source_filter: self.can_filter().then_some(SOURCES[self.source]),
             gender_confirmation: self.gender_confirmation,
             exit_confirmation: self.exit_confirmation,
             visible: self.controller.visible,
@@ -2358,14 +3009,25 @@ impl EditSkaterFrontend {
                 "ID_COMMON_CONTINUE"
             }
             .into(),
-            help_x: if picking { "ID_CAC_MORPHING_UNDO" } else { "#" }.into(),
+            help_x: if menu == EditSkaterMenu::LogoSources && self.graphic_uses_locations() {"#Switch layer"} else if picking { "ID_CAC_MORPHING_UNDO" } else { "#" }.into(),
             help_y: help_y.into(),
-            grip_view: self.board_grip_view(),
+            grip_view: self.board_grip_view() && !matches!(self.controller.selected_option(),
+                Some(EditSkaterOption::FrontLeftWheel | EditSkaterOption::FrontRightWheel |
+                    EditSkaterOption::RearLeftWheel | EditSkaterOption::RearRightWheel)),
             face_preview: self.controller.selected_option() == Some(EditSkaterOption::FacialAnimation),
-            push_preview: (self.controller.selected_option() == Some(EditSkaterOption::EditPosture))
-                .then(|| crate::unlimited_animations::displayed_push_style(
+            push_preview: match self.controller.selected_option() {
+                Some(EditSkaterOption::EditPosture) => Some(crate::unlimited_animations::preview_style(
                     self.record.data.style, self.push_styles[usize::from(!self.record.data.is_male)],
                 )),
+                Some(row @ (EditSkaterOption::RunMount|EditSkaterOption::AirMount)) => {
+                    let air = row==EditSkaterOption::AirMount;
+                    Some(20 + 2*usize::from(air) + usize::from(crate::unlimited_animations::mount_beta(air)))
+                }
+                Some(row) => crate::unlimited_animations::trick_styles::row(row)
+                    .map(|i|crate::unlimited_animations::trick_styles::preview(i,&self.trick_styles))
+                    .or_else(||crate::unlimited_animations::preview_motion(row)),
+                None => None,
+            },
             tattoo_camera: self.tattoo_camera(),
             graphic_preview: (menu == EditSkaterMenu::GraphicSlot).then(|| self.graphics[self.graphic_slot].clone()).flatten(),
             colour_picker: self.colour_picker_view(),
@@ -2373,18 +3035,29 @@ impl EditSkaterFrontend {
             receipt: self.receipt_view()?,
         })
     }
+    fn waist_partner(&self, index: usize) -> Option<usize> {
+        let p = &self.db.parts[index];
+        crate::beta_wardrobe::waist_style(&self.db, p)?;
+        self.db.slot_range(15).find(|&i| {
+            let q = &self.db.parts[i];
+            self.available_parts[i] && self.beta_wardrobe.display(q).is_some_and(|d| d.skate1 && d.selectable)
+                && crate::beta_wardrobe::matching_waist(&self.db, p, q)
+        })
+    }
+
     fn wear_style_alternates(&self, index: usize) -> Vec<usize> {
-        if self.db.parts[index].model_id == crate::no_pants::MODEL {
+        if let Some(other) = self.waist_partner(index) { return vec![index, other]; }
+        if self.db.parts[index].model_id == crate::underwear::MODEL {
             return vec![index];
         }
         let mut alternates = shop::wear_style_alternates(&self.db, &self.available_parts, index);
-        alternates.retain(|&candidate| self.db.parts[candidate].model_id != crate::no_pants::MODEL);
-        let beta = self.beta_wardrobe.display(&self.db.parts[index]).is_some();
+        alternates.retain(|&candidate| self.db.parts[candidate].model_id != crate::underwear::MODEL);
+        let beta = self.beta_wardrobe.display(&self.db.parts[index]).map(|e| e.skate1);
         let skate3 = crate::skate3::linked();
         let beta3 = skate3.as_ref().and_then(|data| data.beta_part(&self.db.parts[index])).is_some();
         alternates.retain(|&candidate| {
             let part = &self.db.parts[candidate];
-            let same_beta2 = self.beta_wardrobe.display(part).map_or(!beta, |entry| beta && entry.selectable);
+            let same_beta2 = self.beta_wardrobe.display(part).map_or(beta.is_none(), |entry| beta == Some(entry.skate1) && entry.selectable);
             let same_beta3 = skate3.as_ref().and_then(|data| data.beta_part(part))
                 .map_or(!beta3, |entry| beta3 && entry.selectable);
             candidate == index || same_beta2 && same_beta3
@@ -2402,8 +3075,11 @@ impl EditSkaterFrontend {
     /// else the generic image.
     fn part_thumbnail(&self, index: usize) -> RecordResult<String> {
         let p = &self.db.parts[index];
-        if p.model_id == crate::no_pants::MODEL {
+        if p.model_id == crate::underwear::MODEL {
             return Ok(r"fe\cas\general\remove".into());
+        }
+        if crate::npc_accessories::label(p.model_id).is_some() {
+            return Ok(GENERIC_THUMBNAIL.to_owned());
         }
         if let Some(entry) = self.beta_wardrobe.display(p) {
             return Ok(entry.thumbnail.as_deref().unwrap_or(GENERIC_THUMBNAIL).to_owned());
@@ -2435,8 +3111,11 @@ impl EditSkaterFrontend {
     }
     fn part_description(&self, index: usize) -> RecordResult<String> {
         let p = &self.db.parts[index];
-        if p.model_id == crate::no_pants::MODEL {
+        if p.model_id == crate::underwear::MODEL {
             return Ok("#None".into());
+        }
+        if let Some(label) = crate::npc_accessories::label(p.model_id) {
+            return Ok(format!("#{label}"));
         }
         if let Some(entry) = self.beta_wardrobe.display(p) {
             return Ok(format!("#{}", entry.label));
@@ -2529,6 +3208,18 @@ fn skate3_style_name(id: &str, style: &str) -> String {
         .and_then(|data| data.text(id).filter(|text| !text.is_empty()).map(|text| format!("#{text}")))
         .unwrap_or_else(own)
 }
+fn buckle_index(option: EditSkaterOption) -> Option<u8> {
+    use EditSkaterOption as O;
+    match option {
+        O::BuckleClassic => Some(0),
+        O::BuckleDiy => Some(1),
+        O::BuckleSkitch => Some(2),
+        O::BuckleUninsurable => Some(3),
+        O::BuckleMongo=>Some(4), O::BuckleUnlimited=>Some(5), O::BuckleTour=>Some(6),
+        _ => None,
+    }
+}
+
 fn menu_option(m: EditSkaterMenu) -> Option<EditSkaterOption> {
     use EditSkaterMenu as M;
     use EditSkaterOption as O;
@@ -2538,6 +3229,7 @@ fn menu_option(m: EditSkaterMenu) -> Option<EditSkaterOption> {
         M::Hair | M::HairPools => O::Hair,
         M::FacialHair => O::FacialHair,
         M::FaceMod => O::FaceMod,
+        M::FaceDetails => O::FaceDetails,
         M::Eyes => O::Eyes,
         M::Brow => O::Brow,
         M::Nose => O::Nose,

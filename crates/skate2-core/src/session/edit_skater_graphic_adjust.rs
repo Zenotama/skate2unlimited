@@ -138,7 +138,7 @@ impl EditSkaterFrontend {
                 path: custom_graphics::local_path(i),
                 description: format!("#Graphic {}", i + 1),
                 material: custom_graphics::MATERIALS[i],
-                thumbnail: format!("fe\\cas\\logos\\usergen_logo_{}", i + 1),
+                thumbnail: format!("fe\\cas\\logos\\usergen_logo_{}", i % 4 + 1),
             }))),
             _ => return Vec::new(),
         }
@@ -154,7 +154,7 @@ impl EditSkaterFrontend {
         let choice = self.stamps.get(row).cloned().ok_or("graphic is missing")?;
         let mut data = CharacterCustomizations::parse_prefix(self.record.customizations_bytes()?)?.0;
         let old = data.stamps.iter().find(|stamp| stamp.key == target.key);
-        let mut all = if target.full_torso { garment::read(old) } else { [None; 4] };
+        let mut all = if target.full_torso { garment::read(old) } else { [None; 8] };
         let location = self.logo_zone;
         let placement = if target.full_torso {
             all[usize::from(location)].map(|item| item.placement)
@@ -235,7 +235,18 @@ impl EditSkaterFrontend {
             location, x: x.round() as i16, y: y.round() as i16,
             scale: (inverse_default * 100.0 / adjustment.inverse_scale).round() as i16,
             rotation: (adjustment.angle.round() as i16).rem_euclid(360),
+            ..adjustment.current
         };
+        let [up,down,left,right]=input.dpad;
+        let edit=!reset && (input.misc||input.dpad.contains(&true)||input.triggers.iter().any(|&v|v>0.25));
+        if edit{
+            placement.width=(placement.width+5*(i16::from(right)-i16::from(left))).clamp(20,250);
+            placement.height=(placement.height+5*(i16::from(up)-i16::from(down))).clamp(20,250);
+            placement.mirror^=input.misc;
+            if now.duration_since(adjustment.rendered_at)>=Duration::from_millis(32){
+                placement.opacity=(placement.opacity+((input.triggers[1]-input.triggers[0])*3.).round() as i16).clamp(0,100);
+            }
+        }
         if !reset && let Some((_, art)) = &adjustment.live {
             let requested = placement;
             art.artwork.constrain(&mut placement);
@@ -247,7 +258,7 @@ impl EditSkaterFrontend {
         }
         let accept = input.select || input.start;
         if (reset || adjustment.current != placement)
-            && (reset || accept || input.back || now.duration_since(adjustment.rendered_at) >= Duration::from_millis(16))
+            && (edit || reset || accept || input.back || now.duration_since(adjustment.rendered_at) >= Duration::from_millis(16))
         {
             self.write_graphic_placement(target, placement)?;
             adjustment.current = placement;

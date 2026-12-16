@@ -91,6 +91,7 @@ pub(crate) struct PresentationAnimation {
     /// Presentation's actual command/playback managers and shared Andale DB manager.
     pub(crate) managers: FaceAnimationManagers,
     databases: Vec<Arc<Mutex<FaceDatabase>>>,
+    linked_faces: Option<Arc<Mutex<FaceDatabase>>>,
     pending_commands: Vec<Arc<Mutex<FaceCommands>>>,
     pub(crate) full: Option<Arc<Mutex<FacePlaybackData>>>,
     pub(crate) face: Option<Arc<Mutex<FacePlaybackData>>>,
@@ -118,6 +119,7 @@ impl PresentationAnimation {
         Self {
             managers,
             databases: vec![],
+            linked_faces: None,
             pending_commands: vec![],
             full: None,
             face: None,
@@ -232,6 +234,24 @@ impl PresentationAnimation {
             b"SkaterFace",
             &face_setup(),
         )?);
+        // Skate 3 has additional named face poses. Keep their database separate
+        // so a shared name still resolves to the selected game's own pose.
+        if let Some(bytes) = crate::skate3::linked().and_then(|data|
+            data.mounts.read_path(crate::nis::characters::SKATER_FACE).ok())
+        {
+            let mut manager = self.managers.database.lock().map_err(|_| ActorFaceError::Lock)?;
+            if let Ok(linked) = manager.allocate() {
+                let registered = manager.set_content(
+                    &mut *linked.lock().map_err(|_| ActorFaceError::Lock)?, bytes.into_boxed_slice()
+                ).is_ok();
+                if registered && hierarchy(&linked)?.bone_names == hierarchy(&face)?.bone_names {
+                    self.databases.push(Arc::clone(&linked));
+                    self.linked_faces = Some(linked);
+                } else {
+                    manager.remove(&linked)?;
+                }
+            }
+        }
         let temporary_start = self.databases.len();
         let face_sim = self.load_database(source, "data\\anim/SkaterFaceSimPres.abin")?;
         let left = self.load_database(source, "data\\anim/SkaterLeftHandPres.abin")?;
@@ -287,6 +307,7 @@ impl PresentationAnimation {
         entity.owns_shared_resources = false;
         entity.full = self.full.clone();
         entity.face = self.face.clone();
+        entity.linked_faces = self.linked_faces.clone();
         entity.bind = self.bind.clone();
         entity.hips_transforms = Arc::clone(&self.hips_transforms);
         entity.hips = self.hips;
@@ -420,6 +441,7 @@ fixed_frames: vec![],
         if !self.owns_shared_resources {
             self.full = None;
             self.face = None;
+        self.linked_faces = None;
             self.initialized = false;
             return Ok(());
         }

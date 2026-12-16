@@ -1,8 +1,10 @@
 use super::{Image, LEGACY_EDGE, blocks};
 use skate2_formats::material::LinearTextureLevel;
 
-pub(super) const WIDTH: usize = 256;
-pub(super) const HEIGHT: usize = 128;
+pub(super) const WIDTH: usize = 1024;
+pub(super) const HEIGHT: usize = 512;
+pub(super) const NATIVE_WIDTH: usize = 256;
+pub(super) const NATIVE_HEIGHT: usize = 128;
 
 pub(super) fn rectangular(image: &Image) -> bool {
     image.width == image.height * 2
@@ -17,8 +19,8 @@ pub(super) fn decode(dds: &[u8]) -> Option<Image> {
     let (width, height) = (word(16) as usize, word(12) as usize);
     let payload = &dds[128..];
     match (width, height) {
-        (WIDTH, HEIGHT) if word(80) & 4 != 0 && &header[84..88] == b"DXT5" => {
-            decode_blocks(width, height, payload.get(..WIDTH * HEIGHT)?.to_vec())
+        (NATIVE_WIDTH, NATIVE_HEIGHT) if word(80) & 4 != 0 && &header[84..88] == b"DXT5" => {
+            decode_blocks(width, height, payload.get(..NATIVE_WIDTH * NATIVE_HEIGHT)?.to_vec())
         }
         (LEGACY_EDGE, LEGACY_EDGE)
             if word(88) == 32
@@ -39,17 +41,17 @@ pub(super) fn decode(dds: &[u8]) -> Option<Image> {
     }
 }
 
-pub(super) fn encode(image: &Image) -> Vec<u8> {
-    debug_assert_eq!((image.width, image.height), (WIDTH, HEIGHT));
-    let levels = super::mip_levels(image.clone(), [2, 1]);
+pub(super) fn encode_native(image: &Image) -> Vec<u8> {
+    let native = downsample(image, NATIVE_WIDTH, NATIVE_HEIGHT);
+    let levels = super::mip_levels(native, [2, 1]);
     let mut dds = vec![0; 128];
     dds[..4].copy_from_slice(b"DDS ");
     for (offset, value) in [
         (4, 124_u32),
         (8, 0x000a_1007),
-        (12, HEIGHT as u32),
-        (16, WIDTH as u32),
-        (20, (WIDTH * HEIGHT) as u32),
+        (12, NATIVE_HEIGHT as u32),
+        (16, NATIVE_WIDTH as u32),
+        (20, (NATIVE_WIDTH * NATIVE_HEIGHT) as u32),
         (28, levels.len() as u32),
         (76, 32),
         (80, 4),
@@ -75,33 +77,37 @@ pub(super) fn encode(image: &Image) -> Vec<u8> {
 
 /// Keep the existing 128-square recipe payload, with the 2:1 artwork letterboxed.
 pub(super) fn square_thumbnail(image: &Image) -> Image {
+    let fitted = downsample(image, LEGACY_EDGE, LEGACY_EDGE / 2);
     let mut pixels = vec![[0; 4]; LEGACY_EDGE * LEGACY_EDGE];
-    let top = LEGACY_EDGE / 4;
-    for y in 0..LEGACY_EDGE / 2 {
-        for x in 0..LEGACY_EDGE {
-            let at = (y * image.width + x) * 2;
-            let block =
-                [at, at + 1, at + image.width, at + image.width + 1].map(|i| image.pixels[i]);
-            let alpha = block.iter().map(|p| u32::from(p[3])).sum::<u32>();
-            if alpha != 0 {
-                pixels[(y + top) * LEGACY_EDGE + x] = std::array::from_fn(|i| {
-                    if i == 3 {
-                        return ((alpha + 2) / 4) as u8;
-                    }
-                    let weighted = block
-                        .iter()
-                        .map(|p| u32::from(p[i]) * u32::from(p[3]))
-                        .sum::<u32>();
-                    ((weighted + alpha / 2) / alpha) as u8
-                });
+    let offset = LEGACY_EDGE * (LEGACY_EDGE / 4);
+    pixels[offset..offset + fitted.pixels.len()].copy_from_slice(&fitted.pixels);
+    Image { width: LEGACY_EDGE, height: LEGACY_EDGE, pixels }
+}
+
+fn downsample(image: &Image, width: usize, height: usize) -> Image {
+    let [sx, sy] = [image.width / width, image.height / height];
+    let count = (sx * sy) as u32;
+    let mut pixels = vec![[0; 4]; width * height];
+    for (i, pixel) in pixels.iter_mut().enumerate() {
+        let [x, y] = [(i % width) * sx, (i / width) * sy];
+        let mut alpha = 0;
+        let mut colour = [0_u32; 3];
+        for row in y..y + sy {
+            let start = row * image.width + x;
+            for source in &image.pixels[start..start + sx] {
+                let a = u32::from(source[3]);
+                alpha += a;
+                for channel in 0..3 {
+                    colour[channel] += u32::from(source[channel]) * a;
+                }
             }
         }
+        if alpha != 0 {
+            let [b, g, r] = colour.map(|v| ((v + alpha / 2) / alpha) as u8);
+            *pixel = [b, g, r, ((alpha + count / 2) / count) as u8];
+        }
     }
-    Image {
-        width: LEGACY_EDGE,
-        height: LEGACY_EDGE,
-        pixels,
-    }
+    Image { width, height, pixels }
 }
 
 

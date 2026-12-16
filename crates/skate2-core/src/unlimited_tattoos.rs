@@ -23,8 +23,9 @@ const FIRST_STAMP: u8 = 0x80;
 const CLOSET_STAMPS: [u8; 2] = [0xa0, 0xb0];
 pub(crate) const NATIVE_ZONES: usize = 6;
 const FRONT_TORSO: usize = 2;
-const ZONES: usize = 10;
-pub(crate) const EXTRA_ZONES: [&str; 4] = ["#Face", "#Neck", "#Left Hand", "#Right Hand"];
+const ZONES: usize = 12;
+pub(crate) const LAYER:u8=ZONES as u8;
+pub(crate) const EXTRA_ZONES: [&str; 6] = ["#Face", "#Neck", "#Left Hand", "#Right Hand", "#Left Palm", "#Right Palm"];
 const MARKER: u64 = u64::from_le_bytes(*b"LogoTat1");
 const ATLAS: u64 = 0x0000_1365_03e3_87e6;
 const TATTOO_CATALOG: &str = "data\\content\\tattoos\\skate3.txt";
@@ -102,7 +103,7 @@ pub(crate) fn gallery(db: &CacPartDb, slots: &custom_graphics::Slots, source: us
             artwork: STOCK_BASE + cell, thumbnail: format!("fe\\cas\\tattoo\\tattoo{}", cell + 1),
         }).collect(),
         4 => slots.iter().enumerate().filter(|(_, image)| image.is_some()).map(|(index, _)| Choice {
-            artwork: LOCAL_BASE + index as u64, thumbnail: format!("fe\\cas\\logos\\usergen_logo_{}", index + 1),
+            artwork: LOCAL_BASE + index as u64, thumbnail: format!("fe\\cas\\logos\\usergen_logo_{}", index % 4 + 1),
         }).collect(),
         5 => db.parts_in_slot(10).filter_map(|part| {
             let name = db.attribute(part, 36).ok()?;
@@ -136,12 +137,13 @@ pub(crate) fn preview_parts(db: &CacPartDb, male: bool, parts: &mut [CacPartId; 
 
 pub(crate) fn local_slot(stamp: &TextureStamp) -> Option<usize> {
     logo_zone(stamp)?;
-    stamp.stamp_material_id.checked_sub(LOCAL_BASE).filter(|&slot| slot < 4).map(|slot| slot as usize)
+    stamp.stamp_material_id.checked_sub(LOCAL_BASE).filter(|&slot| slot < custom_graphics::COUNT as u64).map(|slot| slot as usize)
 }
 
 fn closet_stamp(stamp: &TextureStamp, male: bool) -> Option<u8> {
     let zone = stamp.key.checked_sub(CLOSET_STAMPS[usize::from(!male)])?;
-    (usize::from(zone) < ZONES && stamp.model_id == MARKER).then_some(zone)
+    if stamp.model_id!=MARKER{return None;}
+    match zone{z if z<LAYER=>Some(z),z if (32..32+LAYER).contains(&z)=>Some(z-32+LAYER),_=>None}
 }
 
 pub(crate) fn remove_closet_stamps(custom: &mut CharacterCustomizations) {
@@ -151,13 +153,13 @@ pub(crate) fn remove_closet_stamps(custom: &mut CharacterCustomizations) {
 pub(crate) fn store_gender(custom: &mut CharacterCustomizations) {
     let male = custom.is_male;
     let start = CLOSET_STAMPS[usize::from(!male)];
-    let designs: [Option<Design>; ZONES] = std::array::from_fn(|zone| worn_logo(custom, zone as u8));
+    let designs: [Option<Design>; 2*ZONES] = std::array::from_fn(|zone| worn_logo(custom, zone as u8));
     custom.stamps.retain(|stamp| closet_stamp(stamp, male).is_none() && logo_zone(stamp).is_none());
     custom.colours.retain(|colour| !is_legacy_logo(colour));
     for (zone, design) in designs.into_iter().enumerate() {
         if let Some(design) = design {
             let mut stamp = logo_stamp(zone as u8, design);
-            stamp.key = start + zone as u8;
+            stamp.key = start + (zone as u8%LAYER) + if zone>=ZONES{32}else{0};
             custom.stamps.push(stamp);
         }
     }
@@ -185,12 +187,19 @@ pub(crate) fn apply(
     patches: &mut Vec<LivePatch>,
 ) {
     let Some(custom) = &mut scene.customizations else { return };
-    let choices: [Option<Design>; ZONES] = std::array::from_fn(|zone| worn_logo(custom, zone as u8));
+    let layers:[Option<Design>;2*ZONES]=std::array::from_fn(|i|worn_logo(custom,i as u8));
+    // Process one cell per region so adding another design never consumes a
+    // second retail atlas slot. Keep the edited layer live in either order.
+    let selected:[usize;ZONES]=std::array::from_fn(|i|{
+        if layers[i+ZONES].is_some() && (active!=Some(i as u8)||layers[i].is_none()){i+ZONES}else{i}
+    });
+    let choices=selected.map(|i|layers[i]);
+    let active=active.map(|zone|zone%LAYER);
     if choices.iter().all(Option::is_none) {
         return;
     }
     custom.colours.retain(|entry| !is_legacy_logo(entry));
-    for (zone, design) in choices.iter().enumerate() {
+    for (zone, design) in layers.iter().enumerate() {
         if let Some(design) = design && !custom.stamps.iter().any(|stamp| logo_zone(stamp) == Some(zone as u8)) {
             custom.stamps.push(logo_stamp(zone as u8, *design));
         }
@@ -201,9 +210,14 @@ pub(crate) fn apply(
         let texture = &scene.textures[i].texture;
         artwork::decode(texture.pixel_format, texture.linear_levels.first()?).ok()
     });
-    let inks = choices.map(|design| {
-        design.and_then(|design| read_artwork(mounts, stock.as_ref(), custom, design.artwork)
-            .ok().and_then(Ink::new).map(Arc::new))
+    let load=|design:Design|read_artwork(mounts,stock.as_ref(),custom,design.artwork).ok().and_then(Ink::new);
+    let inks=selected.map(|i|{
+        let mut ink=load(layers[i]?)?;
+        let other=if i>=ZONES{i-ZONES}else{i+ZONES};
+        if let Some(design)=layers[other] && let Some(second)=load(design){
+            ink.other=Some((Box::new(second),design.placement,i<ZONES));
+        }
+        Some(Arc::new(ink))
     });
     if let Some((slot, atlas)) = slot.zip(stock) {
         apply_atlas(atlas, custom, &mut scene.textures[slot].texture, &choices, &inks, active, patches);
@@ -224,7 +238,7 @@ fn read_artwork(mounts: &MountSet, stock: Option<&Image>, custom: &CharacterCust
         }
         return Ok(image);
     }
-    if let Some(index) = id.checked_sub(LOCAL_BASE).filter(|index| *index < 4) {
+    if let Some(index) = id.checked_sub(LOCAL_BASE).filter(|index| *index < custom_graphics::COUNT as u64) {
         return custom_graphics::shared_artwork(custom, index as usize)
             .or_else(|| custom_graphics::loaded_slots()[index as usize].as_deref().cloned())
             .ok_or_else(|| "custom slot empty".into());
@@ -248,7 +262,7 @@ fn is_legacy_logo(c: &Colour) -> bool {
 }
 fn logo_zone(stamp: &TextureStamp) -> Option<u8> {
     let zone = stamp.key.checked_sub(FIRST_STAMP)?;
-    (usize::from(zone) < ZONES && stamp.model_id == MARKER).then_some(zone)
+    (usize::from(zone) < 2*ZONES && stamp.model_id == MARKER).then_some(zone)
 }
 pub(crate) fn worn_logo(custom: &CharacterCustomizations, zone: u8) -> Option<Design> {
     custom
@@ -287,10 +301,11 @@ pub(crate) fn set_design(custom: &mut CharacterCustomizations, zone: u8, design:
         .colours
         .retain(|c| !is_legacy_logo(c) || c.key != key);
     custom.stamps.retain(|stamp| logo_zone(stamp) != Some(zone));
-    if let Some(stamp) = custom.embedded.iter_mut().find(|v| v[0] == zone) {
+    let region=zone%LAYER;
+    if let Some(stamp) = custom.embedded.iter_mut().find(|v| v[0] == region) {
         stamp[1] = 8;
-    } else if design.is_some() && usize::from(zone) < NATIVE_ZONES {
-        custom.embedded.push([zone, 8]);
+    } else if design.is_some() && usize::from(region) < NATIVE_ZONES {
+        custom.embedded.push([region, 8]);
         custom.embedded_capacity = custom.embedded_capacity.max(custom.embedded.len() as u32);
     }
     if let Some(design) = design {
@@ -321,6 +336,13 @@ fn apply_atlas(
 ) {
     if atlas.width < 32 || atlas.height < 32 {
         return;
+    }
+    if custom.embedded.iter().any(|&[zone, _]| {
+        let index = usize::from(zone);
+        index != FRONT_TORSO && artwork.get(index).is_some_and(Option::is_some)
+    }) {
+        let dims = [atlas.width, atlas.height].map(|side| side.max(1024));
+        atlas = surface::upscale(atlas, dims);
     }
     let mut occupied = [false; 8];
     for &[zone, cell] in &custom.embedded {

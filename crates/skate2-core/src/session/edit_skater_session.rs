@@ -14,7 +14,13 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 /// What a record wears: its assembled parts and its customizations.
 type Worn = ([skate2_formats::skater_profile::CacPartId; 26], CharacterCustomizations);
 
+use crate::mounted_character_scene::PreviewCache;
+type PreviewJob = std::thread::JoinHandle<(Worn, PreviewCache, std::result::Result<EditSkaterCharacter,String>)>;
+
 pub(crate) struct EditSkaterSession {
+    cache: PreviewCache,
+    job: Option<PreviewJob>,
+    requested: Option<Worn>,
     pub frontend: EditSkaterFrontend,
     pub character: EditSkaterCharacter,
     pub store: EditSkaterProfileStore,
@@ -24,6 +30,7 @@ pub(crate) struct EditSkaterSession {
     pub finishing: bool,
     /// `FrontEndState_CaC::mIsOriginallyMale`, `IsCurrentGenderMale` at `InitiateStartup`.
     pub(crate) originally_male: bool,
+    pub(crate) original_deck: skate2_formats::skater_profile::CacPartId,
     pub(crate) saved_body_scales: crate::body_scale::Preferences,
     hierarchies: [Option<skate2_formats::andale::AndaleHierarchy>; 2],
     elapsed_millisecond_fraction:f64,
@@ -52,7 +59,8 @@ impl EditSkaterSession {
         let skate3 = skate3_data.as_ref().and_then(|data| data.clothing_for(&db));
         let skate3_merchandise = skate3.is_some();
         let mut db = skate3.unwrap_or(db);
-        crate::no_pants::add_catalog_item(mounts, &mut db)?;
+        crate::underwear::add_catalog_item(&mut db)?;
+        crate::npc_accessories::add_catalog_items(mounts, &mut db)?;
         let db = Arc::new(db);
         edit_skater_record::log_limbs(&db);
         let store = EditSkaterProfileStore::open(EditSkaterProfileStore::default_path()?)?;
@@ -73,18 +81,23 @@ impl EditSkaterSession {
         )?;
         let saved_body_scales = crate::body_scale::Preferences::load();
         frontend.body_scales = saved_body_scales;
+        frontend.restore_female_model_settings(store.load_other_female_outfit()?)?;
         frontend.set_beta_wardrobe(beta_wardrobe);
+        frontend.controller.skate2_npc_merchandise = db.parts.iter()
+            .any(|part| !crate::npc_accessories::is_skate3(part.model_id) && crate::npc_accessories::label(part.model_id).is_some());
         frontend.graphics = store.load_graphics()?;
         crate::custom_graphics::publish_slots(frontend.graphics.clone());
         frontend.controller.skate3_merchandise = skate3_merchandise;
         frontend.controller.skate3_beta_merchandise = skate3_merchandise
             && skate3_data.is_some_and(|data| data.has_beta_wardrobe());
         // PC port: Skate 3's emo hair joined too, so Back Alley Pete's Hair asks which game's.
-        frontend.controller.skate3_hair = db.slot_range(2).any(|index| db.is_skate3(index));
+        frontend.controller.skate3_hair = !frontend.skate3_female()
+            && db.skate3_parts_in_slot(2).any(|part| crate::skate3::fits_skate2_head(&db, part));
         // PC port: the Gesture Set row only with linked Skate 3 data, whose gestures it lists.
         frontend.controller.skate3_gestures = crate::skate3::linked().is_some();
         frontend.set_gesture_settings(store.load_gesture_settings()?)?;
         frontend.set_skate3_style(store.load_skate3_style()?)?;
+        let original_deck = frontend.preview_record().installed_parts[11];
         let originally_male = frontend.preview_record().data.is_male;
         let worn = Self::worn(&db, &vault, &cvars, frontend.preview_record_mut())?;
         let mut hierarchies = std::array::from_fn(|_| None);
@@ -93,8 +106,10 @@ impl EditSkaterSession {
             &mut hierarchies,
             frontend.preview_record().data.is_male,
         )?;
-        let character = Self::build_character(mounts, &db, &vault, &cvars, worn.clone(), hierarchy, None)?;
+        let mut cache = PreviewCache::default();
+        let character = Self::build_character(mounts, &db, &vault, &cvars, worn.clone(), hierarchy, None, Some(&mut cache))?;
         Ok(Self {
+            cache, job: None, requested: None,
             frontend,
             character,
             store,
@@ -103,6 +118,7 @@ impl EditSkaterSession {
             cvars,
             finishing: false,
             originally_male,
+            original_deck,
             saved_body_scales,
             hierarchies,
             elapsed_millisecond_fraction:0.,
@@ -139,19 +155,30 @@ impl EditSkaterSession {
         (parts, custom): Worn,
         hierarchy: &skate2_formats::andale::AndaleHierarchy,
         active_tattoo: Option<u8>,
+        cache: Option<&mut PreviewCache>,
     ) -> Result<EditSkaterCharacter> {
         let recipe = crate::edit_skater_character::compose_recipe(db, &parts, custom)?;
-        EditSkaterCharacter::load(mounts, recipe, hierarchy, Arc::clone(vault), cvars.clone(), active_tattoo)
+        EditSkaterCharacter::load(mounts, recipe, hierarchy, Arc::clone(vault), cvars.clone(), active_tattoo, cache)
     }
     /// PC port: whether `now` differs from `then` in its colours alone, which the built skater's
     /// materials take without loading it again (`set_colours`).
     fn colours_alone(then: &Worn, now: &Worn) -> bool {
         let markings = |custom: &CharacterCustomizations| -> Vec<_> {
-            custom.colours.iter().filter(|c| crate::beta_piercings::is_marker(c) || crate::hoodie::is_shirt_note(c)).cloned().collect()
+            custom.colours.iter().filter(|c| crate::beta_piercings::is_marker(c) || crate::hoodie::is_shirt_note(c)
+                || crate::pants_fit::is_cuff_marker(c) || crate::belts::is_marker(c))
+                .cloned().map(|mut colour| {
+                    if crate::beta_piercings::is_marker(&colour) && crate::beta_piercings::GaugeEar::adjustment(colour.model_id).is_some() {
+                        colour.base_rgb_bits = [0; 3];
+                        colour.highlight_rgb_bits = [0; 3];
+                    }
+                    colour
+                }).collect()
         };
         then.0 == now.0
             && markings(&then.1) == markings(&now.1)
-            && CharacterCustomizations { colours: now.1.colours.clone(), ..then.1.clone() } == now.1
+            && crate::appearance_finish::Finish::GripArt.read(&then.1.colours,then.1.is_male).1
+                == crate::appearance_finish::Finish::GripArt.read(&now.1.colours,now.1.is_male).1
+            && CharacterCustomizations { colour_capacity: now.1.colour_capacity, colours: now.1.colours.clone(), ..then.1.clone() } == now.1
     }
     // Cache each rig's bones and parents for skinning and body proportions.
     fn cached_hierarchy<'a>(
@@ -174,7 +201,7 @@ impl EditSkaterSession {
     }
     pub fn update(
         &mut self,
-        mounts: &MountSet,
+        mounts: &Arc<MountSet>,
         input: EditSkaterInput,
         elapsed_seconds: f32,
     ) -> Result<()> {
@@ -194,7 +221,7 @@ impl EditSkaterSession {
         if let Some(slot) = self.frontend.graphic_delete.take() {
             self.receive_graphic(mounts, slot, None);
         }
-        // Animations.asi measures the trigger turn from this input update's wall time.
+        // Use the original trigger turn except when the triggers edit opacity.
         let now = Instant::now();
         let turn_seconds = self.last_turn_update.replace(now)
             .map_or(0.0, |last| now.duration_since(last).as_secs_f32().min(0.05));
@@ -203,18 +230,26 @@ impl EditSkaterSession {
             self.turn_scope.clear();
             self.turn_scope.extend_from_slice(scope);
             self.turn_angle = 0.0;
-        } else if !self.frontend.controller.busy {
+        }
+        let menu = self.frontend.controller.menu();
+        if !matches!(menu, EditSkaterMenu::GraphicAdjust | EditSkaterMenu::TattooAdjust)
+            && self.frontend.colour_picker_view().is_none() && !self.frontend.controller.busy
+        {
             let axis = input.triggers[1] - input.triggers[0];
-            let strength = ((axis.abs() - 0.22) / 0.78).clamp(0.0, 1.0);
-            if axis.is_finite() && strength > 0.0 {
+            let strength = ((axis.abs() - 0.22) / 0.78).clamp(0., 1.);
+            if axis.is_finite() && strength > 0. {
                 self.turn_angle = (self.turn_angle + axis.signum() * strength * 2.7 * turn_seconds)
                     % std::f32::consts::TAU;
             }
         }
         if effects.recipe_changed {
-            let worn = if self.frontend.controller.menu().is_tattoo_menu() && crate::unlimited_tattoos::installed() {
+            let underwear = self.frontend.controller.menu() == crate::ui::edit_skater::EditSkaterMenu::Underwear;
+            let worn = if underwear || (self.frontend.controller.menu().is_tattoo_menu() && crate::unlimited_tattoos::installed()) {
                 let mut preview = self.frontend.preview_record().clone();
                 crate::unlimited_tattoos::preview_parts(&self.db, preview.data.is_male, &mut preview.installed_parts);
+                if underwear {
+                    preview.installed_parts[crate::pants_fit::PANTS] = crate::underwear::underwear_part();
+                }
                 Self::worn(&self.db, &self.vault, &self.cvars, &mut preview)?
             } else {
                 Self::worn(&self.db, &self.vault, &self.cvars, self.frontend.preview_record_mut())?
@@ -223,29 +258,75 @@ impl EditSkaterSession {
             // go on the built skater's materials. Building it again for each would take its
             // scene's every model and texture from the archives each frame.
             let active_tattoo = self.frontend.active_tattoo_adjustment();
+            self.requested = None;
             if active_tattoo == self.character.active_tattoo && Self::colours_alone(&self.worn, &worn) {
-                let colours = worn.1.colours.iter()
-                    .filter(|colour| !crate::hoodie::is_shirt_note(colour))
-                    .cloned().collect();
-                self.character.materials.set_colours(colours);
-            } else {
-                let hierarchy = Self::cached_hierarchy(
-                    mounts,
-                    &mut self.hierarchies,
-                    self.frontend.preview_record().data.is_male,
-                )?;
-                self.character = Self::build_character(mounts, &self.db, &self.vault, &self.cvars, worn.clone(), hierarchy, active_tattoo)?;
+                self.apply_colours(worn);
+            } else if active_tattoo.is_some() || self.frontend.controller.menu() == EditSkaterMenu::GraphicAdjust
+                || worn.1.is_male != self.worn.1.is_male
+            {
+                // Direct decal editing requires its target texture on this very frame.
+                let hierarchy = Self::cached_hierarchy(mounts, &mut self.hierarchies, worn.1.is_male)?;
+                self.character = Self::build_character(mounts, &self.db, &self.vault, &self.cvars, worn.clone(), hierarchy, active_tattoo, Some(&mut self.cache))?;
                 self.frontend.cache_tattoo_adjustment(std::mem::take(&mut self.character.tattoo_patches));
+                self.worn = worn;
+            } else {
+                self.requested = Some(worn);
             }
-            self.frontend.cache_graphic_adjustment(mounts, &self.character.recipe);
-            self.worn = worn;
-        } else if !effects.decal_updates.is_empty() {
-            self.worn.1 = CharacterCustomizations::parse_prefix(self.frontend.record.customizations_bytes()?)?.0;
-            self.character.decal_updates = effects.decal_updates;
+            if self.requested.is_none() {
+                self.frontend.cache_graphic_adjustment(mounts, &self.character.recipe);
+            }
+        } else {
+            if effects.face_morph_changed {
+                let custom = CharacterCustomizations::parse_prefix(self.frontend.record.customizations_bytes()?)?.0;
+                self.character.set_preview_morph_weights(&custom.morph_bits)?;
+                if let Some(target) = self.requested.as_mut() {
+                    target.1.morph_bits.clone_from(&custom.morph_bits);
+                }
+                self.worn.1.morph_bits = custom.morph_bits;
+            }
+            if !effects.decal_updates.is_empty() {
+                self.worn.1 = CharacterCustomizations::parse_prefix(self.frontend.record.customizations_bytes()?)?.0;
+                self.character.decal_updates = effects.decal_updates;
+            }
         }
+        self.poll_preview(mounts)?;
         self.finishing = effects.finish;
         Ok(())
     }
+    fn apply_colours(&mut self, worn: Worn) {
+        let mut colours = worn.1.colours.iter().filter(|c| !crate::hoodie::is_shirt_note(c)).cloned().collect();
+        // Even the asynchronous preview completion reapplies the raw saved colours.
+        crate::edit_skater_character::filter_outer_fit(&self.db,worn.0[23],&mut colours);
+        self.character.materials.set_colours(colours);
+        self.worn = worn;
+    }
+
+    // One decode at a time. The newest hover replaces the queued one, and
+    // stale results can never take over after Back, Undo or another selection.
+    fn poll_preview(&mut self, mounts: &Arc<MountSet>) -> Result<()> {
+        if self.job.as_ref().is_some_and(|job| job.is_finished()) {
+            let (built, cache, character) = self.job.take().unwrap().join().map_err(|_| "editor preview worker panicked")?;
+            self.cache = cache;
+            if self.requested.as_ref().is_some_and(|target| Self::colours_alone(&built, target)) {
+                self.character = character?;
+                let target = self.requested.take().unwrap();
+                self.apply_colours(target);
+                self.frontend.cache_graphic_adjustment(mounts, &self.character.recipe);
+            }
+        }
+        if self.job.is_none() && let Some(target) = self.requested.clone() {
+            let hierarchy = Self::cached_hierarchy(mounts, &mut self.hierarchies, target.1.is_male)?.clone();
+            let (mounts, db, vault, cvars) = (Arc::clone(mounts), Arc::clone(&self.db), Arc::clone(&self.vault), self.cvars.clone());
+            let mut cache = std::mem::take(&mut self.cache);
+            self.job = Some(std::thread::Builder::new().name("wardrobe-preview".into()).stack_size(8 << 20).spawn(move || {
+                let result = Self::build_character(&mounts, &db, &vault, &cvars, target.clone(), &hierarchy, None, Some(&mut cache))
+                    .map_err(|e| e.to_string());
+                (target, cache, result)
+            })?);
+        }
+        Ok(())
+    }
+
     pub(crate) fn receive_graphic(&mut self, mounts: &MountSet, slot: usize, image: Option<&crate::custom_graphics::Image>) {
         let result = (|| -> Result<()> {
             self.frontend.graphics = self.store.save_graphic(slot, image, &self.frontend.record)?;
@@ -256,7 +337,7 @@ impl EditSkaterSession {
             if wears_graphic {
                 let male = self.frontend.preview_record().data.is_male;
                 let hierarchy = Self::cached_hierarchy(mounts, &mut self.hierarchies, male)?;
-                self.character = Self::build_character(mounts, &self.db, &self.vault, &self.cvars, self.worn.clone(), hierarchy, None)?;
+                self.character = Self::build_character(mounts, &self.db, &self.vault, &self.cvars, self.worn.clone(), hierarchy, None, Some(&mut self.cache))?;
             }
             Ok(())
         })();
@@ -337,7 +418,7 @@ mod board_part_tests {
                     edit_skater_record::wear_part(&mut record, &db, part).unwrap();
                     tried += 1;
                     let built = EditSkaterSession::worn(&db, &vault, &cvars, &mut record)
-                        .and_then(|worn| EditSkaterSession::build_character(&mounts, &db, &vault, &cvars, worn, &hierarchy, None));
+                        .and_then(|worn| EditSkaterSession::build_character(&mounts, &db, &vault, &cvars, worn, &hierarchy, None, None));
                     if let Err(error) = built {
                         failures.push(format!("{} {option:?} {:016x}/{:016x}: {error}", if male { "male" } else { "female" }, part.model_id, part.material_id));
                     }
@@ -360,7 +441,7 @@ mod board_part_tests {
                     let mut record = edit_skater_record::fresh_record(&db, &vault, male).unwrap();
                     record.installed_parts[usize::from(slot)] = CacPartId { model: part.model_id, material: part.material_id };
                     let built = EditSkaterSession::worn(&db, &vault, &cvars, &mut record)
-                        .and_then(|worn| EditSkaterSession::build_character(&mounts, &db, &vault, &cvars, worn, &hierarchy, None));
+                        .and_then(|worn| EditSkaterSession::build_character(&mounts, &db, &vault, &cvars, worn, &hierarchy, None, None));
                     if let Err(error) = built {
                         failures.push(format!("{} {:016x}/{:016x}: {error}", SLOT_NAMES[usize::from(slot)], part.model_id, part.material_id));
                     }

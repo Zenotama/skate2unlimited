@@ -695,3 +695,25 @@ Final verification:
 - Real save untouched. All live runs used the isolated
   artifacts/edit-skater-diagnostic-saves root. No game/compiler left running.
   The release executable is ready for play-quiet.bat.
+
+## Live face adjustment in Unlimited
+
+The face controls publish the latest 21 morph weights to the existing editor
+preview. The visible meshes retain their authored base positions and blend
+targets when the editor loads them. Each rendered frame evaluates the streams
+whose weights changed with the same target ordering, fused arithmetic, and
+SHORT4N quantization as the appearance bake. The GPU upload overwrites positions
+in the existing vertex buffers and reuses the materials, textures, skinning,
+and room. Animated skinning still runs on the resulting positions.
+
+Generated beta piercings recompute their anchor translations from the latest
+face positions. Their existing mesh orientation stays fixed. Initial collar
+fitting offsets for imported clothing are retained during the preview.
+
+The December 13 release passed two scripted in-game runs using a scratch save
+and the installed mod archives. Eye rotation, width, height, and chin length
+each rendered 20 in-place updates during 20 ticks of held stick input. The
+draw creation trace stayed quiet during all four holds. The median measured
+CPU time for evaluating and uploading each slider update ranged from 0.21 to
+0.31 ms. The largest sample was 4.8 ms. These timings cover the morph work and
+buffer submission.

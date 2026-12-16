@@ -160,6 +160,25 @@ pub(crate) fn deck_box(deck: &[f32; 16], clip_from_world: &[f32; 16], camera: [[
     Some(DeckAoBox { wvp, deck: deck_rows })
 }
 
+/// The same roll, pitch, yaw and axle origin as deck_piece in garment_fit.
+/// Scale the contact volume along the grain, keeping width and lift intact.
+pub(crate) fn piece_matrix(pose: skate2_core::deck_break::Pose, i: usize) -> [f32; 16] {
+    let side = if i == 0 { -1. } else { 1. };
+    let [x, y, z, heading] = pose.pieces[i];
+    let (sy, cy) = heading.sin_cos();
+    let (sp, cp) = pose.angles[i].sin_cos();
+    let (sr, cr) = pose.angles[2 + i].sin_cos();
+    let axis = [sy * cp, -sp, cy * cp];
+    let length = (0.40 - side * pose.split) / 0.80;
+    let offset = (side * 0.40 + pose.split) * 0.5 - side * 0.24;
+    [
+        cr*cy + sr*sp*sy, sr*cp, sr*sp*cy - cr*sy, 0.,
+        cr*sp*sy - sr*cy, cr*cp, cr*sp*cy + sr*sy, 0.,
+        axis[0]*length, axis[1]*length, axis[2]*length, 0.,
+        x + offset*axis[0], y + offset*axis[1], z + offset*axis[2], 1.,
+    ]
+}
+
 /// `g_FOV` (0x828463d8..0x82846454) from the projection the scene drew with: the camera-space
 /// x and y a screen offset from the centre spans per unit of depth, `2 / x_scale` and
 /// `-2 / y_scale` (the original's 16:9 projection gives its constants).

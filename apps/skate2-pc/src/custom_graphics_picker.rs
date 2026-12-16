@@ -73,8 +73,10 @@ fn decode(path: &Path) -> Result<Image, Box<dyn std::error::Error>> {
 
 fn canvas_fit(width: u32, height: u32) -> (u32, u32) {
     let (canvas_width, canvas_height) = (WIDTH as u32, HEIGHT as u32);
-    if width <= canvas_width && height <= canvas_height {
-        (width, height)
+    // The imported canvas has four times the previous pixel density. Preserve
+    // the existing on-board size of small artwork and accept detail up to the new limit.
+    if width <= canvas_width / 4 && height <= canvas_height / 4 {
+        (width * 4, height * 4)
     } else if u64::from(width) * u64::from(canvas_height) >= u64::from(height) * u64::from(canvas_width) {
         (canvas_width, (height * canvas_width / width).max(1))
     } else {

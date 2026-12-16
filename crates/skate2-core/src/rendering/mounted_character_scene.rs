@@ -49,7 +49,26 @@ pub fn own_character_scene_category(
     recipe: &CharacterRecipe,
     category: &str,
 ) -> Result<CharacterScene, Box<dyn std::error::Error>> {
-    own_character_scene_with_decals(mounts, recipe, category, None, &mut Vec::new())
+    if category == "marquee"
+        && let Some(original) = crate::skate3::marquees::original_schema(&recipe.schema_name)
+        && let Some(data) = crate::skate3::linked()
+    {
+        let mut source = recipe.clone();
+        source.schema_name = original.to_owned();
+        let mut scene = own_character_scene_with_decals(&data.mounts, &source, category, None, &mut Vec::new(), None, None)?;
+        scene.schema_name = recipe.schema_name.clone();
+        return Ok(scene);
+    }
+    own_character_scene_with_decals(mounts, recipe, category, None, &mut Vec::new(), None, None)
+}
+
+/// Only retained for a single editor session. Store pristine decoded assets
+/// before any clothing, skin, jewelry or graphic overrides are applied.
+#[derive(Default)]
+pub(crate) struct PreviewCache {
+    body: Option<(bool, bool, Vec<u32>)>,
+    models: BTreeMap<(u64,u64,u64), (CharacterLodAsset, crate::character_morph::MorphMeshes)>,
+    textures: BTreeMap<String, CharacterTextureAsset>,
 }
 
 pub(crate) fn own_character_scene_with_decals(
@@ -58,6 +77,8 @@ pub(crate) fn own_character_scene_with_decals(
     category: &str,
     active_tattoo: Option<u8>,
     tattoo_patches: &mut Vec<crate::unlimited_tattoos::LivePatch>,
+    cache: Option<&mut PreviewCache>,
+    live_morphs: Option<&mut BTreeMap<u64, crate::character_morph::MorphMeshes>>,
 ) -> Result<CharacterScene, Box<dyn std::error::Error>> {
     let placed = if category == "createacharacter" {
         crate::custom_graphics::placement::prepare(recipe, mounts, &crate::custom_graphics::loaded_slots())
@@ -66,7 +87,7 @@ pub(crate) fn own_character_scene_with_decals(
     };
     let source = placed.as_ref().map_or(recipe, |(recipe, _)| recipe);
     let mut scene = decode_character_scene(
-        mounts, source, category, &mut |_, _, _| Ok(()), active_tattoo, tattoo_patches,
+        mounts, source, category, &mut |_, _, _| Ok(()), active_tattoo, tattoo_patches, cache, live_morphs,
     )?;
     if let Some((_, decals)) = placed {
         for decal in decals {
@@ -90,7 +111,7 @@ pub(crate) fn own_character_scene_with_geometry(
         &[Vec<u8>; 5],
     ) -> Result<(), Box<dyn std::error::Error>>,
 ) -> Result<CharacterScene, Box<dyn std::error::Error>> {
-    decode_character_scene(mounts, recipe, category, retain_geometry, None, &mut Vec::new())
+    decode_character_scene(mounts, recipe, category, retain_geometry, None, &mut Vec::new(), None, None)
 }
 
 fn decode_character_scene(
@@ -104,10 +125,18 @@ fn decode_character_scene(
     ) -> Result<(), Box<dyn std::error::Error>>,
     active_tattoo: Option<u8>,
     tattoo_patches: &mut Vec<crate::unlimited_tattoos::LivePatch>,
+    mut cache: Option<&mut PreviewCache>,
+    mut live_morphs: Option<&mut BTreeMap<u64, crate::character_morph::MorphMeshes>>,
 ) -> Result<CharacterScene, Box<dyn std::error::Error>> {
+    let layered = if category == "createacharacter" {
+        crate::underwear::layered(mounts, recipe)?
+    } else { None };
+    let recipe = layered.as_ref().unwrap_or(recipe);
     let requests = recipe.asset_requests(category);
     let morph =
-        crate::character_morph::CharacterMorph::load(mounts, recipe.customizations.as_ref())?;
+        crate::character_morph::CharacterMorph::load(
+            mounts, recipe.customizations.as_ref(), crate::female_model::recipe_uses_skate3(recipe),
+        )?;
     let mut geometry_requests = BTreeMap::<u64, &CharacterAssetRequest>::new();
     for request in requests
         .iter()
@@ -115,7 +144,7 @@ fn decode_character_scene(
     {
         if geometry_requests
             .insert(request.source_asset_id, request)
-            .is_some()
+            .is_some_and(|previous| previous != request)
         {
             return Err(format!(
                 "ambiguous character geometry arena ID {:016x}",
@@ -125,6 +154,21 @@ fn decode_character_scene(
         }
     }
 
+    let fit_piercings = recipe.components.iter().any(|component| {
+        component.name == "Piercings" && component.models.iter().any(|model| {
+            crate::beta_piercings::ExpandedPlacement::from_model(model.asset_id).is_some()
+        })
+    });
+    if let Some(cache) = cache.as_deref_mut() {
+        let body = recipe.customizations.as_ref().map(|c| (c.is_male,
+            crate::female_model::recipe_uses_skate3(recipe), c.morph_bits.clone()));
+        if cache.body != body {
+            cache.models.clear();
+            cache.body = body;
+        }
+        cache.models.retain(|(_,arena,_),_| geometry_requests.contains_key(arena));
+    }
+    let mut neutral_face = crate::character_morph::MorphMeshes::new();
     let mut components = Vec::with_capacity(recipe.components.len());
     for component in &recipe.components {
         let mut models = Vec::with_capacity(component.models.len());
@@ -134,12 +178,46 @@ fn decode_character_scene(
                 let request = geometry_requests
                     .get(&lod.arena_asset_id)
                     .ok_or("recipe LOD has no geometry request")?;
+                let key = (model.asset_id,lod.arena_asset_id,lod.asset_id);
+                if let Some((cached, sources)) = cache.as_deref().and_then(|c| c.models.get(&key))
+                    && cached.level == lod.level && cached.entry_path == request.entry_path
+                    && cached.loaded_asset_id == request.loaded_asset_id
+                {
+                    let mut asset = cached.clone();
+                    asset.material_instances.clone_from(&lod.material_instances);
+                    if component.name == "Rostral" && fit_piercings && lod.level == 0 {
+                        neutral_face.extend(sources.clone());
+                    }
+                    if let Some(retained) = live_morphs.as_deref_mut() && !sources.is_empty() {
+                        retained.insert(lod.arena_asset_id, sources.clone());
+                    }
+                    lods.push(asset);
+                    continue;
+                }
                 let bytes = mounts.read_path(&request.entry_path)?;
                 let mut resources = Rw4Arena::split_file_resources(&bytes)?;
                 let arena = Rw4Arena::parse(&resources)?;
-                morph.apply(&arena, &mut resources)?;
+                let expanded_piercing = component.name == "Piercings"
+                    && crate::beta_piercings::ExpandedPlacement::from_model(model.asset_id).is_some();
+                // The copies fit the morphed face below. The donor's morphs apply to its old site.
+                if !expanded_piercing {
+                    let keep_face = fit_piercings && component.name == "Rostral"
+                        && model.lods.iter().all(|other| lod.level <= other.level);
+                    let morphs = morph.apply(&arena, &mut resources, keep_face || (live_morphs.is_some() && lod.level == 0))?;
+                    if keep_face {
+                        neutral_face.extend(morphs.iter().map(|(&mesh, source)| (mesh, std::sync::Arc::clone(source))));
+                    }
+                    if let Some(retained) = live_morphs.as_deref_mut()
+                        && !morphs.is_empty()
+                    {
+                        retained.insert(lod.arena_asset_id, morphs);
+                    }
+                }
                 retain_geometry(request, &arena, &resources)?;
-                let owned = own_presentation_arena(&arena, &resources)?;
+                let mut owned = own_presentation_arena(&arena, &resources)?;
+                if expanded_piercing && let [instance] = owned.instances.as_mut_slice() {
+                    instance.guid = lod.asset_id;
+                }
                 let mut ropa_effects = Vec::new();
                 let mut ropa_bindings=Vec::new();
                 for instance in &owned.instances {
@@ -224,6 +302,10 @@ fn decode_character_scene(
                     ropa_bindings,
                     arena: owned,
                 });
+                if let Some(c) = cache.as_deref_mut() {
+                    let sources = live_morphs.as_deref().and_then(|m| m.get(&lod.arena_asset_id)).cloned().unwrap_or_default();
+                    c.models.insert(key, (lods.last().unwrap().clone(), sources));
+                }
             }
             models.push(CharacterModelAsset {
                 asset_id: model.asset_id,
@@ -242,7 +324,16 @@ fn decode_character_scene(
         .map(|request| (request.entry_path.as_str(), request))
         .collect::<BTreeMap<_, _>>();
     let mut textures = Vec::with_capacity(unique_texture_requests.len());
+    if let Some(c) = cache.as_deref_mut() {
+        c.textures.retain(|path,_| unique_texture_requests.contains_key(path.as_str()));
+    }
     for request in unique_texture_requests.values() {
+        if let Some(asset) = cache.as_deref().and_then(|c| c.textures.get(&request.entry_path))
+            && asset.source_asset_id == request.source_asset_id && asset.loaded_asset_id == request.loaded_asset_id
+        {
+            textures.push(asset.clone());
+            continue;
+        }
         let bytes = mounts.read_path(&request.entry_path)?;
         let resources = Rw4Arena::split_file_resources(&bytes)?;
         let arena = Rw4Arena::parse(&resources)?;
@@ -268,9 +359,13 @@ fn decode_character_scene(
             entry_path: request.entry_path.clone(),
             texture: owned.remove(0),
         });
+        if let Some(c) = cache.as_deref_mut() {
+            c.textures.insert(request.entry_path.clone(), textures.last().unwrap().clone());
+        }
     }
 
     let mut scene = CharacterScene {
+        waist_size: morph.waist_size,
         customizations: recipe.customizations.clone(),
         schema_name: recipe.schema_name.clone(),
         category: recipe.category,
@@ -278,7 +373,11 @@ fn decode_character_scene(
         textures,
     };
     // PC port: Skate 2's head under a linked Skate 3 data folder's tops.
-    crate::skate3::head_fit::fit_heads(&mut scene.components);
+    if category == "createacharacter" {
+        crate::skate3::head_fit::fit_heads(&mut scene.components);
+    }
+    let male = scene.customizations.as_ref().is_none_or(|custom| custom.is_male);
+    crate::beta_piercings::fit_expanded(&mut scene.components, &neutral_face, male)?;
     // Gameplay clone3 normally receives the already rebound resident CAC copy.
     // This host reloads original arena bytes, so perform that same binding on
     // its private decoded resources before publication, including clone3 CAC.
@@ -293,7 +392,10 @@ fn decode_character_scene(
         crate::unlimited_tattoos::apply(mounts, recipe, &mut scene, active_tattoo, tattoo_patches);
     }
     if category == "createacharacter" {
-        crate::no_pants::apply(mounts, &mut scene)?;
+        crate::pants_cuffs::apply(&mut scene);
+        crate::belts::apply(&mut scene);
+        crate::underwear::fit_layers(&mut scene)?;
+        crate::pants_fit::add_swatches(mounts, &mut scene);
     }
     add_missing_texture(mounts, &mut scene)?;
     Ok(scene)

@@ -16,6 +16,7 @@ fn scene() -> Arc<CharacterScene> {
         maximum: [1.; 4],
     };
     Arc::new(CharacterScene {
+        waist_size: 0.,
         customizations: None,
         schema_name: "test".into(),
         category: 0,

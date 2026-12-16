@@ -1,6 +1,7 @@
 //! CACPresEntity CreateBlendJob827e89d0 / Morph_VMX827d4720.
 //! Morph private RX2 resource copies before the shared vertex decoder consumes
 //! them. Source SHORT4N/HEND3N packing is retained; host rsqrt seed is explicit.
+use std::{collections::BTreeMap, sync::Arc};
 use skate2_formats::{
     mount::MountSet,
     pegasus::ObjectId,
@@ -13,16 +14,57 @@ use skate2_formats::{
 };
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 pub(crate) struct CharacterMorph {
+    pub(crate) waist_size: f32,
     keywords: [String; 21],
     weights: Vec<f32>,
+    skate3_female: bool,
 }
+/// Bind-pose positions and authored deltas retained only for the editor's visible LOD.
+pub(crate) struct MorphPositions {
+    base: Vec<[f32; 3]>,
+    targets: Vec<(usize, Vec<[f32; 3]>)>,
+}
+
+pub(crate) type MorphMeshes = BTreeMap<u32, Arc<MorphPositions>>;
+
+impl MorphPositions {
+    pub(crate) fn changed(&self, before: &[u32], after: &[u32]) -> bool {
+        self.targets.iter().any(|(slot, _)| before[*slot] != after[*slot])
+    }
+
+    pub(crate) fn positions(&self, weights: &[u32]) -> Result<Vec<[f32; 3]>> {
+        let mut positions = self.base.clone();
+        for (slot, deltas) in &self.targets {
+            let weight = f32::from_bits(weights[*slot]);
+            if f64::from(weight) <= 0.001 {
+                continue;
+            }
+            for (position, delta) in positions.iter_mut().zip(deltas) {
+                for axis in 0..3 {
+                    position[axis] = delta[axis].mul_add(weight, position[axis]);
+                }
+            }
+        }
+        for position in &mut positions {
+            for axis in position {
+                // This matches the normal bake's SHORT4N re-encode and decoder.
+                *axis = (f32::from(pack_position(*axis)?) / 32767.).max(-1.);
+            }
+        }
+        Ok(positions)
+    }
+}
+
 impl CharacterMorph {
     pub(crate) fn load(
         mounts: &MountSet,
         custom: Option<&CharacterCustomizations>,
+        skate3_female: bool,
     ) -> Result<Self> {
         let mut result = Self {
+            waist_size: 0.,
             keywords: std::array::from_fn(|_| String::new()),
+            skate3_female,
             weights: custom.map_or_else(Vec::new, |c| {
                 c.morph_bits.iter().copied().map(f32::from_bits).collect()
             }),
@@ -34,18 +76,49 @@ impl CharacterMorph {
             return Err("CAS morph requires original21 zones".into());
         }
         const CLASS: u64 = 0x7f47_ca62_f410_0f41;
-        let vault = crate::attribute_runtime::AttributeRuntimeVault::try_load_mounted(
-            mounts,
-            "data/db/skater.vlt",
-            &[CLASS],
-        )
-        .map_err(|error| error.to_string())?;
+        let vault = if skate3_female {
+            crate::female_model::morph_vault()?
+        } else {
+            crate::attribute_runtime::AttributeRuntimeVault::try_load_mounted(
+                mounts, "data/db/skater.vlt", &[CLASS],
+            ).map_err(|error| error.to_string())?
+        };
+        // The retail Size row points at a morph zone. Read it from the same
+        // vault as Edit Skater, including the male default and end stops.
+        let size_zone = if !skate3_female && custom.is_some_and(|c| c.is_male) {
+            let key = crate::ui::edit_skater::EditSkaterOption::BodyShapeSize.morph_key().unwrap();
+            let row = vault.instance(CLASS, key);
+            row.try_cached_layout_field(8, 4)?
+                .and_then(|data| data.bytes().try_into().ok()).map(u32::from_be_bytes)
+        } else { None };
+        let mut exact = false;
         for key in vault.collections_sorted(CLASS)? {
             let instance = vault.instance(CLASS, key);
             let Some(data) = instance.try_cached_layout_field(4, 4)? else {
                 continue;
             };
             let zone = u32::from_be_bytes(data.bytes().try_into()?) as usize;
+            if let Some(size_index) = size_zone.filter(|&i| i < 21)
+                && (zone == size_index as usize || (zone > 20 && !exact)) {
+                exact = zone < 21;
+                let mut range = [0., 1., 0.];
+                for (offset, value) in [12,16,20].into_iter().zip(&mut range) {
+                    if let Some(field) = instance.try_cached_layout_field(offset,4)? {
+                        *value = f32::from_be_bytes(field.bytes().try_into()?);
+                    }
+                }
+                let [low,high,neutral] = range;
+                let size = result.weights[size_index as usize];
+                if size.is_finite() && low <= neutral && neutral <= high && high > low {
+                    // Preserve the slim end and normalize the positive travel
+                    // separately, since the neutral Size is below midpoint.
+                    let extent = if size > neutral { 2. * (high - neutral) } else { high - low };
+                    result.waist_size = (size.clamp(low,high)-neutral)/extent.max(f32::EPSILON);
+                    if std::env::var_os("SKATE2_TRACE_CHAINS").is_some() {
+                        eprintln!("Body Size {size_index}: {size} in {range:?}, fit {}", result.waist_size);
+                    }
+                }
+            }
             if zone < 21 {
                 if let Some(text) = instance.try_cached_layout_text(0)? {
                     result.keywords[zone] = std::str::from_utf8(text.bytes())?
@@ -56,10 +129,13 @@ impl CharacterMorph {
         }
         Ok(result)
     }
-    pub(crate) fn apply(&self, arena: &Arena, resources: &mut [Vec<u8>; 5]) -> Result<()> {
+    pub(crate) fn apply(
+        &self, arena: &Arena, resources: &mut [Vec<u8>; 5], retain: bool,
+    ) -> Result<MorphMeshes> {
         if self.weights.is_empty() {
-            return Ok(());
+            return Ok(BTreeMap::new());
         }
+        let mut retained = BTreeMap::new();
         let mut visited = std::collections::BTreeSet::new();
         for entry in arena
             .dictionary
@@ -73,7 +149,7 @@ impl CharacterMorph {
             if mesh.blend_shapes.is_empty() {
                 continue;
             }
-            if mesh.blend_shapes.len() > 21 {
+            if !self.skate3_female && mesh.blend_shapes.len() > 21 {
                 return Err("CAS blend targets exceed21".into());
             }
             let mut ordered = Vec::new();
@@ -128,9 +204,11 @@ impl CharacterMorph {
             }
             let count = source.size / source.stride;
             let mut targets = Vec::new();
-            for (index, (_, id)) in ordered.iter().enumerate() {
-                // Native sorted target buffers consume the contiguous multipliers
-                // in order; they do not index multipliers by the dictionary order.
+            for (index, (zone, id)) in ordered.iter().enumerate() {
+                // Skate 2's original sorted buffers consume contiguous multipliers.
+                // Skate 3 parts each expose a subset of the 19 named settings; use the
+                // selected model's authored index even when earlier targets are absent.
+                let slot = if self.skate3_female { *zone } else { index };
                 let blend = RenderBlendShapeData::parse(object(
                     arena,
                     resources,
@@ -153,34 +231,38 @@ impl CharacterMorph {
                 if target.size / target.stride < count {
                     return Err("CAS target shorter than source".into());
                 }
-                targets.push((self.weights[index], target, bytes));
+                targets.push((slot, target, bytes));
+            }
+            if retain && !targets.is_empty() {
+                let base = output.chunks_exact(source.stride).take(count).map(read_position)
+                    .collect::<Result<Vec<_>>>()?;
+                let deltas = targets.iter().map(|(slot, target, bytes)| {
+                    let positions = bytes.chunks_exact(target.stride).take(count).map(read_position)
+                        .collect::<Result<Vec<_>>>()?;
+                    Ok((*slot, positions))
+                }).collect::<Result<Vec<_>>>()?;
+                retained.insert(source.data.0, Arc::new(MorphPositions { base, targets: deltas }));
             }
             for vertex in 0..count {
                 let offset = vertex * source.stride;
                 let mut position = read_position(&output[offset..])?;
                 let mut normal = read_normal(&output[offset + source.normal..])?;
-                for (weight, target, bytes) in &targets {
-                    if f64::from(*weight) <= 0.001 {
+                for (slot, target, bytes) in &targets {
+                    let weight = self.weights[*slot];
+                    if f64::from(weight) <= 0.001 {
                         continue;
                     }
                     let start = vertex * target.stride;
                     let delta = read_position(&bytes[start..])?;
                     let n = read_normal(&bytes[start + target.normal..])?;
                     for lane in 0..3 {
-                        position[lane] = delta[lane].mul_add(*weight, position[lane]);
-                        normal[lane] = n[lane].mul_add(*weight, normal[lane]);
+                        position[lane] = delta[lane].mul_add(weight, position[lane]);
+                        normal[lane] = n[lane].mul_add(weight, normal[lane]);
                     }
                 }
                 for lane in 0..3 {
-                    let value = (position[lane] * 32767.).floor();
-                    if !value.is_finite()
-                        || f64::from(value) < f64::from(i32::MIN)
-                        || f64::from(value) > f64::from(i32::MAX)
-                    {
-                        return Err("CAS morph position fctiwz exceptional result".into());
-                    }
                     output[offset + lane * 2..offset + lane * 2 + 2]
-                        .copy_from_slice(&(value as i32 as i16).to_be_bytes());
+                        .copy_from_slice(&pack_position(position[lane])?.to_be_bytes());
                 }
                 use crate::reckoning_numeric::{HostReckoningNumeric, ReckoningNumeric};
                 let mut numeric = HostReckoningNumeric;
@@ -203,9 +285,38 @@ impl CharacterMorph {
             resources[destination.resource_index][destination.object_range.clone()]
                 .copy_from_slice(&output);
         }
-        Ok(())
+        let mut meshes = BTreeMap::new();
+        if !retained.is_empty() {
+            // Several render meshes can draw ranges of the same baked stream.
+            for (index, entry) in arena.dictionary.iter().enumerate()
+                .filter(|(_, entry)| entry.type_id == render::R_OPTI_MESH_DATA_TYPE_ID)
+            {
+                let data = arena.object_bytes(resources, entry).ok_or("CAS optimized mesh bytes")?;
+                let mesh = OptimizedRenderMeshData::parse(data)?;
+                let Some(helper) = mesh.mesh_helper else { continue };
+                let helper = MeshHelper::parse(object(arena, resources, helper, render::MESH_HELPER_TYPE_ID)?)?;
+                let Some(&buffer) = helper.vertex_buffers.first() else { continue };
+                let source = VertexBuffer::parse(object(arena, resources, buffer, render::VERTEX_BUFFER_TYPE_ID)?)?;
+                if let Some(positions) = retained.get(&source.data.0) {
+                    meshes.insert(u32::try_from(index)?, Arc::clone(positions));
+                }
+            }
+        }
+        Ok(meshes)
     }
 }
+
+fn pack_position(position: f32) -> Result<i16> {
+    let value = (position * 32767.).floor();
+    if !value.is_finite()
+        || f64::from(value) < f64::from(i32::MIN)
+        || f64::from(value) > f64::from(i32::MAX)
+    {
+        return Err("CAS morph position fctiwz exceptional result".into());
+    }
+    Ok(value as i32 as i16)
+}
+
 struct Stream {
     data: ObjectId,
     stride: usize,

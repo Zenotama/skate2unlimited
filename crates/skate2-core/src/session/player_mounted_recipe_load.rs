@@ -613,6 +613,12 @@ impl MountedPlayerRecipeLoad {
         requested: Option<&[u8]>,
     ) -> Result<MarqueeDefinition, MountedRecipeError> {
         use MountedRecipeError as E;
+        if let Some(recipe) = crate::skate3::marquees::recipe(definition.id) {
+            if requested.is_some_and(|name| name != recipe.schema_name.as_bytes()) {
+                return Err(E::NameMismatch);
+            }
+            return Ok(definition.clone());
+        }
         let allowed = {
             let instance = services
                 .vault
@@ -683,7 +689,14 @@ impl MountedPlayerRecipeLoad {
     /// the master recipe's schema (`cas_db`), for a created character (a missing customization
     /// block is male); the schema's own for a marquee.
     fn face_name(recipe: &CharacterRecipe) -> &str {
-        if recipe.category == 3 {
+        let imported = crate::skate3::marquees::original_schema(&recipe.schema_name);
+        if let Some(name) = imported
+            && let Some(entry) = Self::face_entry(name.as_bytes())
+            && crate::skate3::linked().is_some_and(|data| data.mounts.contains_path(&entry))
+        {
+            return name;
+        }
+        if recipe.category == 3 || imported.is_some() {
             if recipe.customizations.as_ref().is_none_or(|c| c.is_male) {
                 "CAC_male"
             } else {
@@ -772,6 +785,8 @@ impl MountedPlayerRecipeLoad {
                 }
                 let recipe = if let Some(prepared) = prepared {
                     Arc::clone(&prepared.recipe)
+                } else if let Some(recipe) = crate::skate3::marquees::recipe(actual.id) {
+                    Self::retain_runtime_recipe(recipe)
                 } else {
                     let bytes = mounts
                         .read_path(&actual.binary_recipe_path())
@@ -847,7 +862,13 @@ impl MountedPlayerRecipeLoad {
                     .map(|(_, bytes)| Box::<[u8]>::from(&bytes[..]));
                 let bytes = match streamed {
                     Some(bytes) => bytes,
-                    None => mounts.read_path(entry).map_err(E::Mount)?.into_boxed_slice(),
+                    None => {
+                        let linked = crate::skate3::marquees::original_schema(&recipe.schema_name)
+                            .filter(|name| *name == face_name)
+                            .and_then(|_| crate::skate3::linked());
+                        let source = linked.as_ref().map_or(mounts, |data| data.mounts.as_ref());
+                        source.read_path(entry).map_err(E::Mount)?.into_boxed_slice()
+                    }
                 };
                 faces
                     .complete_load(&ticket, true, bytes)
@@ -931,6 +952,7 @@ fn fill_missing(
         "createacharacter",
     )
     .map_err(MountedRecipeError::Scene)?;
+    crate::edit_skater_character::supply_bail_layers(mounts, recipe, record);
     if !replaced.is_empty() {
         eprintln!("skater parts missing from the mounted data, defaults worn: {}", replaced.join(", "));
     }

@@ -21,7 +21,7 @@ pub(super) struct EditSkaterMovie {
     pub intro_complete: bool,
     pub outro_complete: bool,
     pub sounds: Vec<&'static str>,
-    previous: Option<EditSkaterView>,
+    pub(super) previous: Option<EditSkaterView>,
     /// Authored style-menu geometry (mItem4 y, row step, mInfopanelAnim y), read before the
     /// Skate 3 rows move anything; cleared whenever the movie root is rebuilt.
     style_layout: Option<(f32, f32, f32, f32)>,
@@ -73,7 +73,7 @@ impl EditSkaterMovie {
                 self.root.goto(assets, "outro")?;
             }
         }
-        if view.visible && self.previous.as_ref() != Some(view) {
+        if view.visible && self.previous.as_ref() != Some(view) && std::env::var_os("SKATE2_DIAGNOSTIC_STOCK_CARDS").is_some() {
             self.configure(assets, view)?;
         }
         self.popups(assets, view)?;
@@ -344,9 +344,10 @@ impl EditSkaterMovie {
             clip = &mut item.clip;
         }
         let text = bounds(clip, assets).ok()??;
-        let size = 24.0;
+        let size = 42.0;
+        let right = text.left - 12.0;
         let center = (text.top + text.bottom) * 0.5;
-        Some((transform, [text.left - size - 8.0, center - size * 0.5, text.left - 8.0, center + size * 0.5]))
+        Some((transform, [right - size, center - size * 0.5, right, center + size * 0.5]))
     }
     fn thumbnails(&mut self, assets: &Assets, view: &EditSkaterView) -> RenderResult<()> {
         // InitThumbBrowser00f242..f255 computes floor((items-1)/3)+1
@@ -403,6 +404,18 @@ impl EditSkaterMovie {
         Ok(start)
     }
     fn morph(&mut self, assets: &Assets, view: &EditSkaterView) -> RenderResult<()> {
+        // Four shopping rows share the panel with four double-height sliders.
+        let board = view.menu == skate2_core::ui::edit_skater::EditSkaterMenu::Board;
+        // Keep even the last slider above the description card. Options
+        // occupy 42 units, setup sliders occupy 78 including spacing.
+        let mut first = 0;
+        if board {
+            let mut used = 0;
+            for i in (0..=view.selected).rev() {
+                used += if view.rows[i].kind == "slider" { 78 } else { 42 };
+                if used > 252 { first = i + 1; break; }
+            }
+        }
         let menu = self.root.named(&["mSelection", "mMorphmenu"])?;
         let start = child(menu, "dummy0")?.entry.matrix;
         for i in 0..3 {
@@ -415,7 +428,7 @@ impl EditSkaterMovie {
                 .is_some_and(|n| n.starts_with("dummy"))
         });
         let mut y = start.ty;
-        for (i, row) in view.rows.iter().enumerate() {
+        for (i, row) in view.rows.iter().enumerate().skip(first) {
             let (asset, id, height) = match row.kind.as_str() {
                 "option" => (20, 36, 36.),
                 "category" => (19, 18, 36.),
@@ -425,6 +438,7 @@ impl EditSkaterMovie {
                 "color" => (17, 33, 58.),
                 _ => return Err(format!("unknown CAC highlight type {}", row.kind).into()),
             };
+            if board && y + height - start.ty > 252. { break; }
             let mut clip = Clip::new(assets, asset, id)?;
             highlight(&mut clip, assets, row, i == view.selected)?;
             attach(menu, i + 100, clip, start.tx, y);
@@ -439,7 +453,14 @@ impl EditSkaterMovie {
     /// playing their selection again.
     fn colour_picker(&mut self, assets: &Assets, view: &EditSkaterView) -> RenderResult<()> {
         let picker = view.colour_picker.ok_or("CAC colour picker absent")?;
-        let row = view.rows.get(view.selected).ok_or("CAC colour picker row absent")?;
+        let mut row = view.rows.get(view.selected).ok_or("CAC colour picker row absent")?.clone();
+        // Unlimited finish selectors use the same wheel as a native swatch row.
+        // The color highlight lacks the selector's subtitle and arrow children.
+        if row.kind != "color" {
+            row.kind = "color".into();
+            row.value = 0;
+            row.colours = vec![picker.colour.display_bytes()];
+        }
         let open = self.previous.as_ref().is_some_and(|p| p.visible && p.menu == view.menu && p.colour_picker.is_some());
         let menu = self.root.named(&["mSelection", "mMorphmenu"])?;
         let start = child(menu, "dummy0")?.entry.matrix;
@@ -449,7 +470,7 @@ impl EditSkaterMovie {
             }
             menu.children.retain(|_, c| c.entry.name.as_deref().is_some_and(|n| n.starts_with("dummy")));
             let mut colours = Clip::new(assets, 17, COLOUR_ROW)?;
-            highlight(&mut colours, assets, row, true)?;
+            highlight(&mut colours, assets, &row, true)?;
             arrows(&mut colours, false);
             attach_named(menu, 100, PICKER_ROW, colours, start.tx, start.ty);
             let mut intensity = Clip::new(assets, 16, MORPH)?;
@@ -476,7 +497,7 @@ impl EditSkaterMovie {
             attach_named(menu, 102, PICKER_CURSOR, cursor, 0., 0.);
             attach_named(menu, 103, PICKER_INTENSITY, intensity, start.tx, start.ty + INTENSITY_Y);
         }
-        colour_swatch_values(menu.named(&[PICKER_ROW])?, assets, row, true)?;
+        colour_swatch_values(menu.named(&[PICKER_ROW])?, assets, &row, true)?;
         let colour = picker.colour;
         let [x, y] = colour.cursor();
         let wheel = child(menu, PICKER_WHEEL)?.entry.matrix;

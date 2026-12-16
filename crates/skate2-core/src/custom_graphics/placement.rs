@@ -165,6 +165,7 @@ pub struct Placement {
     pub y: i16,
     pub scale: i16,
     pub rotation: i16,
+    pub width:i16, pub height:i16, pub opacity:i16, pub mirror:bool,
 }
 
 impl Default for Placement {
@@ -174,7 +175,7 @@ impl Default for Placement {
             x: 0,
             y: 0,
             scale: 100,
-            rotation: 0,
+            rotation: 0, width:100,height:100,opacity:100,mirror:false,
         }
     }
 }
@@ -211,6 +212,11 @@ impl Placement {
         let y = values.next()?.ok()?;
         let scale = values.next()?.ok()?;
         let rotation = values.next()?.ok()?;
+        let mut optional=|default|values.next().map_or(Some(default),|r|r.ok());
+        let width=optional(100)?.clamp(20,250);
+        let height=optional(100)?.clamp(20,250);
+        let opacity=optional(100)?.clamp(0,100);
+        let mirror=optional(0)?!=0;
         if values.next().is_some()
             || !(0..4).contains(&location)
             || !(-500..=500).contains(&x)
@@ -225,7 +231,7 @@ impl Placement {
             x: if legacy { x.clamp(-100, 100) * 3 } else { x },
             y: if legacy { y.clamp(-100, 100) * 3 } else { y },
             scale,
-            rotation,
+            rotation,width,height,opacity,mirror,
         })
     }
 
@@ -237,9 +243,16 @@ impl Placement {
             x,
             y,
             scale,
-            rotation,
+            rotation,..
         } = self;
         write!(path, "{ATLAS_SUFFIX}{location},{x},{y},{scale},{rotation}").unwrap();
+        self.write_effects(path);
+    }
+    pub(super) fn write_effects(self,path:&mut String){
+        use std::fmt::Write as _;
+        if (self.width,self.height,self.opacity,self.mirror)!=(100,100,100,false){
+            write!(path,",{},{},{},{}",self.width,self.height,self.opacity,u8::from(self.mirror)).unwrap();
+        }
     }
 }
 
@@ -279,15 +292,19 @@ impl Decal {
     pub fn into_live(self, location: u8) -> Option<LiveArtwork> {
         let mut background = self.canvas();
         let mut active = None;
+        let mut foreground = None;
         for layer in self.layers {
             if layer.placement.location == location {
                 active = Some(layer.artwork);
+            } else if layer.placement.location == location + 4 {
+                foreground = Some(layer);
             } else {
                 layer.artwork.paint(layer.placement, &mut background);
             }
         }
         Some(LiveArtwork {
             artwork: active?,
+            foreground,
             background,
         })
     }
@@ -295,6 +312,7 @@ impl Decal {
 
 pub struct LiveArtwork {
     pub artwork: Artwork,
+    foreground: Option<Layer>,
     background: Image,
 }
 
@@ -320,6 +338,9 @@ impl LiveArtwork {
         }
         let mut image = self.background.clone();
         self.artwork.paint(placement, &mut image);
+        if let Some(layer) = &self.foreground {
+            layer.artwork.paint(layer.placement, &mut image);
+        }
         (image, [0, 0], [1, 1])
     }
 }
@@ -337,7 +358,7 @@ pub struct Artwork {
 impl Artwork {
     fn bounds(&self, placement: Placement) -> Bounds {
         self.bounds
-            .map(|all| all[placement.location as usize])
+            .map(|all| all[placement.location as usize % 4])
             .unwrap_or(match (self.key, self.native_deck) {
                 (0, _) if !self.stock_hat && self.is_male => [0.97, 0.53, 0.04, 0.46],
                 (0, _) if !self.stock_hat => [0.90, 0.46, 0.06, 0.58],
@@ -349,6 +370,10 @@ impl Artwork {
     }
 
     fn half_span(&self, placement: Placement) -> [f32; 2] {
+        let [u,v]=self.base_span(placement);
+        [u*f32::from(placement.width)*0.01,v*f32::from(placement.height)*0.01]
+    }
+    fn base_span(&self, placement: Placement) -> [f32; 2] {
         let [top, bottom, left, right] = self.bounds(placement);
         let (origin, end) = self
             .ink
@@ -413,7 +438,7 @@ impl Artwork {
 
 pub fn inverse_default(key: u8, location: u8) -> f32 {
     // Retail CAS default table at 0x82fe84b0, with 0x82fe8630 choosing the shirt quadrant.
-    match (key, location) {
+    match (key, location % 4) {
         (2, _) | (1, 2..=3) => 7.0,
         _ => 5.0,
     }
@@ -495,9 +520,9 @@ pub fn prepare(
                 .ok()
                 .map(Arc::new)
             } else {
-                match MATERIALS
+                match local_slot(&stamp.path).filter(|&i|MATERIALS[i]==stamp.stamp_material_id).or_else(||MATERIALS
                     .iter()
-                    .position(|&id| id == stamp.stamp_material_id)
+                    .position(|&id| id == stamp.stamp_material_id))
                 {
                     Some(index) if local_slot(&stamp.path) == Some(index) => {
                         images.get(index).cloned().flatten().or_else(|| super::sharing::get(custom, index).map(Arc::new))
@@ -600,7 +625,9 @@ pub fn prepare(
                 .map(|(placement, image, local)| Layer {
                     placement,
                     artwork: Artwork {
-                        ink: if local && super::canvas::rectangular(&image) {
+                        // The deck uses the full creator canvas. Clothing fits the visible design
+                        // just like a brand logo so transparent margins don't consume its range.
+                        ink: if local && stamp.key == 2 && super::canvas::rectangular(&image) {
                             None
                         } else {
                             character_texture::ink_bounds(&image)
@@ -668,7 +695,9 @@ fn render(
             let a = 0.5 + (cos * x + sin * y) / width;
             let b = 0.5 - (-sin * x + cos * y) / height;
             if (0.0..1.0).contains(&a) && (0.0..1.0).contains(&b) {
-                let pixel = sample(image, origin, end, [a * size[0] - 0.5, b * size[1] - 0.5]);
+                let a=if placement.mirror{1.-a}else{a};
+                let mut pixel = sample(image, origin, end, [a * size[0] - 0.5, b * size[1] - 0.5]);
+                pixel[3]=(i32::from(pixel[3])*i32::from(placement.opacity)/100) as u8;
                 if pixel[3] != 0 {
                     let dst = &mut canvas.pixels[row * canvas.width + col];
                     *dst = composite(pixel, *dst);

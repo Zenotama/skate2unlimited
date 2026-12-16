@@ -45,6 +45,7 @@ pub(crate) struct HairCatalog<'a> {
     pub db: &'a CacPartDb,
     pub available: &'a [bool],
     pub skate3: bool,
+    pub skate3_female: bool,
 }
 
 impl HairCatalog<'_> {
@@ -57,6 +58,12 @@ impl HairCatalog<'_> {
                     && self.available.get(index) == Some(&true)
                     && p.slot == SLOT as u8)
                     && self.db.is_skate3(index) == self.skate3
+                    && (!self.skate3
+                        || if self.skate3_female {
+                            self.db.attribute(p, 15).is_ok_and(|gender| gender != "male")
+                        } else {
+                            crate::skate3::fits_skate2_head(self.db, p)
+                        })
                     && Variant::of(self.db, p) == Some(variant))
                 .then_some(p)
             })

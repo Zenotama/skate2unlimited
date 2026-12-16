@@ -49,10 +49,20 @@ pub enum EditSkaterMenu {
     GraphicAdjust = 36,
     TattooSources = 37,
     TattooAdjust = 38,
+    PiercingEars = 39,
+    PiercingEyebrows = 40,
+    PiercingNose = 41,
+    PiercingMouth = 42,
+    FaceDetails = 43,
+    EarStretch = 44,
+    Underwear = 45,
+    Belts = 46,
+    Buckles = 47,
+    Outfits = 48,
 }
 
 /// The menus, `EditSkaterMenu` values `0..MENU_COUNT`.
-const MENU_COUNT: usize = 39;
+const MENU_COUNT: usize = EditSkaterMenu::Outfits as usize + 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -157,6 +167,7 @@ pub enum EditSkaterOption {
     /// PC port: the Merchandise Pools rows.
     Skate2Merchandise = 97,
     Skate3Merchandise = 98,
+    Skate1Merchandise = 239,
     Skate2BetaMerchandise = 108,
     Skate3BetaMerchandise = 109,
     HatHairs = 110,
@@ -190,6 +201,7 @@ pub enum EditSkaterOption {
     Graphic2 = 119,
     Graphic3 = 120,
     Graphic4 = 121,
+    Graphic5=202, Graphic6=203, Graphic7=204, Graphic8=205,
     GraphicAdd = 122,
     GraphicReplace = 123,
     GraphicDelete = 124,
@@ -204,6 +216,112 @@ pub enum EditSkaterOption {
     BodyShapeWidth = 133,
     BodyShapeDepth = 134,
     BodyShapeHead = 135,
+    FemaleModel = 136,
+    BodyShapeThin = 137,
+    RestoreBodyDefaults = 138,
+    PiercingEars = 139,
+    PiercingEyebrows = 140,
+    PiercingNose = 141,
+    PiercingMouth = 142,
+    PiercingsLipBottomMiddle = 143,
+    PiercingsBridge = 144,
+    PiercingsSeptum = 145,
+    PiercingsLipBottomLeft = 146,
+    PiercingsLipBottomRight = 147,
+    PiercingsLipTopLeft = 148,
+    PiercingsLipTopRight = 149,
+    Backpacks = 150,
+    WalletChains = 151,
+    Skate2NpcMerchandise = 152,
+    MouthAccessories = 154,
+    FaceDetails = 155,
+    Freckles = 156,
+    FaceScar = 157,
+    Eyeliner = 158,
+    FacePaint = 159,
+    GripPattern = 160,
+    PlyColour = 161,
+    LeftHelix = 162,
+    RightHelix = 163,
+    LeftTragus = 164,
+    RightTragus = 165,
+    LeftSecondLobe = 166,
+    RightSecondLobe = 167,
+    BoltColour = 168,
+    GaugeSize = 169,
+    GaugeStyle = 170,
+    Underwear = 171,
+    UnderwearStyle = 172,
+    WaistHeight = 173,
+    LeftCuff = 174,
+    RightCuff = 175,
+    Belts = 176,
+    BeltStyle = 177,
+    Buckles = 178,
+    BuckleMongo=206, BuckleUnlimited=207, BuckleTour=212, GesturePreset=213, GripArt=214, BeltCut=215,
+    BuckleClassic = 179,
+    BuckleDiy = 180,
+    BuckleSkitch = 181,
+    BuckleUninsurable = 182,
+    Grips = 183,
+    Studio = 185,
+    Clothes = 186,
+    Outfits = 187,
+    SecondIris = 194,
+    Brows = 195,
+    Blush = 196,
+    LipTint = 197,
+    BoltHead = 198,
+    WalkBank = 199,
+    RunBank = 200,
+    RestBank = 201,
+    ProKickflip = 216,
+    ProTre = 217,
+    ProVarialHeel = 218,
+    ProFsShuv = 219,
+    ProManual = 220,
+    ProNoseManual = 221,
+    ProNoseBrake = 222,
+    ProBsFeeble = 223,
+    ProFsFeeble = 224,
+    ProSmith = 225,
+    ProTail = 226,
+    ProBoard = 227,
+    ProStale = 228,
+    ProChrist = 229,
+    ProRocket = 230,
+    ProLanding = 231,
+    OutfitSlot = 232,
+    OutfitSave = 233,
+    OutfitLoad = 234,
+    ProStationary = 235,
+    DeckShape = 236,
+    Stubble = 241,
+    RunMount = 242,
+    AirMount = 243,
+    DeckWear = 244,
+    UndershirtTint = 245,
+    Zipper = 246,
+    LeftSleeve = 247,
+    RightSleeve = 248,
+    EyeShadow = 249,
+    Moustache = 250,
+    Goatee = 251,
+    Sideburns = 252,
+    ChainLayer = 253,
+    ShirtFit = 254,
+    FrontLeftWheel = 208,
+    FrontRightWheel = 209,
+    RearLeftWheel = 210,
+    RearRightWheel = 211,
+
+    ShapeShoulders = 188,
+    ShapeLeftArm = 189,
+    ShapeRightArm = 190,
+    ShapeLeftThigh = 191,
+    ShapeRightThigh = 192,
+    ShapeMuscle = 193,
+
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -221,6 +339,7 @@ impl EditSkaterOption {
             Self::Graphic2 => Some(1),
             Self::Graphic3 => Some(2),
             Self::Graphic4 => Some(3),
+            Self::Graphic5=>Some(4),Self::Graphic6=>Some(5),Self::Graphic7=>Some(6),Self::Graphic8=>Some(7),
             _ => None,
         }
     }
@@ -240,8 +359,8 @@ impl EditSkaterOption {
                 title: "#Custom Graphics", description: "#Manage saved graphics.",
                 submenu: Some(M::CustomGraphics), kind: "option",
             },
-            Self::Graphic1 | Self::Graphic2 | Self::Graphic3 | Self::Graphic4 => OptionDefinition {
-                title: ["#Graphic 1", "#Graphic 2", "#Graphic 3", "#Graphic 4"][self.graphic_slot().expect("graphic slot")],
+            Self::Graphic1 | Self::Graphic2 | Self::Graphic3 | Self::Graphic4 | Self::Graphic5 | Self::Graphic6 | Self::Graphic7 | Self::Graphic8 => OptionDefinition {
+                title: ["#Graphic 1", "#Graphic 2", "#Graphic 3", "#Graphic 4","#Graphic 5","#Graphic 6","#Graphic 7","#Graphic 8"][self.graphic_slot().expect("graphic slot")],
                 description: "#", submenu: None, kind: "option",
             },
             Self::GraphicAdd | Self::GraphicReplace | Self::GraphicDelete => OptionDefinition {
@@ -265,6 +384,9 @@ impl EditSkaterOption {
                 description: "#Preview and choose the facial expressions used in gameplay.",
                 submenu: None,
                 kind: "category",
+            },
+            Self::GesturePreset => OptionDefinition {
+                title:"#Gesture Preset", description:"#Assign four gestures at once. Edit individual directions below.",submenu:None,kind:"selector"
             },
             Self::GestureSet => OptionDefinition {
                 title: "#Gesture Set",
@@ -393,6 +515,12 @@ impl EditSkaterOption {
                 submenu: Some(M::PartThumbnails),
                 kind: "list",
             },
+            Self::Grips => OptionDefinition {
+                title: "#Grips",
+                description: "0",
+                submenu: None,
+                kind: "option",
+            },
             Self::Boards => OptionDefinition {
                 title: "ID_CAC_BOARDS_TITLE",
                 description: "0",
@@ -423,6 +551,72 @@ impl EditSkaterOption {
                 submenu: Some(M::Tattoos),
                 kind: "list",
             },
+            Self::PiercingEars => OptionDefinition {
+                title: "#Ears",
+                description: "0",
+                submenu: Some(M::PiercingEars),
+                kind: "list",
+            },
+            Self::PiercingEyebrows => OptionDefinition {
+                title: "#Eyebrows",
+                description: "0",
+                submenu: Some(M::PiercingEyebrows),
+                kind: "list",
+            },
+            Self::PiercingNose => OptionDefinition {
+                title: "#Nose",
+                description: "0",
+                submenu: Some(M::PiercingNose),
+                kind: "list",
+            },
+            Self::PiercingMouth => OptionDefinition {
+                title: "#Mouth",
+                description: "0",
+                submenu: Some(M::PiercingMouth),
+                kind: "list",
+            },
+            Self::PiercingsLipBottomMiddle => OptionDefinition {
+                title: "#Lip Bottom Middle",
+                description: "0",
+                submenu: Some(M::PartThumbnails),
+                kind: "list",
+            },
+            Self::PiercingsBridge => OptionDefinition {
+                title: "#Bridge",
+                description: "0",
+                submenu: Some(M::PartThumbnails),
+                kind: "list",
+            },
+            Self::PiercingsSeptum => OptionDefinition {
+                title: "#Septum",
+                description: "0",
+                submenu: Some(M::PartThumbnails),
+                kind: "list",
+            },
+            Self::PiercingsLipBottomLeft => OptionDefinition {
+                title: "#Lip Bottom Left",
+                description: "0",
+                submenu: Some(M::PartThumbnails),
+                kind: "list",
+            },
+            Self::PiercingsLipBottomRight => OptionDefinition {
+                title: "#Lip Bottom Right",
+                description: "0",
+                submenu: Some(M::PartThumbnails),
+                kind: "list",
+            },
+            Self::PiercingsLipTopLeft => OptionDefinition {
+                title: "#Lip Top Left",
+                description: "0",
+                submenu: Some(M::PartThumbnails),
+                kind: "list",
+            },
+            Self::PiercingsLipTopRight => OptionDefinition {
+                title: "#Lip Top Right",
+                description: "0",
+                submenu: Some(M::PartThumbnails),
+                kind: "list",
+            },
             Self::Piercings => OptionDefinition {
                 title: "ID_CAC_PIERCINGS_TITLE",
                 description: "0",
@@ -431,6 +625,20 @@ impl EditSkaterOption {
             },
             Self::PiercingsDEBUG => OptionDefinition {
                 title: "ID_CAC_PIERCINGS_TITLE",
+                description: "0",
+                submenu: Some(M::PartThumbnails),
+                kind: "list",
+            },
+            Self::LeftHelix | Self::RightHelix | Self::LeftTragus | Self::RightTragus
+            | Self::LeftSecondLobe | Self::RightSecondLobe => OptionDefinition {
+                title: match self {
+                    Self::LeftHelix => "#Left Helix",
+                    Self::RightHelix => "#Right Helix",
+                    Self::LeftTragus => "#Left Tragus",
+                    Self::RightTragus => "#Right Tragus",
+                    Self::LeftSecondLobe => "#Left Second Lobe",
+                    _ => "#Right Second Lobe",
+                },
                 description: "0",
                 submenu: Some(M::PartThumbnails),
                 kind: "list",
@@ -485,6 +693,18 @@ impl EditSkaterOption {
             },
             Self::Necklaces => OptionDefinition {
                 title: "ID_CAC_NECKLACES_TITLE",
+                description: "0",
+                submenu: Some(M::PartThumbnails),
+                kind: "list",
+            },
+            Self::Backpacks => OptionDefinition {
+                title: "#Backpacks",
+                description: "0",
+                submenu: Some(M::PartThumbnails),
+                kind: "list",
+            },
+            Self::WalletChains => OptionDefinition {
+                title: "#Wallet Chains",
                 description: "0",
                 submenu: Some(M::PartThumbnails),
                 kind: "list",
@@ -579,6 +799,12 @@ impl EditSkaterOption {
                 submenu: None,
                 kind: "list",
             },
+            Self::FemaleModel => OptionDefinition {
+                title: "#Female Model",
+                description: "#Choose the female skater's body model.",
+                submenu: None,
+                kind: "selector",
+            },
             Self::Skin => OptionDefinition {
                 title: "ID_CAC_SKIN_TITLE",
                 description: "0",
@@ -609,6 +835,169 @@ impl EditSkaterOption {
                 submenu: Some(M::FacialHair),
                 kind: "list",
             },
+            Self::FaceDetails => OptionDefinition {
+                title: "#Face Details",
+                description: "#Customize skin details and makeup.",
+                submenu: Some(M::FaceDetails),
+                kind: "list",
+            },
+            Self::Freckles | Self::FaceScar | Self::Eyeliner | Self::FacePaint => OptionDefinition {
+                title: match self {
+                    Self::Freckles => "#Freckles",
+                    Self::FaceScar => "#Scar",
+                    Self::Eyeliner => "#Eyeliner",
+                    _ => "#Face Paint",
+                },
+                description: "#Use left and right to adjust opacity. Select to pick a color.",
+                submenu: None,
+                kind: "selector",
+            },
+            Self::GripPattern => OptionDefinition {
+                title: "#Grip Pattern",
+                description: "#Choose a pattern or cutout for the top of the deck.",
+                submenu: None,
+                kind: "selector",
+            },
+            Self::PlyColour => OptionDefinition {
+                title: "#Ply Color",
+                description: "#Color the exposed wood on the edge and under the griptape.",
+                submenu: None,
+                kind: "selector",
+            },
+            Self::Underwear => OptionDefinition {
+                title: "#Underwear",
+                description: "#Choose the underwear shown by bottoms with a visible waistband.",
+                submenu: Some(M::Underwear),
+                kind: "list",
+            },
+            Self::Belts => OptionDefinition {
+                title: "#Belts",
+                description: "#Choose a strap and buckle for the skater's pants.",
+                submenu: Some(M::Belts),
+                kind: "list",
+            },
+            Self::BeltCut => OptionDefinition {
+                title: "#Strap Style",
+                description: "#Change the strap width, profile, loops and hardware.",
+                submenu: None, kind: "selector",
+            },
+            Self::BeltStyle => OptionDefinition {
+                title: "#Finish",
+                description: "#Choose what to thread through the belt loops. Long tops can cover the belt.",
+                submenu: None,
+                kind: "selector",
+            },
+            Self::Buckles => OptionDefinition {
+                title: "#Buckle",
+                description: "#Choose a buckle for any strap.",
+                submenu: Some(M::Buckles),
+                kind: "option",
+            },
+            Self::BuckleTour | Self::BuckleMongo | Self::BuckleUnlimited | Self::BuckleClassic | Self::BuckleDiy | Self::BuckleSkitch | Self::BuckleUninsurable => {
+                let (title, description) = match self {
+                    Self::BuckleTour => ("#OCT / October", "#An October badge with inset lettering."),
+                    Self::BuckleMongo => ("#MON / Taste the Mongo", "#A Taste the Mongo enamel badge."),
+                    Self::BuckleUnlimited => ("#S2U / Unlimited", "#Enamel lettering on brushed metal."),
+                    Self::BuckleClassic => ("#Classic Frame", "#A plain metal frame buckle."),
+                    Self::BuckleDiy => ("#DIY", "#A hexagonal DIY plate."),
+                    Self::BuckleSkitch => ("#Skitched Up", "#A Skitched Up badge."),
+                    _ => ("#Uninsurable", "#An Uninsurable badge."),
+                };
+                OptionDefinition { title, description, submenu: None, kind: "list" }
+            }
+            Self::Studio => OptionDefinition {
+                title: "#Backdrop", description: "#Switch between Pete's room and a plain studio.", submenu: None, kind: "selector",
+            },
+            Self::Clothes => OptionDefinition {
+                title: "#Clothing", description: "#Browse tops, bottoms, headwear and shoes from all installed collections.", submenu: Some(M::Slappys), kind: "option",
+            },
+            Self::Outfits => OptionDefinition {
+                title: "#Outfits", description: "#Preview saved outfits or save what you are wearing.", submenu: Some(M::Outfits), kind: "option",
+            },
+            Self::UnderwearStyle => OptionDefinition {
+                title: "#Style",
+                description: "#Choose one pair to wear on its own or under bottoms.",
+                submenu: None,
+                kind: "selector",
+            },
+            Self::LeftCuff | Self::RightCuff => OptionDefinition {
+                title: if self == Self::LeftCuff { "#Left Cuff" } else { "#Right Cuff" },
+                description: "#Roll up this pant leg to show the skin or sock underneath.",
+                submenu: None,
+                kind: "selector",
+            },
+            Self::WaistHeight => OptionDefinition {
+                title: "#Waist Height",
+                description: "#Lower the bottoms or raise them to the waist to cover the underwear.",
+                submenu: None,
+                kind: "morph",
+            },
+            Self::GaugeSize => OptionDefinition {
+                title: "#Size",
+                description: "#Adjust the size of the jewelry.",
+                submenu: None,
+                kind: "morph",
+            },
+            Self::GaugeStyle => OptionDefinition {
+                title: "#Jewelry",
+                description: "#Choose a solid plug or an open tunnel.",
+                submenu: None,
+                kind: "selector",
+            },
+            Self::SecondIris => OptionDefinition {title:"#Second Eye",description:"#Override one iris. Off uses the same color for both eyes.",submenu:None,kind:"selector"},
+            Self::Brows => OptionDefinition {title:"#Brow Tint",description:"#Tint the brows.",submenu:None,kind:"selector"},
+            Self::Blush => OptionDefinition {title:"#Blush",description:"#Add color across both cheeks.",submenu:None,kind:"selector"},
+            Self::LipTint => OptionDefinition {title:"#Lip Tint",description:"#Apply a lip color.",submenu:None,kind:"selector"},
+            Self::FrontLeftWheel => OptionDefinition {title:"#Front Left Wheel",description:"#Pick a wheel color or restore the original finish.",submenu:None,kind:"selector"},
+            Self::FrontRightWheel => OptionDefinition {title:"#Front Right Wheel",description:"#Pick a wheel color or restore the original finish.",submenu:None,kind:"selector"},
+            Self::RearLeftWheel => OptionDefinition {title:"#Rear Left Wheel",description:"#Pick a wheel color or restore the original finish.",submenu:None,kind:"selector"},
+            Self::RearRightWheel => OptionDefinition {title:"#Rear Right Wheel",description:"#Pick a wheel color or restore the original finish.",submenu:None,kind:"selector"},
+            Self::GripArt => OptionDefinition {title:"#Grip Artwork",description:"#Print a custom graphic or cut its silhouette through the tape.",submenu:None,kind:"selector"},
+            Self::BoltHead => OptionDefinition {title:"#Bolt Heads",description:"#Select the finish on the mounting hardware.",submenu:None,kind:"selector"},
+            Self::WalkBank => OptionDefinition {title:"#Walking",description:"#Choose an easy, standard or brisk walking stride.",submenu:None,kind:"selector"},
+            Self::RunBank => OptionDefinition {title:"#Running",description:"#Blend toward a jog, standard run or sprint.",submenu:None,kind:"selector"},
+            Self::ProKickflip => OptionDefinition {title:"#Kickflip",description:"#Choose a retail kickflip animation for your skater in Skate 2 physics.",submenu:None,kind:"selector"},
+            Self::ProTre => OptionDefinition {title:"#360 Flip",description:"#Choose a retail 360 flip animation for your skater in Skate 2 physics.",submenu:None,kind:"selector"},
+            Self::ProVarialHeel => OptionDefinition {title:"#Varial Heelflip",description:"#Choose a retail varial heelflip animation for your skater in Skate 2 physics.",submenu:None,kind:"selector"},
+            Self::ProFsShuv => OptionDefinition {title:"#FS Pop Shuvit",description:"#Choose a retail fs pop shuvit animation for your skater in Skate 2 physics.",submenu:None,kind:"selector"},
+            Self::ProManual => OptionDefinition {title:"#Manual",description:"#Choose a retail manual animation for your skater in Skate 2 physics.",submenu:None,kind:"selector"},
+            Self::ProNoseManual => OptionDefinition {title:"#Nose Manual",description:"#Choose a retail nose manual animation for your skater in Skate 2 physics.",submenu:None,kind:"selector"},
+            Self::ProNoseBrake => OptionDefinition {title:"#Nose Brake",description:"#Choose a retail nose brake animation for your skater in Skate 2 physics.",submenu:None,kind:"selector"},
+            Self::ProBsFeeble => OptionDefinition {title:"#BS Feeble",description:"#Choose a retail bs feeble animation for your skater in Skate 2 physics.",submenu:None,kind:"selector"},
+            Self::ProFsFeeble => OptionDefinition {title:"#FS Feeble",description:"#Choose a retail fs feeble animation for your skater in Skate 2 physics.",submenu:None,kind:"selector"},
+            Self::ProSmith => OptionDefinition {title:"#BS Smith",description:"#Choose a retail bs smith animation for your skater in Skate 2 physics.",submenu:None,kind:"selector"},
+            Self::ProTail => OptionDefinition {title:"#BS Tailslide",description:"#Choose a retail bs tailslide animation for your skater in Skate 2 physics.",submenu:None,kind:"selector"},
+            Self::ProBoard => OptionDefinition {title:"#BS Board",description:"#Choose a retail bs boardslide animation for your skater in Skate 2 physics.",submenu:None,kind:"selector"},
+            Self::ProStale => OptionDefinition {title:"#Stalefish",description:"#Choose a retail stalefish animation for your skater in Skate 2 physics.",submenu:None,kind:"selector"},
+            Self::ProChrist => OptionDefinition {title:"#Christ Air",description:"#Choose a retail christ air animation for your skater in Skate 2 physics.",submenu:None,kind:"selector"},
+            Self::ProRocket => OptionDefinition {title:"#Rocket Air",description:"#Choose a retail rocket air animation for your skater in Skate 2 physics.",submenu:None,kind:"selector"},
+            Self::RunMount => OptionDefinition {title:"#Running Mount", description:"#Choose the retail or October running mount for both feet.",submenu:None,kind:"selector"},
+            Self::AirMount => OptionDefinition {title:"#Air Mount", description:"#Choose the retail or October airborne board mount.",submenu:None,kind:"selector"},
+            Self::ProStationary => OptionDefinition {title:"#Stationary Idle", description:"#Click the left stick while stopped or coasting to play this idle.",submenu:None,kind:"selector"},
+            Self::DeckShape => OptionDefinition {title:"#Deck Shape",description:"#Change the deck outline. Truck positions and physics stay as set.",submenu:None,kind:"selector"},
+            Self::DeckWear => OptionDefinition { title:"#Board Wear",description:"#Choose a fixed finish or let wear build up while skating.",submenu:None,kind:"selector" },
+            Self::UndershirtTint => OptionDefinition {
+                title: "#Shirt Tint", description: "#Adjust the color of the inner shirt independently of your outer layer.",
+                submenu: None, kind: "selector",
+            },
+            Self::ShirtFit => OptionDefinition {title:"#Fitment",description:"#Change the shirt hem. Fully raise a supported waistband to unlock Tucked.",submenu:None,kind:"selector"},
+            Self::ChainLayer => OptionDefinition {title:"#Chain Layer",description:"#Wear the chain outside your coat or tuck it underneath. Open the coat to show it.",submenu:None,kind:"selector"},
+            Self::Zipper => OptionDefinition {title:"#Zipper",description:"#Close an open jacket or zip hoodie from the hem up.",submenu:None,kind:"selector"},
+            Self::LeftSleeve => OptionDefinition {title:"#Left Sleeve",description:"#Roll the left sleeve toward the elbow.",submenu:None,kind:"selector"},
+            Self::RightSleeve => OptionDefinition {title:"#Right Sleeve",description:"#Roll the right sleeve toward the elbow.",submenu:None,kind:"selector"},
+            Self::EyeShadow => OptionDefinition {title:"#Eye Shadow",description:"#Adjust the shade along the upper eyelids.",submenu:None,kind:"selector"},
+            Self::Moustache => OptionDefinition {title:"#Moustache",description:"#Set the colour and density above the upper lip.",submenu:None,kind:"selector"},
+            Self::Goatee => OptionDefinition {title:"#Goatee",description:"#Set chin hair colour and density.",submenu:None,kind:"selector"},
+            Self::Sideburns => OptionDefinition {title:"#Sideburns",description:"#Blend sideburns down the sides of the face.",submenu:None,kind:"selector"},
+            Self::Stubble => OptionDefinition {title:"#Stubble",description:"#Set the shade and density of stubble along the chin and jaw.",submenu:None,kind:"selector"},
+            Self::ProLanding => OptionDefinition {title:"#Hard Landing",description:"#Choose a retail hard landing animation for your skater in Skate 2 physics.",submenu:None,kind:"selector"},
+            Self::RestBank => OptionDefinition {title:"#Standing",description:"#Change the pace of the standing idle.",submenu:None,kind:"selector"},
+            Self::BoltColour => OptionDefinition {
+                title: "#Bolt Color",
+                description: "#Color the eight bolts that hold the trucks to the deck.",
+                submenu: None,
+                kind: "selector",
+            },
             Self::FaceMod => OptionDefinition {
                 title: "ID_CAC_FACE_MODIFICATION_TITLE",
                 description: "0",
@@ -633,6 +1022,12 @@ impl EditSkaterOption {
                 submenu: None,
                 kind: "morph",
             },
+            Self::BodyShapeThin => OptionDefinition {
+                title: "#Slimness",
+                description: "0",
+                submenu: None,
+                kind: "morph",
+            },
             Self::BodyShapeHeight => OptionDefinition {
                 title: "#Height",
                 description: "0",
@@ -651,6 +1046,12 @@ impl EditSkaterOption {
                 submenu: None,
                 kind: "morph",
             },
+            Self::ShapeShoulders => OptionDefinition {title:"#Shoulder Width",description:"0",submenu:None,kind:"morph"},
+            Self::ShapeLeftArm => OptionDefinition {title:"#Left Arm Length",description:"0",submenu:None,kind:"morph"},
+            Self::ShapeRightArm => OptionDefinition {title:"#Right Arm Length",description:"0",submenu:None,kind:"morph"},
+            Self::ShapeLeftThigh => OptionDefinition {title:"#Left Thigh Size",description:"0",submenu:None,kind:"morph"},
+            Self::ShapeRightThigh => OptionDefinition {title:"#Right Thigh Size",description:"0",submenu:None,kind:"morph"},
+            Self::ShapeMuscle => OptionDefinition {title:"#Muscle Mass",description:"0",submenu:None,kind:"morph"},
             Self::BodyShapeHead => OptionDefinition {
                 title: "#Head Size",
                 description: "0",
@@ -861,8 +1262,17 @@ impl EditSkaterOption {
                 submenu: None,
                 kind: "morph",
             },
+            Self::OutfitSlot => OptionDefinition { title:"#Outfit Slot", description:"#Choose one of six clothing presets for this skater model.", submenu:None, kind:"selector" },
+            Self::OutfitSave => OptionDefinition { title:"#Save Outfit", description:"#Replace this slot with your current clothes, shoes, accessories and fit.", submenu:None, kind:"option" },
+            Self::OutfitLoad => OptionDefinition { title:"#Wear Outfit", description:"#Put on this outfit. Your face, body, board and style stay the same.", submenu:None, kind:"option" },
             Self::PartUndo => OptionDefinition {
                 title: "ID_CAC_MORPHING_UNDO",
+                description: "0",
+                submenu: None,
+                kind: "option",
+            },
+            Self::RestoreBodyDefaults => OptionDefinition {
+                title: "#Restore Defaults",
                 description: "0",
                 submenu: None,
                 kind: "option",
@@ -951,6 +1361,24 @@ impl EditSkaterOption {
                 submenu: Some(M::Slappys),
                 kind: "option",
             },
+            Self::MouthAccessories => OptionDefinition {
+                title: "#Mouth Accessories",
+                description: "0",
+                submenu: Some(M::PartThumbnails),
+                kind: "list",
+            },
+            Self::Skate2NpcMerchandise => OptionDefinition {
+                title: "#Skate 2 NPC",
+                description: "0",
+                submenu: Some(M::Slappys),
+                kind: "option",
+            },
+            Self::Skate1Merchandise => OptionDefinition {
+                title: "#Skate 1",
+                description: "#Browse imported Skate 1 tops, bottoms and shoes.",
+                submenu: Some(M::Slappys),
+                kind: "option",
+            },
             Self::Skate2BetaMerchandise => OptionDefinition {
                 title: "#Skate 2 Beta",
                 description: "ID_CAC_SLAPPYS_MERCH_DESC",
@@ -992,6 +1420,10 @@ impl EditSkaterMenu {
             Self::Skateboards => "ID_CAC_SKATEBOARDS_TITLE",
             Self::Tattoos => "ID_CAC_TATTOOS_TITLE",
             Self::Piercings => "ID_CAC_PIERCINGS_TITLE",
+            Self::PiercingEars => "#Ears",
+            Self::PiercingEyebrows => "#Eyebrows",
+            Self::PiercingNose => "#Nose",
+            Self::PiercingMouth => "#Mouth",
             Self::PartThumbnails => "ID_CAC_THUMBNAILS_TITLE",
             Self::TattooThumbnails => "ID_CAC_THUMBNAILS_TITLE",
             Self::GraphicThumbnails => "ID_CAC_THUMBNAILS_TITLE",
@@ -1010,6 +1442,12 @@ impl EditSkaterMenu {
             Self::Hair => "ID_CAC_HAIR_TITLE",
             Self::FacialHair => "ID_CAC_FACIAL_HAIR_TITLE",
             Self::FaceMod => "ID_CAC_FACE_MODIFICATION_TITLE",
+            Self::FaceDetails => "#Face Details",
+            Self::EarStretch => "#Stretched Ear",
+            Self::Underwear => "#Underwear",
+            Self::Belts => "#Belts",
+            Self::Outfits => "#Outfits",
+            Self::Buckles => "#Belt Buckles",
             Self::Eyes => "ID_CAC_EYES_TITLE",
             Self::Brow => "ID_CAC_BROW_TITLE",
             Self::Nose => "ID_CAC_NOSE_TITLE",
@@ -1033,11 +1471,11 @@ impl EditSkaterMenu {
             Self::Accessories => "list",
             Self::Skateboards => "list",
             Self::Tattoos | Self::TattooSources | Self::TattooAdjust => "list",
-            Self::Piercings => "list",
+            Self::Piercings | Self::PiercingEars | Self::PiercingEyebrows | Self::PiercingNose | Self::PiercingMouth => "list",
             Self::PartThumbnails => "thumbs",
             Self::TattooThumbnails => "thumbs",
             Self::GraphicThumbnails => "thumbs",
-            Self::EditSkaterMain => "morph",
+            Self::EditSkaterMain | Self::Outfits => "morph",
             Self::EditSkaterStyle => "morph",
             Self::Gestures => "style",
             Self::BackAlleyPete => "list",
@@ -1046,6 +1484,8 @@ impl EditSkaterMenu {
             Self::Hair => "morph",
             Self::FacialHair => "morph",
             Self::FaceMod => "list",
+            Self::FaceDetails | Self::EarStretch | Self::Underwear | Self::Belts => "morph",
+            Self::Buckles => "list",
             Self::Eyes => "morph",
             Self::Brow => "morph",
             Self::Nose => "morph",
@@ -1069,18 +1509,18 @@ impl EditSkaterMenu {
             Self::Accessories => "slappys",
             Self::Skateboards => "slappys",
             Self::Tattoos | Self::TattooSources | Self::TattooAdjust => "petes",
-            Self::Piercings => "slappys",
+            Self::Piercings | Self::PiercingEars | Self::PiercingEyebrows | Self::PiercingNose | Self::PiercingMouth => "slappys",
             Self::PartThumbnails => "slappys",
             Self::TattooThumbnails => "petes",
             Self::GraphicThumbnails => "slappys",
-            Self::EditSkaterMain => "none",
+            Self::EditSkaterMain | Self::Outfits => "none",
             Self::EditSkaterStyle => "none",
             Self::BackAlleyPete => "petes",
             Self::Skin => "petes",
             Self::BodyShape => "petes",
             Self::Hair => "petes",
             Self::FacialHair => "petes",
-            Self::FaceMod => "petes",
+            Self::FaceMod | Self::FaceDetails => "petes",
             Self::Eyes => "petes",
             Self::Brow => "petes",
             Self::Nose => "petes",
@@ -1088,7 +1528,7 @@ impl EditSkaterMenu {
             Self::Mouth => "petes",
             Self::Chin => "petes",
             Self::Ethnicity => "petes",
-            Self::WearStyles => "slappys",
+            Self::WearStyles | Self::EarStretch | Self::Underwear | Self::Belts | Self::Buckles => "slappys",
             Self::Filters => "slappys",
             Self::BrandFilters => "slappys",
             Self::MerchandisePools => "slappys",
@@ -1109,13 +1549,13 @@ impl EditSkaterMenu {
                 O::Jackets,
                 O::Sweaters,
                 O::Legs,
+                O::Underwear,
                 O::Shoes,
                 O::Socks,
                 O::Accessories,
-                O::Skateboards,
             ],
-            Self::Accessories => &[O::Tattoos, O::Glasses, O::Wrist, O::Necklaces, O::Rings],
-            Self::Skateboards => &[O::Boards, O::Trucks, O::Wheels],
+            Self::Accessories => &[O::Tattoos, O::Glasses, O::Wrist, O::Necklaces, O::Rings, O::Belts],
+            Self::Skateboards => &[O::Skate2Merchandise],
             Self::Tattoos | Self::TattooSources | Self::TattooAdjust => &[],
             Self::Piercings => &[
                 O::PiercingsLE,
@@ -1127,22 +1567,43 @@ impl EditSkaterMenu {
                 O::PiercingsRN,
                 O::PiercingsLip,
             ],
+            Self::PiercingEars => &[
+                O::PiercingsLE, O::PiercingsRE,
+
+                O::LeftHelix, O::RightHelix,
+                O::LeftTragus, O::RightTragus,
+            ],
+            Self::PiercingEyebrows => &[
+                O::PiercingsLB,
+                O::PiercingsRB,
+            ],
+            Self::PiercingNose => &[
+                O::PiercingsLN,
+                O::PiercingsRN,
+                O::PiercingsBridge,
+                O::PiercingsSeptum,
+            ],
+            Self::PiercingMouth => &[
+                O::PiercingsLipBottomMiddle,
+                O::PiercingsLipBottomLeft,
+                O::PiercingsLipBottomRight,
+                O::PiercingsLipTopLeft,
+                O::PiercingsLipTopRight,
+            ],
             Self::PartThumbnails => &[],
             Self::TattooThumbnails => &[],
             Self::GraphicThumbnails => &[],
             Self::EditSkaterMain => &[
-                O::BackAlleyPete,
-                O::SlappysMerch,
-                O::EditSkaterStyle,
-                O::Board,
-                O::CustomGraphics,
+                O::BackAlleyPete, O::Clothes, O::Outfits, O::Board,
+                O::EditSkaterStyle, O::CustomGraphics, O::SlappysMerch, O::Studio,
             ],
-            Self::CustomGraphics => &[O::Graphic1, O::Graphic2, O::Graphic3, O::Graphic4],
+            Self::Outfits => &[O::OutfitSlot, O::OutfitSave, O::OutfitLoad],
+            Self::CustomGraphics => &[O::Graphic1, O::Graphic2, O::Graphic3, O::Graphic4,O::Graphic5,O::Graphic6,O::Graphic7,O::Graphic8],
             Self::GraphicSlot | Self::GraphicAdjust => &[],
             Self::LogoSources => &[O::LogoStock, O::LogoSkate3, O::LogoLocal],
             Self::LogoLocation => &[O::LogoFront, O::LogoBack, O::LogoLeft, O::LogoRight],
             Self::EditSkaterStyle => &[O::Gestures, O::EditPosture, O::EditStance],
-            Self::Gestures => &[O::EditGestureUp, O::EditGestureRight, O::EditGestureLeft, O::EditGestureDown],
+            Self::Gestures => &[O::GesturePreset, O::EditGestureUp, O::EditGestureRight, O::EditGestureLeft, O::EditGestureDown],
             Self::BackAlleyPete => &[
                 O::Gender,
                 O::Skin,
@@ -1154,11 +1615,16 @@ impl EditSkaterMenu {
             Self::Skin => &[O::SkinColourDarkness, O::PartUndo],
             Self::BodyShape => &[
                 O::BodyShapeSize, O::BodyShapeHeight, O::BodyShapeWidth, O::BodyShapeDepth,
-                O::BodyShapeHead, O::MorphingUndo,
+                O::BodyShapeHead, O::ShapeShoulders, O::ShapeLeftArm, O::ShapeRightArm, O::ShapeLeftThigh, O::ShapeRightThigh, O::ShapeMuscle, O::MorphingUndo, O::RestoreBodyDefaults,
             ],
             Self::Hair => &[O::HairStyle, O::HatHairs, O::HairColour, O::PartUndo],
             Self::FacialHair => &[O::FacialHairStyle, O::PartUndo],
             Self::FaceMod => &[O::Eyes, O::Brow, O::Nose, O::Jaw, O::Mouth, O::Chin],
+            Self::FaceDetails => &[O::Freckles, O::Eyeliner, O::FacePaint, O::SecondIris, O::Brows, O::Blush, O::LipTint, O::Stubble, O::Moustache, O::Goatee, O::Sideburns, O::EyeShadow, O::PartUndo],
+            Self::EarStretch => &[O::GaugeSize, O::GaugeStyle],
+            Self::Underwear => &[O::UnderwearStyle],
+            Self::Belts => &[O::BeltCut, O::BeltStyle],
+            Self::Buckles => &[O::BuckleClassic],
             Self::Eyes => &[
                 O::EyesColour,
                 O::EyesRotation,
@@ -1188,7 +1654,7 @@ impl EditSkaterMenu {
             Self::Filters => &[],
             Self::BrandFilters => &[],
             Self::MerchandisePools => &[O::Skate2Merchandise, O::Skate3Merchandise],
-            Self::Board => &[O::EditTrucks, O::EditWheels, O::BoardLength, O::BoardWidth],
+            Self::Board => &[O::Boards, O::Grips, O::Trucks, O::Wheels, O::DeckShape, O::DeckWear, O::EditTrucks, O::EditWheels, O::BoardLength, O::BoardWidth],
             Self::Skate3Physics => &[O::Skate3Posture, O::Skate3Style, O::Skate3Trucks, O::Skate3Wheels],
             Self::HairPools => &[O::Skate2Hair, O::Skate3Hair],
         }
@@ -1285,8 +1751,12 @@ pub struct EditSkaterController {
     pub skate3_merchandise: bool,
     /// PC port: the Merchandise Pools row last chosen: Slappy's lists Skate 3's clothing.
     pub skate3_pool: bool,
+    pub skate1_merchandise: bool,
     pub skate2_beta_merchandise: bool,
+    pub skate1_pool: bool,
     pub skate2_beta_pool: bool,
+    pub skate2_npc_merchandise: bool,
+    pub skate2_npc_pool: bool,
     pub skate3_beta_merchandise: bool,
     pub skate3_beta_pool: bool,
     /// PC port: Skate 3 data is linked, so the style menu ends with the Gesture Set, Style and
@@ -1318,8 +1788,12 @@ impl Default for EditSkaterController {
             receipt_pending: false,
             skate3_merchandise: false,
             skate3_pool: false,
+            skate1_merchandise: false,
             skate2_beta_merchandise: false,
+            skate1_pool: false,
             skate2_beta_pool: false,
+            skate2_npc_merchandise: false,
+            skate2_npc_pool: false,
             skate3_beta_merchandise: false,
             skate3_beta_pool: false,
             skate3_gestures: false,
@@ -1332,11 +1806,12 @@ impl Default for EditSkaterController {
 /// The options `FrontEndState_CaC::ReceiveInput` 0x8268d818 adjusts on AptLeft and AptRight,
 /// sounding core_nav_left or core_nav_right. Colour rows adjust only in a type 3 (morph) menu.
 fn native_adjust(menu: EditSkaterMenu, option: EditSkaterOption) -> bool {
+    if crate::unlimited_animations::trick_styles::row(option).is_some() {return true;}
     use EditSkaterOption as O;
     matches!(
         option,
         O::EditTrucks
-            | O::GestureSet
+            | O::GesturePreset | O::GestureSet
             | O::IdleAnimation
             | O::FacialAnimation
             | O::Skate3Style
@@ -1353,12 +1828,20 @@ fn native_adjust(menu: EditSkaterMenu, option: EditSkaterOption) -> bool {
             | O::SkinTone
             | O::HairStyle
             | O::HatHairs
+            | O::FemaleModel
             | O::BoardLength
             | O::BoardWidth
             | O::FacialHairStyle
             | O::BrowStyle
             | O::EthnicityPresets
             | O::WearStylesStyle
+            | O::Freckles | O::FaceScar | O::Eyeliner | O::FacePaint
+            | O::GripPattern | O::PlyColour | O::BoltColour | O::GaugeStyle | O::GaugeSize
+            | O::SecondIris | O::Brows | O::Blush | O::LipTint | O::GripArt | O::BoltHead | O::FrontLeftWheel | O::FrontRightWheel | O::RearLeftWheel | O::RearRightWheel | O::WalkBank | O::RunBank | O::RestBank
+            | O::DeckWear | O::UndershirtTint
+            | O::ShirtFit | O::ChainLayer | O::Zipper | O::LeftSleeve | O::RightSleeve | O::EyeShadow | O::Moustache | O::Goatee | O::Sideburns
+            | O::RunMount | O::AirMount | O::DeckShape | O::Stubble
+            | O::Studio | O::OutfitSlot | O::WaistHeight | O::UnderwearStyle | O::LeftCuff | O::RightCuff | O::BeltStyle | O::BeltCut
     ) || option.body_scale().is_some() || menu.movie_mode() == "morph" && option.definition().kind == "color"
 }
 impl EditSkaterController {
@@ -1424,6 +1907,9 @@ impl EditSkaterController {
         EditSkaterAction::EnterMenu(self.menu())
     }
 
+    pub(crate) fn pooled_grid(&self) -> bool {
+        self.stack.contains(&EditSkaterMenu::Slappys) || self.stack.contains(&EditSkaterMenu::Accessories)
+    }
     pub(crate) fn turn_scope(&self) -> &[EditSkaterMenu] {
         let end = self.stack.iter().position(|menu| matches!(menu, EditSkaterMenu::PartThumbnails | EditSkaterMenu::TattooThumbnails))
             .map_or(self.stack.len(), |index| index + 1);
@@ -1446,35 +1932,67 @@ impl EditSkaterController {
             if self.skate2_beta_merchandise {
                 options.insert(1, EditSkaterOption::Skate2BetaMerchandise);
             }
+            if self.skate2_npc_merchandise {
+                options.insert(1 + usize::from(self.skate2_beta_merchandise), EditSkaterOption::Skate2NpcMerchandise);
+            }
+            if self.skate1_merchandise {
+                options.push(EditSkaterOption::Skate1Merchandise);
+            }
             if self.skate3_beta_merchandise {
                 options.push(EditSkaterOption::Skate3BetaMerchandise);
             }
-            self.indices[menu as usize] = self.indices[menu as usize].min(options.len() - 1);
+        }
+        if menu == EditSkaterMenu::Skateboards {
+            use EditSkaterOption as O;
+            let mut sources = vec![O::Skate2Merchandise];
+            if self.skate2_beta_merchandise {
+                sources.push(O::Skate2BetaMerchandise);
+            }
+            if self.skate3_merchandise {
+                sources.push(O::Skate3Merchandise);
+            }
+            self.set_options(sources);
+        }
+        if menu == EditSkaterMenu::Slappys && self.skate1_pool {
+            use EditSkaterOption as O;
+            self.set_options(vec![O::TShirts, O::ButtonShirts, O::Hoodies, O::Jackets, O::Sweaters, O::Legs, O::Shoes]);
         }
         if menu == EditSkaterMenu::Slappys && self.skate2_beta_pool {
             use EditSkaterOption as O;
             self.set_options(vec![
                 O::TShirts, O::ButtonShirts, O::Hoodies, O::Jackets, O::Sweaters,
-                O::Legs, O::Shoes, O::Hats, O::Skateboards, O::Piercings,
+                O::Legs, O::Underwear, O::Shoes, O::Hats,
             ]);
         }
         if menu == EditSkaterMenu::Slappys && self.skate3_beta_pool {
             self.set_options(vec![EditSkaterOption::TShirts]);
         }
-        if menu == EditSkaterMenu::Skateboards && self.skate2_beta_pool {
+        if menu == EditSkaterMenu::Slappys && self.skate2_npc_pool {
             use EditSkaterOption as O;
-            self.set_options(vec![O::Boards, O::Trucks, O::Wheels]);
+            self.set_options(vec![
+                O::Backpacks, O::Piercings, O::Rings, O::Wrist, O::Necklaces, O::Glasses,
+                O::WalletChains,
+            ]);
         }
-        if menu == EditSkaterMenu::Piercings && self.skate2_beta_pool {
-            let options = self.options().iter().copied()
-                .filter(|&option| crate::beta_piercings::Placement::from_option(option).is_some())
-                .collect();
-            self.set_options(options);
+        if menu == EditSkaterMenu::Piercings && self.stack.contains(&EditSkaterMenu::BackAlleyPete) {
+            use EditSkaterOption as O;
+            self.set_options(vec![O::PiercingEars, O::PiercingEyebrows, O::PiercingNose, O::PiercingMouth]);
+        }
+        if self.skate2_npc_pool {
+            match menu {
+                EditSkaterMenu::Piercings => self.set_options(vec![EditSkaterOption::PiercingEyebrows]),
+                EditSkaterMenu::PiercingEyebrows => self.set_options(vec![EditSkaterOption::PiercingsLB]),
+                _ => {}
+            }
         }
         if menu == EditSkaterMenu::EditSkaterStyle {
             let options = &mut self.options[menu as usize];
             if crate::unlimited_animations::installed() {
-                options.extend([EditSkaterOption::IdleAnimation, EditSkaterOption::FacialAnimation]);
+                options.extend([EditSkaterOption::IdleAnimation, EditSkaterOption::FacialAnimation, EditSkaterOption::RestBank, EditSkaterOption::WalkBank, EditSkaterOption::RunBank]);
+            }
+            options.extend(crate::unlimited_animations::trick_styles::ROWS);
+            if crate::unlimited_animations::installed() {
+                options.extend([EditSkaterOption::RunMount,EditSkaterOption::AirMount]);
             }
             if self.skate3_gestures {
                 options.push(EditSkaterOption::Skate3Physics);
@@ -1532,7 +2050,7 @@ impl EditSkaterController {
         self.indices[m] = worn_index
             .unwrap_or(self.indices[m])
             .min(count.saturating_sub(1));
-        self.windows[m] = (self.indices[m] / 3).saturating_sub(2) * 3;
+        self.windows[m] = (self.indices[m] / 4).saturating_sub(3) * 4;
         self.preview_pending = (count > 0).then_some(self.indices[m]);
         self.preview_elapsed = 0;
     }
@@ -1550,13 +2068,13 @@ impl EditSkaterController {
             // (Slappy's with a part on it) or Finish; the new career's root ignores B.
             if self.stack.len() > 1 {
                 self.sounds.push("FE_SOUND_CORE_B_BUTTON");
-                if menu == EditSkaterMenu::Slappys && self.receipt_pending {
+                if matches!(menu, EditSkaterMenu::Slappys | EditSkaterMenu::Board) && self.receipt_pending {
                     out.push(EditSkaterAction::OpenReceipt);
                     return out;
                 }
                 self.stack.pop();
                 self.enter_state(self.menu());
-                if menu == EditSkaterMenu::PartThumbnails {
+                if matches!(menu, EditSkaterMenu::PartThumbnails | EditSkaterMenu::Outfits) {
                     out.push(EditSkaterAction::ClearPreview);
                 }
                 out.push(EditSkaterAction::EnterMenu(self.menu()));
@@ -1586,6 +2104,7 @@ impl EditSkaterController {
                     out.push(self.push(EditSkaterMenu::EditSkaterMain));
                     out.push(EditSkaterAction::ClearPreview);
                 }
+                CacState::EditSkater if self.stack.contains(&EditSkaterMenu::Board) && self.receipt_pending => out.push(EditSkaterAction::OpenReceipt),
                 CacState::EditSkater if matches!(menu, EditSkaterMenu::EditSkaterStyle | EditSkaterMenu::Board | EditSkaterMenu::Gestures | EditSkaterMenu::Skate3Physics | EditSkaterMenu::CustomGraphics | EditSkaterMenu::GraphicSlot) && self.stack.len() > 1 => {
                     self.stack.pop();
                     self.enter_state(self.menu());
@@ -1602,37 +2121,37 @@ impl EditSkaterController {
             if n == 0 {
                 return out;
             }
-            // createskater OnThumb*0xec2f..0xefd0: a non-wrapping 3x3 window. UpdateInput
+            // createskater OnThumb*0xec2f..0xefd0: an expanded 4x4 window. UpdateInput
             // state 1 sounds every direction, moved or not.
             if input.up {
                 self.sounds.push("FE_SOUND_CORE_NAV_UP");
-                if self.indices[m] / 3 > 0 {
-                    self.indices[m] -= 3;
+                if self.indices[m] / 4 > 0 {
+                    self.indices[m] -= 4;
                 }
             }
             if input.down {
                 self.sounds.push("FE_SOUND_CORE_NAV_DOWN");
-                if self.indices[m] / 3 < (n - 1) / 3 {
-                    self.indices[m] = (self.indices[m] + 3).min(n - 1);
+                if self.indices[m] / 4 < (n - 1) / 4 {
+                    self.indices[m] = (self.indices[m] + 4).min(n - 1);
                 }
             }
             if input.left {
                 self.sounds.push("FE_SOUND_CORE_NAV_LEFT");
-                if self.indices[m] % 3 != 0 {
+                if self.indices[m] % 4 != 0 {
                     self.indices[m] -= 1;
                 }
             }
             if input.right {
                 self.sounds.push("FE_SOUND_CORE_NAV_RIGHT");
-                if self.indices[m] % 3 != 2 && self.indices[m] + 1 < n {
+                if self.indices[m] % 4 != 3 && self.indices[m] + 1 < n {
                     self.indices[m] += 1;
                 }
             }
             if self.indices[m] < self.windows[m] {
-                self.windows[m] -= 3;
+                self.windows[m] -= 4;
             }
-            if self.indices[m] > self.windows[m] + 8 {
-                self.windows[m] += 3;
+            if self.indices[m] > self.windows[m] + 15 {
+                self.windows[m] += 4;
             }
             if before != self.indices[m] {
                 self.preview_pending = Some(self.indices[m]);
@@ -1713,24 +2232,49 @@ impl EditSkaterController {
                 if input.select {
                     // PC port: with Skate 3 data linked, Merchandise asks which game's clothing
                     // Slappy's lists first.
+                    if menu == EditSkaterMenu::Board && matches!(option,
+                        EditSkaterOption::Boards | EditSkaterOption::Trucks | EditSkaterOption::Wheels)
+                    {
+                        self.category = Some(option);
+                        out.push(self.push(EditSkaterMenu::Skateboards));
+                        return out;
+                    }
                     let submenu = match option {
-                        EditSkaterOption::SlappysMerch if self.skate3_merchandise || self.skate2_beta_merchandise => {
+                        EditSkaterOption::Clothes => {
+                            self.skate3_pool = false;
+                            self.skate1_pool = false;
+                            self.skate2_beta_pool = false;
+                            self.skate2_npc_pool = false;
+                            self.skate3_beta_pool = false;
+                            option.definition().submenu
+                        }
+                        EditSkaterOption::SlappysMerch if self.skate1_merchandise || self.skate3_merchandise || self.skate2_beta_merchandise || self.skate2_npc_merchandise => {
                             Some(EditSkaterMenu::MerchandisePools)
                         }
                         EditSkaterOption::SlappysMerch => {
                             self.skate3_pool = false;
+                            self.skate1_pool = false;
                             self.skate2_beta_pool = false;
+                            self.skate2_npc_pool = false;
                             self.skate3_beta_pool = false;
                             option.definition().submenu
                         }
                         EditSkaterOption::Skate2Merchandise
                         | EditSkaterOption::Skate3Merchandise
+                        | EditSkaterOption::Skate1Merchandise
                         | EditSkaterOption::Skate2BetaMerchandise
+                        | EditSkaterOption::Skate2NpcMerchandise
                         | EditSkaterOption::Skate3BetaMerchandise => {
                             self.skate3_pool = matches!(option, EditSkaterOption::Skate3Merchandise | EditSkaterOption::Skate3BetaMerchandise);
+                            self.skate1_pool = option == EditSkaterOption::Skate1Merchandise;
                             self.skate2_beta_pool = option == EditSkaterOption::Skate2BetaMerchandise;
+                            self.skate2_npc_pool = option == EditSkaterOption::Skate2NpcMerchandise;
                             self.skate3_beta_pool = option == EditSkaterOption::Skate3BetaMerchandise;
-                            option.definition().submenu
+                            if menu == EditSkaterMenu::Skateboards {
+                                Some(EditSkaterMenu::PartThumbnails)
+                            } else {
+                                option.definition().submenu
+                            }
                         }
                         // PC port: with Skate 3's emo hair joined, Hair asks which game's hair
                         // styles its selector steps through first.
@@ -1749,6 +2293,9 @@ impl EditSkaterController {
                         out.push(EditSkaterAction::ActivateOption(option));
                     } else if let Some(submenu) = submenu {
                         if submenu == EditSkaterMenu::PartThumbnails {
+                            let option = if menu == EditSkaterMenu::Skateboards {
+                                self.category.expect("board source needs a part category")
+                            } else { option };
                             self.category = Some(option);
                             self.part_count = 0;
                             self.indices[submenu as usize] = 0;
@@ -1798,6 +2345,8 @@ pub enum TattooPreviewCamera {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct EditSkaterView {
+    pub studio: bool,
+    pub source_filter: Option<&'static str>,
     pub gender_confirmation: Option<usize>,
     /// `Finish`'s (`0x8268b828`) `ID_CAC_EXIT_CAC_CONFIRMATION` Yes/No popup and its option.
     pub exit_confirmation: Option<usize>,
@@ -1885,6 +2434,8 @@ pub fn clothing_slot(option: EditSkaterOption) -> Option<u8> {
         O::Wheels => 13,
         O::Necklaces => 25,
         O::Rings => 6,
+        O::Backpacks => crate::npc_accessories::BACKPACK_SLOT,
+        O::WalletChains => crate::npc_accessories::WALLET_CHAIN_SLOT,
         _ => return None,
     })
 }
@@ -1892,7 +2443,7 @@ pub fn clothing_slot(option: EditSkaterOption) -> Option<u8> {
 /// PC port: the lists whose parts take Y: the shirts' and the pants' (Apply Color) and the
 /// decks' (Edit Griptape).
 pub fn colour_filter_category(option: EditSkaterOption) -> bool {
-    matches!(clothing_slot(option), Some(11 | 15 | 23))
+    matches!(clothing_slot(option), Some(15 | 23))
 }
 
 /// UpdatePartsList82680c90 / GetParts8259d510. DLC availability is a caller fact,
@@ -1922,6 +2473,7 @@ pub fn clothing_parts(
             O::Hoodies => top == "hoody",
             O::Jackets => top == "jacket",
             O::Sweaters => top == "sweater",
+            O::Backpacks | O::WalletChains => crate::npc_accessories::label(p.model_id).is_some(),
             _ => true,
         };
         if accept {
@@ -2059,6 +2611,13 @@ impl EditSkaterOption {
             Self::BodyShapeWidth => Some(Dimension::Width),
             Self::BodyShapeDepth => Some(Dimension::Depth),
             Self::BodyShapeHead => Some(Dimension::Head),
+            Self::ShapeShoulders => Some(Dimension::Shoulders),
+            Self::ShapeLeftArm => Some(Dimension::LeftArm),
+            Self::ShapeRightArm => Some(Dimension::RightArm),
+            Self::ShapeLeftThigh => Some(Dimension::LeftThigh),
+            Self::ShapeRightThigh => Some(Dimension::RightThigh),
+            Self::ShapeMuscle => Some(Dimension::Muscle),
+
             _ => None,
         }
     }
@@ -2066,6 +2625,7 @@ impl EditSkaterOption {
     pub fn morph_key(self) -> Option<u64> {
         match self {
             Self::BodyShapeSize => Some(0xEB261B591CB399D8),
+            Self::BodyShapeThin => Some(0x5cbc_a9c1_0f9f_9361),
             Self::EyesRotation => Some(0x4DD8C79ABFFA7E4),
             Self::EyesWidth => Some(0x2219FCFA4A03AEE0),
             Self::EyesHeight => Some(0xC542298DAACD5888),
@@ -2094,24 +2654,27 @@ impl EditSkaterOption {
             Self::TShirts | Self::ButtonShirts | Self::Hoodies | Self::Jackets | Self::Sweaters => {
                 Some(0x1CDBC33D837B77BF)
             }
-            Self::Hair | Self::FacialHair | Self::FaceMod => Some(0x379CADECE541E342),
+            Self::Hair | Self::FacialHair | Self::FaceMod | Self::FaceDetails => Some(0x379CADECE541E342),
             Self::Legs => Some(0xDB2F5ED81CBD0EEB),
             Self::Shoes => Some(0xBFA91A11EC028D11),
             Self::Socks => Some(0xBFA91A11EC028D11),
             Self::Glasses => Some(0x613E62F9184DD337),
             Self::Wrist => Some(0x1B0120761B9612CB),
+            Self::Belts => Some(0x1B0120761B9612CB),
             Self::Boards => Some(0xA9A4A1C434A3E055),
             Self::Trucks | Self::Wheels => Some(0xA9A4A1C434A3E055),
 
             Self::PiercingsDEBUG => Some(0x613E62F9184DD337),
-            Self::PiercingsLE => Some(0x1D2BD97F603C84CE),
-            Self::PiercingsRE => Some(0x3D4379D38E4E834E),
+            Self::PiercingsLE | Self::LeftHelix | Self::LeftTragus | Self::LeftSecondLobe => Some(0x1D2BD97F603C84CE),
+            Self::PiercingsRE | Self::RightHelix | Self::RightTragus | Self::RightSecondLobe => Some(0x3D4379D38E4E834E),
             Self::PiercingsLB => Some(0x276832C2190BB63E),
             Self::PiercingsRB => Some(0xBC0BD0D7B560DF0F),
             Self::PiercingsLN => Some(0xFCAAF08A6FA8BE00),
-            Self::PiercingsMN => Some(0xCF2B12526927BACA),
+            Self::PiercingsMN | Self::PiercingsBridge | Self::PiercingsSeptum => Some(0xCF2B12526927BACA),
             Self::PiercingsRN => Some(0xD99E3068BF713C37),
-            Self::PiercingsLip => Some(0x3E90675C017CB7EB),
+            Self::PiercingsLip | Self::PiercingsLipBottomMiddle | Self::PiercingsLipBottomLeft
+            | Self::PiercingsLipBottomRight | Self::PiercingsLipTopLeft
+            | Self::PiercingsLipTopRight => Some(0x3E90675C017CB7EB),
             Self::Necklaces => Some(0x3D35B410F999F142),
             Self::Rings => Some(0x3EAB49A431AB6160),
             Self::Skin => Some(0xF38EB853CA514409),
@@ -2132,11 +2695,11 @@ mod tests {
     use super::*;
 
     /// PC port: Y on a part of a shirts or pants list asks for Apply Color on that row, and on
-    /// a deck for Edit Griptape, the same action; other lists, and the other menus, take no Y.
+    /// a deck the player uses the Grips row instead.
     #[test]
     fn y_on_a_shirts_or_pants_part_applies_colour() {
         use EditSkaterOption as O;
-        for (option, applies) in [(O::TShirts, true), (O::Hoodies, true), (O::Legs, true), (O::Boards, true), (O::Trucks, false), (O::Shoes, false), (O::Hats, false)] {
+        for (option, applies) in [(O::TShirts, true), (O::Hoodies, true), (O::Legs, true), (O::Boards, false), (O::Trucks, false), (O::Shoes, false), (O::Hats, false)] {
             let mut controller = EditSkaterController::default();
             controller.open(false);
             controller.category = Some(option);

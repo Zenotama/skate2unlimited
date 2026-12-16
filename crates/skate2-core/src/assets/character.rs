@@ -69,6 +69,8 @@ impl std::error::Error for CharacterSkinningError {}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct CharacterScene {
+    /// Normalized retail Size offset used by generated and fitted hip surfaces.
+    pub waist_size: f32,
     pub customizations: Option<skate2_formats::recipe::CharacterCustomizations>,
     pub schema_name: String,
     pub category: u32,
@@ -546,6 +548,7 @@ mod tests {
     #[test]
     fn counts_owned_component_lod_and_skeleton_graph() {
         let scene = CharacterScene {
+            waist_size: 0.,
             customizations: None,
             schema_name: "tutorial_male".to_owned(),
             category: 0,
@@ -668,6 +671,7 @@ mod tests {
             visual_indicators: Vec::new(),
         };
         let scene = CharacterScene {
+            waist_size: 0.,
             customizations: None,
             schema_name: "test".to_owned(),
             category: 0,
@@ -769,6 +773,7 @@ mod tests {
         // RwHash32 "OuterTorso" 0x09410273 < "Pants" 0x4dbff91d, so Pants
         // is written last although the recipe lists it first.
         let scene = CharacterScene {
+            waist_size: 0.,
             customizations: None,
             schema_name: "test".to_owned(),
             category: 0,
@@ -793,6 +798,7 @@ mod tests {
     #[test]
     fn a_removed_component_neither_skins_nor_fills_its_bones() {
         let scene = CharacterScene {
+            waist_size: 0.,
             customizations: None,
             schema_name: "test".to_owned(),
             category: 0,
@@ -826,6 +832,7 @@ mod tests {
             component
         };
         let scene = Arc::new(CharacterScene {
+            waist_size: 0.,
             customizations: None,
             schema_name: "test".to_owned(),
             category: 0,

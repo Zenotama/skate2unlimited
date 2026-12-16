@@ -1,4 +1,4 @@
-//! The original four retail save slots and the ASI's 256 by 128 BC3 canvas.
+//! Four retail graphics slots with a high-resolution PC companion payload.
 use std::{collections::HashMap, path::Path, sync::{Arc, OnceLock, RwLock}};
 use skate2_formats::{
     material::{LinearTextureLevel, PIXEL_FORMAT_A8R8G8B8, TextureEndian},
@@ -15,12 +15,15 @@ pub(crate) mod garment;
 pub(crate) mod placement;
 mod sharing;
 
-pub const COUNT: usize = 4;
+const RETAIL:usize=4;
+pub const COUNT: usize = 8;
 pub const WIDTH: usize = canvas::WIDTH;
 pub const HEIGHT: usize = canvas::HEIGHT;
 const LEGACY_EDGE: usize = 128;
 const CAPACITY: usize = 86_016;
 const LEAF: &str = "CACBackEnd::Data";
+const HIGH_RES_SAVABLE: &str = "SK82_PC";
+const HIGH_RES_LEAF: &str = "UnlimitedCustomGraphics";
 const LOCAL: &str = "customgraphics://local/";
 const SKATE3_ROOT: &str = "customgraphics://skate3/";
 static STOCK_LOGOS: OnceLock<HashMap<u64, u64>> = OnceLock::new();
@@ -87,8 +90,9 @@ pub(crate) fn stock_logo_texture(material: u64) -> Option<u64> {
 
 pub(crate) const MATERIALS: [u64; COUNT] = [
     0x0000_58c7_03e3_87e5, 0x0000_58c9_03e3_87e5, 0x0000_58ca_03e3_87e5, 0x0000_58d8_03e3_87e5,
+    0x0000_58c7_03e3_87e5, 0x0000_58c9_03e3_87e5, 0x0000_58ca_03e3_87e5, 0x0000_58d8_03e3_87e5,
 ];
-const TEXTURES: [u64; COUNT] = [
+const TEXTURES: [u64; RETAIL] = [
     0x0000_6f56_03e3_87e6, 0x0000_6f58_03e3_87e6, 0x0000_6f59_03e3_87e6, 0x0000_6f67_03e3_87e6,
 ];
 
@@ -116,10 +120,24 @@ fn tuples(index: usize) -> std::ops::Range<usize> {
 
 pub(crate) fn load(profile: &SkaterProfile) -> std::result::Result<Slots, ProfileError> {
     let leaf = profile.leaf("CAC", LEAF)?;
+    let high_res = profile.leaf(HIGH_RES_SAVABLE, HIGH_RES_LEAF)?;
     Ok(std::array::from_fn(|index| {
+        if index>=RETAIL{
+            let data=high_res.as_ref().filter(|leaf|leaf.version==1)?.tuples.get(index)?;
+            if data.len()!=WIDTH*HEIGHT{return None}
+            return canvas::decode_blocks(WIDTH,HEIGHT,data.clone()).map(Arc::new);
+        }
         let row = leaf.as_ref()?.tuples.get(tuples(index))?;
         let byte_count = u32::from_be_bytes(row[1].as_slice().try_into().ok()?) as usize;
-        canvas::decode(row[0].get(..byte_count)?).map(Arc::new)
+        let native = row[0].get(..byte_count)?;
+        let high_res = high_res.as_ref().filter(|leaf| leaf.version == 1)
+            .and_then(|leaf| leaf.tuples.get(index))
+            .and_then(|bytes| bytes.split_at_checked(4))
+            .filter(|(fingerprint, blocks)| {
+                *fingerprint == skate2_formats::big::djb2(native).to_le_bytes() && blocks.len() == WIDTH * HEIGHT
+            })
+            .and_then(|(_, blocks)| canvas::decode_blocks(WIDTH, HEIGHT, blocks.to_vec()));
+        high_res.or_else(|| canvas::decode(native)).map(Arc::new)
     }))
 }
 
@@ -130,6 +148,20 @@ pub(crate) fn write(profile: &mut SkaterProfile, index: usize, image: Option<&Im
     let mut leaf = profile.leaf("CAC", LEAF)?.ok_or(ProfileError("create and save a skater first"))?;
     if leaf.version != 7 || leaf.tuples.get(2).map(Vec::as_slice) != Some(&[0, 0, 0, 2]) {
         return Err(ProfileError("unexpected custom graphics leaf version"));
+    }
+    let mut large = profile.leaf(HIGH_RES_SAVABLE, HIGH_RES_LEAF)?
+        .filter(|leaf| leaf.version == 1 && (RETAIL..=COUNT).contains(&leaf.tuples.len()))
+        .map_or_else(|| vec![vec![0]; COUNT], |leaf| leaf.tuples);
+    large.resize(COUNT,vec![0]);
+    large[index] = vec![0];
+    // The retail profile layout stays byte-for-byte compatible. Extra images
+    // belong exclusively to the PC leaf and reuse a retail stamp material.
+    if index>=RETAIL{
+        if let Some(image)=image{
+            if (image.width,image.height,image.pixels.len())!=(WIDTH,HEIGHT,WIDTH*HEIGHT){return Err(ProfileError("invalid graphic dimensions"))}
+            large[index]=blocks::blocks(image).into_iter().collect();
+        }
+        return profile.set_leaf(HIGH_RES_SAVABLE,&["CAC"],HIGH_RES_LEAF,1,&large);
     }
     let row = leaf.tuples.get_mut(tuples(index)).ok_or(ProfileError("missing custom graphics slot"))?;
     if row.iter().map(Vec::len).ne([CAPACITY, 4, 256]) {
@@ -142,13 +174,18 @@ pub(crate) fn write(profile: &mut SkaterProfile, index: usize, image: Option<&Im
         if (image.width, image.height) != (WIDTH, HEIGHT) || image.pixels.len() != WIDTH * HEIGHT {
             return Err(ProfileError("invalid imported graphic dimensions"));
         }
-        let bytes = canvas::encode(image);
+        let bytes = canvas::encode_native(image);
+        let mut pixels = Vec::with_capacity(4 + WIDTH * HEIGHT);
+        pixels.extend_from_slice(&skate2_formats::big::djb2(&bytes).to_le_bytes());
+        pixels.extend(blocks::blocks(image));
+        large[index] = pixels;
         row[0].get_mut(..bytes.len()).ok_or(ProfileError("graphic too large for save slot"))?.copy_from_slice(&bytes);
         row[1].copy_from_slice(&(bytes.len() as u32).to_be_bytes());
         let path = local_path(index);
         row[2][..path.len()].copy_from_slice(path.as_bytes());
     }
-    profile.set_leaf("CAC", &[], LEAF, 7, &leaf.tuples)
+    profile.set_leaf("CAC", &[], LEAF, 7, &leaf.tuples)?;
+    profile.set_leaf(HIGH_RES_SAVABLE, &["CAC"], HIGH_RES_LEAF, 1, &large)
 }
 
 pub(crate) fn local_path(index: usize) -> String {
@@ -210,8 +247,30 @@ pub(crate) fn pack_artwork(custom: &mut CharacterCustomizations, index: usize, i
     sharing::put(custom, index, image);
 }
 
+pub(crate) const GRIP_ART:u64=u64::from_le_bytes(*b"GripSlot");
+fn add_grip_art(scene:&mut crate::character::CharacterScene) {
+    use crate::{character::CharacterTextureAsset,texture::NativeTexture,appearance_finish::Finish};
+    use skate2_formats::material::TextureType;
+    let Some(custom)=&scene.customizations else{return};
+    let step=Finish::GripArt.read(&custom.colours,custom.is_male).1;
+    if step==0{return}
+    let slot=(step as usize-1)%COUNT;
+    let Some(image)=loaded_slots()[slot].clone() else{return};
+    let mut texture=NativeTexture{
+        dictionary_index:0,guid:GRIP_ART,name:"Grip print".into(),
+        texture_type:TextureType::TwoDimensional,endian:TextureEndian::None,
+        width:0,height:0,depth:1,mip_levels:1,pixel_format:PIXEL_FORMAT_A8R8G8B8,
+        packed_mips:false,mip_data_offset:0,encoded_data:Vec::new(),linear_levels:Vec::new()
+    };
+    replace_texture(&mut texture,(*image).clone());
+    scene.textures.push(CharacterTextureAsset{
+        source_asset_id:GRIP_ART,loaded_asset_id:GRIP_ART,entry_path:"Grip print".into(),texture
+    });
+}
+
 /// Install a private texture decoded from the recipe, with its authored alias intact.
 pub(crate) fn apply_to_scene(scene: &mut crate::character::CharacterScene) {
+    add_grip_art(scene);
     let Some(custom) = scene.customizations.as_mut() else { return };
     let references: [bool; COUNT] = std::array::from_fn(|i| custom.stamps.iter().any(|stamp| references_slot(stamp, i)));
     if !references.into_iter().any(|present| present) {

@@ -863,6 +863,8 @@ impl EditSkaterAnimation {
 /// Play the authored low-speed strong push cycles in place. The gameplay
 /// bank's body and board bones map to the room's full body, hands and face rig.
 struct PushPreview {
+    foot: Option<skate2_formats::andale::AndaleDatabase>,
+    october: Option<skate2_formats::andale::AndaleDatabase>,
     bank: skate2_formats::andale::AndaleDatabase,
     bind: Vec<skate2_formats::andale::AndaleSqt>,
     bone_map: Vec<(usize, usize)>,
@@ -898,7 +900,12 @@ impl PushPreview {
             .ok_or_else(|| format!("push bank has no {name} bone"));
         let hips = bone("hips")?;
         let deck = bone("skateboard_root")?;
-        Ok(Self { bank, bind, bone_map, clips, hips, deck, time: 0.0 })
+        let foot = mounts.read_path("data/anim/OffBoard.abin").ok()
+            .and_then(|bytes| AndaleDatabase::parse(&bytes).ok());
+        let october=crate::unlimited_animations::pack()
+            .and_then(|pack|pack.read_path("data/anim/OffBoard.abin").ok())
+            .and_then(|bytes|AndaleDatabase::parse(&bytes).ok());
+        Ok(Self { october, foot, bank, bind, bone_map, clips, hips, deck, time: 0.0 })
     }
 
     fn pose(
@@ -911,21 +918,60 @@ impl PushPreview {
             actor_animation_construction::initialization::body_dispatch::tree_commands::{numeric, sample},
             actor_face_playback::tree_database::clip_fetch::timing::frame_pair,
         };
-        let clips = self.clips[style - 3].map(|index| &self.bank.clips[index]);
-        let durations = clips.map(|clip| clip.duration_seconds() / clip.base_speed);
-        let duration = durations.iter().sum::<f32>();
-        self.time = (self.time + dt.clamp(0.0, 0.1)).rem_euclid(duration);
-        let (clip, time) = if self.time < durations[0] {
-            (clips[0], self.time)
+        let mut cycle = Vec::with_capacity(6);
+        let (bank, rate) = if let Some(names)=crate::unlimited_animations::trick_styles::clips(style) {
+            for name in names.split_ascii_whitespace() {
+                let Some(c)=self.bank.clips.iter().find(|c|c.name.eq_ignore_ascii_case(name)) else { return Ok(room.to_vec()) };
+                cycle.push(c);
+            }
+            (&self.bank,0.78)
+        } else if (20..24).contains(&style) {
+            let reference=if style%2==1 {&self.october} else {&self.foot};
+            let Some(bank)=reference else {return Ok(room.to_vec())};
+            let pair=if style>=22 {["ofb_mount_air_jlf_bs","ofb_mount_air_jrf_bs"]} else {["ofb_mount_run_0_from_lf","ofb_mount_run_0_from_rf"]};
+            for name in pair {
+                let Some(clip)=bank.clips.iter().find(|c|c.name.eq_ignore_ascii_case(name)) else {return Ok(room.to_vec())};
+                cycle.push(clip);
+            }
+            (bank,0.55)
+        } else if style >= 10 {
+            let Some(bank) = &self.foot else { return Ok(room.to_vec()) };
+            let speed = (style-10)%3;
+            let rate = if style >= 16 {
+                cycle.extend(bank.clips.iter().find(|c| c.name.eq_ignore_ascii_case("ofb_idle_0_cyc")));
+                [1.,0.72,1.22][speed]
+            } else {
+                let pace = if style < 13 { "slow" } else { "0" };
+                for step in ["cpr_1","par_1","ar_1","cpl_2","pal_2","al_2"] {
+                    let name = format!("{step}_cyc_ofb_run_{pace}_board");
+                    let Some(clip)=bank.clips.iter().find(|c| c.name.eq_ignore_ascii_case(&name))
+                        else { return Ok(room.to_vec()) };
+                    cycle.push(clip);
+                }
+                if style < 13 { [1.,0.76,1.18][speed] } else { [1.,1.19,0.84][speed] }
+            };
+            (bank, rate)
         } else {
-            (clips[1], self.time - durations[0])
+            cycle.extend(self.clips[style - 3].map(|index| &self.bank.clips[index]));
+            (&self.bank, 1.)
         };
+        let duration = cycle.iter().map(|c| c.duration_seconds()/c.base_speed).sum::<f32>();
+        if !duration.is_finite() || duration<=0. {return Ok(room.to_vec())}
+        self.time = (self.time + rate*dt.clamp(0.,0.1)).rem_euclid(duration);
+        let mut time = self.time;
+        let mut clip = cycle[0];
+        for c in cycle {
+            clip=c;
+            let length=c.duration_seconds()/c.base_speed;
+            if time < length {break}
+            time-=length;
+        }
         let pair = frame_pair(time * clip.base_speed, clip.frames_per_second, clip.frame_count, true, 0.5)
             .map_err(|error| error.to_string())?;
         let mut body = self.bind.clone();
         for part in &clip.parts {
             let part_index = ((part.header >> 1) & 31) as usize;
-            let range = self.bank.hierarchy.parts.get(part_index).ok_or("push clip part is outside its rig")?;
+            let range = bank.hierarchy.parts.get(part_index).ok_or("push clip part is outside its rig")?;
             let start = range.bone_offset as usize;
             let end = start + range.bone_count as usize;
             let target = body.get_mut(start..end).ok_or("push clip part is outside the bind pose")?;
