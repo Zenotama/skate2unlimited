@@ -496,7 +496,7 @@ struct PartyState {
 /// The career branch of `StateLoading::StartChallengeState8274f800`, entered after map
 /// travel, followed by `WorldPrepareState8274f668`'s six rendered frames under the cover.
 enum MapChallengeLoad {
-    Teleport { key: u64 },
+    Teleport { key: u64, set_spawn_marker: bool },
     StartChallenge { key: u64, ready_updates: u32 },
     WorldPrepare { rendered_frames: u32 },
 }
@@ -1750,7 +1750,7 @@ impl CareerSession {
     pub(super) fn prepare_start_challenge_travel(&mut self, key: u64) -> Option<[f32; 16]> {
         let transform = self.challenge_teleport_transform(key)?;
         self.system.start_challenge_during_load();
-        self.map_challenge_load = Some(MapChallengeLoad::Teleport { key });
+        self.map_challenge_load = Some(MapChallengeLoad::Teleport { key, set_spawn_marker: false });
         Some(transform)
     }
 
@@ -1762,7 +1762,10 @@ impl CareerSession {
         }
         let transform = self.challenge_teleport_transform(key)?;
         if self.system.prepare_map_challenge(key, retry) {
-            self.map_challenge_load = Some(MapChallengeLoad::Teleport { key });
+            let world = self.system.world();
+            let set_spawn_marker = world.activities.find(key).is_some_and(|activity|
+                crate::challenge::signup::is_own_the_spot(world, activity));
+            self.map_challenge_load = Some(MapChallengeLoad::Teleport { key, set_spawn_marker });
         }
         Some(transform)
     }
@@ -1770,7 +1773,7 @@ impl CareerSession {
     /// The host's queued teleport has reached physics and presentation. Keep the cover for
     /// `StartChallengeState`; ordinary map teleports can reveal immediately.
     pub(super) fn map_challenge_teleport_complete(&mut self) -> bool {
-        if let Some(MapChallengeLoad::Teleport { key }) = self.map_challenge_load {
+        if let Some(MapChallengeLoad::Teleport { key, .. }) = self.map_challenge_load {
             self.map_challenge_load = Some(MapChallengeLoad::StartChallenge { key, ready_updates: 0 });
             true
         } else {
@@ -1780,6 +1783,10 @@ impl CareerSession {
 
     pub(super) fn map_challenge_loading(&self) -> bool {
         self.map_challenge_load.is_some()
+    }
+
+    pub(super) fn map_spot_spawn_pending(&self) -> bool {
+        matches!(self.map_challenge_load, Some(MapChallengeLoad::Teleport { set_spawn_marker: true, .. }))
     }
 
     fn start_loaded_map_challenge(&mut self) -> Result<(), SelectedLiveError> {
@@ -3431,11 +3438,9 @@ impl<T, C> SelectedLiveSession<T, C> {
                     owners.services.skaters.backend().grant_achievement(achievement as usize,time_delay as u32).map_err(error)?;
                 }
                 Output::OpenHomResults => {
-                    let seconds=self.inner.player.as_ref().ok_or_else(||error("HoM player absent"))?
-                        .selected.owners.cvars.try_hom_animation_time().map_err(error)?;
-                    career.hud.hom_results=Some(crate::challenge::hom_results::view(career.system.world(),seconds));
-                    career.hom_results_ready=false;
-                    if career.pausing.last()!=Some(&PausingState::HomResults) {career.pausing.push(PausingState::HomResults);}
+                    // Consume Continue without opening a modal or pausing the ragdoll.
+                    career.system.post(Event::HudContinue);
+                    crate::challenge::hom_results::continue_results(career.system.world_mut());
                 }
                 Output::OpenPhotoSelection { count } => career.open_photo_selection(count),
                 Output::EnterRealTime => career.nis.enter_real_time(),
@@ -3888,6 +3893,15 @@ impl<T, C> SelectedLiveSession<T, C> {
 
     /// Diagnostics: the first skater's deck body given `velocity` before the solve.
     pub fn diagnostic_set_board_velocity(&mut self, velocity: [f32; 3]) -> bool {
+        #[cfg(feature = "skate3-runtime")]
+        if let Some(actor) = self.inner.player.as_ref().and_then(|p|p.selected.actor.as_ref())
+            && let Ok(physical) = actor.cached_physical_allocation()
+            && let Ok(mut mode) = physical.owner().skate3.lock()
+            && let Some(player) = mode.as_mut()
+        {
+            player.diagnostic_board_velocity(velocity);
+            return true;
+        }
         let Some(world) = self.inner.world.as_ref() else { return false };
         let Ok(mut world) = world.world.lock() else { return false };
         world.try_diagnostic_deck_velocity(0, velocity).is_ok()

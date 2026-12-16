@@ -118,6 +118,7 @@ pub struct MapImage {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MapMenuSnapshot {
+    pub cursor: Option<super::city_map::Cursor>,
     pub visible: bool,
     pub category: MapCategory,
     pub selected: usize,
@@ -207,7 +208,7 @@ pub enum MapMenuAction {
 
 #[derive(Clone, Debug, Default)]
 pub struct MapMenuController {
-    state: MapMenuSnapshot,
+    pub(crate) state: MapMenuSnapshot,
     history: Vec<(MapCategory, usize)>,
     location_selection: usize,
     /// The `FE_SOUND_*` globals the menu pickers played, in order.

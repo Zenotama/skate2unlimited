@@ -199,12 +199,89 @@ pub fn decode_resident_geometry(
     Ok(result)
 }
 
+/// PC alternate physics only. The native topology pass needs every primitive, but a
+/// collapsed face has no contact plane for Skate 3. Compact both streams together
+/// before either the initial scene or a streamed terrain cache takes its ranges.
+fn omit_collapsed_faces(
+    triangles: &mut Vec<MeshTriangle>,
+    features: &mut Vec<ResidentGroundFeatures>,
+) {
+    assert_eq!(triangles.len(), features.len());
+    let mut write = 0;
+    for read in 0..triangles.len() {
+        let [a, b, c] = triangles[read].vertices;
+        let u: [f32; 3] = std::array::from_fn(|i| b[i] - a[i]);
+        let v: [f32; 3] = std::array::from_fn(|i| c[i] - a[i]);
+        // Match triangle_from_volume's fused cross product exactly. A repeated
+        // endpoint can also have a rounding residual but always has a zero edge.
+        let collapsed = b == c || [
+            (-u[2]).mul_add(v[1], u[1] * v[2]),
+            (-u[0]).mul_add(v[2], u[2] * v[0]),
+            (-u[1]).mul_add(v[0], u[0] * v[1]),
+        ] == [0.; 3];
+        if collapsed
+            && triangles[read].vertices.iter().flatten().all(|v| v.is_finite())
+            && features[read].edge_cosines.iter().all(|v| v.is_finite())
+        {
+            continue;
+        }
+        if write != read {
+            triangles.swap(write, read);
+            features.swap(write, read);
+        }
+        write += 1;
+    }
+    triangles.truncate(write);
+    features.truncate(write);
+}
+
+#[cfg(test)]
+mod collapsed_face_tests {
+    use super::*;
+
+    #[test]
+    fn streamed_faces_keep_native_order_materials_and_features() {
+        let a = [1., 2., 3.];
+        let b = [2., 3., 4.];
+        let c = [3., 4., 5.];
+        let thin = [3., 4., 5.000001];
+        let mut triangles = [
+            [a, b, c], [a, b, thin], [a, a, c], [a, c, b],
+            [c, a, thin], [a, b, b], [a, b, a],
+        ].into_iter().enumerate().map(|(i, vertices)| MeshTriangle {
+            cluster_index: 2,
+            unit_stream_offset: i,
+            vertices,
+            group_id: None,
+            surface_id: Some(i as u16),
+        }).collect::<Vec<_>>();
+        let mut features = (0..triangles.len()).map(|i| ResidentGroundFeatures {
+            flags: i as u32,
+            edge_cosines: [i as f32 / 10.; 3],
+        }).collect::<Vec<_>>();
+        let expected = [features[1], features[4]];
+        omit_collapsed_faces(&mut triangles, &mut features);
+        assert_eq!(features, expected);
+        assert_eq!(triangles.len(), 2);
+        assert_eq!(triangles[0].surface_id, Some(1));
+        assert_eq!(triangles[1].surface_id, Some(4));
+
+        // Bad input must still reach the host's validation.
+        triangles[0].vertices = [a, b, b];
+        features[0].edge_cosines[0] = f32::NAN;
+        triangles[1].vertices = [[f32::INFINITY; 3], b, b];
+        omit_collapsed_faces(&mut triangles, &mut features);
+        assert_eq!(triangles.len(), 2);
+        assert_eq!(features.len(), 2);
+    }
+}
+
 /// One slot's triangles and contact features, in native KD order.
 fn decode_job(job: &ResidentGroundJob) -> Result<ResidentGroundGeometry, ResidentGroundExportError> {
     let &(minimum, maximum) = job.bounds.as_ref().map_err(Clone::clone)?;
     let mesh = &job.owner.asset().collision.meshes[job.slot.mesh_index];
     let triangle_start = std::time::Instant::now();
-    let triangles = mesh_trajectory_triangles_in_native_order(
+    let mut triangles = mesh_trajectory_triangles_in_native_order(
         mesh,
         &job.triangle_decode,
         minimum,
@@ -217,7 +294,17 @@ fn decode_job(job: &ResidentGroundJob) -> Result<ResidentGroundGeometry, Residen
     let decoded = job.triangle_decode.get()
         .expect("successful triangle export initializes its decode")
         .as_ref().map_err(Clone::clone)?;
-    let features = native_features(mesh, decoded, &triangles)?;
+    let mut features = native_features(mesh, decoded, &triangles)?;
+    let original = triangles.len();
+    omit_collapsed_faces(&mut triangles, &mut features);
+    if original != triangles.len() {
+        let omitted = original - triangles.len();
+        crate::diagnostics::test_log::event("skate3_ground_collapsed", format_args!(
+            "slot={:?} omitted={omitted} total={original}", job.slot));
+        if std::env::var_os("SKATE2_TRACE_TIME_TRAVEL").is_some() {
+            eprintln!("Skate 3 terrain {:?}: omitted {omitted} collapsed faces of {original}", job.slot);
+        }
+    }
     let features_ms = features_start.elapsed().as_secs_f64() * 1000.;
     crate::diagnostics::test_log::event("skate3_ground_mesh_decode", format_args!(
         "slot={:?} triangles={} triangle_ms={triangle_ms:.3} features_ms={features_ms:.3}",

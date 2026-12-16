@@ -46,6 +46,8 @@ use std::{
 pub mod dlc;
 #[path = "skate3_beta_wardrobe.rs"]
 mod beta_wardrobe;
+#[path = "skate3_marquees.rs"]
+pub(crate) mod marquees;
 
 /// Skate 2's head under Skate 3's tops.
 #[path = "skate3_head_fit.rs"]
@@ -145,8 +147,8 @@ const SCENE_ARCHIVE: &str = "data\\big\\scene.big";
 /// The part slots whose Skate 3 parts join Skate 2's: the clothing, accessory and board slots
 /// Slappy's categories list, the inner torsos its shirts layer over, the arm and leg models its
 /// shirts and pants require, and the hair slot, of whose parts only [`JOINED_HAIR_STYLES`] join.
-/// Skate 3's bodies, heads and faces stay out of Back Alley Pete's.
-const MERCHANDISE_SLOTS: [u8; 16] = [0, 1, 2, 5, 6, 11, 12, 13, 15, 17, 18, 20, 21, 22, 23, 25];
+/// Female heads and eyes are included for the optional retail body.
+const MERCHANDISE_SLOTS: [u8; 18] = [0, 1, 2, 3, 5, 6, 9, 11, 12, 13, 15, 17, 18, 20, 21, 22, 23, 25];
 /// The hair slot (`Hair`, one of [`MERCHANDISE_SLOTS`]), and `HairStyle` among a part's string
 /// indices.
 const HAIR_SLOT: u8 = 2;
@@ -156,6 +158,10 @@ const HAIR_STYLE: usize = 17;
 /// hair does not. Each joins with its hat model (`HairModelType` hat), which a hat that needs hat
 /// hair swaps in as it swaps Skate 2's.
 const JOINED_HAIR_STYLES: [&str; 2] = ["emo short", "emo long"];
+
+pub(crate) fn fits_skate2_head(db: &CacPartDb, part: &CacPart) -> bool {
+    db.string(part.attributes[HAIR_STYLE]).is_ok_and(|style| JOINED_HAIR_STYLES.contains(&style))
+}
 
 /// `Attrib::Gen::fe_locations` and `render_locations` (the same keys as Skate 2's).
 const FE_LOCATIONS: u64 = 0xddcd_6bc2_3255_e508;
@@ -502,6 +508,7 @@ pub struct Skate3Data {
     pub db: Arc<AttribDb>,
     /// Skate 3's English strings by `StringHash`.
     pub strings: HashMap<u32, String>,
+    marquees: Vec<marquees::Marquee>,
     pub districts: Vec<District>,
     /// The online games at the districts.
     pub online: Vec<OnlineSpot>,
@@ -509,6 +516,7 @@ pub struct Skate3Data {
     locators: HashMap<u32, [f32; 16]>,
     /// Skate 3's clothing database.
     clothing: Option<Arc<CacPartDb>>,
+    female_morph_vault: std::sync::OnceLock<Result<Arc<crate::attribute_runtime::AttributeRuntimeVault>, String>>,
     beta_wardrobe: beta_wardrobe::Wardrobe,
     /// The local data's shared records ([`LOCAL_DATA_FRAMEWORK`] and the packs' frameworks),
     /// sorted: what a game's local data inherits, which only a graph game's graft reads.
@@ -834,7 +842,7 @@ impl Skate3Data {
         for relative in [DATABASE_ARCHIVE, BOOT_ARCHIVE] {
             mounts.push(open(&archive(root, relative))?);
         }
-        for optional in [CLOTHING_ARCHIVE, LOAD_ARCHIVE, THUMBNAIL_ARCHIVE] {
+        for optional in [CLOTHING_ARCHIVE, LOAD_ARCHIVE, THUMBNAIL_ARCHIVE, "data\\content\\marquee.big"] {
             let path = archive(root, optional);
             if skate2_formats::host_path::is_file(&skate2_formats::host_path::on_disk(&path)) {
                 mounts.push(open(&path)?);
@@ -1074,21 +1082,32 @@ impl Skate3Data {
         }
         let clothing = clothing.map(Arc::new);
         let pack_archives = packs.iter().flat_map(|pack| pack.archives.iter().cloned()).collect();
+        let marquees = marquees::catalog(&mounts, &db, &strings);
         Ok(Self {
             root: root.to_owned(),
             mounts: Arc::new(mounts),
             db: Arc::new(db),
             strings,
+            marquees,
             districts,
             online,
             locators,
             clothing,
+            female_morph_vault: std::sync::OnceLock::new(),
             beta_wardrobe,
             framework_locals,
             packs: contents,
             pack_archives,
             disc_worlds,
         })
+    }
+
+    pub(crate) fn female_morph_vault(&self) -> Result<Arc<crate::attribute_runtime::AttributeRuntimeVault>, String> {
+        self.female_morph_vault.get_or_init(|| {
+            crate::attribute_runtime::AttributeRuntimeVault::try_load_mounted(
+                &self.mounts, "data/db/skater.vlt", &[crate::edit_skater_record::MORPH_CLASS],
+            ).map_err(|error| error.to_string())
+        }).clone()
     }
 
     pub(crate) fn beta_part(&self, part: &CacPart) -> Option<&beta_wardrobe::ManifestPart> {
@@ -1106,8 +1125,11 @@ impl Skate3Data {
     #[must_use]
     pub fn clothing_for(&self, skate2: &CacPartDb) -> Option<CacPartDb> {
         let clothing = self.clothing.as_ref()?;
-        let joins = |slot: u8, part: &CacPart| {
-            slot != HAIR_SLOT || clothing.string(part.attributes[HAIR_STYLE]).is_ok_and(|style| JOINED_HAIR_STYLES.contains(&style))
+        let joins = |slot: u8, part: &CacPart| match slot {
+            3 => part.model_id == crate::female_model::HEAD,
+            9 => part.model_id == crate::female_model::EYES,
+            HAIR_SLOT => clothing.attribute(part, 15).is_ok_and(|gender| gender == "female") || fits_skate2_head(clothing, part),
+            _ => true,
         };
         match skate2.with_skate3_where(clothing, &MERCHANDISE_SLOTS, joins, false) {
             Ok(joined) => Some(joined),

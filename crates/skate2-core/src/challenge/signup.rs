@@ -156,6 +156,10 @@ pub(crate) fn challenge_type(world: &World, activity: usize) -> i32 {
     global_i32(world, activity, field::CHALLENGE_TYPE)
 }
 
+pub(crate) fn is_own_the_spot(world: &World, activity: usize) -> bool {
+    challenge_type(world, activity) == challenge_type::OWN_THE_SPOT
+}
+
 /// `cLocationManager::IsValidLocation`.
 fn location_position(world: &World, name: &str) -> Option<[f32; 3]> {
     world.location(hash_value32(name)).map(|t| [t[12], t[13], t[14]])

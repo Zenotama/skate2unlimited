@@ -36,7 +36,11 @@ fn validate_mondocorp(archive: &MountedBig) -> Result<()> {
     ] {
         validate_vault(archive, name, exports)?;
     }
-    if archive.archive().find_path(r"data\movies\Unlock_MondoCorpInterior_english_ntsc.vp6").is_none() {
+    if archive
+        .archive()
+        .find_path(r"data\movies\Unlock_MondoCorpInterior_english_ntsc.vp6")
+        .is_none()
+    {
         return Err("missing the October MondoCorp movie".into());
     }
     Ok(())
@@ -46,7 +50,11 @@ fn validate_pedestrian_streams(archive: &MountedBig) -> Result<()> {
     let bytes = archive.read_path(r"data\beta_pedestrians\BAM_Sim.xsm")?;
     let map = CollectionMap::parse(&bytes)?;
     let mut found = 0;
-    for tile in map.collections.iter().filter(|tile| tile.filename.ends_with("_october_props")) {
+    for tile in map
+        .collections
+        .iter()
+        .filter(|tile| tile.filename.ends_with("_october_props"))
+    {
         let path = format!(r"data\content\world\stream\BAM\{}.xsf", tile.filename);
         StreamFile::parse(&archive.read_path(&path)?, tile.asset_count)?;
         found += 1;
@@ -89,7 +97,9 @@ pub fn overlay_october_pedestrians(mounts: &mut MountSet, custom: &Path) {
 pub fn mount(mounts: &MountSet, custom: &Path) {
     type Validate = fn(&MountedBig) -> Result<()>;
     let companions: [(&str, Validate); 3] = [
-        (ACTIVITY_ARCHIVE, |archive| validate_vault(archive, "cut_activities", 7)),
+        (ACTIVITY_ARCHIVE, |archive| {
+            validate_vault(archive, "cut_activities", 7)
+        }),
         (MONDOCORP_ARCHIVE, validate_mondocorp),
         (PEDESTRIAN_ARCHIVE, validate_pedestrian_streams),
     ];
@@ -111,4 +121,83 @@ pub fn mount(mounts: &MountSet, custom: &Path) {
 
 pub(crate) fn installed(mounts: &MountSet) -> bool {
     mounts.contains_path(ACTIVITY_VAULT)
+}
+
+// A local exploration reward, independent of career and multiplayer challenges.
+pub struct Stop {
+    pub title: &'static str,
+    pub point: [f32; 2],
+    pub bit: u8,
+}
+
+static STOPS: std::sync::OnceLock<Vec<Stop>> = std::sync::OnceLock::new();
+static VISITS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+fn progress_path() -> std::path::PathBuf {
+    std::env::var_os("SKATE2_SAVE_ROOT")
+        .map_or_else(|| "saves".into(), std::path::PathBuf::from)
+        .join("skate2-october-tour.txt")
+}
+
+pub(crate) fn load_stops(
+    table: &skate2_formats::location::LocationTable,
+) {
+    STOPS.get_or_init(|| {
+        let mut stops = Vec::new();
+        for (i, (name, title)) in [
+            ("onlinefreeskate_DT_East", "The Matrix Gap"),
+            ("onlinefreeskate_oldtown", "Old Town Skater Gap"),
+            ("onlinefreeskate_projects", "Slick Sewer Skating"),
+            ("onlinefreeskate_lower_svm1", "Mt. Bank Sequence"),
+            ("onlinefreeskate_soho", "Back Alley Blitz / Slappy's"),
+            ("onlinefreeskate_soho_west", "Back Alley Blitz / SoHo"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            // Challenge.GlobalData.Location of the six restored district lists.
+            if let Some(spawn) = table.find(name) {
+                stops.push(Stop {
+                    title,
+                    point: [spawn.transform[12], spawn.transform[14]],
+                    bit: 1 << i,
+                });
+            }
+        }
+        let saved = std::fs::read_to_string(progress_path())
+            .ok()
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(0);
+        VISITS.store(saved, std::sync::atomic::Ordering::Relaxed);
+        eprintln!("October tour: {} restored activity locations", stops.len());
+        stops
+    });
+}
+
+pub fn stops() -> &'static [Stop] {
+    STOPS.get().map_or(&[], Vec::as_slice)
+}
+pub fn visited() -> u8 {
+    VISITS.load(std::sync::atomic::Ordering::Relaxed)
+}
+pub(crate) fn check_in([x, z]: [f32; 2]) {
+    let mut bits = visited();
+    for stop in stops() {
+        if (x - stop.point[0]).hypot(z - stop.point[1]) <= 45. {
+            bits |= stop.bit;
+        }
+    }
+    if bits == visited() {
+        return;
+    }
+    let file = progress_path();
+    let tmp = file.with_extension("tmp");
+    let result = std::fs::create_dir_all(file.parent().expect("save root"))
+        .and_then(|_| std::fs::write(&tmp, bits.to_string()))
+        .and_then(|_| std::fs::rename(tmp, file));
+    if let Err(error) = result {
+        eprintln!("October tour save: {error}");
+        return;
+    }
+    VISITS.store(bits, std::sync::atomic::Ordering::Relaxed);
 }

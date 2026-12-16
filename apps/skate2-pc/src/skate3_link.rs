@@ -100,7 +100,12 @@ fn contents_text(pack: &Skate3Pack, contents: Option<&PackContents>) -> String {
 
 impl Skate3Link {
     fn install(&mut self, data: Skate3Data) -> Result<(), Skate3Error> {
-        let archives = data.world_archives()?;
+        let mut archives = data.world_archives()?;
+        match skate2_core::npc_accessories::linked_archive(&self.mounts, &data.mounts) {
+            Ok(Some(archive)) => archives.push(archive),
+            Ok(None) => {},
+            Err(error) => eprintln!("Skate 3 NPC accessories unavailable: {error}"),
+        }
         self.remove();
         self.archives = archives.into_iter().map(|archive| self.mounts.push_dlc(archive)).collect();
         for district in &data.districts {
@@ -156,7 +161,7 @@ impl Skate3Link {
 
     /// The pack row the screen lists after the downloadable content's, while linked.
     pub(crate) fn pack(&self) -> Option<Pack> {
-        skate3::linked().map(|_| Pack { title: skate3::PACK_TITLE.to_owned(), description: skate3::PACK_DESCRIPTION.to_owned() })
+        skate3::linked().map(|_| Pack { title: skate3::PACK_TITLE.to_owned(), description: skate3::PACK_DESCRIPTION.to_owned(), requires: None })
     }
 
     /// The rows the screen lists after the Skate 3 row: each linked Skate 3 pack, with what it
@@ -165,7 +170,7 @@ impl Skate3Link {
         let Some(data) = skate3::linked() else { return Vec::new() };
         self.packs
             .iter()
-            .map(|(_, pack)| Pack { title: title(pack), description: contents_text(pack, data.packs.iter().find(|contents| contents.identity == pack.identity)) })
+            .map(|(_, pack)| Pack { title: title(pack), description: contents_text(pack, data.packs.iter().find(|contents| contents.identity == pack.identity)), requires: None })
             .collect()
     }
 

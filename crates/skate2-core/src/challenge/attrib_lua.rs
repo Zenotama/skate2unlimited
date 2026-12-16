@@ -106,7 +106,7 @@ pub trait AttribHost {
     fn data_providers(&self, activity: usize) -> Vec<(u64, u64)>;
     /// PC port: a number the host gives a script in place of a field its data defines (a Spot
     /// Battle's `NumRounds` under the host's Infinite Rounds); `None` leaves the data's.
-    fn field_override(&self, _field: u64) -> Option<f32> {
+    fn field_override(&self, _class: u64, _collection: u64, _field: u64) -> Option<f32> {
         None
     }
 }
@@ -191,7 +191,7 @@ fn data_provider_index<H: AttribHost>(lua: &mut Lua<H>, host: &mut H, call: &Nat
     // defines the field.
     let provider = providers.iter().copied().find(|&(class, _)| host.attrib_db().definition(class, key).is_some());
     Ok(vec![match provider {
-        Some((class, collection)) => match host.field_override(key) {
+        Some((class, collection)) => match host.field_override(class, collection, key) {
             Some(number) => Value::Number(number),
             None => push_field(lua, host, class, collection, key, call.arg(1)),
         },

@@ -75,6 +75,17 @@ impl FreeskateMovie {
             _ => {}
         }
         let Some(snapshot) = snapshot.filter(|_| self.open) else { return Ok(()) };
+        if states.iter().any(|&state| state == Row::Character as u32 || state == SELECTION_STATE) {
+            let items = if snapshot.can_switch_character && snapshot.selection == Row::Character && !snapshot.area_selected {
+                &[( "B", "ID_COMMON_BACK"), ("A", "ID_FREESKATEOPTION_START"), ("X", "#Switch")][..]
+            } else {
+                &[( "B", "ID_COMMON_BACK"), ("A", "ID_FREESKATEOPTION_START")][..]
+            };
+            map_movie::configure_button_items(
+                letterbox.clip.named(&["mcLetterbox", "mInfo", "mcBottomMenu", "mButtonMenu"])?,
+                assets, items, 0xffff_ffec,
+            )?;
+        }
         for &state in states {
             self.set_state(assets, snapshot, state)?;
         }

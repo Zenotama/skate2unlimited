@@ -98,7 +98,8 @@ impl<T, C> SelectedLiveSession<T, C> {
             .and_then(|player| player.selected.owners.services.profile.name())
             .unwrap_or_default();
         let new_profile = Self::profile_is_new()?;
-        let characters = freeskate_option::characters(db, &unlocks, (!new_profile).then_some(name.as_str()));
+        let mut characters = freeskate_option::characters(db, &unlocks, (!new_profile).then_some(name.as_str()));
+        let alternatives = crate::skate3::marquees::merge(&mut characters, db);
         let locations = freeskate_option::locations(db, &unlocks, &mounts);
         // OnEnter asserts a location.
         if locations.is_empty() {
@@ -138,7 +139,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             }
         }
         let menu = self.main_menu.as_mut().ok_or_else(|| error("main menu absent"))?;
-        menu.freeskate = Some(freeskate_option::Controller::new(characters, locations, self.freeskate.settings).with_areas(areas));
+        menu.freeskate = Some(freeskate_option::Controller::new(characters, locations, self.freeskate.settings).with_areas(areas).with_character_alternatives(alternatives));
         Ok(())
     }
 
@@ -597,9 +598,17 @@ impl<T, C> SelectedLiveSession<T, C> {
         let recipe_load = owners.recipe_load.as_mut().ok_or_else(|| error("recipe load absent"))?;
         let action = match (marquee, record) {
             (Some(id), _) => {
-                let instance = owners.services.vault.instance(freeskate_option::CHARACTERS_MARQUEE, id);
-                let name = instance.try_cached_layout_text(0).map_err(error)?.ok_or_else(|| error("marquee schema name absent"))?;
-                let definition = MarqueeDefinition { id, schema_name: std::str::from_utf8(name.bytes()).map_err(error)?.to_owned() };
+                let schema_name = if let Some(recipe) = crate::skate3::marquees::recipe(id) {
+                    if std::env::var_os("SKATE2_DIAGNOSTIC_FREESKATE_CHARACTER").is_some() {
+                        eprintln!("Free Skate imported player recipe: {}", recipe.schema_name);
+                    }
+                    recipe.schema_name
+                } else {
+                    let instance = owners.services.vault.instance(freeskate_option::CHARACTERS_MARQUEE, id);
+                    let name = instance.try_cached_layout_text(0).map_err(error)?.ok_or_else(|| error("marquee schema name absent"))?;
+                    std::str::from_utf8(name.bytes()).map_err(error)?.to_owned()
+                };
+                let definition = MarqueeDefinition { id, schema_name };
                 recipe_load.try_replace_marquee(
                     &mut owners.loader,
                     &definition,

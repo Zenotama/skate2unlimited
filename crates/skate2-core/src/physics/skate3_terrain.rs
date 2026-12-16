@@ -107,7 +107,7 @@ impl PreparedTerrain {
                     .zip(&source.features)
                     .map(|(triangle, feature)| {
                         if feature.edge_cosines.iter().any(|value| !value.is_finite()) {
-                            return Err("Host collision contains a non-finite edge cosine");
+                            return Err("Host collision contains a non-finite edge cosine".to_owned());
                         }
                         WorldTriangle::from_vertices(
                             triangle.vertices.map(|[x, y, z]| Vector3::new(x, y, z)),
@@ -117,7 +117,10 @@ impl PreparedTerrain {
                             feature.edge_cosines,
                             0.,
                         )
-                        .ok_or("Invalid host native triangle")
+                        .ok_or_else(|| format!(
+                            "Invalid host native triangle at {:?}, cluster {} unit {}: {:?}",
+                            source.slot, triangle.cluster_index, triangle.unit_stream_offset, triangle.vertices
+                        ))
                     })
                     .collect::<Result<Vec<_>, _>>()?;
                 Arc::new(PreparedTriangles::new(triangles))

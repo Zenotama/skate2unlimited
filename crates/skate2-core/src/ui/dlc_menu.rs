@@ -25,6 +25,7 @@ const ACTION_LABELS: [&str; 2] = [LINK_LABEL, LINK_SKATE3_LABEL];
 pub struct Pack {
     pub title: String,
     pub description: String,
+    pub requires: Option<&'static str>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -78,9 +79,8 @@ impl Snapshot {
     /// neither.
     #[must_use]
     pub fn highlighted(&self) -> (Option<&str>, Option<bool>) {
-        if self.mods { return (None, None); }
         match self.selected_pack().map(|pack| &self.packs[pack]) {
-            Some(pack) => (Some(pack.description.as_str()), Some(true)),
+            Some(pack) => (Some(pack.description.as_str()), (!self.mods).then_some(true)),
             None => (None, None),
         }
     }
@@ -218,7 +218,7 @@ mod mods_tests {
     fn mods_scroll_and_only_back_leaves_the_list() {
         let packs = (0..8).map(|number| Pack {
             title: format!("Mod {number}"),
-            description: String::new(),
+            description: String::new(), requires: None,
         }).collect();
         let mut controller = Controller::new_mods(packs);
         controller.intro_complete = true;
@@ -288,7 +288,7 @@ mod tests {
     }
 
     fn packs(n: usize) -> Vec<Pack> {
-        (0..n).map(|i| Pack { title: format!("Pack {i}"), description: format!("About {i}") }).collect()
+        (0..n).map(|i| Pack { title: format!("Pack {i}"), description: format!("About {i}"), requires: None }).collect()
     }
 
     #[test]

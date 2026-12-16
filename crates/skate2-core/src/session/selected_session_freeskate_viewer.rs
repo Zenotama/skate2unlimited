@@ -35,6 +35,7 @@ const ROPA_CLONE: u32 = 3;
 pub(super) struct Viewer {
     data: Arc<SceneAnimData>,
     face: AndaleDatabase,
+    linked_face: Option<AndaleDatabase>,
     /// `MarqueeSetting::mPos`, `mOrientation` and `mAnim`.
     position: [f32; 3],
     rotation: f32,
@@ -59,6 +60,9 @@ impl Viewer {
         Ok(Self {
             data: Arc::new(SceneAnimData::parse(read(ANIM_DB)?)?),
             face: AndaleDatabase::parse(&read(SKATER_FACE)?).map_err(|e| e.to_string())?,
+            linked_face: crate::skate3::linked()
+                .and_then(|data| data.mounts.read_path(SKATER_FACE).ok())
+                .and_then(|bytes| AndaleDatabase::parse(&bytes).ok()),
             position: [word(0), word(1), word(2)],
             rotation: word(4) * f32::from_bits(0x3c8e_fa35),
             anim,
@@ -105,7 +109,11 @@ impl Viewer {
         vault: &Arc<AttributeRuntimeVault>,
         cvars: &InputCvarReferences,
     ) -> Result<Option<(SceneCharacter, SceneCharacterModels)>, String> {
+        let imported = selection.and_then(crate::skate3::marquees::recipe);
         let (schema, category, created) = match selection {
+            Some(_) if imported.is_some() => {
+                (imported.as_ref().expect("linked marquee").schema_name.clone(), "marquee", None)
+            }
             Some(marquee) => {
                 let name = db.layout_text(CHARACTERS_MARQUEE, marquee, 0).ok_or("free skate viewer marquee name absent")?;
                 (name.to_owned(), "marquee", None)
@@ -124,13 +132,19 @@ impl Viewer {
             }
         };
         let mut anim = SceneCharacterAnim::viewer(Arc::clone(&self.data), &self.anim)?;
-        anim.init_face(&self.face, &schema, created.as_ref().map(|(_, male)| *male))?;
+        let face = crate::skate3::marquees::original_schema(&schema).unwrap_or(&schema);
+        let poses = self.linked_face.as_ref().filter(|_| imported.is_some()).unwrap_or(&self.face);
+        anim.init_face(poses, face, created.as_ref().map(|(_, male)| *male))?;
         let mut character = SceneCharacter::new(0, schema, category.into(), false, self.position, [0.0; 3], anim);
         character.set_viewer_transform(self.position, self.rotation);
         character.set_time(0.0)?;
-        let models = match created {
-            None => SceneCharacterModels::with_clone_type(NO_CLONE),
-            Some((recipe, _)) => {
+        let models = match (created, imported) {
+            (None, Some(recipe)) => {
+                let model = recipe_model(&character, recipe, mounts, vault, cvars, NO_CLONE)?;
+                SceneCharacterModels::with_model(&character, model, NO_CLONE)
+            }
+            (None, None) => SceneCharacterModels::with_clone_type(NO_CLONE),
+            (Some((recipe, _)), _) => {
                 let model = recipe_model(&character, recipe, mounts, vault, cvars, ROPA_CLONE)?;
                 SceneCharacterModels::with_model(&character, model, ROPA_CLONE)
             }

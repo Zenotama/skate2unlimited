@@ -128,7 +128,13 @@ impl DlcMovie {
         let offer = dlc.named(&["mOfferDescription"])?;
         offer.visible = description.is_some();
         if let Some(description) = description {
-            offer.named(&["labelText"])?.text = Some(description.encode_utf16().collect());
+            let label = offer.named(&["labelText"])?;
+            label.text = Some(if state.mods {
+                let requires = state.selected_pack().and_then(|i| state.packs[i].requires).unwrap_or("None");
+                format!("{description}\n\nRequirements\n{requires}").encode_utf16().collect()
+            } else {
+                description.encode_utf16().collect()
+            });
         }
         dlc.named(&["mAmount"])?.visible = false;
         let text = dlc.named(&["mInstalledText"])?;
@@ -252,7 +258,7 @@ mod tests {
         let mut letterbox = LetterBox::new(&assets).unwrap();
         let mut movie = DlcMovie::new(&assets).unwrap();
         assert!(!movie.root.visible);
-        let pack = |title: &str| Pack { title: title.into(), description: format!("{title} for the test") };
+        let pack = |title: &str| Pack { title: title.into(), description: format!("{title} for the test"), requires: None };
         let mut state = Snapshot { packs: vec![pack("Filmer Pack"), pack("Training Facility")], mods: false, selected: 2, top: 0, page: Page::List };
         movie.update(&assets, Some(&state)).unwrap();
         assert!(movie.pending());

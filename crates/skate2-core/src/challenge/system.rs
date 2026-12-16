@@ -637,7 +637,12 @@ impl AttribHost for World {
     fn data_providers(&self, activity: usize) -> Vec<(u64, u64)> {
         self.activities.data_providers(activity)
     }
-    fn field_override(&self, field: u64) -> Option<f32> {
+    fn field_override(&self, class: u64, collection: u64, field: u64) -> Option<f32> {
+        use crate::skate1_city::spots::{KILLED_IT_SCORE, personal_best_target};
+
+        if class == keys::class::CHALLENGES && field == KILLED_IT_SCORE {
+            return personal_best_target(self, collection);
+        }
         let online = self.online.as_ref().filter(|online| online.host_ended || online.infinite_rounds)?;
         (field == keys::hash64("NumRounds")).then_some(if online.host_ended { 0.0 } else { f32::INFINITY })
     }
@@ -1362,7 +1367,7 @@ impl ChallengeSystem {
             // cSignPostManager::OnChallengeRetry825d7f90.
             signpost::check_state_triggers(&mut self.world, 7, key);
         }
-        let start = retry || signup::challenge_type(&self.world, activity) == 9;
+        let start = retry || signup::is_own_the_spot(&self.world, activity);
         if start {
             self.world.start_challenge_during_load = true;
         }

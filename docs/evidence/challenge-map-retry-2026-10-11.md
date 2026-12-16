@@ -103,3 +103,27 @@ the Spot, win/loss/quit and another ordinary challenge afterward.
   No cargo check/build/test, shader validation or game launch.
 - Scratch/backups: `.scratch/challenge-map-retry-20261011`.
 
+
+
+## Skate 2 Unlimited Own the Spot
+
+The Challenge Map records a marker request with an Own the Spot teleport.
+The session uses the resolved spawn transform and the existing forced marker
+placement and broadcast after queuing the skater's teleport. The marker
+request belongs to that loading state, and the teleport retains its own
+on-board flag. This is a PC behavior change requested for Unlimited.
+
+The imported Skate 1 titles use the frontend's literal text prefix. Both the
+objective title and Sign-Up HUD use the shared formatter. Skate 1 solo
+spots import their original points requirement as the baseline. Their
+challenge data provider reads a qualifying personal best from the career
+save for the Kill target. The shipped Skate 2 challenges use their own
+attribute values.
+
+The December 13 native release playtest used the current Unlimited custom
+archives and an isolated career save. Challenge Map traces recorded spawn
+markers at Junk Jiving, Claustrophobia and Swiss Cheese Moon. The challenge
+HUD displayed Junk Jiving with a 421-point target for its saved 420-point
+best, and Claustrophobia with its authored 500-point target. The native
+Activate Spot movie displayed Junk Jiving when the sign-up diagnostic
+presented that spot.

@@ -15,7 +15,7 @@ use std::{collections::BTreeMap, sync::{Arc, Mutex, OnceLock, Weak}};
 pub(crate) const TITLE: &str = "Skate 1 Own the Spot";
 const SOLO_PREFIX: &str = "skate1_solo_ots_";
 pub(crate) const PARTY_PREFIX: &str = "skate1_party_ots_";
-pub(super) const KILLED_IT_SCORE: u64 = 0x32e0_9854_0a7e_fcad;
+pub(crate) const KILLED_IT_SCORE: u64 = 0x32e0_9854_0a7e_fcad;
 const TITLES: &str = r"data\skate1\spot_titles.json";
 const EXTRA_PARTY_SPOTS: &str = r"data\skate1\party_spots.json";
 const VAULT: &str = r"data\skate1\db\skater.vlt";
@@ -386,8 +386,11 @@ fn graft_spot(
         ]);
         None
     } else {
-        // The debut's single target uses the native solo graph's Own result.
-        challenge.push((KILLED_IT_SCORE, values.word(i32::MAX.to_be_bytes())));
+        // Skate has one authored target. Use it as the baseline for the
+        // host's Kill target until the player has a qualifying personal best.
+        let point_requirement = hash64("PointRequirement");
+        let target = challenge.iter().find(|&&(field, _)| field == point_requirement)?.1;
+        challenge.push((KILLED_IT_SCORE, target));
         let objective_field = hash64("Objectives");
         let template_objective = db.attribute(C, template, objective_field)?.ref_spec(0)?.1;
         let objective_key = hash64(&format!("{}/objective", spot.target));
@@ -476,6 +479,17 @@ fn solo_objective_definition(
         }
     }
     Some(values.value(&bytes, &texts))
+}
+
+/// An owned Skate 1 spot challenges the player to beat their previous score.
+pub(crate) fn personal_best_target(world: &crate::challenge::system::World, key: u64) -> Option<f32> {
+    if !is_solo(key) {
+        return None;
+    }
+    let requirement = world.db.attribute(class::CHALLENGES, key, hash64("PointRequirement"))?.i32(0)?;
+    let best = crate::challenge::signpost_progress::challenge_save_data(world, key, "ABD Points Earned");
+    #[expect(clippy::cast_precision_loss, reason = "Lua scores use f32")]
+    (best >= requirement).then_some(best as f32)
 }
 
 /// Skate stores obstacle arrows as location names. Give those same transforms

@@ -55,9 +55,29 @@ impl Setting {
         }
     }
 
-    pub fn label(self) -> &'static str {
-        self.choices()[usize::from(value(self))]
+}
+
+const ALL: [Setting; 9] = [
+    Setting::Pedestrians, Setting::Traffic, Setting::Gates, Setting::PositionalAmbience,
+    Setting::FollowCamera, Setting::Lens, Setting::Exposure, Setting::PedestrianRoster,
+    Setting::TrafficRoster,
+];
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Preferences([u8; ALL.len()]);
+
+impl Preferences {
+    fn from_settings(settings: &Settings) -> Self {
+        Self(ALL.map(|setting| selected(settings, setting)))
     }
+
+    pub fn label(self, setting: Setting) -> &'static str {
+        setting.choices()[usize::from(self.0[setting as usize])]
+    }
+}
+
+pub(crate) fn current() -> Preferences {
+    Preferences::from_settings(&values().read().unwrap_or_else(std::sync::PoisonError::into_inner))
 }
 
 fn path() -> PathBuf {
@@ -87,7 +107,7 @@ pub(super) fn value(setting: Setting) -> u8 {
     selected(&values().read().unwrap_or_else(std::sync::PoisonError::into_inner), setting)
 }
 
-pub(crate) fn adjust(setting: Setting, forward: bool) -> io::Result<()> {
+pub(crate) fn adjust(setting: Setting, forward: bool) -> io::Result<Preferences> {
     let mut current = values().write().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut updated = current.clone();
     let len = setting.choices().len();
@@ -99,12 +119,13 @@ pub(crate) fn adjust(setting: Setting, forward: bool) -> io::Result<()> {
         std::fs::create_dir_all(parent)?;
     }
     std::fs::write(&file, text)?;
+    let preferences = Preferences::from_settings(&updated);
     *current = updated;
     drop(current);
     if setting == Setting::Gates && !super::active() {
         super::gates::apply_outside_city();
     }
-    Ok(())
+    Ok(preferences)
 }
 
 pub(crate) fn positional_ambience() -> bool {

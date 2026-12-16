@@ -261,6 +261,7 @@ pub struct Snapshot {
     pub selection: Row,
     /// `GetCharacterName` 0x82643640.
     pub character: String,
+    pub can_switch_character: bool,
     /// `GetLocationName` 0x8264b1b8.
     pub location: String,
     /// `sMethod_GetTrafficSetting` 0x82623398.
@@ -281,6 +282,8 @@ pub struct Snapshot {
 
 pub struct Controller {
     characters: Vec<Character>,
+    alternatives: std::collections::HashMap<u64, Vec<u64>>,
+    selected_versions: std::collections::HashMap<u64, usize>,
     locations: Vec<Location>,
     /// PC port: the Area row's choices (none without a linked Skate 3 data folder), the chosen
     /// one, and whether the row is selected.
@@ -318,6 +321,8 @@ impl Controller {
     pub fn new(characters: Vec<Character>, locations: Vec<Location>, settings: Settings) -> Self {
         Self {
             characters,
+            alternatives: Default::default(),
+            selected_versions: Default::default(),
             locations,
             areas: Vec::new(),
             area: 0,
@@ -335,6 +340,22 @@ impl Controller {
             screen_states: Vec::new(),
             sounds: Vec::new(),
         }
+    }
+
+    pub(crate) fn with_character_alternatives(mut self, alternatives: std::collections::HashMap<u64, Vec<u64>>) -> Self {
+        self.alternatives = alternatives;
+        self
+    }
+
+    fn selected_character(&self) -> Option<Character> {
+        let mut character = self.characters.get(self.character)?.clone();
+        if let Some(id) = character.marquee
+            && let Some(index) = self.selected_versions.get(&id).and_then(|version| version.checked_sub(1))
+            && let Some(&selected) = self.alternatives.get(&id).and_then(|items| items.get(index))
+        {
+            character.marquee = Some(selected);
+        }
+        Some(character)
     }
 
     /// PC port: the Area row with these choices, the first one's locations shown; with fewer
@@ -381,6 +402,7 @@ impl Controller {
         Snapshot {
             selection: self.row,
             character: self.characters.get(self.character).map(|c| c.label.clone()).unwrap_or_default(),
+            can_switch_character: self.characters.get(self.character).and_then(|c| c.marquee).is_some_and(|id| self.alternatives.contains_key(&id)),
             location: self.locations.get(self.location).map(|l| l.label.clone()).unwrap_or_default(),
             traffic: bars(self.settings.traffic),
             pedestrians: bars(self.settings.pedestrians),
@@ -412,7 +434,7 @@ impl Controller {
     /// `Startup` or `ShowCharacter` with the character's marquee key.
     fn update_character(&mut self) {
         self.screen_states.push(Row::Character as u32);
-        if let Some(character) = self.characters.get(self.character) {
+        if let Some(character) = self.selected_character() {
             self.viewer = Some(character.marquee);
         }
     }
@@ -532,6 +554,15 @@ impl Controller {
         if self.wait_on_enter {
             return Action::None;
         }
+        if input.misc && self.row == Row::Character && !self.area_selected
+            && let Some(id) = self.characters.get(self.character).and_then(|c| c.marquee)
+            && let Some(alternatives) = self.alternatives.get(&id)
+        {
+            let version = self.selected_versions.entry(id).or_default();
+            *version = (*version + 1) % (alternatives.len() + 1);
+            self.update_character();
+            self.sounds.push("FE_SOUND_CORE_A_BUTTON");
+        }
         if input.select {
             self.blocked = true;
             return Action::EnterGame(self.game_settings());
@@ -551,7 +582,7 @@ impl Controller {
             }
         }
         GameSettings {
-            character: self.characters[self.character].clone(),
+            character: self.selected_character().expect("selected freeskate character"),
             location: self.locations[self.location].clone(),
             settings,
         }

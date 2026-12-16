@@ -55,6 +55,9 @@ pub fn fit_heads(components: &mut [CharacterComponentAsset]) {
     }
     for component in components.iter_mut().filter(|component| component.name.eq_ignore_ascii_case("Rostral")) {
         for model in &mut component.models {
+            if model.asset_id == crate::female_model::HEAD {
+                continue;
+            }
             for lod in &mut model.lods {
                 let level = u32::from(lod.level);
                 let occluders: Vec<[[f32; 3]; 3]> = tops

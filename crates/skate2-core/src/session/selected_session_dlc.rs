@@ -12,52 +12,60 @@ impl<T, C> SelectedLiveSession<T, C> {
     }
 
     pub(super) fn open_mods(&mut self) {
+        let entry = |title: &str, description: &str, requires| Pack {
+            title: title.into(), description: description.into(), requires,
+        };
         let mut packs = vec![
-            Pack { title: "Board Size".into(), description: String::new() },
-            Pack { title: "Hair".into(), description: String::new() },
-            Pack { title: "Hoodie".into(), description: String::new() },
-            Pack { title: "Revert Pop Glitch".into(), description: String::new() },
-            Pack { title: "Custom Graphics".into(), description: String::new() },
+            entry("Board Size", "Adjust deck length, width, wheels, and trucks.", None),
+            entry("Body Shape", "Adjust height, body width, body depth, and head size.", None),
+            entry("Hair", "Share hairstyles and switch between standard and hat fits.", None),
+            entry("Hoodie", "Wear hats under hoods and show your T-shirt under open layers.", None),
+            entry("Revert Pop Glitch", "Show timing and height feedback for manual revert pops.", None),
+            entry("HUD", "Move HUD elements to the screen edges.", None),
+            entry("Custom Graphics", "Import local artwork and place, resize, or rotate it.", None),
+            entry("Face Details", "Customize iris color, freckles, eyeliner, and face paint.", None),
+            entry("Board Finish", "Change the grip pattern, ply color, and truck bolt color.", None),
+            entry("Pants Fit and Belts", "Adjust waist height, underwear, cuffs, and achievement buckles.", None),
+            entry("Snow", "Add winter weather, ice, wheel tracks, and footprints.", None),
+            entry("Sidekick", "Hold LB to take out the phone. Skate 1 artwork and sounds are optional.", None),
+            entry("Skate 2 NPC Accessories", "Wear accessories from the original skaters and NPCs.", None),
         ];
-        if self.inner.assets.as_ref().is_some_and(|assets| crate::beta_wardrobe::installed(&assets.mounts)) {
-            packs.push(Pack { title: "Skate 2 Beta Wardrobe".into(), description: String::new() });
-        }
-        if self.inner.assets.as_ref().is_some_and(|assets| crate::no_pants::installed(&assets.mounts)) {
-            packs.push(Pack { title: "No Pants".into(), description: String::new() });
-        }
-        if crate::skate3::linked().is_some_and(|data| data.has_beta_wardrobe()) {
-            packs.push(Pack { title: "Skate 3 Beta Wardrobe".into(), description: String::new() });
-        }
-        if self.inner.assets.as_ref().is_some_and(|assets| crate::cut_activities::installed(&assets.mounts)) {
-            packs.push(Pack { title: "Cut Activities".into(), description: String::new() });
-        }
-        if self.inner.assets.as_ref().is_some_and(|assets| crate::gap_to_meat::installed(&assets.mounts)) {
-            packs.push(Pack { title: "Gap to Meat".into(), description: String::new() });
-        }
-        if crate::unlimited_animations::installed() {
-            packs.push(Pack { title: "Animations".into(), description: String::new() });
-        }
-        if crate::unlimited_tattoos::installed() {
-            packs.push(Pack { title: "Tattoos".into(), description: String::new() });
-        }
-        if crate::skate_lighting::available() {
-            packs.push(Pack { title: "SkateLighting".into(), description: String::new() });
-        }
-        if crate::beta_trick_callouts::archive().is_some() {
-            packs.push(Pack { title: "Beta Trick Callouts".into(), description: String::new() });
-        }
-        if crate::beta_skate_profile::archive().is_some() {
-            packs.push(Pack { title: "Beta Skate Profile".into(), description: String::new() });
-        }
-        if crate::hud_theme::installed() {
-            packs.push(Pack { title: "HUD".into(), description: String::new() });
-        }
-        if crate::skate1_city::installed() {
-            packs.push(Pack { title: crate::skate1_city::TITLE.into(), description: String::new() });
-        }
-        if crate::beta_audio::installed() {
-            packs.push(Pack { title: "Beta Audio".into(), description: String::new() });
-        }
+        let assets = self.inner.assets.as_ref();
+        let linked = crate::skate3::linked();
+        let mods = [
+            (assets.is_some_and(|a| crate::beta_wardrobe::installed(&a.mounts)),
+                "Skate 2 Beta Wardrobe", "Equip October apparel, gear, and expanded piercings.", "skate2_beta_wardrobe.big"),
+            (linked.as_ref().is_some_and(|d| d.has_beta_wardrobe()),
+                "Skate 3 Beta Wardrobe", "Equip seven Skate 3 beta shirt designs.", "Skate 3 import + skate3_beta_cac.big"),
+            (linked.is_some(), "Skate 3 Skaters",
+                "Play as linked skaters and switch appearances in Freeskate.", "Skate 3 import"),
+            (linked.is_some(), "Skate 3 Female Model", "Use the Skate 3 female skater and her own saved appearance.", "Skate 3 import"),
+            (assets.is_some_and(|a| crate::cut_activities::installed(&a.mounts)),
+                "Cut Activities", "Play restored October challenges including Lighthouse Rally.", "Cut Activities.big"),
+            (assets.is_some_and(|a| a.mounts.contains_path(r"data\beta_pedestrians\BAM_Sim.xsm")),
+                "Beta Pedestrians", "Restore the October pedestrian variety and spawn data.", "Beta Pedestrians.big"),
+            (assets.is_some_and(|a| a.mounts.contains_path(r"data\db\mondocorp_doors.vlt")),
+                "MondoCorp Interior", "Restore the interior entrance and the unlock sequence.", "MondoCorp Interior.big"),
+            (assets.is_some_and(|a| crate::gap_to_meat::installed(&a.mounts)),
+                "Gap to Meat", "Play the restored October Hall of Meat challenge.", "GapToMeat.big"),
+            (crate::unlimited_animations::installed(), "Animations",
+                "Choose beta animations, gestures, and pro push styles.", "Animations.big"),
+            (crate::unlimited_tattoos::installed(), "Tattoos",
+                "Place and adjust tattoos by body region, including personal graphics.", "Tattoos.big"),
+            (!crate::custom_graphics::skate3_logos().is_empty(), "Skate 3 Logos",
+                "Browse Skate 3 logos for clothing, decks, and tattoo artwork.", "CustomGraphics.big"),
+            (crate::skate_lighting::available(), "SkateLighting",
+                "Adjust sun, ambient lighting, and post-processing.", "SkateLighting.big"),
+            (crate::beta_trick_callouts::archive().is_some(), "Beta Trick Callouts",
+                "Hear the October beta's trick-name callouts.", "Beta Trick Callouts.big"),
+            (crate::beta_skate_profile::archive().is_some(), "Beta Skate Profile",
+                "Use the October skate profile and skater portrait.", "Beta Skate Profile.big"),
+            (crate::skate1_city::installed(), crate::skate1_city::TITLE,
+                "Skate San Vanelona in Free Skate and Party Play and travel between cities.", "Skate 1 San Vanelona.big"),
+            (crate::beta_audio::installed(), "Beta Audio", "Switch to the October beta menu, challenge, and city sounds.", "Beta Audio.big"),
+        ];
+        packs.extend(mods.into_iter().filter(|mod_row| mod_row.0)
+            .map(|(_, title, description, requires)| entry(title, description, Some(requires))));
         if let Some(menu) = self.main_menu.as_mut() {
             menu.dlc = Some(dlc_menu::Controller::new_mods(packs));
         }

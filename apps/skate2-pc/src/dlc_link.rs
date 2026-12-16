@@ -64,7 +64,7 @@ pub(crate) struct DlcLinks {
 fn mount(mounts: &MountSet, pack: DlcPack, path: String) -> Linked {
     Linked {
         identity: pack.identity.clone(),
-        pack: Pack { title: pack.title.clone(), description: pack.description.clone() },
+        pack: Pack { title: pack.title.clone(), description: pack.description.clone(), requires: None },
         path,
         archives: pack.archives.into_iter().map(|archive| mounts.push_dlc(archive)).collect(),
     }

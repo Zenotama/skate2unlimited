@@ -829,7 +829,7 @@ fn mesh_trajectory_hits_in_native_order(
         .collect())
 }
 
-fn mesh_trajectory_triangles_in_native_order(
+pub(crate) fn mesh_trajectory_triangles_in_native_order(
     mesh: &crate::world::CollisionMesh,
     cache: &TriangleDecodeCache,
     minimum: [f32; 3],
