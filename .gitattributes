@@ -1,0 +1,4 @@
+# Preserve embedded audio samples and the generated handset atlas byte for byte.
+*.s16le binary
+*.pcm binary
+*.bgra binary
