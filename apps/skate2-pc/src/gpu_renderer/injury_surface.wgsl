@@ -74,46 +74,25 @@ fn fragment_vertex(vertex:u32,instance:u32)->Output {
     let mask=vec4<f32>(0.,0.,length_axis/size,select(-2.,-3.,cap));
     return Output(object.world_to_clip*world,mask,x,y,n,world.xyz,vec4<f32>(0.,0.,0.,1.),p,0.);
 }
-// Two brief pulsed fans per cut. Streaks follow the local surface normal,
-// separate into droplets, fall under gravity and fade by shrinking.
+// The collision solver owns both the stream and its impact marks.
+// Construct a double-sided, velocity-aligned ribbon per recorded drop.
 fn jet_vertex(vertex:u32,instance:u32)->Output {
-    let base=26u+5u*(instance/384u);
-    let lane=instance%384u;
-    let k=lane%192u;
-    let loose=k>=96u;
-    let seed=f32(k/2u+base*97u);
-    let r=fract(sin(seed*12.971)*41357.68);
-    let q=fract(sin(seed*31.87)*9136.19);
-    let motion=stamp.injuries[base+4u];
-    let t=motion.w;
-    let pulse=floor(seed%6.);
-    let birth=.42*pulse+.17*q*q;
-    let age=clamp(t-birth,0.,.64);
-    let hit=stamp.injuries[base];
-    let axis=normalize(stamp.injuries[base+1u].xyz);
-    let joint=vec4<u32>(u32(hit.w)-1u);
-    let w=vec4<u32>(255u,0u,0u,0u);
-    let bind=(hit.xyz-vec3<f32>(0.,.8,0.))*.5;
-    let skin=skin_world(bind,w,joint).xyz;
-    let normal=normalize(skin_world(bind+axis*.06,w,joint).xyz-skin);
-    let dir=select(normal,-(debris_rotation(base)*axis),loose);
-    let origin=select(skin,stamp.injuries[base+2u].xyz,loose);
-    let strength=1.-birth*.29;
-    let jitter=vec3<f32>(r-.5,q-.5,fract(seed*.618)-.5);
-    let v=(dir*(1.8+q*2.4)+jitter*1.46+vec3<f32>(0.,1.65,0.))*strength
-        +select(vec3<f32>(0.),motion.xyz*.32,loose);
-    let centre=origin+v*age-vec3<f32>(0.,4.905*age*age,0.);
-    let flow=v-vec3<f32>(0.,9.81*age,0.);
-    let across=normalize(cross(flow,centre+vec3<f32>(.001)));
-    // CAS material variants can cull either side of the ribbon.
-    let vtx=select(vertex,2u-vertex,(lane/192u)%2u==1u);
-    let corner=select(vtx,3u-vtx,k%2u!=0u);
-    let size=select(0.,strength*(1.-smoothstep(.26,.64,age)),t>=birth && age<.64);
+    let row=51u+2u*(instance/4u);
+    let drop=stamp.injuries[row];
+    let vel=stamp.injuries[row+1u];
+    let centre=drop.xyz;
+    let axis=normalize(vel.xyz+vec3<f32>(.0001,.0001,0.));
+    let across=normalize(cross(axis,centre)+vec3<f32>(.00001,0.,0.));
+    let vtx=select(vertex,2u-vertex,(instance%4u)>=2u);
+    let corner=select(vtx,3u-vtx,instance%2u!=0u);
     let uv=vec2<f32>(select(-1.,1.,corner%2u!=0u),select(-1.,1.,corner>=2u));
-    let pos=centre+size*(across*uv.x*(.004+r*.010)
-        +flow*uv.y*(.003+.033*(1.-smoothstep(0.,.24,age))));
-    return Output(object.world_to_clip*vec4<f32>(pos,1.),vec4<f32>(uv,r,-4.),across,dir,dir,pos,
-        vec4<f32>(0.,0.,0.,1.),hit.xyz,0.);
+    let width=clamp(drop.w*.086,.003,.012);
+    // Trail behind the swept position, never ahead of the impact.
+    let age=fract(vel.w);
+    let trail=min(age*256./60.,.024+.044*(1.-smoothstep(.0,.105,age)));
+    let pos=centre+across*uv.x*width+axis*uv.y*width-(.5-.5*uv.y)*vel.xyz*trail;
+    return Output(object.world_to_clip*vec4<f32>(pos,1.),vec4<f32>(uv,fract(vel.w*.39),-4.),across,axis,axis,pos,
+        vec4<f32>(0.,0.,0.,1.),vec3<f32>(0.),0.);
 }
 fn fragment_colour(input:Output)->vec4<f32> {
     if input.uv.w< -3.5 {

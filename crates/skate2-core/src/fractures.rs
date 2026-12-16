@@ -50,13 +50,19 @@ pub(crate) struct Impact {
 }
 pub(crate) type Contacts = [Option<Impact>; 25];
 
+#[path = "bail_flow.rs"]
+mod flow;
+
 #[derive(Default)]
 pub(crate) struct Spatter {
+    pub(crate) spray: flow::Spray,
+    tick: u32,
+    bleeding: [u16;25],
     last: Contacts,
     previous: [u8; 25],
     struck: [bool; 25],
-    // Retain nearby and distant sites across respawns. Only the nearest
-    // twelve enter the fixed-size render/replay packet.
+    // Retain nearby and distant sites across respawns. Only the
+    // twelve high-priority sites enter the fixed-size render/replay packet.
     sites: Vec<([[f32; 4]; 2], u16)>,
     focus: [f32; 3],
 }
@@ -74,10 +80,17 @@ impl Spatter {
         let ids = &mut order[..self.sites.len()];
         if ids.len() > 12 {
             ids.select_nth_unstable_by_key(12, |&i| {
-                let p = self.sites[i].0[0];
-                ((0..3).map(|k| (self.focus[k] - p[k]).powi(2)).sum::<f32>() * 100.) as u32
+                // A pool under a limb a few metres away must not lose its
+                // slot to a shower of tiny droplets beside the hips.
+                let (site,age)=self.sites[i];
+                let p=site[0];
+                let d2=(0..3).map(|k| (self.focus[k] - p[k]).powi(2)).sum::<f32>();
+                let score=(1.+d2*0.024)*(1.+f32::from(age)/600.)/p[3].max(0.001).powi(2);
+                ((score*10000.) as u32,i)
             });
         }
+        let n=ids.len().min(12);
+        ids[..n].sort_unstable();
         for (pair, &id) in rows.chunks_exact_mut(2).zip(ids.iter()) {
             let (site, ticks) = self.sites[id];
             pair.copy_from_slice(&site);
@@ -101,6 +114,7 @@ impl Spatter {
     pub fn update(&mut self, levels: [u8; 25], hits: Contacts) {
         // The scorer reports the previous step. Match that impact first.
         // Once bleeding, transfer again on a fresh strike, never at rest.
+        self.tick=self.tick.wrapping_add(1);
         self.sites.retain_mut(|(_, age)| {
             *age += 1;
             *age < 36000
@@ -122,6 +136,7 @@ impl Spatter {
             if let Some(h) = hit {
                 if h.direct_ratio >= 0.26 && h.acceleration >= 3. {
                     self.struck[i] = true;
+                    self.bleeding[i] = 48 * u16::from(level-3);
                 }
                 self.deposit(h, i, level);
             }
@@ -149,27 +164,9 @@ impl Spatter {
         {
             return;
         }
-        let [a, b, c] = normal.map(|v| v / len);
-        let radius =
-            0.19 + 0.097 * f32::from(level - 4) + 0.08 * (acceleration / 12.).clamp(0., 1.);
-        for (pair, _) in &mut self.sites {
-            let [px, py, pz, r] = pair[0];
-            if (px - x).powi(2) + (py - y).powi(2) + (pz - z).powi(2)
-                < (0.55 * (r + radius)).powi(2)
-                && pair[1][0] * a + pair[1][1] * b + pair[1][2] * c > 0.93
-            {
-                pair[0][3] = r.max(radius);
-                return;
-            }
-        }
-        if self.sites.len() == 96 {
-            self.sites.remove(0);
-        }
-        self.sites
-            .push(([[x, y, z, radius], [a, b, c, region as f32 + 1.]], 0));
-        if std::env::var_os("SKATE2_TRACE_HOM_INJURIES").is_some() {
-            eprintln!("HoM splatter {region} level {level} {hit:?} radius {radius}");
-        }
+        // Initial contact leaves a small print. Further growth requires
+        // a new physical impact or a simulated droplet landing here.
+        self.land([x,y,z],normal,0.061+0.022*f32::from(level-4),region);
     }
 }
 
@@ -209,7 +206,7 @@ mod tests {
         levels[5] = 6;
         state.update(levels, [None; 25]);
         assert_eq!(&state.rows()[1][..3], &[1., 0., 0.]);
-        assert!(state.rows()[0][3] > 0.4);
+        assert!((0.09..0.12).contains(&state.rows()[0][3]));
         for _ in 0..36000 {
             state.update(levels, hits);
         }
@@ -222,10 +219,13 @@ mod tests {
 #[derive(Default)]
 pub(crate) struct Separation {
     pending: [Option<(Impact, u8)>; 25],
-    bodies: [Debris; 5],
+    bodies: [Debris; 6],
+    centres: [Option<[f32;3]>;25],
+    pub(crate) crushed: bool,
+    styles: [u8;6],
     shoes: [Debris; 2],
     gear: [Debris; 2],
-    pub pose: [[[f32; 4]; 3]; 5],
+    pub pose: [[[f32; 4]; 3]; 6],
 }
 #[derive(Default)]
 struct Debris {
@@ -254,12 +254,14 @@ fn group(i: usize) -> Option<usize> {
         14..=17 => Some(2),
         18..=21 => Some(3),
         0 | 1 | 23 => Some(4),
+        12 | 13 | 22 | 24 => Some(5),
         _ => None,
     }
 }
 fn limb(i: usize) -> Option<usize> {
     match i {
         0 | 1 | 23 => Some(0),
+        12 | 13 | 22 | 24 => Some(13),
         2..=4 | 6..=8 | 15..=17 | 19..=21 => Some(i),
         5 | 9 => Some(i - 1),
         14 | 18 => Some(i + 1),
@@ -268,6 +270,22 @@ fn limb(i: usize) -> Option<usize> {
 }
 
 impl Separation {
+    // Carry a small deterministic cut variant in the fractional part
+    // of the replay tag. Physics lookup and scoring keep integer tags.
+    pub(crate) fn render_pose(&self)->[[[f32;4];3];6] {
+        let mut pose=self.pose;
+        for (row,style) in pose.iter_mut().zip(self.styles) {
+            if row[0][3]>0. {row[0][3]+=f32::from(style)/16.;}
+        }
+        pose
+    }
+    fn missing(&self,r:usize)->bool {
+        if self.pose[5][0][3]>0. && matches!(r,13..=22|24) {return true;}
+        group(r).is_some_and(|g|{
+            let id=self.pose[g][0][3] as usize;
+            id>0 && (g==4 || r<id)
+        })
+    }
     #[cfg(test)]
     fn advance(&mut self, velocity: Option<[f32; 4]>, levels: [u8; 25], hits: &Contacts) {
         self.advance_with_world(velocity, levels, hits, |_, _, _| Err(()));
@@ -286,10 +304,11 @@ impl Separation {
         if !v[..3].iter().all(|x| x.is_finite()) {
             return;
         }
-        let mut candidates: [Option<(usize, Impact)>; 5] = [None; 5];
+        self.centres=[None;25];
+        let mut candidates: [Option<(usize, Impact)>; 6] = [None; 6];
         for (i, &hit) in hits.iter().enumerate() {
             let Some(g) = group(i) else { continue };
-            if self.bodies[g].pose[0][3] > 0. {
+            if self.bodies[g].pose[0][3] > 0. || (g==4 && self.crushed) {
                 continue;
             }
             if g==4 && let Some(h)=hit && h.acceleration>4. && std::env::var_os("SKATE2_TRACE_HOM_INJURIES").is_some(){
@@ -297,7 +316,8 @@ impl Separation {
             }
             let pending = self.pending[i].take();
             let fresh = hit.filter(|h| {
-                (h.force > 0. || h.acceleration > 0.)
+                (g!=5 || (h.world && h.acceleration>=18. && h.direct_ratio>=1.45))
+                    && (h.force > 0. || h.acceleration > 0.)
                     && h.direct_ratio.is_finite()
                     && (h.direct_ratio >= SEVER_RATIO || high_energy(h) || hard_head(g,h))
                     && h.point.iter().all(|x| x.is_finite())
@@ -320,6 +340,18 @@ impl Separation {
                 b.fly(&mut sweep);
                 b.age += 1. / 60.;
             } else if let Some((i, h)) = candidates[g] {
+                let seed=h.point.iter().chain(&v).fold(i as u32,|s,x|s.rotate_left(9)^x.to_bits());
+                let roll=flow::noise(seed);
+                // A direct face contact can compress the face instead of
+                // releasing the head. Neck-only blows keep the old route.
+                if g==4 && (i==23 || (i==0 && h.acceleration>12.)) && h.acceleration>8.
+                    && roll<if i==23 {0.63}else{0.23} {
+                    self.crushed=true;
+                    continue;
+                }
+                if g==5 && roll>if h.acceleration>=23. {0.85}else{0.42} {continue;}
+                let deep=h.acceleration>16. || h.direct_ratio>2.35;
+                self.styles[g]=1+(flow::noise(seed^0x905a)*if deep {7.}else{4.}) as u8;
                 b.launch(i, h, v);
             }
             self.pose[g] = [
@@ -381,6 +413,7 @@ impl Debris {
             28=>(0.031,0.,0.05),
             26=>(0.056,0.09,0.38), // shoe, centred 9 cm forward of the heel
             1=>(0.12,0.,4.6),
+            14=>(0.171,0.43,26.),
             3|7=>(0.05,0.08,0.55),
             4|8=>(0.064,0.13,1.7),
             5|9=>(0.072,0.25,3.4),
@@ -495,7 +528,7 @@ mod separation_tests {
                 assert!((s.pose[0][0][1] - 2.064).abs() < 0.001);
             }
             s.advance(None, [0; 25], &hits);
-            assert_eq!(s.pose, [[[0.; 4]; 3]; 5]);
+            assert_eq!(s.pose, [[[0.; 4]; 3]; 6]);
         }
     }
     #[test]
@@ -596,14 +629,14 @@ mod separation_tests {
         hits[8] = impact(2.2);
         s.advance(Some([0.; 4]), [0; 25], &hits);
         s.advance(Some([0.; 4]), [6; 25], &[None; 25]);
-        assert_eq!(s.pose.map(|p| p[0][3]), [0., 9., 17., 0., 0.]);
+        assert_eq!(s.pose.map(|p| p[0][3]), [0., 9., 17., 0., 0., 0.]);
         hits[3] = impact(2.);
         hits[7] = impact(5.);
         hits[23] = impact(2.);
         hits[21] = impact(2.);
         s.advance(Some([0.; 4]), [6; 25], &hits);
         s.advance(Some([0.; 4]), [6; 25], &[None; 25]);
-        assert_eq!(s.pose.map(|p| p[0][3]), [4., 9., 17., 22., 1.]);
+        assert_eq!(s.pose.map(|p| p[0][3]), [4., 9., 17., 22., 1., 0.]);
         assert!(s.pose[1][2][3] > s.pose[0][2][3]);
     }
 }
@@ -767,7 +800,7 @@ impl Separation {
     pub(crate) fn burst(&mut self, v:[f32;4], anchors:[[f32;3];4]) {
         let [hip,head,left,right]=anchors;
         if !anchors.iter().flatten().chain(&v).all(|x|x.is_finite()) {return;}
-        for (g,i) in [4,8,17,21,0].into_iter().enumerate() {
+        for (g,i) in [4,8,17,21,0,13].into_iter().enumerate() {
             let b=&mut self.bodies[g];
             if b.pose[0][3]>0. {continue;}
             let side=if g%2==0 {1.}else{-1.};
@@ -775,6 +808,7 @@ impl Separation {
             let point=match g {
                 0|1=>std::array::from_fn(|k|hip[k]+0.65*(head[k]-hip[k])+0.19*lateral[k]),
                 2|3=>std::array::from_fn(|k|hip[k]+0.23*(anchors[g][k]-hip[k])),
+                5=>std::array::from_fn(|k|hip[k]+0.13*(head[k]-hip[k])),
                 _=>head,
             };
             b.launch(i,Impact{point,normal:[0.,1.,0.],direct_ratio:3.,force:0.,acceleration:0.,world:false},v);
@@ -783,11 +817,17 @@ impl Separation {
             b.velocity=[v[0]*0.45+lateral[0]*4.,if g==4 {5.6}else if g<2 {3.8}else{2.4},v[2]*0.45+lateral[2]*4.];
             b.pose[1][3]=lateral[2].atan2(lateral[0]);
             b.spin=side*(8.+g as f32);
+            self.styles[g]=1+(flow::noise(point[0].to_bits()^point[2].to_bits()^i as u32)*7.) as u8;
+            if g==5 {b.velocity=b.velocity.map(|a|a*0.41); b.spin*=0.31;}
             self.pose[g]=[b.pose[0],b.pose[1],[b.velocity[0],b.velocity[1],b.velocity[2],0.]];
         }
     }
 
     pub(crate) fn collide(&mut self, local:Option<usize>, centre:[f32;3], velocity:&mut [f32;3], inverse_mass:f32)->bool {
+        if let Some(i)=local && (1..=23).contains(&i) && centre.iter().all(|x|x.is_finite()) {
+            if self.centres[i-1].is_none(){ self.centres[i-1]=Some(centre); }
+            if self.missing(i-1){return false;}
+        }
         if let Some(i)=local && i>0 && let Some(g)=group(i-1) {
             let cut=self.bodies[g].pose[0][3] as usize;
             if cut>0 && (g==4 || i<=cut) {return false;}
@@ -834,30 +874,7 @@ impl Separation {
         }
         touched
     }
-    pub(crate) fn transfer(&self,blood:&mut Spatter,mut sweep:impl FnMut([f32;3],[f32;3],f32)->Sweep) {
-        for b in &self.bodies {
-            let [x,y,z,slot]=b.pose[0];
-            let tick=(60.*b.age).round() as u32;
-            if slot<1. || tick>300 || tick%12!=6 {continue;}
-            // A short jet projected along the moving cut, fading to a drip.
-            let yaw=b.pose[1][3];
-            let speed=2.3*(1.-b.age/2.).max(0.);
-            let flow=[-speed*yaw.cos()+b.velocity[0]*0.4,speed*0.6,-speed*yaw.sin()+b.velocity[2]*0.4];
-            let mut a=[x,y,z];
-            for i in 1..=9 {
-                let t=i as f32*0.08;
-                let end=[x+flow[0]*t,y+flow[1]*t-4.905*t*t,z+flow[2]*t];
-                if let Ok(Some((normal,u)))=sweep(a,end,0.) && (0.0..=1.).contains(&u) {
-                    let point=std::array::from_fn(|k|a[k]+(end[k]-a[k])*u);
-                    let landed=b.velocity==[0.;3];
-                    if std::env::var_os("SKATE2_TRACE_HOM_INJURIES").is_some(){eprintln!("HoM transfer {slot} {point:?} rest={landed}");}
-                    blood.deposit(Impact{point,normal,world:true,force:1.,acceleration:4.,direct_ratio:1.},slot as usize-1,if landed {6}else{4});
-                    break;
-                }
-                a=end;
-            }
-        }
-    }
+
 }
 
 
@@ -889,7 +906,7 @@ mod shoe_tests {
         sim.advance_shoes(stop,Some(FEET),|_,_,_|Err(()));
         assert_eq!(sim.footwear()[0][0][3],0.);
         assert_eq!(sim.footwear()[1][0][3],26.);
-        assert_eq!(sim.pose,[[[0.;4];3];5]);
+        assert_eq!(sim.pose,[[[0.;4];3];6]);
         assert!(m.observe([0.;3],[0.;3],true,true).is_none());
         for _ in 0..240 { sim.advance_shoes(None,None,|_,_,_|Err(())); }
         assert_eq!(sim.shoes[1].velocity,[0.;3]);
@@ -921,12 +938,12 @@ mod gear_tests {
         let mut sim = Separation::default();
         let p = [[0., 1., 0.], [0., 1.65, 0.], [0.1, 0., 0.], [-0.1, 0., 0.]];
         sim.burst([0.; 4], p);
-        assert_eq!(sim.pose.map(|v| v[0][3]), [5., 9., 18., 22., 1.]);
+        assert_eq!(sim.pose.map(|v| v[0][3]), [5., 9., 18., 22., 1., 14.]);
         let frame = sim.pose;
         sim.burst([1.; 4], p);
         assert_eq!(frame, sim.pose);
         sim.advance(None, [0; 25], &[None; 25]);
-        assert_eq!(sim.pose, [[[0.; 4]; 3]; 5]);
+        assert_eq!(sim.pose, [[[0.; 4]; 3]; 6]);
     }
     #[test]
     fn airborne_accessory_lifetime() {

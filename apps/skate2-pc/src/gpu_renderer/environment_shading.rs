@@ -2034,7 +2034,12 @@ fn blood_hash(cell:vec2<f32>) -> vec3<f32> {
 fn blood_surface(base:vec3<f32>, pos:vec3<f32>) -> vec3<f32> {
     if globals.blood[0].w <= 0. {return base;}
     let surface = cross(dpdx(pos), dpdy(pos));
-    var colour = base;
+    // Accumulate a single wet surface before shading. Smoothly join
+    // intersecting footprints without stamping a dark rim at every seam.
+    var film=1.;
+    var wet=0.;
+    var coverage=0.;
+    var specks=0.;
     for(var i=0u; i<24u; i+=2u) {
         let site=globals.blood[i];
         if site.w<=0. {break;}
@@ -2049,15 +2054,20 @@ fn blood_surface(base:vec3<f32>, pos:vec3<f32>) -> vec3<f32> {
         let r=length(xy);
         // Low bits carry pool age. Never use that fraction to seed droplets.
         let age=fract(plane.w);
-        let id=floor(plane.w)+dot(floor(site.xz*15.),vec2<f32>(.31,.73));
-        let spread=sqrt(smoothstep(0.,.85,age));
+        let id=floor(plane.w);
+        let spread=sqrt(smoothstep(0.,.32,age));
         let pool=smoothstep(.60,.95,n.y);
         // Overlapping, off-centre lobes coalesce rather than radiating spikes.
         let seed0=blood_hash(vec2<f32>(id,.91));
         let axis=normalize(seed0.xy-vec2<f32>(.499,.501));
         let uv=vec2<f32>(dot(xy,axis),dot(xy,vec2<f32>(-axis.y,axis.x)));
-        let width=.135+.505*spread*pool;
-        let warped=uv+.012*sin(uv.yx*27.+id)+.004*sin(uv*73.+id);
+        let width=.28+.44*spread*pool;
+        // Project gravity into this contact plane. On slopes the front
+        // creeps downhill while the uphill edge stays near the impact.
+        let downhill=vec2<f32>(-u.y,-cross(n,u).y);
+        let drift=downhill*min(.21,.87*age)*pool;
+        let sloped=uv-vec2<f32>(dot(drift,axis),dot(drift,vec2<f32>(-axis.y,axis.x)));
+        let warped=sloped+.009*sin(sloped.yx*27.+id)+.004*sin(sloped*73.+id);
         var edge=length(warped*vec2<f32>(.95,1.24))-width*.88;
         for(var l=0u;l<4u;l++){
             let offset=blood_hash(vec2<f32>(f32(l)+.29,id));
@@ -2066,7 +2076,14 @@ fn blood_surface(base:vec3<f32>, pos:vec3<f32>) -> vec3<f32> {
             let join=max(0.,.112-abs(edge-d));
             edge=min(edge,d)-join*join/.448;
         }
-        var mask=1.-smoothstep(-.009,.008,edge);
+        let sd=edge*site.w;
+        let blend=min(.025,site.w*.155);
+        let overlap=max(0.,blend-abs(film-sd));
+        film=min(film,sd)-.25*overlap*overlap/blend;
+        let adhesion=1.-smoothstep(.006,.023,height);
+        coverage=max(coverage,adhesion);
+        wet=max(wet,(1.-age)*adhesion*(1.-smoothstep(.0,.28,edge)));
+        var mask=0.;
         // cross(n,u) points down the wall for the vertical projection.
         if n.y<.87 && xy.y>0. {
             for(var k=0u;k<4u;k++) {
@@ -2086,13 +2103,14 @@ fn blood_surface(base:vec3<f32>, pos:vec3<f32>) -> vec3<f32> {
             let droplet=(1.-smoothstep(size*.68,size,d))*(1.-smoothstep(.3,1.,r));
             mask=max(mask,droplet);
         }
-        let rim=smoothstep(-.14,-.006,edge);
-        let stain=mix(vec3<f32>(.084,.001,.003),vec3<f32>(.205,.006,.009),rim)
-            *(.86+min(base.r,.25))*(1.-.24*age)
-            +vec3<f32>(.058,.033,.031)*exp(-abs(edge+.018)*95.)*(1.-.7*age);
-        colour=mix(colour,stain,mask*(1.-smoothstep(.012,.034,height))*.94);
+        specks=max(specks,mask*adhesion);
     }
-    return colour;
+    let mask=max(specks,coverage*(1.-smoothstep(-.002,.002,film)));
+    let rim=smoothstep(-.034,-.001,film);
+    let stain=mix(vec3<f32>(.053,.001,.002),vec3<f32>(.19,.005,.008),rim)
+        *(.76+min(base.r,.25)+.16*wet)
+        +vec3<f32>(.079,.048,.042)*exp(-abs(film+.004)*290.)*wet;
+    return mix(base,stain,mask*.95);
 }
 
 fn winter_diffuse(diffuse: vec4<f32>, vegetation: f32, uv: vec2<f32>) -> vec4<f32> {

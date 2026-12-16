@@ -72,7 +72,8 @@ pub(super) struct ReplayFrame {
     pub(super) blood: [[f32; 4]; 24],
     pub(super) headwear: [[[f32;4];2];2],
     pub(super) footwear: [[[f32; 4]; 2]; 2],
-    pub(super) separated: [[[f32; 4]; 3]; 5],
+    pub(super) spray: [[[f32;4];2];32],
+    pub(super) separated: [[[f32; 4]; 3]; 6],
     pub(super) deck: crate::deck_break::Pose,
     pub(super) local_skater:usize,
     pub(super) players_recipe:Vec<bool>,
@@ -164,9 +165,14 @@ impl<T, C> SelectedLiveSession<T, C> {
         self.recorded_frames().get(&clock.current).map(|f| f.footwear).unwrap_or_default()
     }
 
-    pub(super) fn displayed_separation(&self) -> [[[f32; 4]; 3]; 5] {
-        let Some(clock) = self.replay_clock.as_ref() else { return self.separation.pose };
+    pub(super) fn displayed_separation(&self) -> [[[f32; 4]; 3]; 6] {
+        let Some(clock) = self.replay_clock.as_ref() else { return self.separation.render_pose() };
         self.recorded_frames().get(&clock.current).map(|f| f.separated).unwrap_or_default()
+    }
+
+    pub(super) fn displayed_spray(&self) -> [[[f32;4];2];32] {
+        let Some(clock) = self.replay_clock.as_ref() else { return self.blood.spray };
+        self.recorded_frames().get(&clock.current).map(|f| f.spray).unwrap_or_default()
     }
 
     pub(super) fn displayed_blood(&self) -> [[f32; 4]; 24] {
@@ -346,7 +352,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             if starts_world && self.map_travel.is_none() {
                 self.replay_world_start = Some((world_file.map(str::to_owned), frame));
             }
-            self.replay_frames.insert(frame, Arc::new(ReplayFrame { headwear:self.separation.headwear(), footwear: self.separation.footwear(), separated: self.separation.pose, blood: self.blood.rows(), injuries: self.injuries, deck: self.deck_break.pose(), visual: submission, audio, world,local_skater,players_recipe }));
+            self.replay_frames.insert(frame, Arc::new(ReplayFrame { headwear:self.separation.headwear(), footwear: self.separation.footwear(), separated: self.separation.render_pose(), spray:self.blood.spray, blood: self.blood.rows(), injuries: self.injuries, deck: self.deck_break.pose(), visual: submission, audio, world,local_skater,players_recipe }));
         }
         // Both the tracker and BTreeMap iterate in ascending frame order.
         // Merge them once instead of binary-searching the entire tracker for

@@ -2558,8 +2558,8 @@ fn draw_object<'a>(pass: &mut wgpu::RenderPass<'a>, object: &'a GpuObject) {
         && let Some(rows) = &c.injuries
     {
         if rows[0][1] > 0. { pass.draw(0..3, 8..8 + 24 * rows[0][1] as u32); }
-        let jets=rows[0][3] as u32;
-        for i in 0..5 { if jets & (1<<i)!=0 {pass.draw(0..3, 1024+i*384..1024+(i+1)*384);} }
+        let drops=rows[0][3] as u32;
+        if drops>0 {pass.draw(0..3,1024..1024+4*drops);}
     }
 }
 

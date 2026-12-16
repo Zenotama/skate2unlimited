@@ -313,10 +313,11 @@ pub struct SelectedVisualSnapshot<'a> {
     pub local_skater_feet: Option<[[f32; 3]; 2]>,
     pub snow_contacts: SnowContacts,
     pub injuries: [u8; 25],
+    pub spray: [[[f32;4];2];32],
     pub blood: [[f32; 4]; 24],
     pub headwear: [[[f32;4];2];2],
     pub footwear: [[[f32; 4]; 2]; 2],
-    pub separated: [[[f32; 4]; 3]; 5],
+    pub separated: [[[f32; 4]; 3]; 6],
     pub deck_break: crate::deck_break::Pose,
     pub provisional_clip_from_world: [f32; 16],
     /// Translation lanes of the same `CameraMan` matrix the clip was built
@@ -3884,7 +3885,7 @@ impl<T, C> SelectedLiveSession<T, C> {
                 let loose_shoe = fragments.headwear().iter().any(|p|p[0][3]>0.) || fragments.footwear().iter().any(|shoe| shoe[0][3] > 0.);
                 let active=fragments.pose.iter().filter(|p|p[0][3]>0.).count();
                 if bail.is_some() {
-                    self.passive_bail |= fragments.pose[4][0][3]>0. || active>=2 || self.bail_ticks>=480 || self.rest_ticks>=32;
+                    self.passive_bail |= fragments.pose[4][0][3]>0. || fragments.pose[5][0][3]>0. || active>=2 || self.bail_ticks>=480 || self.rest_ticks>=32;
                 }
                 if let Some(actor)=self.inner.player.as_ref().and_then(|p|p.selected.actor.clone())
                     && let Ok(physical)=actor.cached_physical_allocation() {
@@ -3893,22 +3894,17 @@ impl<T, C> SelectedLiveSession<T, C> {
                         out.passive_bail=bail.is_some() && self.passive_bail;
                     }
                     #[cfg(feature = "skate3-runtime")]
-                    if bail.is_some_and(|c| c.p.skate3_physics) && (active > 0 || loose_shoe)
+                    if bail.is_some_and(|c| c.p.skate3_physics) && (active > 0 || loose_shoe || injuries.iter().any(|&l| l>=4) || fragments.crushed)
                         && let Ok(mut mode) = owner.skate3.lock()
                         && let Some(player) = mode.as_mut()
                     {
                         player.exchange_fragments(&mut fragments);
                     }
-                    if bail.is_some() && (active>0 || loose_shoe || self.passive_bail)
+                    if bail.is_some() && (active>0 || loose_shoe || injuries.iter().any(|&l| l>=4) || fragments.crushed || self.passive_bail)
                         && let Some(world)=self.inner.world.as_ref()
                         && let Ok(mut w)=world.world.lock(){
                         w.update_fragments(owner,&mut fragments,self.passive_bail);
                     }
-                }
-                if active>0 {
-                    let mut blood=std::mem::take(&mut self.blood);
-                    fragments.transfer(&mut blood,|a,b,r|self.fragment_sweep(a,b,r));
-                    self.blood=blood;
                 }
                 self.separation=fragments;
                 if let Some(c)=impact.as_ref(){ self.blood.focus(c.p.centre_of_mass); }
@@ -3933,10 +3929,27 @@ impl<T, C> SelectedLiveSession<T, C> {
                         && (0..3).map(|k|n[k]*hit.normal[k]).sum::<f32>()>0.72 {
                         hit.point=std::array::from_fn(|k|a[k]+(b[k]-a[k])*t);
                         hit.normal=n;
+                    } else {
+                        // An unverified solver contact may trigger an injury,
+                        // but cannot place a mark in empty space.
+                        hit.world=false;
                     }
                 }
-                self.blood.update(injuries, marks);
+                let mut blood=std::mem::take(&mut self.blood);
+                blood.update(injuries, marks);
+                if self.separation.crushed && self.injuries[23]!=7 {
+                    blood.start_face_flow();
+                }
+                blood.advance_flow(&self.separation,body,|lines,results|{
+                    for (batch,out) in lines.chunks(8).zip(results.chunks_mut(8)) {
+                        if self.fragment_batch(batch,0.,out).is_err() {
+                            for (&(a,b),hit) in batch.iter().zip(out) { *hit=self.fragment_sweep(a,b,0.); }
+                        }
+                    }
+                });
+                self.blood=blood;
                 let mut injuries=self.blood.visible(injuries);
+                if self.separation.crushed {injuries[23]=7;}
                 if self.separation.pose[4][0][3]>0. {injuries[0]=6;}
                 if self.injuries != injuries && std::env::var_os("SKATE2_TRACE_HOM_INJURIES").is_some() {
                     eprintln!("HoM levels+1 {injuries:?}");
@@ -4796,6 +4809,12 @@ impl<T, C> SelectedLiveSession<T, C> {
     // Same swept world/DMO query used by the replay camera. An empty
     // result means open space, distinct from a temporarily unavailable world.
     fn fragment_sweep(&self,a:[f32;3],b:[f32;3],fatness:f32)->Result<Option<([f32;3],f32)>,()> {
+        let mut out=[Err(())];
+        self.fragment_batch(&[(a,b)],fatness,&mut out)?;
+        out[0]
+    }
+    fn fragment_batch(&self,lines:&[([f32;3],[f32;3])],fatness:f32,
+        hits:&mut [Result<Option<([f32;3],f32)>,()>])->Result<(),()> {
         use crate::skeleton_root_transforms::SkeletonRootVector;
         let world=&self.inner.world.as_ref().ok_or(())?.world;
         let ground=self.inner.terrain.as_ref().ok_or(())?.ground_pool_for(world).map_err(|_|())?;
@@ -4806,11 +4825,16 @@ impl<T, C> SelectedLiveSession<T, C> {
         let result=(|| {
             let vector=|v:[f32;3]|SkeletonRootVector::known([v[0],v[1],v[2],1.]);
             q.try_begin(&batch).map_err(|_|())?;
-            q.try_add_line(&batch,crate::collision_line_collection::CollisionLineInput {
-                start:vector(a),end:vector(b),fatness}).map_err(|_|())?;
+            for &(a,b) in lines {
+                if !q.try_add_line(&batch,crate::collision_line_collection::CollisionLineInput {
+                    start:vector(a),end:vector(b),fatness}).map_err(|_|())? { return Err(()); }
+            }
             q.try_end(&batch,ground,d,&mut crate::collision_line_numeric::HostCollisionLineNumeric).map_err(|_|())?;
             q.try_sync(&batch).map_err(|_|())?;
-            Ok(q.try_get_result(&batch,0).map_err(|_|())?.map(|h|(h.normal.xyz,h.line_parameter)))
+            for (i,hit) in hits.iter_mut().enumerate(){
+                *hit=Ok(q.try_get_result(&batch,i as u32).map_err(|_|())?.map(|h|(h.normal.xyz,h.line_parameter)));
+            }
+            Ok(())
         })();
         q.try_release(&batch).map_err(|_|())?;
         result
@@ -5383,6 +5407,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             headwear: self.displayed_headwear(),
             footwear: self.displayed_footwear(),
             separated: self.displayed_separation(),
+            spray:self.displayed_spray(),
             deck_break: self.displayed_deck(),
             provisional_clip_from_world: camera.clip_from_world,
             camera_world_position: camera.camera_matrix.columns()[3].xyz,

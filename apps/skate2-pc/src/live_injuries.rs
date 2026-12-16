@@ -2,7 +2,7 @@
 //! EBoneIndex order. A row is emitted only for an affected region.
 use skate2_core::character::material_admission::CharacterMaterialView;
 
-pub type Rows = [[f32; 4]; 51];
+pub type Rows = [[f32; 4]; 115];
 
 const JOINTS: [&str; 25] = [
     "Neck1",
@@ -36,11 +36,11 @@ const JOINTS: [&str; 25] = [
 pub struct Frame {
     pub headwear: [[[f32;4];2];2],
     pub footwear: [[[f32; 4]; 2]; 2],
-    pub separated: [[[f32; 4]; 3]; 5],
+    pub separated: [[[f32; 4]; 3]; 6],
     levels: [u8; 25],
     joints: [Option<[f32; 3]>; 25],
     emitted: [bool; 25],
-    jets:[bool;5],
+    pub spray: [[[f32;4];2];32],
 }
 
 // Invert the rigid model-to-bone transform to get its centre in the
@@ -50,14 +50,14 @@ fn origin(m: &[f32; 16]) -> [f32; 3] {
 }
 
 impl Frame {
-    pub fn new(levels: [u8; 25], footwear: [[[f32; 4]; 2]; 2], headwear: [[[f32;4];2];2], separated: [[[f32; 4]; 3]; 5]) -> Option<Self> {
-        if levels == [0; 25] && !separated.iter().any(|p| p[0][3] > 0.) && !footwear.iter().chain(&headwear).any(|p| p[0][3] > 0.) {
+    pub fn new(levels: [u8; 25], footwear: [[[f32; 4]; 2]; 2], headwear: [[[f32;4];2];2], separated: [[[f32; 4]; 3]; 6],spray:[[[f32;4];2];32]) -> Option<Self> {
+        if !spray.iter().any(|s|s[0][3]>0.) && levels == [0; 25] && !separated.iter().any(|p| p[0][3] > 0.) && !footwear.iter().chain(&headwear).any(|p| p[0][3] > 0.) {
             return None;
         }
         Some(Self {
             headwear,
             footwear,
-            jets:[false;5],
+            spray,
             separated,
             levels,
             joints: [None; 25],
@@ -123,15 +123,27 @@ impl Frame {
     }
 
     pub fn for_mesh(&mut self, view: &CharacterMaterialView<'_>, component:&str) -> Rows {
-        let mut rows = [[0.; 4]; 51];
+        let mut rows = [[0.; 4]; 115];
         let mut cuts=0;
-        for (g,pose) in self.separated.iter().enumerate() {
+        // One CAS draw owns the world-space droplet stream. All other
+        // materials still receive their own cut and injury data.
+        if matches!(view.effect,"cacstamp_skin"|"cacstamp_cloth"|"cacstamp_face"|"cacstamp_shift"|"cacstamp_cloth_ropa") {
+            for drop in &mut self.spray {
+                if drop[0][3]<=0. {continue;}
+                let row=51+2*rows[0][3] as usize;
+                rows[row..row+2].copy_from_slice(drop);
+                rows[0][3]+=1.;
+                drop[0][3]=0.;
+            }
+        }
+        for pose in &self.separated {
             let cut=pose[0][3] as usize;
             if cut==0 {continue;}
             // A backpack or a loose shirt can cross the neck plane.
             // Only split material belonging to this part of the rig.
             let relevant=match cut {
                 1 => matches!(component,"Rostral"|"Hair"|"Hat"|"Piercings"|"Glasses"|"Organ"|"Beard"|"Torso"|"OuterTorso"|"InnerTorso"),
+                14=>matches!(component,"Leg"|"Pants"|"Underwear"|"Sock"|"Feet"|"Torso"|"OuterTorso"|"InnerTorso"|"Belt"),
                 3..=9 => matches!(component,"Arm"|"WristItem"|"Torso"|"OuterTorso"|"InnerTorso"|"Accessory"),
                 _ => matches!(component,"Leg"|"Pants"|"Underwear"|"Sock"|"Feet"),
             };
@@ -160,25 +172,34 @@ impl Frame {
                     centre=std::array::from_fn(|i|wrist[i]+0.014*dir[i]);
                 }
             }
+            if part==13 {
+                centre=[0.,1.011,0.012];
+                dir=[0.,-1.,0.];
+            }
+            let style=(pose[0][3].fract()*16.).round();
+            if style>0. {
+                // Keep the jaw clear and vary limb bevels about both axes.
+                let tilt=if part==0 {0.055} else if part==13 {0.10} else {0.32};
+                dir[0]+=tilt*(style*2.41).cos();
+                dir[2]+=tilt*(style*2.41).sin();
+                let len=dir.iter().map(|x|x*x).sum::<f32>().sqrt().max(0.001);
+                dir=dir.map(|x|x/len);
+            }
             // Long hair and head accessories travel whole, including strands
             // below the neck. These meshes have no body-side cut surface.
             let whole_head=part==0 && matches!(component,"Hair"|"Hat"|"Beard"|"Piercings"|"Glasses"|"Organ");
             rows[base]=[centre[0],centre[1],centre[2],0.];
             rows[base+1]=[dir[0],dir[1],dir[2],if whole_head {2.}else{side}];
             rows[base+2..base+5].copy_from_slice(pose);
+            rows[base+2][3]=cut as f32;
+            rows[base+4][0]=style;
+            if part==13 && matches!(component,"Torso"|"OuterTorso"|"InnerTorso"){rows[base+1][3]=3.;}
             if !whole_head && view.cpu_rows.is_none()
                 && matches!(view.effect, "cacstamp_face" | "cacstamp_skin" | "cacstamp_cloth" | "cacstamp_cloth_ropa" | "cacstamp_shift")
                 && let Some(joint) = view.geometry.skin_palette.iter().position(|&n|
                     view.bone_names.get(usize::from(n)).is_some_and(|s| s.eq_ignore_ascii_case(JOINTS[part])))
             {
                 rows[base][3] = (joint+1) as f32;
-                if !self.jets[g] {
-                    rows[0][3]+=(1u32<<(cuts-1)) as f32;
-                    self.jets[g]=true;
-                    if pose[2][3]<0.02 && std::env::var_os("SKATE2_TRACE_HOM_INJURIES").is_some() {
-                        eprintln!("HoM spray {component} cut {cut} joint {joint} age {}",pose[2][3]);
-                    }
-                }
             }
         }
         // These two components can only contain leg cuts (rows 26..36).
@@ -199,6 +220,7 @@ impl Frame {
                 continue;
             }
             let [x, y, z] = self.site(i);
+            if i==23 && level==7 { rows[50][3]=1.; }
             let joint = if level == 6 && !self.separated.iter().any(|p| p[0][3] as usize==i+1)
                 && matches!(i, 3 | 4 | 7 | 8 | 16 | 17 | 20 | 21)
                 && !self.emitted[i]

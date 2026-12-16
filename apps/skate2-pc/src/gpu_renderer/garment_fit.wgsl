@@ -1,5 +1,5 @@
 struct Stamp { material:array<vec4<f32>,7>, sh:array<vec4<f32>,9>, attributes:array<vec4<f32>,3>,
-    light:vec4<f32>, csm:array<vec4<f32>,4>, camera_lod:vec4<f32>, custom:array<vec4<f32>,22>, injuries:array<vec4<f32>,51> }
+    light:vec4<f32>, csm:array<vec4<f32>,4>, camera_lod:vec4<f32>, custom:array<vec4<f32>,22>, injuries:array<vec4<f32>,115> }
 // Bind-space contour shared by the boxer shell and outer garment.
 // Evaluate the seat at its final height so it stays on the pelvis while
 // pockets, waistband and cuffs move with the garment.
@@ -154,6 +154,13 @@ fn fit_pants(source:vec3<f32>,uv:vec2<f32>)->vec3<f32> {
         return vec3<f32>(x,source.y+lift,mix(source.z,z+outward+relief,weight)+swing.y-.014*back);
     }
     var bind=fit_outer(source);
+    if stamp.injuries[50].w>0. {
+        // Compress an asymmetric ellipsoidal patch before skinning. The
+        // colour pass and the shadow caster share this same transform.
+        let delta=(source-vec3<f32>(.022,1.604,.126))/vec3<f32>(.106,.118,.10);
+        let dent=1.-smoothstep(.12,1.12,dot(delta,delta));
+        bind+=vec3<f32>(-.009,-.012,-.044)*dent;
+    }
     let mode=stamp.custom[20].w;
     let x=abs(source.x);
     let backing=(stamp.custom[21].z==23. || stamp.custom[21].z==22.) && (mode==0. || mode==7. || mode==8.);
@@ -475,9 +482,22 @@ fn debris_world(p:vec3<f32>,base:u32)->vec4<f32> {
 fn cut_distance(bind:vec3<f32>,base:u32)->f32 {
     let plane=stamp.injuries[base+1u];
     let side=bind.x*plane.w;
-    let d=dot(bind-stamp.injuries[base].xyz,normalize(plane.xyz));
+    let local=bind-stamp.injuries[base].xyz;
+    var d=dot(local,normalize(plane.xyz));
     let region=stamp.injuries[base+2u].w;
     if region==1. {return d;}
+    let style=stamp.injuries[base+4u].x;
+    if style>=5. && abs(d)<.13 {
+        // A local scallop interrupts the seam. Use the same signed distance
+        // on both halves so both end caps track it through the entire bail.
+        let pocket=vec3<f32>(cos(style*2.8),0.,sin(style*2.8))*.062;
+        let bite=(local-pocket)/vec3<f32>(.079,.084,.081);
+        d+=.066*(1.-smoothstep(.04,1.18,dot(bite,bite)));
+    }
+    if region==14. {
+        if plane.w==3. {return min(d,.24-abs(bind.x));}
+        return d;
+    }
     if region<=9. {
         // The loose hem can be wider than the shoulder. Keep the section
         // on the arm side of the axilla all the way down to the cuff.
@@ -537,10 +557,23 @@ fn deck_piece(original:vec4<f32>,bind:vec3<f32>,uv:vec2<f32>,piece:u32,weights:v
         if piece>0u {
             base+=5u*(piece-1u);
             d=cut_distance(bind,base);
+            // A leg already separated from the pelvis must not appear
+            // again on the loose lower half. Close each opening locally.
+            if stamp.injuries[base+2u].w==14. {
+                for(var j=0u;j<piece-1u;j++){
+                    let leg=26u+5u*j;
+                    if stamp.injuries[leg+2u].w>=16. && cut_distance(bind,leg)>0. {
+                        return DeckPiece(debris_world(stamp.injuries[leg].xyz,base),-.002);
+                    }
+                }
+            }
         } else {
             for(var j=1u;j<u32(stamp.injuries[0].z);j++){
                 let next=26u+5u*j;
                 let distance=cut_distance(bind,next);
+                if stamp.injuries[next+2u].w==14. && distance>0. {
+                    d=distance;base=next;break;
+                }
                 if distance>d {d=distance;base=next;}
             }
         }
