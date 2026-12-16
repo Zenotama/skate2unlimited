@@ -268,7 +268,7 @@ impl<T,C> SelectedLiveSession<T,C> {
             let saved = loaded.frames.get(&id).ok_or("missing loaded replay frame")?;
             let rows = |frame: &super::replay_session::ReplayFrame| {
                 frame.separated.iter().flatten().chain(frame.footwear.iter().flatten()).chain(frame.headwear.iter().flatten())
-                    .chain(&frame.blood).chain(frame.spray.iter().flatten()).flatten().map(|x| x.to_bits()).collect::<Vec<_>>()
+                    .chain(&frame.soft).chain(&frame.blood).chain(frame.spray.iter().flatten()).flatten().map(|x| x.to_bits()).collect::<Vec<_>>()
             };
             if rows(live) != rows(saved) || live.injuries != saved.injuries {
                 return Err(format!("replay pose mismatch at {id}"));

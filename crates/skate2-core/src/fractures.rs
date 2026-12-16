@@ -1,4 +1,4 @@
-//! Bail-only joint release and contact-space stains. No extra damage rolls.
+//! Bail-only joint limits, contact-driven injuries and surface deposits.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Release {
     pub drive: f32,
@@ -20,14 +20,14 @@ pub(crate) fn release(levels: &[u8; 25], part: usize) -> Option<Release> {
     let adjacent = if part < base + 3 { levels[part] } else { 0 };
     let mut r = match own.max(adjacent) {
         6 => Release {
-            drive: 0.025,
-            swing: 1.90,
-            twist: 1.65,
+            drive: 0.17,
+            swing: 1.06,
+            twist: 0.64,
         },
         5 => Release {
-            drive: 0.24,
-            swing: 1.22,
-            twist: 1.02,
+            drive: 0.40,
+            swing: 0.78,
+            twist: 0.42,
         },
         _ => return None,
     };
@@ -56,46 +56,67 @@ mod flow;
 #[derive(Default)]
 pub(crate) struct Spatter {
     pub(crate) spray: flow::Spray,
+    pub(crate) soft: [[f32;4];32],
+    previous_soft: [[f32;3];32],
     tick: u32,
     bleeding: [u16;25],
+    origins:[[Option<[f32;3]>;25];2],
     last: Contacts,
     previous: [u8; 25],
     struck: [bool; 25],
-    // Retain nearby and distant sites across respawns. Only the
-    // twelve high-priority sites enter the fixed-size render/replay packet.
+    // Retain the full trail for both live rendering and replay.
     sites: Vec<([[f32; 4]; 2], u16)>,
-    focus: [f32; 3],
+    bailing: bool,
+    last_bail: Option<[f32; 3]>,
+    stains: [u8; 25],
 }
 
 impl Spatter {
-    pub fn focus(&mut self, p: [f32; 4]) {
-        self.focus = [p[0], p[1], p[2]];
+    // A bail owns one trail. Walking past it or respawning nearby keeps it.
+    // Never use the camera (including a remote replay camera) for eviction.
+    pub fn observe_bail(&mut self, p: [f32; 4], bailing: bool) {
+        let at = [p[0], p[1], p[2]];
+        if bailing {
+            if !self.bailing {
+                if std::env::var_os("SKATE2_TRACE_HOM_INJURIES").is_some() {
+                    eprintln!("HoM bail start, cleared {} sites",self.sites.len());
+                }
+                *self = Self::default();
+                self.bailing = true;
+            }
+            self.last_bail = Some(at);
+        } else if let Some(last) = self.last_bail {
+            if self.bailing && std::env::var_os("SKATE2_TRACE_HOM_INJURIES").is_some() {
+                eprintln!("HoM recovery, retained {} sites",self.sites.len());
+            }
+            self.bailing = false;
+            let far = |q: &[f32]| (0..3).map(|k| (q[k]-at[k]).powi(2)).sum::<f32>() > 120. * 120.;
+            let gone = if self.sites.is_empty() { far(&last) }
+                else { self.sites.iter().all(|(site,_)| far(&site[0])) };
+            if gone {
+                if std::env::var_os("SKATE2_TRACE_HOM_INJURIES").is_some() {
+                    eprintln!("HoM travel, cleared {} sites",self.sites.len());
+                }
+                *self = Self::default();
+            }
+        }
     }
-    pub fn rows(&self) -> [[f32; 4]; 24] {
-        let mut rows = [[0.; 4]; 24];
-        let mut order = [0usize; 96];
-        for (i, slot) in order[..self.sites.len()].iter_mut().enumerate() {
-            *slot = i;
+
+    // Only surface colour survives recovery. Never carry a broken joint,
+    // face deformation or exposed-bone draw into a new life.
+    pub fn cosmetics(&mut self, levels: [u8; 25]) -> [u8; 25] {
+        if !self.bailing { return self.stains; }
+        for (mark, level) in self.stains.iter_mut().zip(levels) {
+            *mark = (*mark).max(level.min(5));
         }
-        let ids = &mut order[..self.sites.len()];
-        if ids.len() > 12 {
-            ids.select_nth_unstable_by_key(12, |&i| {
-                // A pool under a limb a few metres away must not lose its
-                // slot to a shower of tiny droplets beside the hips.
-                let (site,age)=self.sites[i];
-                let p=site[0];
-                let d2=(0..3).map(|k| (self.focus[k] - p[k]).powi(2)).sum::<f32>();
-                let score=(1.+d2*0.024)*(1.+f32::from(age)/600.)/p[3].max(0.001).powi(2);
-                ((score*10000.) as u32,i)
-            });
-        }
-        let n=ids.len().min(12);
-        ids[..n].sort_unstable();
-        for (pair, &id) in rows.chunks_exact_mut(2).zip(ids.iter()) {
-            let (site, ticks) = self.sites[id];
+        std::array::from_fn(|i| levels[i].max(self.stains[i]))
+    }
+
+    pub fn rows(&self) -> [[f32; 4]; 384] {
+        let mut rows = [[0.; 4]; 384];
+        for (pair, &(site, ticks)) in rows.chunks_exact_mut(2).zip(&self.sites) {
             pair.copy_from_slice(&site);
             pair[1][3] += (ticks as f32 / 480.).min(0.999);
-            pair[0][3] *= ((36000 - ticks) as f32 / 300.).min(1.);
         }
         rows
     }
@@ -115,10 +136,9 @@ impl Spatter {
         // The scorer reports the previous step. Match that impact first.
         // Once bleeding, transfer again on a fresh strike, never at rest.
         self.tick=self.tick.wrapping_add(1);
-        self.sites.retain_mut(|(_, age)| {
-            *age += 1;
-            *age < 36000
-        });
+        for (_, age) in &mut self.sites {
+            *age = (*age + 1).min(480);
+        }
         for (i, &level) in levels.iter().enumerate() {
             if level == 0 {
                 self.struck[i] = false;
@@ -189,7 +209,7 @@ mod tests {
     }
 
     #[test]
-    fn delayed_contact_and_expiry() {
+    fn delayed_contact_has_no_timeout() {
         let mut state = Spatter::default();
         let mut hits = [None; 25];
         hits[5] = Some(Impact {
@@ -207,10 +227,10 @@ mod tests {
         state.update(levels, [None; 25]);
         assert_eq!(&state.rows()[1][..3], &[1., 0., 0.]);
         assert!((0.09..0.12).contains(&state.rows()[0][3]));
-        for _ in 0..36000 {
+        for _ in 0..72000 {
             state.update(levels, hits);
         }
-        assert_eq!(state.rows()[0][3], 0.);
+        assert!(state.rows()[0][3] > 0.);
     }
 }
 
@@ -222,6 +242,10 @@ pub(crate) struct Separation {
     bodies: [Debris; 6],
     centres: [Option<[f32;3]>;25],
     pub(crate) crushed: bool,
+    pub(crate) crush_code:u8,
+    pub(crate) eye_modes:[u8;2],
+    pub(crate) head_axes:Option<[[f32;3];2]>,
+    damage:[u8;25],
     styles: [u8;6],
     shoes: [Debris; 2],
     gear: [Debris; 2],
@@ -241,6 +265,16 @@ type Sweep = Result<Option<([f32; 3], f32)>, ()>;
 // propagated score, height or a nearby torso collision as head contact.
 fn hard_head(g:usize,h:&Impact)->bool {
     g==4 && h.world && h.direct_ratio==0. && h.acceleration>=17. && h.force>=0.25
+}
+// The two contact producers use different force scales. Require a
+// concentrated torso hit and a large velocity change in the same tick.
+fn waist_hit(g:usize,h:&Impact)->bool {
+    g==5 && h.world && ((h.acceleration>=18. && h.direct_ratio>=1.45)
+        || (h.acceleration>=13.9 && h.direct_ratio>=0.415 && h.force>=1.45)
+        || (h.force>=5.0 && h.acceleration>=11.9 && h.direct_ratio>=0.315))
+}
+fn skull_hit(g:usize,h:&Impact)->bool {
+    g==4 && h.world && h.acceleration>=12.9 && h.force>=2.0
 }
 fn high_energy(h: &Impact) -> bool {
     h.world
@@ -279,6 +313,15 @@ impl Separation {
         }
         pose
     }
+    // Limit the energy of a released chain, including its hidden solver
+    // bodies. Do not alter joints elsewhere or damp translational motion.
+    pub(crate) fn limit_spin(&self, part:usize, mut w:[f32;3])->[f32;3] {
+        if part==0 || part>23 || release(&self.damage,part).is_none() {return w;}
+        let limit=if self.missing(part-1){10.}else{17.};
+        let speed=w.iter().map(|v|v*v).sum::<f32>().sqrt();
+        if speed>limit {w=w.map(|v|v*limit/speed);}
+        w
+    }
     fn missing(&self,r:usize)->bool {
         if self.pose[5][0][3]>0. && matches!(r,13..=22|24) {return true;}
         group(r).is_some_and(|g|{
@@ -305,6 +348,7 @@ impl Separation {
             return;
         }
         self.centres=[None;25];
+        self.damage=levels;
         let mut candidates: [Option<(usize, Impact)>; 6] = [None; 6];
         for (i, &hit) in hits.iter().enumerate() {
             let Some(g) = group(i) else { continue };
@@ -316,14 +360,15 @@ impl Separation {
             }
             let pending = self.pending[i].take();
             let fresh = hit.filter(|h| {
-                (g!=5 || (h.world && h.acceleration>=18. && h.direct_ratio>=1.45))
+                (g!=5 || waist_hit(g,h))
                     && (h.force > 0. || h.acceleration > 0.)
                     && h.direct_ratio.is_finite()
-                    && (h.direct_ratio >= SEVER_RATIO || high_energy(h) || hard_head(g,h))
+                    && (h.direct_ratio >= SEVER_RATIO || high_energy(h) || hard_head(g,h) || skull_hit(g,h) || waist_hit(g,h))
                     && h.point.iter().all(|x| x.is_finite())
             });
             if let Some((h, t)) = pending {
-                if levels[i] == 6 || (levels[i] >= 4 && high_energy(&h)) || hard_head(g,&h) {
+                if levels[i] == 6 || (levels[i] >= 4 && (high_energy(&h) || waist_hit(g,&h)))
+                    || hard_head(g,&h) || skull_hit(g,&h) {
                     if candidates[g].is_none_or(|(_, old)| old.direct_ratio < h.direct_ratio) {
                         candidates[g] = Some((i, h));
                     }
@@ -345,11 +390,17 @@ impl Separation {
                 // A direct face contact can compress the face instead of
                 // releasing the head. Neck-only blows keep the old route.
                 if g==4 && (i==23 || (i==0 && h.acceleration>12.)) && h.acceleration>8.
-                    && roll<if i==23 {0.63}else{0.23} {
+                    && ((skull_hit(g,&h) && h.acceleration<17.) || roll<if i==23 {0.68}else{0.32}) {
+                    let code=flow::head_sector(self.head_axes,h.normal,seed,h.acceleration);
+                    self.crush_code=code;
+                    self.eye_modes=flow::eye_modes(code,seed,h.acceleration);
+                    if std::env::var_os("SKATE2_TRACE_HOM_INJURIES").is_some(){
+                        eprintln!("HoM skull sector {} eyes {:?} from region {i} impulse {h:?}",code,self.eye_modes);
+                    }
                     self.crushed=true;
                     continue;
                 }
-                if g==5 && roll>if h.acceleration>=23. {0.85}else{0.42} {continue;}
+                if g==5 && roll>if h.acceleration>=18. {0.90}else{0.75} {continue;}
                 let deep=h.acceleration>16. || h.direct_ratio>2.35;
                 self.styles[g]=1+(flow::noise(seed^0x905a)*if deep {7.}else{4.}) as u8;
                 b.launch(i, h, v);
@@ -389,13 +440,17 @@ impl Debris {
         } else {
             -1.0
         };
-        let energy = h.direct_ratio.min(4.);
-        self.velocity = [
-            (v[0] * 0.42).clamp(-5., 5.) + side * 1.25,
-            1.2 + energy * 0.5,
-            (v[2] * 0.42).clamp(-5., 5.) + side * 0.53,
-        ];
-        self.spin = side * (5. + energy);
+        let energy = h.direct_ratio.clamp(0.,4.);
+        // Preserve the player's travel along the struck surface. Vertical
+        // falls redirect only their inward component into the rebound.
+        let along=(v[0]*n[0]+v[1]*n[1]+v[2]*n[2]).min(0.);
+        let seed=x.to_bits()^z.to_bits().rotate_left(11)^part as u32;
+        let carry=0.75+0.19*flow::noise(seed);
+        self.velocity=std::array::from_fn(|k| ((v[k]-along*n[k])*carry+
+            n[k]*(0.55+energy*0.30-0.092*along)).clamp(-32.,32.));
+        self.velocity[0]+=side*(0.35+flow::noise(seed^65));
+        self.velocity[2]+=1.8*(flow::noise(seed^17)-0.5);
+        self.spin=side*(3.+energy+flow::noise(seed^81)*5.);
         self.pose = [
             [x, y + 0.13, z, (part + 1) as f32],
             [n[0], n[1], n[2], self.velocity[2].atan2(self.velocity[0])],
@@ -424,6 +479,7 @@ impl Debris {
     }
     fn fly(&mut self, sweep: &mut impl FnMut([f32; 3], [f32; 3], f32) -> Sweep) {
         let (radius,reach,_)=self.size();
+        let flesh=self.pose[0][3]<26.;
         let [p, n] = &mut self.pose;
         let v = &mut self.velocity;
         if *v == [0.; 3] {
@@ -475,12 +531,34 @@ impl Debris {
             let incoming = dot(*v, normal).min(0.);
             for k in 0..3 {
                 p[k] += normal[k] * bias;
-                v[k] = (v[k] - 1.28 * incoming * normal[k]) * 0.87;
+                if flesh {
+                    let tangent=v[k]-incoming*normal[k];
+                    let drag=if reach>0.28 {0.986} else {0.992};
+                    v[k]=tangent*drag-0.22*incoming*normal[k];
+                } else {
+                    v[k] = (v[k] - 1.28 * incoming * normal[k]) * 0.87;
+                }
             }
-            self.spin *= 0.83;
+            if flesh {
+                // A sweep can hit immediately on a slope. Advance the remaining
+                // tangential distance instead of pinning the piece at t=0.
+                let speed=dot(*v,*v).sqrt().max(0.001);
+                let loss=(0.23*(-incoming).min(1.4)/speed).min(1.);
+                let step=std::array::from_fn(|k|v[k]*(1.-loss)*(1.-time)/60.);
+                let from=[p[0],p[1],p[2]];
+                let to=std::array::from_fn(|k|from[k]+step[k]);
+                let safe=if dot(step,step)>0.000025 {
+                    match sweep(from,to,radius*0.95) {
+                        Ok(Some((face,t))) if dot(face,step)<0. =>t.clamp(0.,1.),
+                        _=>1.,
+                    }
+                }else{1.};
+                for k in 0..3 {v[k]*=1.-loss;p[k]+=step[k]*safe;}
+                self.spin*=0.965;
+            } else { self.spin *= 0.83; }
             if normal[1] > 0.55 {
                 n[..3].copy_from_slice(&normal);
-                if dot(*v, *v) < 0.07 {
+                if dot(*v, *v) < 0.07 && (!flesh || normal[1]>0.966) {
                     *v = [0.; 3];
                     self.spin = 0.;
                 }
@@ -614,9 +692,9 @@ mod separation_tests {
             blood.deposit(h, 18, 4);
         }
         assert_eq!(blood.sites.len(), 24);
-        blood.focus([0.; 4]);
+
         assert!(blood.rows().chunks_exact(2).any(|site| site[0][0] == 0.));
-        blood.focus([23., 0., 0., 0.]);
+
         assert!(blood.rows().chunks_exact(2).any(|site| site[0][0] == 23.));
     }
     #[test]

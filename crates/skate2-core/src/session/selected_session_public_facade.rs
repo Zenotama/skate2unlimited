@@ -313,8 +313,9 @@ pub struct SelectedVisualSnapshot<'a> {
     pub local_skater_feet: Option<[[f32; 3]; 2]>,
     pub snow_contacts: SnowContacts,
     pub injuries: [u8; 25],
+    pub soft: [[f32;4];32],
     pub spray: [[[f32;4];2];32],
-    pub blood: [[f32; 4]; 24],
+    pub blood: [[f32; 4]; 384],
     pub headwear: [[[f32;4];2];2],
     pub footwear: [[[f32; 4]; 2]; 2],
     pub separated: [[[f32; 4]; 3]; 6],
@@ -3834,7 +3835,7 @@ impl<T, C> SelectedLiveSession<T, C> {
                 self.last_step_completed = true;
                 self.complete_character_registration()?;
                 let (impact, injuries) = self.board_contact().unzip();
-                let (injuries, hits, feet, body) = injuries.unwrap_or_default();
+                let (injuries, hits, feet, body, head_axes) = injuries.unwrap_or_default();
                 let stop = if let Some(c) = &impact {
                     let [x,y,z,_] = c.p.centre_of_mass;
                     let [vx,vy,vz,_] = c.p.centre_of_mass_velocity;
@@ -3858,6 +3859,7 @@ impl<T, C> SelectedLiveSession<T, C> {
                 let bail=impact.as_ref().filter(|c|c.p.is_wiping_out);
                 fragments.advance_with_world(bail.map(|c|c.p.centre_of_mass_velocity),
                     injuries,&hits,|a,b,r|self.fragment_sweep(a,b,r));
+                fragments.head_axes=head_axes;
                 if bail.is_some()
                     && self.inner.presentation_runtime.as_ref().and_then(|r| r.palette().ok())
                         .is_some_and(|palette| {
@@ -3907,7 +3909,7 @@ impl<T, C> SelectedLiveSession<T, C> {
                     }
                 }
                 self.separation=fragments;
-                if let Some(c)=impact.as_ref(){ self.blood.focus(c.p.centre_of_mass); }
+                if let Some(c)=impact.as_ref(){ self.blood.observe_bail(c.p.centre_of_mass,bail.is_some()); }
                 if let Some(c)=bail {
                     self.bail_ticks=self.bail_ticks.saturating_add(1);
                     let v=c.p.centre_of_mass_velocity;
@@ -3936,11 +3938,12 @@ impl<T, C> SelectedLiveSession<T, C> {
                     }
                 }
                 let mut blood=std::mem::take(&mut self.blood);
-                blood.update(injuries, marks);
-                if self.separation.crushed && self.injuries[23]!=7 {
+                if bail.is_some() { blood.update(injuries, marks); }
+                else { blood.update([0;25], [None;25]); }
+                if self.separation.crushed && self.injuries[23]<7 {
                     blood.start_face_flow();
                 }
-                blood.advance_flow(&self.separation,body,|lines,results|{
+                blood.advance_flow(&self.separation,body.filter(|_|bail.is_some()),|lines,results|{
                     for (batch,out) in lines.chunks(8).zip(results.chunks_mut(8)) {
                         if self.fragment_batch(batch,0.,out).is_err() {
                             for (&(a,b),hit) in batch.iter().zip(out) { *hit=self.fragment_sweep(a,b,0.); }
@@ -3949,8 +3952,9 @@ impl<T, C> SelectedLiveSession<T, C> {
                 });
                 self.blood=blood;
                 let mut injuries=self.blood.visible(injuries);
-                if self.separation.crushed {injuries[23]=7;}
+                if self.separation.crushed {injuries[23]=self.separation.crush_code;}
                 if self.separation.pose[4][0][3]>0. {injuries[0]=6;}
+                injuries=self.blood.cosmetics(injuries);
                 if self.injuries != injuries && std::env::var_os("SKATE2_TRACE_HOM_INJURIES").is_some() {
                     eprintln!("HoM levels+1 {injuries:?}");
                 }
@@ -4001,6 +4005,10 @@ impl<T, C> SelectedLiveSession<T, C> {
                         self.map_travel_dispatched = false;
                         self.map_travel_generation = None;
                         self.map_travel_ready_seen = false;
+                        if self.time_travel_stance.is_some() {
+                            self.blood=Default::default();
+                            self.injuries=[0;25];
+                        }
                         if self.time_travel_stance.take().is_none() {
                             self.frontend_reveal_pending = !self.career.as_mut()
                                 .is_some_and(career::CareerSession::map_challenge_teleport_complete);
@@ -4839,7 +4847,7 @@ impl<T, C> SelectedLiveSession<T, C> {
         q.try_release(&batch).map_err(|_|())?;
         result
     }
-    fn board_contact(&self) -> Option<(crate::deck_break::Contact, ([u8; 25], crate::fractures::Contacts, Option<[[f32; 3]; 2]>, Option<[[f32;3];4]>))> {
+    fn board_contact(&self) -> Option<(crate::deck_break::Contact, ([u8; 25], crate::fractures::Contacts, Option<[[f32; 3]; 2]>, Option<[[f32;3];4]>, Option<[[f32;3];2]>))> {
         let actor = self.audio_local_actor().or_else(|| self.inner.player.as_ref()?.selected.actor.clone())?;
         let physical = actor.cached_physical_allocation().ok()?;
         let output = physical.owner().phys_out().lock().ok()?;
@@ -4851,8 +4859,18 @@ impl<T, C> SelectedLiveSession<T, C> {
                 s.skeleton_foot_left_pos.xyz.into(), s.skeleton_foot_right_pos.xyz.into()
             ])
         } else { None };
-        let body=feet.and_then(|[left,right]|output.try_skeleton_output().ok().map(|s|
+        let body:Option<[[f32;3];4]>=feet.and_then(|[left,right]|output.try_skeleton_output().ok().map(|s|
             [s.skeleton_hips_pos.xyz.into(), s.skeleton_head_pos.xyz.into(), left, right]));
+        let head_axes=body.and_then(|[hips,head,_,_]|{
+            let look=output.try_skeleton_output().ok()?.skeleton_head_look.xyz.into();
+            // The secondary Skate 3 face contact can carry a zero point.
+            for i in [0,23] {
+                if let Some(h)=hits[i].as_mut() && h.point==[0.;3] {
+                    h.point=std::array::from_fn(|k|head[k]-0.095*h.normal[k]);
+                }
+            }
+            Some([look,std::array::from_fn(|k|head[k]-hips[k])])
+        });
         let contact=crate::deck_break::Contact { p, force:output.deck_force(), wheels:output.snow_wheel_contacts() };
         let approach=self.approach.iter().copied().fold(0_f32,f32::max);
         if contact.p.is_wiping_out && self.bail_ticks<3 && std::env::var_os("SKATE2_TRACE_HOM_INJURIES").is_some() {
@@ -4881,7 +4899,7 @@ impl<T, C> SelectedLiveSession<T, C> {
                 }
             }
         }
-        Some((contact,(injuries,hits,feet,body)))
+        Some((contact,(injuries,hits,feet,body,head_axes)))
     }
 
     fn read_snow_contacts(&self) -> Option<SnowContacts> {
@@ -5407,6 +5425,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             headwear: self.displayed_headwear(),
             footwear: self.displayed_footwear(),
             separated: self.displayed_separation(),
+            soft:self.displayed_soft(),
             spray:self.displayed_spray(),
             deck_break: self.displayed_deck(),
             provisional_clip_from_world: camera.clip_from_world,

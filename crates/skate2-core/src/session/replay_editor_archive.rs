@@ -23,7 +23,9 @@ use std::{collections::BTreeMap,sync::Arc};
 // Version 6 adds the local skater's scored injuries only on damaged frames.
 // Unlimited version 7 retains the simulated poses, including shoe-only bails.
 // Version 9 appends waist and sparse particle records after the v8 fields.
-const MAGIC:&[u8;8]=b"SK2PCR09";
+// Version 10 keeps every footprint in the trail and a directional head code.
+const MAGIC:&[u8;8]=b"SK2PCR10";
+const MAGIC_V9:&[u8;8]=b"SK2PCR09";
 const MAGIC_V8:&[u8;8]=b"SK2PCR08";
 const MAGIC_V7:&[u8;8]=b"SK2PCR07";
 const MAGIC_V6:&[u8;8]=b"SK2PCR06";
@@ -86,6 +88,7 @@ struct BailRows {
     parts: [[[f32; 4]; 3]; 6],
     shoes: [[[f32; 4]; 2]; 2],
     deposits: [[f32; 4]; 24],
+    has_trail:bool,
 }
 impl BailRows {
     fn put(frame: &ReplayFrame, w: &mut Writer) {
@@ -96,7 +99,7 @@ impl BailRows {
         for (i, pose) in frame.footwear.iter().enumerate() {
             if pose[0][3] != 0. { mask |= 1 << (5+i); }
         }
-        if frame.blood != [[0.; 4]; 24] { mask |= 128; }
+        if frame.blood[0][3]>0. { mask |= 128; }
         mask.put(w);
         for (i, pose) in frame.separated[..5].iter().enumerate() {
             if mask & (1 << i) != 0 { pose.put(w); }
@@ -104,7 +107,11 @@ impl BailRows {
         for (i, pose) in frame.footwear.iter().enumerate() {
             if mask & (1 << (5+i)) != 0 { pose.put(w); }
         }
-        if mask & 128 != 0 { frame.blood.put(w); }
+        if mask & 128 != 0 {
+            let count=frame.blood.chunks_exact(2).take_while(|p| p[0][3]>0.).count();
+            (count as u8).put(w);
+            for row in &frame.blood[..2*count] {row.put(w);}
+        }
     }
 
     fn read(r: &mut Reader<'_>, version:u8) -> Result<Self> {
@@ -130,7 +137,8 @@ impl BailRows {
                 return Err("invalid loose shoe pose".into());
             }
         }
-        if mask & 128 != 0 {
+        rows.has_trail=version>=10 && mask & 128 != 0;
+        if version < 10 && mask & 128 != 0 {
             rows.deposits = Store::get(r)?;
             if !rows.deposits.iter().flatten().all(|x| x.is_finite()) {
                 return Err("invalid replay deposit".into());
@@ -178,6 +186,9 @@ fn put_frame(frame:&ReplayFrame,w:&mut Writer,c:&mut Catalog)->Result<()> {
     for (i,drop) in frame.spray.iter().enumerate(){if drop[0][3]>0. {mask|=1<<i;}}
     mask.put(w);
     for (i,drop) in frame.spray.iter().enumerate(){if mask&(1<<i)!=0 {drop.put(w);}}
+    let soft=frame.soft.iter().any(|row|row[3]!=0.);
+    soft.put(w);
+    if soft {frame.soft.put(w);}
     Ok(())
 }
 fn get_frame(r:&mut Reader<'_>,c:&mut Loaded,version:u8)->Result<ReplayFrame> {
@@ -227,8 +238,22 @@ fn get_frame(r:&mut Reader<'_>,c:&mut Loaded,version:u8)->Result<ReplayFrame> {
         }
     }
     let injuries: [u8; 25] = if has_injuries && bool::get(r)? { Store::get(r)? } else { [0; 25] };
-    if injuries.iter().enumerate().any(|(i,&level)| level > 6 && !(version>=9 && i==23 && level==7)) { return Err("invalid recorded injury".into()); }
+    if injuries.iter().enumerate().any(|(i,&level)| level > 6 && !(i==23 && ((version==9 && level==7) || (version>=10 && level<=86)))) { return Err("invalid recorded injury".into()); }
+    let mut injuries=injuries;
+    if version==9 && injuries[23]==7 { injuries[23]=23; }
     let mut rows = if version >= 7 { BailRows::read(r,version)? } else { BailRows::default() };
+    let mut blood=[[0_f32;4];384];
+    if rows.has_trail {
+        let count=usize::from(u8::get(r)?);
+        if !(1..=192).contains(&count){return Err("invalid trail length".into());}
+        for pair in blood[..count*2].chunks_exact_mut(2) {
+            pair[0]=Store::get(r)?;
+            pair[1]=Store::get(r)?;
+            if !(0.0..=0.66).contains(&pair[0][3]) || !pair.iter().flatten().all(|x|x.is_finite()){
+                return Err("invalid trail footprint".into());
+            }
+        }
+    } else if version<10 {blood[..24].copy_from_slice(&rows.deposits);}
     let mut headwear=[[[0_f32;4];2];2];
     if version>=8 {
         for (i,pose) in headwear.iter_mut().enumerate(){
@@ -258,7 +283,11 @@ fn get_frame(r:&mut Reader<'_>,c:&mut Loaded,version:u8)->Result<ReplayFrame> {
             }
         }
     }
-    Ok(ReplayFrame {spray,headwear,footwear: rows.shoes,separated: rows.parts,blood: rows.deposits,injuries,deck,visual:PresentationSubmission {camera,pip_camera:None,skaters,living_world,tick,sim_rate},audio,
+    let soft:[[f32;4];32]=if version>=10 && bool::get(r)? {Store::get(r)?}else{[[0.;4];32]};
+    if soft.iter().any(|p| !p.iter().all(|v|v.is_finite()) || !matches!(p[3],0.|1.|2.|3.)) {
+        return Err("invalid replay soft part".into());
+    }
+    Ok(ReplayFrame {soft,spray,headwear,footwear: rows.shoes,separated: rows.parts,blood,injuries,deck,visual:PresentationSubmission {camera,pip_camera:None,skaters,living_world,tick,sim_rate},audio,
         world:RecordedWorld {dynamic_objects,vehicles,pedestrians,traffic_lights},local_skater,players_recipe})
 }
 
@@ -285,7 +314,8 @@ pub(super) fn decode(data:&[u8],mounts:&MountSet,vault:&Arc<AttributeRuntimeVaul
     let mut r=Reader::new(&data[..length]);
     let magic=r.bytes(8)?;
     let version = match magic {
-        v if v == MAGIC => 9,
+        v if v == MAGIC => 10,
+        v if v == MAGIC_V9 => 9,
         v if v == MAGIC_V8 => 8,
         v if v == MAGIC_V7 => 7,
         v if v == MAGIC_V6 => 6,
