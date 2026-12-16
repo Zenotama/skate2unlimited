@@ -518,6 +518,7 @@ impl HubPopup {
 /// Start/cancel/select are press pulses. This type never polls a device.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PauseMenuInput {
+    pub right_click: bool,
     pub start: bool,
     pub cancel: bool,
     pub up: bool,

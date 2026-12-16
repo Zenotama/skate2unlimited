@@ -538,6 +538,10 @@ fn float_argument(assets: &Assets, argument: &[u8], precision: Option<u32>) -> R
 /// `FormatStringCustom(StringHash(label), arguments)`, the localized text a
 /// `#`-prefixed result shows.
 pub(super) fn format_custom(assets: &Assets, label: &str, arguments: &str) -> RenderResult<Vec<u16>> {
+    // Imported challenges use the frontend's literal string prefix.
+    if let Some(title) = label.strip_prefix('#') {
+        return Ok(title.encode_utf16().collect());
+    }
     format_explicit(assets, &packed_string(assets, label.as_bytes()), &split_arguments(arguments.as_bytes()), false)
 }
 

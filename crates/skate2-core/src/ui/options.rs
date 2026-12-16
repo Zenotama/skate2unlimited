@@ -3,7 +3,7 @@
 //! 0x82fdfa70 rows this port drives: the main list, Audio Settings, the Video Settings variant
 //! `OnMenuSelect` (0x826871a0) picks for the front end, a free skate game or any other game, and
 //! Control Settings. In game the list leads with the Music Player (FE state 30). PC port addition: a
-//! Display Settings page after Control Settings holds the PC rows (PostFX, Fisheye, Frame Rate
+//! Display Settings page after Control Settings holds the PC rows (Fisheye, Frame Rate
 //! Cap, VSync, Resolution Scale, Frame Rate Counter, Fullscreen, Brightness), saved in their own chunk, and
 //! an Online Settings page holds Show Lobby Chat, saved in `online-config.json`. Beside them the
 //! PC port calls Video Settings (`ID_GAMESETTINGS_VIDEO_SETTINGS`) Gameplay Settings, for its
@@ -19,7 +19,7 @@ pub use skate2_formats::skater_profile::{
     BRIGHTNESSES, FIELD_OF_VIEWS, FrameRateCap, Msaa, PcDisplaySettings, ProfileSettings, RESOLUTION_SCALES, RESOLUTION_SCALE_STEP,
     VANILLA_BRIGHTNESS, VANILLA_FIELD_OF_VIEW,
 };
-use super::gameplay_modes::{Difficulty, PcGameplayModes, PhysicsMode, RAIN_VOLUME_STEPS, Weather};
+use super::gameplay_modes::{Difficulty, PcGameplayModes, PhysicsMode, RAIN_VOLUME_STEPS};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
 /// A PC row value's text.
@@ -66,6 +66,7 @@ pub enum Page {
     #[default]
     Hidden,
     Options,
+    Unlimited,
     Audio,
     Video,
     Theme,
@@ -86,7 +87,7 @@ pub enum Page {
     PollingDelay,
     /// PC port addition: Physics Settings, with Skate 3 data linked.
     Physics,
-    /// PC port addition: Gameplay Settings' Weather Settings.
+    /// PC port addition: Gameplay Settings' Lighting Settings.
     Weather,
 }
 
@@ -112,6 +113,7 @@ pub enum Row {
     MusicPlayer,
     AudioSettings,
     VideoSettings,
+    UnlimitedSettings,
     ThemeSettings,
     CityMapSettings,
     CityMap(crate::skate1_city::settings::Setting),
@@ -127,7 +129,6 @@ pub enum Row {
     MusicVolume,
     BetaMenuAudio,
     BetaWorldAudio,
-    BetaOffboard,
     PostFx,
     PostFxMenu,
     LightingPage(crate::skate_lighting::Section),
@@ -191,10 +192,14 @@ pub enum Row {
     PhysicsSettings,
     PhysicsMode,
     Difficulty,
-    /// PC port addition: Gameplay Settings' Weather Settings page, its weather and rain volume.
+    /// PC port addition: Gameplay Settings' Lighting Settings page, its weather and rain volume.
     WeatherSettings,
     Weather,
+    DayCycle,
+    ClockHour,
+    Timescale,
     RainVolume,
+    SnowCover,
     /// PC port addition: Smokey's puddle physics, off unless picked.
     PuddlePhysics,
     /// PC port addition: Online Speed, the online lockstep's usual pace in offline play.
@@ -211,7 +216,7 @@ impl Row {
             Self::MusicPlayer | Self::AudioSettings | Self::VideoSettings | Self::ControlSettings | Self::DisplaySettings
             | Self::OnlineSettings | Self::StickSettings | Self::LeftStick | Self::RightStick | Self::ResetSticks
             | Self::PhysicsSettings | Self::WeatherSettings | Self::PollingDelay
-            | Self::PostFxMenu | Self::LightingPage(_) | Self::ThemeSettings | Self::CityMapSettings => "option",
+            | Self::PostFxMenu | Self::LightingPage(_) | Self::UnlimitedSettings | Self::ThemeSettings | Self::CityMapSettings => "option",
             Self::SfxVolume | Self::DialogueVolume | Self::MusicVolume | Self::RainVolume => "slider",
             Self::StickDeadzone | Self::StickAntiDeadzone | Self::TriggerThreshold | Self::InputDelay
             | Self::FieldOfView | Self::Brightness => "morph",
@@ -219,8 +224,8 @@ impl Row {
             | Self::FpsCounter | Self::Fullscreen | Self::Subtitles | Self::CameraAngle | Self::GrindTransparency
             | Self::MiniMap | Self::Hud | Self::OffboardYAxis | Self::Vibration | Self::ShowLobbyChat
             | Self::ShowGhostPlayers | Self::SkateDuringTurnWait | Self::StickMultiplier | Self::PhysicsMode | Self::Difficulty
-            | Self::Weather | Self::PuddlePhysics | Self::OnlineSpeed | Self::ShuvBounce | Self::PollingRate
-            | Self::BackgroundInput | Self::BetaMenuAudio | Self::BetaWorldAudio | Self::BetaOffboard | Self::Lighting(_) | Self::Theme(_) | Self::CityMap(_) => "selector",
+            | Self::DayCycle | Self::Timescale | Self::ClockHour | Self::Weather | Self::SnowCover | Self::PuddlePhysics | Self::OnlineSpeed | Self::ShuvBounce | Self::PollingRate
+            | Self::BackgroundInput | Self::BetaMenuAudio | Self::BetaWorldAudio | Self::Lighting(_) | Self::Theme(_) | Self::CityMap(_) => "selector",
         }
     }
     /// `gGameOptionsItems`' title id; the PC rows carry literal text.
@@ -230,6 +235,7 @@ impl Row {
             Self::MusicPlayer => "ID_GAMESETTINGS_MUSICPLAYER",
             Self::AudioSettings => "ID_GAMESETTINGS_AUDIO_SETTINGS",
             Self::VideoSettings => "Gameplay Settings",
+            Self::UnlimitedSettings => "Unlimited Settings",
             Self::ThemeSettings => "Theme Settings",
             Self::CityMapSettings => "Map Settings",
             Self::CityMap(setting) => setting.title(),
@@ -242,7 +248,6 @@ impl Row {
             Self::MusicVolume => "ID_GAMESETTINGS_MUSICVOLUME",
             Self::BetaMenuAudio => "Beta Menu & Challenge",
             Self::BetaWorldAudio => "Beta World Sounds (Restart)",
-            Self::BetaOffboard => "Beta Off-Board Transitions",
             Self::PostFx | Self::PostFxMenu => "PostFX",
             Self::LightingPage(page) => page.title(),
             Self::Lighting(setting) => setting.label(),
@@ -280,9 +285,13 @@ impl Row {
             Self::PhysicsSettings => "Physics Settings",
             Self::PhysicsMode => "Physics",
             Self::Difficulty => "Difficulty",
-            Self::WeatherSettings => "Weather Settings",
+            Self::WeatherSettings => "Lighting Settings",
             Self::Weather => "Weather",
+            Self::DayCycle => "Time of Day",
+            Self::ClockHour => "Start Hour",
+            Self::Timescale => "Timescale",
             Self::RainVolume => "Rain Volume",
+            Self::SnowCover => "Snow Cover",
             Self::PuddlePhysics => "Puddle Physics",
             Self::OnlineSpeed => "Online Speed",
             Self::ShuvBounce => "Pre-patch Shuvit Bounce",
@@ -292,8 +301,14 @@ impl Row {
 /// `gGameOptionsScreens` rows 0 and 1 in their order, with the PC Display Settings page after
 /// Control Settings and the PC Online Settings page last; row 0's
 /// `eSk8FEGameOption_DeviceSelection` (a storage device) is left out.
-const FRONT_END: &[Row] =
-    &[Row::AudioSettings, Row::VideoSettings, Row::ControlSettings, Row::DisplaySettings, Row::OnlineSettings, Row::ThemeSettings];
+const FRONT_END: &[Row] = &[
+    Row::AudioSettings,
+    Row::VideoSettings,
+    Row::ControlSettings,
+    Row::DisplaySettings,
+    Row::OnlineSettings,
+    Row::UnlimitedSettings,
+];
 const IN_GAME: &[Row] = &[
     Row::MusicPlayer,
     Row::AudioSettings,
@@ -301,10 +316,8 @@ const IN_GAME: &[Row] = &[
     Row::ControlSettings,
     Row::DisplaySettings,
     Row::OnlineSettings,
-    Row::ThemeSettings,
-    Row::CityMapSettings,
+    Row::UnlimitedSettings,
 ];
-/// The same with Skate 3 data linked: Physics Settings after Gameplay Settings.
 const FRONT_END_LINKED: &[Row] = &[
     Row::AudioSettings,
     Row::VideoSettings,
@@ -312,7 +325,7 @@ const FRONT_END_LINKED: &[Row] = &[
     Row::ControlSettings,
     Row::DisplaySettings,
     Row::OnlineSettings,
-    Row::ThemeSettings,
+    Row::UnlimitedSettings,
 ];
 const IN_GAME_LINKED: &[Row] = &[
     Row::MusicPlayer,
@@ -322,30 +335,29 @@ const IN_GAME_LINKED: &[Row] = &[
     Row::ControlSettings,
     Row::DisplaySettings,
     Row::OnlineSettings,
-    Row::ThemeSettings,
-    Row::CityMapSettings,
+    Row::UnlimitedSettings,
 ];
-/// Physics Settings: Skate 3's difficulty and Pre-patch Shuvit Bounce only under Skate 3's physics.
 const PHYSICS_SKATE2: &[Row] = &[Row::PhysicsMode];
-const PHYSICS_SKATE2_BETA: &[Row] = &[Row::PhysicsMode, Row::BetaOffboard];
 const PHYSICS_SKATE3: &[Row] = &[Row::PhysicsMode, Row::Difficulty, Row::ShuvBounce];
-/// Weather Settings: the rain's volume only where there is rain to hear.
-const WEATHER_DRY: &[Row] = &[Row::Weather];
-const WEATHER_RAIN: &[Row] = &[Row::Weather, Row::RainVolume, Row::PuddlePhysics];
+// Dynamic owns the sky and the grade. PostFX remains visible as Off.
+const VANILLA_LIGHTING: &[Row] = &[Row::DayCycle, Row::Weather, Row::PostFx];
+const VANILLA_WITH_PRESETS: &[Row] = &[Row::DayCycle, Row::Weather, Row::PostFxMenu];
+const DYNAMIC_LIGHTING: &[Row] = &[Row::DayCycle, Row::Timescale, Row::ClockHour, Row::Weather, Row::PostFx];
+const LOCAL_LIGHTING: &[Row] = &[Row::DayCycle, Row::Timescale, Row::Weather, Row::PostFx];
+
 const AUDIO: &[Row] = &[Row::SfxVolume, Row::DialogueVolume, Row::MusicVolume];
 const BETA_AUDIO: &[Row] = &[
     Row::SfxVolume, Row::DialogueVolume, Row::MusicVolume, Row::BetaMenuAudio, Row::BetaWorldAudio,
 ];
 /// `gGameOptionsScreens` rows 7, 3 and 5 without `eSk8FEGameOption_VideoCalibration`, whose
 /// FE state 0 calibration screen is not ported. The PC Field of View row is last, in a game only.
-const VIDEO_MAIN_MENU: &[Row] = &[Row::Subtitles, Row::WeatherSettings, Row::OnlineSpeed];
+const VIDEO_MAIN_MENU: &[Row] = &[Row::Subtitles, Row::OnlineSpeed];
 const VIDEO_GAME: &[Row] =
-    &[Row::CameraAngle, Row::GrindTransparency, Row::Subtitles, Row::WeatherSettings, Row::OnlineSpeed, Row::FieldOfView];
+    &[Row::CameraAngle, Row::GrindTransparency, Row::Subtitles, Row::OnlineSpeed, Row::FieldOfView];
 const VIDEO_FREESKATE: &[Row] = &[
     Row::CameraAngle,
     Row::GrindTransparency,
     Row::Subtitles,
-    Row::WeatherSettings,
     Row::OnlineSpeed,
     Row::FieldOfView,
 ];
@@ -361,14 +373,11 @@ const CONTROL: &[Row] = &[
 ];
 /// PC port addition: when a tick's poll reads the pads, and how long before it.
 const THEME: &[Row] = &[
-    Row::Theme(crate::hud_theme::Setting::Layout),
-    Row::Theme(crate::hud_theme::Setting::Map),
-    Row::Theme(crate::hud_theme::Setting::Menu),
     Row::Theme(crate::hud_theme::Setting::ScreenEdges),
     Row::Theme(crate::hud_theme::Setting::RevertPop),
 ];
 const THEME_IN_GAME: &[Row] = &[
-    Row::Hud, Row::MiniMap, THEME[0], THEME[1], THEME[2], THEME[3], THEME[4],
+    Row::Hud, Row::MiniMap, THEME[0], THEME[1],
 ];
 const CITY_MAP: &[Row] = &[
     Row::CityMap(crate::skate1_city::settings::Setting::Pedestrians),
@@ -388,7 +397,6 @@ const STICK: &[Row] = &[Row::StickMultiplier, Row::StickDeadzone, Row::StickAnti
 /// `FE_SOUND_CAS_SLIDER`, which Edit Skater loops while a morph knob moves (`OnUpdate` 0x82670400).
 const SLIDER_SOUND: &str = "FE_SOUND_CAS_SLIDER";
 const DISPLAY: &[Row] = &[
-    Row::PostFx,
     Row::Fisheye,
     Row::FrameRateCap,
     Row::VSync,
@@ -398,18 +406,6 @@ const DISPLAY: &[Row] = &[
     Row::Fullscreen,
     Row::Brightness,
 ];
-const LIGHTING_DISPLAY: &[Row] = &[
-    Row::PostFxMenu,
-    Row::Fisheye,
-    Row::FrameRateCap,
-    Row::VSync,
-    Row::ResolutionScale,
-    Row::Msaa,
-    Row::FpsCounter,
-    Row::Fullscreen,
-    Row::Brightness,
-];
-
 const POSTFX: &[Row] = &[
     Row::LightingPage(LightingSection::Lighting), Row::LightingPage(LightingSection::Atmosphere),
     Row::LightingPage(LightingSection::Exposure), Row::LightingPage(LightingSection::Bloom),
@@ -469,25 +465,26 @@ pub struct Snapshot {
     /// `FrontEndState_MusicPlayer` (FE state 30) is pushed over Options: `OnMenuSelect`'s
     /// `PushState(30)` left the screen (`OnLeave`) and the pop opens it anew (`OnEnter`).
     pub music_player: bool,
-    /// Physics Settings and Weather Settings as the rows have them (PC port addition).
+    /// Physics Settings and Lighting Settings as the rows have them (PC port addition).
     pub modes: PcGameplayModes,
     /// Skate 3 data is linked, so Physics Settings shows.
     pub skate3_linked: bool,
     pub beta_audio: Option<[bool; 2]>,
-    pub beta_offboard: Option<bool>,
     pub lighting: Option<crate::skate_lighting::Preferences>,
     pub hud_theme: crate::hud_theme::Preferences,
+    pub clock: super::world_clock::Settings,
     pub city_map_installed: bool,
+    pub city_map: crate::skate1_city::settings::Preferences,
 }
 impl Snapshot {
     #[must_use]
     pub fn rows(&self) -> &'static [Row] {
         match self.page {
             Page::Hidden => &[],
-            Page::Options if self.in_game => {
-                let rows = if self.skate3_linked { IN_GAME_LINKED } else { IN_GAME };
-                if self.city_map_installed { rows } else { &rows[..rows.len() - 1] }
-            }
+            Page::Unlimited if self.city_map_installed => &[Row::ThemeSettings, Row::CityMapSettings, Row::WeatherSettings],
+            Page::Unlimited => &[Row::ThemeSettings, Row::WeatherSettings],
+            Page::Options if self.in_game && self.skate3_linked => IN_GAME_LINKED,
+            Page::Options if self.in_game => IN_GAME,
             Page::Options if self.skate3_linked => FRONT_END_LINKED,
             Page::Options => FRONT_END,
             Page::Audio if self.beta_audio.is_some() => BETA_AUDIO,
@@ -501,7 +498,6 @@ impl Snapshot {
             Page::Theme => THEME,
             Page::CityMap => CITY_MAP,
             Page::Control => CONTROL,
-            Page::Display if self.lighting.is_some() => LIGHTING_DISPLAY,
             Page::Display => DISPLAY,
             Page::PostFx => POSTFX,
             Page::Lighting(section) => lighting_rows(section),
@@ -510,14 +506,13 @@ impl Snapshot {
             Page::LeftStick | Page::RightStick => STICK,
             Page::PollingDelay => POLLING_DELAY,
             Page::Physics => match self.modes.physics {
-                PhysicsMode::Skate2 if self.beta_offboard.is_some() => PHYSICS_SKATE2_BETA,
                 PhysicsMode::Skate2 => PHYSICS_SKATE2,
                 PhysicsMode::Skate3 => PHYSICS_SKATE3,
             },
-            Page::Weather => match self.modes.weather {
-                Weather::Drizzle | Weather::Rain | Weather::Storm | Weather::AfterRain => WEATHER_RAIN,
-                Weather::Vanilla => WEATHER_DRY,
-            },
+            Page::Weather if self.clock.dynamic() && self.clock.local() => LOCAL_LIGHTING,
+            Page::Weather if self.clock.dynamic() => DYNAMIC_LIGHTING,
+            Page::Weather if self.lighting.is_some() => VANILLA_WITH_PRESETS,
+            Page::Weather => VANILLA_LIGHTING,
         }
     }
     /// The Stick Settings pages, which show both sticks live and take the D-pad alone.
@@ -552,7 +547,8 @@ impl Snapshot {
             Page::RightStick => "Right Stick",
             Page::PollingDelay => "Polling & Delay",
             Page::Physics => "Physics Settings",
-            Page::Weather => "Weather Settings",
+            Page::Unlimited => "Unlimited Settings",
+            Page::Weather => "Lighting Settings",
             Page::Hidden | Page::Options => "ID_GAMESETTINGS_TITLE",
         }
     }
@@ -594,7 +590,7 @@ pub struct Controller {
     held: Option<(i8, u32)>,
     /// `FE_SOUND_CAS_SLIDER` loops while a deadzone's knob moves.
     slider: bool,
-    /// Physics Settings and Weather Settings as the profile last held them (PC port addition).
+    /// Physics Settings and Lighting Settings as the profile last held them (PC port addition).
     saved_modes: PcGameplayModes,
     /// The slider sound's loop and stop since the last take.
     sound_requests: Vec<FeSoundRequest>,
@@ -669,18 +665,18 @@ impl Controller {
         self.saved = values;
         publish(&values);
     }
-    /// The profile's Physics Settings and Weather Settings, which the game follows at once.
+    /// The profile's Physics Settings and Lighting Settings, which the game follows at once.
     pub fn load_modes(&mut self, modes: PcGameplayModes) {
         self.state.modes = modes;
         self.saved_modes = modes;
         super::gameplay_modes::publish(modes);
     }
-    /// Physics Settings and Weather Settings as the rows have them.
+    /// Physics Settings and Lighting Settings as the rows have them.
     #[must_use]
     pub const fn modes(&self) -> PcGameplayModes {
         self.state.modes
     }
-    /// Whether exiting saves Physics Settings and Weather Settings to the profile.
+    /// Whether exiting saves Physics Settings and Lighting Settings to the profile.
     #[must_use]
     pub fn modes_dirty(&self) -> bool {
         self.state.modes != self.saved_modes
@@ -793,6 +789,7 @@ impl Controller {
         self.state.skate3_linked = crate::skate3::is_linked();
         self.state.lighting = crate::skate_lighting::available().then(crate::skate_lighting::current);
         self.state.hud_theme = crate::hud_theme::current();
+        self.state.clock = super::world_clock::current();
         self.state.city_map_installed = crate::skate1_city::installed();
         self.state.page = Page::Options;
         self.state.selected = 0;
@@ -870,20 +867,21 @@ impl Controller {
                 Page::LeftStick => (Page::StickSettings, 0),
                 Page::RightStick => (Page::StickSettings, 1),
                 Page::PollingDelay => (Page::Control, CONTROL.iter().position(|&row| row == Row::PollingDelay).unwrap_or(0)),
-                Page::Theme | Page::CityMap => {
-                    let row = if self.state.page == Page::Theme { Row::ThemeSettings } else { Row::CityMapSettings };
+                Page::Theme | Page::CityMap | Page::Weather => {
+                    let row = match self.state.page {
+                        Page::Theme => Row::ThemeSettings,
+                        Page::CityMap => Row::CityMapSettings,
+                        _ => Row::WeatherSettings,
+                    };
+                    let rows = Snapshot { page: Page::Unlimited, ..self.state }.rows();
+                    (Page::Unlimited, rows.iter().position(|&entry| entry == row).unwrap_or(0))
+                }
+                Page::PostFx => (Page::Weather, VANILLA_WITH_PRESETS.len()-1),
+                Page::Lighting(section) => (Page::PostFx, crate::skate_lighting::Section::ALL.iter().position(|&page| page == section).unwrap_or(0)),
+                Page::Unlimited | Page::Physics => {
+                    let row = if self.state.page == Page::Unlimited { Row::UnlimitedSettings } else { Row::PhysicsSettings };
                     let rows = Snapshot { page: Page::Options, ..self.state }.rows();
                     (Page::Options, rows.iter().position(|&entry| entry == row).unwrap_or(0))
-                }
-                Page::PostFx => (Page::Display, 0),
-                Page::Lighting(section) => (Page::PostFx, crate::skate_lighting::Section::ALL.iter().position(|&page| page == section).unwrap_or(0)),
-                Page::Physics => {
-                    let rows = Snapshot { page: Page::Options, ..self.state }.rows();
-                    (Page::Options, rows.iter().position(|&row| row == Row::PhysicsSettings).unwrap_or(0))
-                }
-                Page::Weather => {
-                    let rows = Snapshot { page: Page::Video, ..self.state }.rows();
-                    (Page::Video, rows.iter().position(|&row| row == Row::WeatherSettings).unwrap_or(0))
                 }
                 _ => (Page::Options, 0),
             };
@@ -914,6 +912,10 @@ impl Controller {
             self.update_knob(row, input);
             return Action::None;
         }
+        if row==Row::Weather || (self.state.clock.dynamic() && matches!(row,
+            Row::PostFx | Row::PostFxMenu | Row::LightingPage(_) | Row::Lighting(_))) {
+            return Action::None;
+        }
         if input.select && row.kind() == "option" {
             // OnMenuSelect: core_a_button, then the category's screen.
             self.sounds.push("FE_SOUND_CORE_A_BUTTON");
@@ -923,8 +925,12 @@ impl Controller {
                     self.state.beta_audio = crate::beta_audio::installed().then(crate::beta_audio::choices);
                     self.state.page = Page::Audio;
                 }
+                Row::UnlimitedSettings => self.state.page = Page::Unlimited,
                 Row::ThemeSettings => self.state.page = Page::Theme,
-                Row::CityMapSettings => self.state.page = Page::CityMap,
+                Row::CityMapSettings => {
+                    self.state.city_map = crate::skate1_city::settings::current();
+                    self.state.page = Page::CityMap;
+                }
                 Row::ControlSettings => self.state.page = Page::Control,
                 Row::StickSettings => self.state.page = Page::StickSettings,
                 Row::PollingDelay => self.state.page = Page::PollingDelay,
@@ -932,15 +938,27 @@ impl Controller {
                 Row::PostFxMenu => self.state.page = Page::PostFx,
                 Row::LightingPage(section) => self.state.page = Page::Lighting(section),
                 Row::OnlineSettings => self.state.page = Page::Online,
-                Row::PhysicsSettings => {
-                    self.state.beta_offboard = crate::unlimited_animations::installed()
-                        .then(crate::unlimited_animations::offboard_enabled);
-                    self.state.page = Page::Physics;
-                }
+                Row::PhysicsSettings => self.state.page = Page::Physics,
                 Row::WeatherSettings => self.state.page = Page::Weather,
                 _ => self.state.page = Page::Video,
             }
             self.state.selected = 0;
+            return Action::None;
+        }
+        if matches!(row, Row::DayCycle | Row::Timescale | Row::ClockHour) {
+            if input.left != input.right || input.select {
+                use super::world_clock::Change;
+                let change=match row {
+                    Row::ClockHour=>Change::Hour, Row::Timescale=>Change::Timescale, _=>Change::Mode,
+                };
+                match super::world_clock::adjust(change, !input.left) {
+                    Ok(value) => {
+                        self.state.clock = value;
+                        self.sounds.push(if input.left { "FE_SOUND_CORE_NAV_LEFT" } else { "FE_SOUND_CORE_NAV_RIGHT" });
+                    }
+                    Err(error) => eprintln!("Clock settings failed {error}"),
+                }
+            }
             return Action::None;
         }
         if let Row::Theme(setting) = row {
@@ -958,7 +976,10 @@ impl Controller {
         if let Row::CityMap(setting) = row {
             if input.left != input.right || input.select {
                 match crate::skate1_city::settings::adjust(setting, !input.left) {
-                    Ok(()) => self.sounds.push(if input.left { "FE_SOUND_CORE_NAV_LEFT" } else { "FE_SOUND_CORE_NAV_RIGHT" }),
+                    Ok(preferences) => {
+                        self.state.city_map = preferences;
+                        self.sounds.push(if input.left { "FE_SOUND_CORE_NAV_LEFT" } else { "FE_SOUND_CORE_NAV_RIGHT" });
+                    }
                     Err(error) => eprintln!("Map Settings: {error}"),
                 }
             }
@@ -978,25 +999,6 @@ impl Controller {
             self.state.lighting = Some(crate::skate_lighting::current());
             return Action::None;
         }
-        if row == Row::BetaOffboard {
-            if input.select || input.left != input.right {
-                match crate::unlimited_animations::toggle_offboard() {
-                    Ok(()) => {
-                        self.state.beta_offboard = Some(crate::unlimited_animations::offboard_enabled());
-                        let sound = if input.select {
-                            "FE_SOUND_CORE_A_BUTTON"
-                        } else if input.left {
-                            "FE_SOUND_CORE_NAV_LEFT"
-                        } else {
-                            "FE_SOUND_CORE_NAV_RIGHT"
-                        };
-                        self.sounds.push(sound);
-                    }
-                    Err(error) => eprintln!("Animations: cannot save preferences: {error}"),
-                }
-            }
-            return Action::None;
-        }
         if matches!(row, Row::BetaMenuAudio | Row::BetaWorldAudio) {
             if input.select || input.left != input.right {
                 match crate::beta_audio::toggle(row == Row::BetaWorldAudio) {
@@ -1012,7 +1014,7 @@ impl Controller {
         if input.left == input.right {
             return Action::None;
         }
-        if matches!(row, Row::PhysicsMode | Row::Difficulty | Row::Weather | Row::RainVolume | Row::PuddlePhysics | Row::OnlineSpeed | Row::ShuvBounce) {
+        if matches!(row, Row::PhysicsMode | Row::Difficulty | Row::SnowCover | Row::RainVolume | Row::PuddlePhysics | Row::OnlineSpeed | Row::ShuvBounce) {
             self.step_mode(row, input.right);
             return Action::None;
         }
@@ -1130,27 +1132,25 @@ impl Controller {
         self.refresh(settings);
         Action::None
     }
-    /// PC port addition: a Physics Settings or Weather Settings row's value, one step either way
+    /// PC port addition: a Physics Settings or Lighting Settings row's value, one step either way
     /// (the selectors wrapping, Rain Volume stopping at its ends), which the game follows at once.
     fn step_mode(&mut self, row: Row, forward: bool) {
         let modes = &mut self.state.modes;
         let step = |index: usize, count: usize| if forward { (index + 1) % count } else { (index + count - 1) % count };
         match row {
             Row::PhysicsMode => {
-                modes.physics = match modes.physics {
-                    PhysicsMode::Skate2 => PhysicsMode::Skate3,
-                    PhysicsMode::Skate3 => PhysicsMode::Skate2,
-                };
+                let order: &[PhysicsMode] = if self.state.skate3_linked {
+                    &[PhysicsMode::Skate2, PhysicsMode::Skate3]
+                } else { &[PhysicsMode::Skate2] };
+                let index = order.iter().position(|&p| p==modes.physics).unwrap_or(0);
+                modes.physics = order[step(index,order.len())];
             }
             Row::Difficulty => {
                 const ORDER: [Difficulty; 4] = [Difficulty::Easy, Difficulty::Normal, Difficulty::Hardcore, Difficulty::Motorized];
                 let index = ORDER.iter().position(|&value| value == modes.difficulty).unwrap_or(1);
                 modes.difficulty = ORDER[step(index, ORDER.len())];
             }
-            Row::Weather => {
-                let index = Weather::ALL.iter().position(|&value| value == modes.weather).unwrap_or(0);
-                modes.weather = Weather::ALL[step(index, Weather::ALL.len())];
-            }
+            Row::SnowCover => modes.instant_snow_cover = !modes.instant_snow_cover,
             Row::PuddlePhysics => modes.puddle_physics = !modes.puddle_physics,
             Row::OnlineSpeed => modes.online_speed = !modes.online_speed,
             Row::ShuvBounce => modes.shuv_bounce = !modes.shuv_bounce,
@@ -1340,9 +1340,17 @@ mod tests {
         }
         assert_eq!(menu.update(press(|i| i.select = true), &mut settings), Action::None);
         assert_eq!(menu.snapshot().page, Page::Display);
+        assert_eq!(menu.snapshot().rows()[0],Row::Fisheye);
+        assert!(!menu.snapshot().rows().contains(&Row::PostFx));
+        menu.state.page=Page::Weather;
+        menu.state.lighting=None;
+        menu.state.clock=Default::default();
+        menu.state.selected=2;
+        assert_eq!(menu.snapshot().rows()[2],Row::PostFx);
         menu.update(press(|i| i.left = true), &mut settings);
         assert_eq!(menu.snapshot().values, PcDisplaySettings { postfx: false, ..PcDisplaySettings::default() });
-        menu.update(press(|i| i.down = true), &mut settings);
+        menu.state.page=Page::Display;
+        menu.state.selected=0;
         menu.update(press(|i| i.right = true), &mut settings);
         assert_eq!(
             menu.snapshot().values,

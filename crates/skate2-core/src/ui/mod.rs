@@ -31,6 +31,7 @@ pub mod skate_profile;
 pub mod options;
 pub mod gameplay;
 pub mod gameplay_modes;
+pub mod world_clock;
 pub mod puddle_physics;
 pub mod music_player;
 pub mod custom_songs;
@@ -40,6 +41,7 @@ pub mod skate_reel;
 pub mod chyron;
 pub mod chase_arrows;
 
+pub mod city_map;
 pub mod map_menu;
 
 pub mod map_viewport;

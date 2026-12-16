@@ -18,6 +18,7 @@ pub(super) struct Skate101Movie {
     /// HUD as it is (`gFEStateInfo[79]`: `mbPause`, `eHUDState_Ignore`).
     pub open: bool,
     intro_complete: bool,
+    shown: Option<(String, String)>,
 }
 
 impl Skate101Movie {
@@ -26,7 +27,11 @@ impl Skate101Movie {
     /// pops: its `outro`.
     pub fn update(&mut self, assets: &Assets, view: Option<&Skate101View>) -> RenderResult<()> {
         match view {
-            Some(view) if !self.open => {
+            // A chain of HoM rewards can pop and re-enter between two
+            // presentations. The new state needs its own IntroComplete.
+            Some(view) if !self.open || !self.shown.as_ref().is_some_and(|(title, text)|
+                title == &view.title && text == &view.text) => {
+                self.shown = Some((view.title.clone(), view.text.clone()));
                 self.open = true;
                 self.intro_complete = false;
                 let mut root = Clip::new(assets, ASSET, 0)?;
@@ -43,6 +48,7 @@ impl Skate101Movie {
                 self.calls()?;
             }
             None if self.open => {
+                self.shown = None;
                 self.open = false;
                 if let Some(root) = self.root.as_mut() {
                     root.goto(assets, "outro")?;

@@ -4,14 +4,15 @@
 pub use skate2_formats::skater_profile::{Difficulty, PcGameplayModes, PhysicsMode, RAIN_VOLUME_STEPS, Weather};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-/// The modes packed a byte each: physics, difficulty, weather, then rain volume with Puddle
-/// Physics in its top bit.
+/// The modes packed a byte each: physics, difficulty, weather, then rain volume with the
+/// snow cover and puddle physics flags in its two high bits.
 static MODES: AtomicU32 = AtomicU32::new(pack(PcGameplayModes {
     physics: PhysicsMode::Skate2,
     difficulty: Difficulty::Normal,
     weather: Weather::Vanilla,
     rain_volume: RAIN_VOLUME_STEPS,
     puddle_physics: false,
+    instant_snow_cover: false,
     online_speed: false,
     shuv_bounce: false,
 }));
@@ -23,11 +24,14 @@ static SHUV_BOUNCE: AtomicBool = AtomicBool::new(false);
 
 const fn pack(modes: PcGameplayModes) -> u32 {
     modes.physics as u32 | (modes.difficulty as u32) << 8 | (modes.weather as u32) << 16 | (modes.rain_volume as u32) << 24
-        | (modes.puddle_physics as u32) << 31
+        | (modes.instant_snow_cover as u32) << 30 | (modes.puddle_physics as u32) << 31
 }
 
 /// The rows' values, which the game follows from the next frame.
 pub fn publish(mut modes: PcGameplayModes) {
+    // Weather variants are parked. Ignore legacy saved selections without
+    // rewriting the profile. Explicit diagnostic runs can still exercise them.
+    if diagnostic_weather().is_none() {modes.weather=Weather::Vanilla;}
     if let Some((weather, 0)) = diagnostic_weather() {
         modes.weather = weather;
     }
@@ -105,16 +109,17 @@ pub fn current() -> PcGameplayModes {
     let word = MODES.load(Ordering::Relaxed);
     let byte = |shift: u32| (word >> shift) as u8;
     PcGameplayModes {
-        physics: if byte(0) == PhysicsMode::Skate3 as u8 { PhysicsMode::Skate3 } else { PhysicsMode::Skate2 },
+        physics: match byte(0) { 1 => PhysicsMode::Skate3, _ => PhysicsMode::Skate2 },
         difficulty: match byte(8) {
             0 => Difficulty::Easy,
             2 => Difficulty::Hardcore,
             3 => Difficulty::Motorized,
             _ => Difficulty::Normal,
         },
-        weather: Weather::ALL.get(usize::from(byte(16))).copied().unwrap_or_default(),
-        rain_volume: (byte(24) & 0x7F).min(RAIN_VOLUME_STEPS),
+        weather: Weather::from_byte(byte(16)).unwrap_or_default(),
+        rain_volume: (byte(24) & 0x3F).min(RAIN_VOLUME_STEPS),
         puddle_physics: word >> 31 != 0,
+        instant_snow_cover: word & (1 << 30) != 0,
         online_speed: ONLINE_SPEED.load(Ordering::Relaxed),
         shuv_bounce: SHUV_BOUNCE.load(Ordering::Relaxed),
     }
@@ -138,7 +143,48 @@ pub fn difficulty() -> Difficulty {
 /// The sky over the city.
 #[must_use]
 pub fn weather() -> Weather {
-    current().weather
+    let mode=current().weather;
+    // A dry seasonal preset only changes the world foliage shader.
+    if matches!(mode, Weather::Spring | Weather::Autumn) {return Weather::Vanilla}
+    if mode==Weather::Dynamic {
+        let (cloud, rain) = weather_front();
+        return match rain {
+            r if r >= 0.76 => Weather::Storm,
+            r if r >= 0.39 => Weather::Rain,
+            r if r > 0.015 => Weather::Drizzle,
+            _ if cloud >= 0.42 => Weather::AfterRain,
+            _ => Weather::Vanilla,
+        };
+    }
+    if mode==Weather::PassingStorm {
+        match storm_progress(){
+            v if v<0.10 => Weather::AfterRain,
+            v if v<0.40 => Weather::Drizzle,
+            v if v<0.78 => Weather::Rain,
+            _=>Weather::Storm,
+        }
+    }else{mode}
+}
+
+/// Continuous cover and precipitation. The two periods drift so consecutive
+/// fronts peak at different strengths. Clear intervals keep dry physics.
+pub fn weather_front() -> (f32, f32) {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    let secs = START.get_or_init(std::time::Instant::now).elapsed().as_secs_f64();
+    front_at(secs)
+}
+fn front_at(secs: f64) -> (f32,f32) {
+    let phase = secs * std::f64::consts::TAU;
+    let cover = (0.52 - 0.41 * (phase/537. + 1.04).cos() + 0.12 * (phase/1793.).sin()) as f32;
+    let wet = ((cover - 0.51) / 0.47).clamp(0.,1.);
+    (cover.clamp(0.06,1.),wet*wet*(3.-2.*wet))
+}
+
+/// One five-minute front. Simulation, audio and GPU read the same phase.
+pub fn storm_progress()->f32 {
+    static CLOCK:std::sync::OnceLock<std::time::Instant>=std::sync::OnceLock::new();
+    let t=CLOCK.get_or_init(std::time::Instant::now).elapsed().as_secs_f64();
+    (0.5-0.5*(std::f64::consts::TAU*t/300.).cos()) as f32
 }
 
 /// The Skate 3 physics player's settings: all of Skate 3 at the picked difficulty, or none of it
@@ -212,6 +258,12 @@ impl crate::ui::options::Labelled for Weather {
             Self::Rain => "Rain",
             Self::Storm => "Storm",
             Self::AfterRain => "After Rain",
+            Self::Snow => "Snow",
+            Self::Fog => "Coastal Fog",
+            Self::PassingStorm => "Passing Storm",
+            Self::Dynamic => "Dynamic",
+            Self::Spring => "Spring",
+            Self::Autumn => "Autumn",
         }
     }
 }
@@ -222,7 +274,7 @@ mod tests {
 
     #[test]
     fn modes_pack_and_unpack() {
-        let modes = PcGameplayModes { physics: PhysicsMode::Skate3, difficulty: Difficulty::Motorized, weather: Weather::Storm, rain_volume: 4, puddle_physics: true, online_speed: true, shuv_bounce: true };
+        let modes = PcGameplayModes { physics: PhysicsMode::Skate3, difficulty: Difficulty::Motorized, weather: Weather::Storm, rain_volume: 4, puddle_physics: true, instant_snow_cover: true, online_speed: true, shuv_bounce: true };
         let word = pack(modes);
         assert_eq!(word & 0xff, 1);
         assert_eq!(word >> 8 & 0xff, 3);

@@ -81,7 +81,11 @@ pub(in crate::marker_ui) fn refresh() -> Result<()> {
     let config = fs::read(live_config).unwrap_or_default();
     let mut hash = DefaultHasher::new();
     CACHE_VERSION.hash(&mut hash);
-    record.encode()?.hash(&mut hash);
+    // The portrait cache also accepts outfits larger than the native recipe.
+    record.data.recipe.hash(&mut hash);
+    let mut base = record.clone();
+    base.data.recipe.clear();
+    base.encode()?.hash(&mut hash);
     config.hash(&mut hash);
     std::env::var_os("SKATE2_GAME_ROOT").hash(&mut hash);
     let key = hash.finish();

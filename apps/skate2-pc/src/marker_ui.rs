@@ -3,9 +3,7 @@
 mod assets;
 mod beta_callout;
 mod beta_profile;
-mod hud_frames;
 mod hud_themes;
-mod skate1_radar;
 mod clips;
 mod score_movie;
 mod hom_movie;
@@ -87,6 +85,7 @@ mod stick_preview;
 mod colour_picker;
 mod screen_manager;
 mod edit_skater_movie;
+mod studio;
 use crate::gpu_renderer::{
     GpuRenderer, GpuScene, RenderResult,
     marker_ui::{Batch, Textures},
@@ -276,8 +275,6 @@ pub(crate) struct MarkerUi {
     beta_callout_movie: Option<usize>,
     beta_profile_movie: Option<usize>,
     beta_profile_portrait: Option<u64>,
-    theme_movies: hud_themes::Movies,
-    skate1_city: bool,
     beta_callout: Option<(skate2_core::beta_trick_callouts::View, Clip)>,
     abd: hud_abd_movie::AbdMovie,
     leaderboard: hud_leaderboard_movie::LeaderboardMovie,
@@ -340,7 +337,6 @@ pub(crate) struct MarkerUi {
     /// The teleporter prompt the action overlay shows in a free skate, which an object's prompt
     /// waits behind.
     free_skate_prompt: Option<(i32, skate2_core::challenge::signup_hud::SignUpHudView)>,
-    minimap_before_bail: bool,
     /// What the career's HUD manager bound the free-skate components to.
     hud_binding: skate2_core::challenge::hud::HudBinding,
     editor: edit_skater_movie::EditSkaterMovie,
@@ -356,7 +352,8 @@ pub(crate) struct MarkerUi {
     textures: Textures,
     fps_font: String,
     revert_pop: revert_pop::Tracker,
-    fps_cached: Option<(u32, (u32, u32))>,
+    fps_cached: Option<(u32, (u32, u32), Option<u64>)>,
+    pub(crate) memory: crate::memory_meter::Meter,
     /// The career's HUD state (objective, sign-up prompt, poster, choice).
     career: Option<skate2_core::CareerHud>,
     hud: PhoneListHud,
@@ -404,6 +401,7 @@ impl MarkerUi {
     }
     pub(crate) fn set_replay_editor(&mut self,state:Option<&skate2_core::ui::replay_editor::Snapshot>,states:&[u32],
         reel:Option<&skate2_core::ui::skate_reel::Snapshot>)->RenderResult<()> {
+        self.memory.editor(state);
         let pending=self.replay_editor.pending();
         let footage=state.and_then(|s|s.footage.as_ref()).or_else(||reel.and_then(|s|s.footage.as_ref()));
         self.replay_editor.update(&self.assets,state.filter(|s|s.footage.is_none()),states)?;
@@ -422,10 +420,6 @@ impl MarkerUi {
         Ok(())
     }
     /// FE state 45, skate.Profile: Career over the StartHub: its screen and input.
-    pub(crate) fn set_hud_world(&mut self, world: Option<&str>) {
-        self.skate1_city = world.is_some_and(skate2_core::skate1_city::is_world);
-    }
-
     pub(crate) fn set_skate_profile(&mut self, state: Option<&skate2_core::ui::skate_profile::View>) -> RenderResult<()> {
         if self.beta_profile_movie.is_some()
             && !self.skate_profile.open()
@@ -738,7 +732,6 @@ impl MarkerUi {
         self.minimap_heading = 0.;
         self.district_key = None;
         self.minimap_enabled = true;
-        self.minimap_before_bail = true;
         self.jacked_request = false;
         self.map_facts = MapRenderFacts { snapshot: Default::default(), locations: Vec::new(), player: None };
         self.pause_state = Default::default();
@@ -858,8 +851,6 @@ impl MarkerUi {
             self.online_match_intro=true;
         }
         let intro=main.intro_complete;
-        let minimalist_main = frame.menu_visible && intro && !self.settings.on_stack()
-            && skate2_core::hud_theme::current().minimalist_menu();
         let freeskate_intro=self.freeskate.take_intro_complete();
         let party_play_intro=self.party_play.take_intro_complete();
         let mut batches=Vec::new();
@@ -871,8 +862,7 @@ impl MarkerUi {
             // above the old main menu when entering it.
             let mut menus=[(Screen::MainMenu,&main.root),(Screen::Extras,&self.extras.root),(Screen::OnlineOptions,&self.skate_reel[0].root)];
             menus.sort_by(|(a,_),(b,_)|if self.screens.over(*a,*b) {std::cmp::Ordering::Greater} else if self.screens.over(*b,*a) {std::cmp::Ordering::Less} else {std::cmp::Ordering::Equal});
-            for (screen,clip) in menus {
-                if minimalist_main && screen == Screen::MainMenu { continue; }
+            for (_,clip) in menus {
                 flatten_projected(&self.assets,clip,IDENTITY,Colour::default(),(1280,720),&mut batches,true,None)?;
             }
             flatten_projected(&self.assets,&self.freeskate.root,IDENTITY,Colour::default(),(1280,720),&mut batches,true,None)?;
@@ -901,9 +891,6 @@ impl MarkerUi {
         // then gLetterBox (14) and gChyron (15). The DLC screen's template entry (0x82fdb3f8) is
         // placement 0 as Options' is, not the wall's 1.
         let mut overlay=Vec::new();
-        if minimalist_main {
-            hud_frames::main(&self.assets, renderer.dimensions(), frame, &mut overlay)?;
-        }
         if self.movie_open {
             // main.swf's gSubtitle precedes loaded screen layers.
             flatten_projected(&self.assets,&self.subtitle.root,IDENTITY,Colour::default(),renderer.dimensions(),&mut overlay,true,None)?;
@@ -930,9 +917,10 @@ impl MarkerUi {
             flatten_projected(&self.assets,popup,IDENTITY,Colour::default(),renderer.dimensions(),&mut overlay,true,None)?;
         }
         if let Some(popup)=&self.skate_reel[0].popup.popup {flatten_projected(&self.assets,popup,IDENTITY,Colour::default(),renderer.dimensions(),&mut overlay,true,None)?;}
-        if !minimalist_main {
-            flatten_projected(&self.assets,&main.letterbox.clip,IDENTITY,Colour::default(),renderer.dimensions(),&mut overlay,true,None)?;
-        }
+        // The main menu keeps its original APT placement, including the button bar.
+        let mut main_mask=MaskDepth::default();
+        main_mask.frontend=true;
+        flatten_masked(&self.assets,&main.letterbox.clip,IDENTITY,Colour::default(),renderer.dimensions(),&mut overlay,true,None,&mut main_mask)?;
         flatten_projected(&self.assets,&self.chyron.root,IDENTITY,Colour::default(),renderer.dimensions(),&mut overlay,true,None)?;
         flatten_projected(&self.assets,&self.extras.credits.root,IDENTITY,Colour::default(),renderer.dimensions(),&mut overlay,true,None)?;
         if let Some(tutorial) = &self.fmv.tutorial {
@@ -1048,7 +1036,6 @@ impl MarkerUi {
             .inspect_err(|error| eprintln!("Beta Trick Callouts HUD: {error}")).ok().flatten();
         let beta_profile_movie = beta_profile::load(&mut assets)
             .inspect_err(|error| eprintln!("Beta Skate Profile: {error}")).ok().flatten();
-        let theme_movies = hud_themes::Movies::load(&mut assets);
         let root = Clip::new(&assets, 0, 0)?;
         let mut score = score_movie::ScoreMovie::new(&assets)?;
         let hom = hom_movie::HomMovie::new(&assets)?;
@@ -1154,8 +1141,6 @@ impl MarkerUi {
             beta_callout: None,
             beta_profile_movie,
             beta_profile_portrait: None,
-            theme_movies,
-            skate1_city: false,
             abd,
             leaderboard,
             dpo,
@@ -1190,7 +1175,6 @@ impl MarkerUi {
             gameplay_hud_settings: None,
             free_skate_hud: None,
             free_skate_prompt: None,
-            minimap_before_bail: true,
             hud_binding: Default::default(),
             editor,
             editor_view: None,
@@ -1204,6 +1188,7 @@ impl MarkerUi {
             fps_font,
             revert_pop: Default::default(),
             fps_cached: None,
+            memory: Default::default(),
             career: None,
             hud: Default::default(),
             data: Default::default(),
@@ -1300,13 +1285,6 @@ impl MarkerUi {
         // the 140-update stance delay or accelerate the shared landing jolt.
         // Preserve intermediate trick notifications when rendering catches up.
         for frame in scoring {
-            // StartWipeout827c7858 hides the minimap even if HoM effects are
-            // disabled. ReactivateScoring827c7230 restores its saved state.
-            if frame.hom.just_wiped_out {
-                self.minimap_before_bail=self.minimap_enabled;
-                self.minimap_enabled=false;
-            }
-            if frame.hom.just_reactivated {self.minimap_enabled=self.minimap_before_bail;}
             for command in &frame.backend_commands{
                 if let skate2_core::ui::trick_backend::BackendCommand::ShowCentralMessage(key)=command{
                     self.central.show(&self.assets,key,!self.pause_state.visible)?;
@@ -1326,9 +1304,7 @@ impl MarkerUi {
         let profile_minimap = self.gameplay_hud_settings.is_none_or(|(_, mini_map)| mini_map);
         let minimap_shown = match self.hud_binding.minimap {
             skate2_core::challenge::hud::Binding::Main => self.minimap_enabled && profile_minimap,
-            skate2_core::challenge::hud::Binding::Group(shown) => {
-                shown && (profile_minimap || !skate2_core::hud_theme::installed())
-            }
+            skate2_core::challenge::hud::Binding::Group(shown) => shown && profile_minimap,
             skate2_core::challenge::hud::Binding::Unbound => false,
         };
         self.minimap.show(&self.assets,facts.visible && !pause.visible && minimap_shown)?;
@@ -1728,7 +1704,7 @@ impl MarkerUi {
         self.geometry_pending = false;
         self.advance_movies(now)?;
         if self.editor_view.as_ref() != Some(view) {
-        let names:Vec<_>=view.rows.iter().skip(view.window_start).take(9).filter_map(|r|r.texture.clone()).collect();
+        let names:Vec<_>=view.rows.iter().skip(view.window_start).take(16).filter_map(|r|r.texture.clone()).collect();
         if self.assets.ensure_cac_textures(mounts,&names)? {
         let uploaded = renderer.upload_ui_textures(self.assets.textures.iter()
             .filter(|(key,_)|!self.textures.contains_key(*key)).map(|(_,texture)|texture))?;
@@ -1749,7 +1725,9 @@ impl MarkerUi {
         for row in &mut localized.rows {
             let selected=row.description_candidates.iter().find_map(|key|self.assets.localize(key).ok());
             row.title=if let Some(title)=selected.as_ref().filter(|_|row.description_candidates.contains(&row.title)){title.clone()}else{localize(&row.title)?};
-            row.subtitle=localize(&row.subtitle)?;
+            row.subtitle=if row.subtitle.starts_with("ID_CAC_PART_") {
+                localize(&row.subtitle).unwrap_or_else(|_|"T-Shirt".to_owned())
+            } else {localize(&row.subtitle)?};
             row.description=if let Some(description)=selected {description}else{localize(&row.description)?};
         }
         // UpdateSponsorLogo's LoadRX2Texture of the selected part's brand logo (screens.big);
@@ -1794,53 +1772,18 @@ impl MarkerUi {
         // CaC::Shutdown82659dfc uses ShowScreen(false) before the room fades.
         // Keep ticking the retained outro for cleanup, but hide its drawing.
         if view.visible {
-        flatten_projected(&self.assets,&self.editor.root,self.editor.screen_transform(),Colour::default(),
-            renderer.dimensions(),&mut batches,true,None)?;
-        if skate2_core::hud_theme::current().minimalist_menu() {
-            hud_frames::edit_skater(&mut batches);
+        if let Some(localized) = self.editor.previous.as_ref() {
+            let font = self.assets.fonts.values().find(|font| font.file.eq_ignore_ascii_case("helvetica_presto"))
+                .unwrap_or(&self.assets.fonts[&self.fps_font]);
+            let start=batches.len();
+            studio::draw(&self.assets,font,renderer.dimensions(),&mut batches,localized);
+            hud_themes::edge(&mut batches[start..],renderer.dimensions(),-1.);
         }
-        flatten_projected(&self.assets,&self.editor.letterbox,IDENTITY,Colour::default(),
-            renderer.dimensions(),&mut batches,true,None)?;
         flatten_projected(&self.assets,&self.chyron.root,IDENTITY,Colour::default(),
             renderer.dimensions(),&mut batches,true,None)?;
         if let Some(receipt) = &self.receipt.root {
             flatten_projected(&self.assets,receipt,IDENTITY,Colour::default(),
                 renderer.dimensions(),&mut batches,true,None)?;
-        }
-        if view.graphic_preview.is_some() || matches!(view.menu, skate2_core::ui::edit_skater::EditSkaterMenu::GraphicAdjust | skate2_core::ui::edit_skater::EditSkaterMenu::TattooAdjust) {
-            let size = renderer.dimensions();
-            let aspect = size.0.max(1) as f32 / size.1.max(1) as f32;
-            let fit = [((16. / 9.) / aspect).min(1.), (aspect / (16. / 9.)).min(1.)];
-            let graphic = |[l, t, r, b]: [f32; 4], colour: [f32; 4], texture: Option<&str>| {
-                let corners = [[l, t, 0., 0.], [r, t, 1., 0.], [r, b, 1., 1.], [l, b, 0., 1.]];
-                let vertices = [0, 1, 2, 0, 2, 3].map(|i| {
-                    let [x, y, u, v] = corners[i];
-                    [(x / 640. - 1.) * fit[0], (1. - y / 360.) * fit[1], 0., 1., u, v,
-                        colour[0], colour[1], colour[2], colour[3]]
-                }).to_vec();
-                crate::gpu_renderer::marker_ui::Batch { texture: texture.map(str::to_owned), wrapped: false, vertices }
-            };
-            if let Some(image) = &view.graphic_preview {
-                batches.push(graphic([322., 194., 420., 292.], [0.08, 0.07, 0.05, 0.92], None));
-                let half_height = 46. * image.height as f32 / image.width as f32;
-                batches.push(graphic(
-                    [325., 243. - half_height, 417., 243. + half_height],
-                    [1.; 4], Some("custom_graphics_slot_preview.texture"),
-                ));
-            } else {
-                for (row, key) in ["button_stick_right.texture", "button_stick_left.texture",
-                    "button_l_bumper.texture", "button_r_bumper.texture", "button_y.texture"].into_iter().enumerate() {
-                    if self.textures.contains_key(key)
-                        && let Some((transform, rect)) = self.editor.adjustment_glyph(&self.assets, row)
-                    {
-                        batches.push(Batch {
-                            texture: Some(key.to_owned()),
-                            wrapped: false,
-                            vertices: quad(transform, rect, [0., 0., 1., 1.], [1.; 4], size, true),
-                        });
-                    }
-                }
-            }
         }
         if let Some(popup) = &self.editor.popup {
             flatten_projected(&self.assets,popup,IDENTITY,Colour::default(),
@@ -1899,6 +1842,25 @@ impl MarkerUi {
             self.map_facts.snapshot.visible = false;
             self.map_facts.snapshot.career = None;
             return Ok(());
+        }
+        use skate2_core::ui::city_map::{survey, SIZE, IMAGE};
+        if snapshot.cursor.is_some_and(|c|!c.classic) && !self.textures.contains_key(IMAGE)
+            && let Some(survey)=survey(){
+            let level = skate2_formats::material::LinearTextureLevel {
+                level: 0, face: 0, width: SIZE as u32, height: SIZE as u32,
+                width_in_blocks: SIZE as u32, height_in_blocks: SIZE as u32,
+                bytes_per_block: 4, row_pitch: SIZE as u32 * 4,
+                data: survey.pixels(),
+            };
+            let texture = skate2_core::texture::NativeTexture {
+                dictionary_index: 0, guid: 0, name: IMAGE.into(),
+                texture_type: skate2_formats::material::TextureType::TwoDimensional,
+                endian: skate2_formats::material::TextureEndian::None,
+                width: level.width, height: level.height, depth: 1, mip_levels: 1,
+                pixel_format: skate2_formats::material::PIXEL_FORMAT_A8R8G8B8,
+                packed_mips: false, mip_data_offset: 0, encoded_data: Vec::new(), linear_levels: vec![level],
+            };
+            self.textures.extend(renderer.upload_ui_textures(std::iter::once(&texture))?);
         }
         if let Some(image) = snapshot.map.as_ref() {
             match self.assets.ensure_map(image) {
@@ -2375,7 +2337,6 @@ impl MarkerUi {
         let hud_matrix = Matrix { ty: self.jolt.offset(), ..IDENTITY };
         let hud_hidden = self.hud_hidden();
         if !hud_hidden {
-        let theme = skate2_core::hud_theme::current();
         self.draw_minimap(renderer.dimensions(),hud_matrix,&mut batches)?;
         // ObjectiveHUD's template places hudobjective2 in g3dHUDRight.
         let start = batches.len();
@@ -2396,31 +2357,22 @@ impl MarkerUi {
         }
         if self.hud_binding.trick_display == Some(true) {
             let start = batches.len();
-            if theme.layout() == skate2_core::hud_theme::Layout::Minimalist {
-                hud_themes::minimalist(&self.assets, &self.score, renderer.dimensions(), &mut batches);
-            } else {
-                let themed = self.theme_movies.score(theme.layout()).is_some_and(|movie| {
-                    hud_themes::themed_score(&self.assets, movie, &self.score, hud_matrix, renderer.dimensions(), &mut batches).is_ok()
-                });
-                if !themed {
-                    batches.truncate(start);
-                    flatten(&self.assets, &self.score.root, hud_matrix, Colour::default(), renderer.dimensions(), &mut batches)?;
-                }
-                hud_themes::edge(&mut batches[start..], renderer.dimensions(), -1., theme.layout() == skate2_core::hud_theme::Layout::Compact);
-            }
+            flatten_hud(&self.assets, &self.score.root, hud_matrix, Colour::default(),
+                renderer.dimensions(), &mut batches)?;
+            hud_themes::edge(&mut batches[start..], renderer.dimensions(), -1.);
         }
         // ABDHUD's template (0x82fdb878) places hudabd in HUD layer 5, as the score.
         let start = batches.len();
-        flatten(&self.assets, &self.abd.root, hud_matrix, Colour::default(), renderer.dimensions(), &mut batches)?;
-        hud_themes::edge(&mut batches[start..], renderer.dimensions(), -1., false);
+        flatten_hud(&self.assets, &self.abd.root, hud_matrix, Colour::default(), renderer.dimensions(), &mut batches)?;
+        hud_themes::edge(&mut batches[start..], renderer.dimensions(), -1.);
         if !self.hud_hidden() && let Some((_, callout)) = &self.beta_callout {
             flatten_projected(&self.assets, callout, hud_matrix, Colour::default(), renderer.dimensions(), &mut batches, false, None)?;
         }
         // HUD2_OnlineEventLog's template (0x82fdb8b8) is placement 5 too.
         if self.online_event_log_open && !self.online_event_log_hidden {
             let start = batches.len();
-            flatten(&self.assets, &self.online_event_log.root, hud_matrix, Colour::default(), renderer.dimensions(), &mut batches)?;
-            hud_themes::edge(&mut batches[start..], renderer.dimensions(), -1., false);
+            flatten_hud(&self.assets, &self.online_event_log.root, hud_matrix, Colour::default(), renderer.dimensions(), &mut batches)?;
+            hud_themes::edge(&mut batches[start..], renderer.dimensions(), -1.);
         }
         // OnlineSpectatorOverlay's skate.TV overlay, in HUD layer 5 as the event log.
         flatten(&self.assets, &self.spectator.root, hud_matrix, Colour::default(), renderer.dimensions(), &mut batches)?;
@@ -2446,7 +2398,7 @@ impl MarkerUi {
         flatten(&self.assets, &self.distance.root, IDENTITY, Colour::default(), renderer.dimensions(), &mut batches)?;
         flatten(&self.assets, &self.countdown.root, IDENTITY, Colour::default(), renderer.dimensions(), &mut batches)?;
         let start = batches.len();
-        flatten(
+        flatten_hud(
             &self.assets,
             &self.root,
             hud_matrix,
@@ -2454,23 +2406,19 @@ impl MarkerUi {
             renderer.dimensions(),
             &mut batches,
         )?;
-        hud_themes::edge(&mut batches[start..], renderer.dimensions(), -1., false);
+        if self.hud.visible() && self.hud.state()==PhoneListState::Maximized
+            && let Some(hour)=crate::weather::hour()
+        {
+            studio::clock(hud_matrix,renderer.dimensions(),&mut batches,hour);
+        }
+        hud_themes::edge(&mut batches[start..], renderer.dimensions(), -1.);
         }
         // StartHub layer2 uses the same FocusLeft matrix as HUD layer5; main.swf's _level0
         // screens draw over it.
         // FrontEndManager::ShowScreen(false) hides the hub's screen during its quit's save.
         if !self.pause_state.screen_hidden {
-            let minimalist_pause = skate2_core::hud_theme::current().minimalist_menu()
-                && self.pause_state.visible && self.pause_state.screen_state() == 0 && self.pause.root.visible;
-            if minimalist_pause {
-                let (new_challenges, new_blogs) = self.career.as_ref()
-                    .map(|career| &career.start_hub)
-                    .map_or((0, 0), |view| (view.new_challenges, view.new_blogs));
-                hud_frames::pause(&self.assets, renderer.dimensions(), self.pause_state, new_challenges, new_blogs, &mut batches)?;
-            } else {
-                flatten(&self.assets, &self.pause.root, hud_matrix, Colour::default(),
-                    renderer.dimensions(), &mut batches)?;
-            }
+            flatten(&self.assets, &self.pause.root, hud_matrix, Colour::default(),
+                renderer.dimensions(), &mut batches)?;
         }
         // OnlineHubMenu's template entry (0x82fdb918) is placement 2, as the StartHub.
         flatten(&self.assets, &self.online_hub.root, hud_matrix, Colour::default(), renderer.dimensions(), &mut batches)?;
@@ -2530,15 +2478,7 @@ impl MarkerUi {
             renderer.dimensions(), &mut batches, true, None)?;
         flatten(&self.assets,&self.jacked.root,IDENTITY,Colour::default(),
             renderer.dimensions(),&mut batches)?;
-        // Native layer0 follows layer2, including the menu's closing animation. A challenge
-        // group's hidden homscoring instance keeps "main"'s from being bound.
-        if !hud_hidden && matches!(self.hud_binding.hom_scoring,
-            skate2_core::challenge::hud::Binding::Main | skate2_core::challenge::hud::Binding::Group(true)) {
-            flatten(&self.assets, &self.hom.root, IDENTITY, Colour::default(),
-                renderer.dimensions(), &mut batches)?;
-        }
-        // SignUp_Poster's template entry places challenge_signup at
-        // placement 0, drawn flat; its outro plays after the HUD returns.
+        // Injury visuals replace the Hall of Meat points layer.
         if let Some(root) = &self.signup_poster.root {
             flatten(&self.assets, root, IDENTITY, Colour::default(), renderer.dimensions(), &mut batches)?;
         }
@@ -2577,6 +2517,10 @@ impl MarkerUi {
         // template entries are placement 0.
         for root in [&self.failed.root, &self.failed_small.root].into_iter().flatten() {
             flatten(&self.assets, root, IDENTITY, Colour::default(), renderer.dimensions(), &mut batches)?;
+        }
+        if self.map_facts.snapshot.visible && let Some(cursor)=self.map_facts.snapshot.cursor {
+            let font=self.assets.fonts.values().find(|font|font.file.eq_ignore_ascii_case("helvetica_presto")).unwrap_or(&self.assets.fonts[&self.fps_font]);
+            studio::map(&self.assets,font,renderer.dimensions(),&mut batches,cursor,&self.map_facts,self.textures.contains_key(skate2_core::ui::city_map::IMAGE));
         }
         // The NIS overlay templates are placement 0 as well, each above the
         // ones opened before it (mScreenArrayDepth).
@@ -2672,12 +2616,12 @@ impl MarkerUi {
         Ok(())
     }
     fn update_fps(&mut self, renderer: &GpuRenderer, scene: &mut GpuScene) -> RenderResult<()> {
-        let fps_key = (renderer.render_fps(), renderer.dimensions());
+        let fps_key = (renderer.render_fps(), renderer.dimensions(), self.memory.sample(renderer));
         if self.fps_cached != Some(fps_key) || scene.fps_ui.is_none() {
             let font = &self.assets.fonts[&self.fps_font];
             let atlas = &self.assets.textures[&font.texture];
             scene.fps_ui = renderer.upload_ui_batches(&self.textures,
-                vec![fps_batch(font, atlas, fps_key.0, fps_key.1)?])?;
+                vec![fps_batch(font, atlas, fps_key.0, fps_key.1, fps_key.2)?])?;
             self.fps_cached = Some(fps_key);
         }
         Ok(())
@@ -2959,6 +2903,10 @@ fn quad(
         .map(|i| vertex(m, p[i], t[i], colour, size, flat))
         .to_vec()
 }
+fn flatten_hud(assets:&Assets,clip:&Clip,m:Matrix,colour:Colour,size:(u32,u32),out:&mut Vec<Batch>)->RenderResult<()> {
+    flatten_masked(assets,clip,m,colour,size,out,flat_stage(clip),None,&mut MaskDepth::default())
+}
+
 fn flatten(
     assets: &Assets,
     clip: &Clip,
@@ -2967,6 +2915,9 @@ fn flatten(
     size: (u32, u32),
     out: &mut Vec<Batch>,
 ) -> RenderResult<()> {
+    flatten_projected(assets, clip, m, colour, size, out, flat_stage(clip), None)
+}
+fn flat_stage(clip:&Clip)->bool {
     // Projection belongs to the screen, not an imported control's asset.
     // eFEScreenType_2D (0) templates draw on camera 8's flat stage, as do
     // main.swf's own layers (letterbox, subtitle): SignUpHUD 0x82fdb8f8,
@@ -2978,8 +2929,7 @@ fn flatten(
     // TimerHUD 0x82fdb7d8, ThrowDownMessageHUD 0x82fdb7f8, CountdownHUD 0x82fdb828,
     // EndChallengeOptionsFail 0x82fdb618, EndChallengeOptionsFail_Small 0x82fdb628 and
     // RankedOnlineEndChallengeOptions 0x82fdbaa8 among them.
-    let flat = matches!(clip.asset, 3 | 9 | 11 | 13 | 14 | 32 | 33 | 35 | 36 | 37..=47 | 52 | 54 | 55 | 58 | 68 | 70 | 80 | 81 | 83 | 112);
-    flatten_projected(assets, clip, m, colour, size, out, flat, None)
+    matches!(clip.asset, 3 | 9 | 11 | 13 | 14 | 32 | 33 | 35 | 36 | 37..=47 | 52 | 54 | 55 | 58 | 68 | 70 | 80 | 81 | 83 | 112)
 }
 /// The letterbox's children the port carries to the window's edges: the bars and their film
 /// strips (`mcLetterbox`, character 24, depths 1, 4, 20 and 23), stretched to a wider window's
@@ -3019,7 +2969,12 @@ fn flatten_projected(
     assets: &Assets, clip: &Clip, m: Matrix, colour: Colour,
     size: (u32, u32), out: &mut Vec<Batch>, flat: bool, map: Option<&MapRenderFacts>,
 ) -> RenderResult<()> {
-    flatten_masked(assets, clip, m, colour, size, out, flat, map, &mut MaskDepth::default())
+    let start=out.len();
+    flatten_masked(assets, clip, m, colour, size, out, flat, map, &mut MaskDepth::default())?;
+    if clip.asset!=11 && map.is_none() {
+        hud_themes::panel(&mut out[start..],size);
+    }
+    Ok(())
 }
 /// One clip and its display list while a movie draws; what the clip draws itself is hidden
 /// where the movie's masks hold depth 0 at that moment.
@@ -3313,7 +3268,11 @@ fn flatten_masked(
             mask.path.push(child.entry.name.clone().unwrap_or_else(|| format!("#{depth}")));
         }
         mask.window_fitted += edge;
+        let child_start=out.len();
         flatten_masked(assets, &child.clip, m, colour, size, out, flat, map, mask)?;
+        if edge!=0 && clip.character==11 && !mask.frontend {
+            hud_themes::edge(&mut out[child_start..],size,if depth==3 {-1.} else {1.});
+        }
         mask.window_fitted -= edge;
         if traced {
             mask.path.pop();
@@ -3340,6 +3299,7 @@ enum MaskOperation {
 /// hidden where depth 0 remains.
 #[derive(Default)]
 struct MaskDepth {
+    frontend: bool,
     hidden: Vec<[f32; 4]>,
     kept: Option<[f32; 4]>,
     /// The clip's ancestors the port moves to the window's edges (`letterbox_edge_shift`).
@@ -3767,22 +3727,28 @@ fn glyph_quads<'a>(font: &'a assets::Font, atlas: &'a skate2_core::texture::Nati
 /// Diagnostic FPS uses the trick-name font, kept white and flat in screen space.
 /// Geometry changes only with the half-second FPS sample or window dimensions.
 fn fps_batch(font: &assets::Font, atlas: &skate2_core::texture::NativeTexture,
-    fps: u32, size: (u32, u32),
+    fps: u32, size: (u32, u32), memory: Option<u64>,
 ) -> RenderResult<Batch> {
     let cap = font.metrics.mapped_glyph(u16::from(b'F')).ok_or("FPS font has no F")?;
     let sy = 24. / cap.height;
     let scale = [sy * font.scale[0] / font.scale[1], sy];
     let origin = [10. - cap.x_offset * scale[0], 10. - (cap.y_offset + font.metrics.ascent) * sy];
-    let units: Vec<u16> = format!("FPS: {fps}").encode_utf16().collect();
     let mut vertices = Vec::new();
-    for (b, uv) in glyph_quads(font, atlas, &units, scale, origin) {
-        let points = [[b[0],b[1],uv[0],uv[1]], [b[2],b[1],uv[2],uv[1]],
-            [b[2],b[3],uv[2],uv[3]], [b[0],b[3],uv[0],uv[3]]];
-        for index in [0,1,2,0,2,3] {
-            let [x,y,u,v] = points[index];
-            vertices.push([x * 2. / size.0.max(1) as f32 - 1.,
-                1. - y * 2. / size.1.max(1) as f32, 0., 1., u, v, 1., 1., 1., 1.]);
+    let mut line = |text: String, offset: f32| {
+        let units: Vec<u16> = text.encode_utf16().collect();
+        for (b, uv) in glyph_quads(font, atlas, &units, scale, [origin[0],origin[1]+offset]) {
+            let points = [[b[0],b[1],uv[0],uv[1]], [b[2],b[1],uv[2],uv[1]],
+                [b[2],b[3],uv[2],uv[3]], [b[0],b[3],uv[0],uv[3]]];
+            for index in [0,1,2,0,2,3] {
+                let [x,y,u,v] = points[index];
+                vertices.push([x * 2. / size.0.max(1) as f32 - 1.,
+                    1. - y * 2. / size.1.max(1) as f32, 0., 1., u, v, 1., 1., 1., 1.]);
+            }
         }
+    };
+    line(format!("FPS: {fps}"), 0.);
+    if let Some(mib) = memory {
+        line(format!("MEM: {mib} MiB"), 31.);
     }
     Ok(Batch { texture: Some(atlas.name.clone()), wrapped: false, vertices })
 }
@@ -3798,7 +3764,7 @@ fn project_focus_right(size: (u32, u32), batches: &mut [Batch]) {
 // The HUD ASI applies its right-edge offset after projecting these gameplay layers.
 fn project_gameplay_hud_right(size: (u32, u32), batches: &mut [Batch]) {
     project_focus_right(size, batches);
-    hud_themes::edge(batches, size, 1., false);
+    hud_themes::edge(batches, size, 1.);
 }
 
 /// `SetApt3DSpinMatrix` (`0x82608be0`) for the `g3dSpinContainer` screens:

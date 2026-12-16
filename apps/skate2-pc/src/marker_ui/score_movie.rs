@@ -37,31 +37,6 @@ pub(super) struct ScoreMovie {
     landing: landing::LandingLabel,
 }
 impl ScoreMovie {
-    pub(super) fn theme_values(&self) -> Option<super::hud_themes::ScoreValues<'_>> {
-        if !self.root.visible {
-            return None;
-        }
-        let child = |clip: &Clip, name: &str| clip.children.values()
-            .position(|item| item.entry.name.as_deref().is_some_and(|value| value.eq_ignore_ascii_case(name)));
-        let text = |index| {
-            let name = format!("mcTrickAnim{index}");
-            let mut clip = &self.root;
-            for name in [name.as_str(), "mcTrickName", "mcText", "labelText"] {
-                let item = clip.children.values().nth(child(clip, name)?)?;
-                clip = &item.clip;
-                if !clip.visible { return None; }
-            }
-            clip.text.as_deref()
-        };
-        let names = [text(self.target_index), text((self.target_index + 2) % 3)];
-        let score = self.backend.sequence_score;
-        let line = self.backend.line_score;
-        let multiplier = self.backend.multiplier;
-        let meter = (self.backend.line_points as f32 / self.backend.line_max_points.max(1) as f32).clamp(0., 1.);
-        (names.iter().any(Option::is_some) || score > 0 || line > 0 || meter > 0.)
-            .then_some(super::hud_themes::ScoreValues { names, score, line, multiplier, meter })
-    }
-
     pub fn take_jacked_request(&mut self)->bool{
         if !self.backend.is_jacked||!self.backend.can_show_jacked_overlay{return false;}
         self.backend.is_jacked=false;self.backend.can_show_jacked_overlay=false;true

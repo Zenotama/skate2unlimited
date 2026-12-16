@@ -1,0 +1,620 @@
+//! Resolution-independent editor and travel HUD. Only the active rows occupy space.
+use super::{
+    Batch, IDENTITY,
+    assets::{Assets, Font},
+    glyph_quads, quad,
+};
+use skate2_core::ui::edit_skater::{EditSkaterMenu as Menu, EditSkaterView};
+type Color = [f32; 4];
+const INK: Color = [0.025, 0.038, 0.054, 0.85];
+const PANEL: Color = [0.115, 0.15, 0.19, 0.86];
+const WHITE: Color = [0.98, 0.99, 1., 1.];
+const DIM: Color = [0.70, 0.78, 0.82, 1.];
+const LIME: Color = [0.80, 0.98, 0.28, 1.];
+const DARK: Color = [0.045, 0.07, 0.075, 1.];
+
+struct Canvas<'a> {
+    assets: &'a Assets,
+    font: &'a Font,
+    size: (u32, u32),
+    out: &'a mut Vec<Batch>,
+}
+impl Canvas<'_> {
+    fn paint(&mut self, b: [f32; 4], uv: [f32; 4], c: Color, key: Option<&str>) {
+        let vertices = quad(IDENTITY, b, uv, c, self.size, true);
+        if let Some(last) = self.out.last_mut()
+            && last.texture.as_deref() == key
+            && !last.wrapped
+        {
+            last.vertices.extend(vertices);
+        } else {
+            self.out.push(Batch {
+                texture: key.map(str::to_owned),
+                wrapped: false,
+                vertices,
+            });
+        }
+    }
+    fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, c: Color) {
+        self.paint([x, y, x + w, y + h], [0., 0., 1., 1.], c, None);
+    }
+    fn image(&mut self, key: &str, x: f32, y: f32, w: f32, h: f32) {
+        if let Ok(t) = self.assets.texture(key) {
+            let name = t.name.clone();
+            self.paint([x, y, x + w, y + h], [0., 0., 1., 1.], WHITE, Some(&name));
+        }
+    }
+    fn text(&mut self, s: &str, x: f32, y: f32, h: f32, max: f32, c: Color) -> f32 {
+        let font = self.font;
+        let atlas = &self.assets.textures[&font.texture];
+        let Some(cap) = font.metrics.mapped_glyph(u16::from(b'H')) else {
+            return 0.;
+        };
+        let units: Vec<_> = s.trim_start_matches('#').encode_utf16().collect();
+        let width: f32 = units
+            .iter()
+            .filter_map(|&u| font.metrics.mapped_glyph(u))
+            .map(|g| g.advance)
+            .sum();
+        let sy = h / cap.height;
+        let sx = (sy * font.scale[0] / font.scale[1]).min(max / width.max(1.));
+        let origin = [x, y - (cap.y_offset + font.metrics.ascent) * sy];
+        for (bounds, uv) in glyph_quads(font, atlas, &units, [sx, sy], origin) {
+            self.paint(bounds, uv, c, Some(&atlas.name));
+        }
+        width * sx
+    }
+    fn bar(&mut self, x: f32, y: f32, width: f32, t: f32) {
+        self.rect(x, y, width, 3., DIM);
+        self.rect(x, y, width * t, 3., [0.18, 0.55, 0.57, 1.]);
+        self.rect(x + width * t - 3., y - 4., 6., 11., WHITE);
+    }
+}
+pub(super) fn draw(
+    assets: &Assets,
+    font: &Font,
+    size: (u32, u32),
+    out: &mut Vec<Batch>,
+    v: &EditSkaterView,
+) {
+    let mut c = Canvas {
+        assets,
+        font,
+        size,
+        out,
+    };
+    let count = v.rows.len();
+    let grid = v.menu.movie_mode() == "thumbs";
+    let adjusting = matches!(v.menu, Menu::GraphicAdjust | Menu::TattooAdjust);
+    let selected = v.rows.get(v.selected);
+    let lines = if grid {
+        count.div_ceil(4).clamp(1, 4)
+    } else {
+        count.clamp(1, 10)
+    };
+    let step = if grid { 88. } else { 40. };
+    let start = if grid {
+        v.window_start
+    } else {
+        v.selected
+            .saturating_sub(5)
+            .min(count.saturating_sub(lines))
+    };
+    let top = if v.source_filter.is_some() {
+        137.
+    } else {
+        108.
+    };
+    let bottom = if v.colour_picker.is_some() {
+        443.
+    } else {
+        top + step * lines as f32
+    };
+    let title = match v.menu {
+        Menu::EditSkaterMain => "Edit Skater",
+        Menu::Slappys => "Clothing",
+        Menu::BackAlleyPete => "Body",
+        _ => &v.title,
+    };
+    c.rect(34., 42., 384., bottom - 32., INK);
+    c.rect(34., 42., 4., 48., LIME);
+    c.text(title, 52., 58., 21., 279., WHITE);
+    if count > 0 {
+        c.text(
+            &format!("{:02} / {:02}", v.selected + 1, count),
+            337.,
+            63.,
+            11.,
+            68.,
+            DIM,
+        );
+    }
+    c.rect(50., 93., 350., 1., PANEL);
+    if let Some(source) = v.source_filter {
+        c.text("COLLECTION", 52., 108., 10., 110., DIM);
+        c.text(source, 170., 106., 13., 180., LIME);
+        c.text("X", 380., 106., 12., 22., WHITE);
+    }
+    if let Some(picker) = &v.colour_picker {
+        c.rect(94., 118., 252., 252., INK);
+        let hsv = picker.colour;
+        for n in 0..96 {
+            let mut tri = Vec::new();
+            for i in [None, Some(n), Some(n + 1)] {
+                let a = i.unwrap_or(0) as f32 * std::f32::consts::TAU / 96.;
+                let uv = if i.is_some() {
+                    [a.sin(), -a.cos()]
+                } else {
+                    [0., 0.]
+                };
+                let [r, g, b] = hsv.with_cursor(uv).with_slider(1.).display();
+                tri.push(super::vertex(
+                    IDENTITY,
+                    [220. + uv[0] * 125., 244. + uv[1] * 125.],
+                    [0.; 2],
+                    [r, g, b, 1.],
+                    size,
+                    true,
+                ));
+            }
+            c.out.last_mut().unwrap().vertices.extend(tri);
+        }
+        let [x, y] = hsv.cursor();
+        c.rect(214. + 125. * x, 238. + 125. * y, 12., 12., DARK);
+        c.rect(216. + 125. * x, 240. + 125. * y, 8., 8., WHITE);
+        c.bar(64., 407., 266., hsv.slider());
+        let [r, g, b] = hsv.display();
+        c.rect(352., 391., 40., 32., [r, g, b, 1.]);
+    } else if count == 0 {
+        c.text("No items available", 53., top + 10., 15., 315., DIM);
+    } else {
+        for (k, row) in v
+            .rows
+            .iter()
+            .skip(start)
+            .take(if grid { 16 } else { lines })
+            .enumerate()
+        {
+            let active = k + start == v.selected;
+            let fg = if active { DARK } else { WHITE };
+            let y = top + step * (if grid { k / 4 } else { k }) as f32;
+            if grid {
+                let x = 50. + 88. * (k % 4) as f32;
+                c.rect(x, y, 84., 84., if active { LIME } else { PANEL });
+                c.rect(x + 3., y + 3., 78., 78., [0.22, 0.26, 0.29, 1.]);
+                if let Some(path) = &row.texture {
+                    c.image(path, x + 5., y + 5., 74., 74.);
+                } else {
+                    c.text(&row.title, x + 8., y + 35., 12., 68., WHITE);
+                }
+                if row.is_new {
+                    c.text("NEW", x + 6., y + 6., 9., 50., LIME);
+                }
+                if row.status == "owned" {
+                    c.rect(x + 8., y + 74., 12., 3., LIME);
+                }
+                continue;
+            }
+            if active && !adjusting {
+                c.rect(44., y, 363., 37., LIME);
+            }
+            let name = if v.menu == Menu::EditSkaterMain {
+                match k + start {
+                    0 => "Body",
+                    4 => "Style",
+                    6 => "Browse by game",
+                    _ => &row.title,
+                }
+            } else {
+                &row.title
+            };
+            if adjusting {
+                if let Some(button) = [
+                    "button_stick_right.texture",
+                    "button_stick_left.texture",
+                    "button_l_bumper.texture",
+                    "button_r_bumper.texture",
+                    "button_y.texture",
+                ]
+                .get(k)
+                {
+                    c.image(button, 54., y + 1., 34., 34.);
+                }
+                c.text(name, 102., y + 11., 15., 285., WHITE);
+                continue;
+            }
+            if row.status == "disabled" {
+                let muted = if active { DARK } else { DIM };
+                c.text(name, 56., y + 11., 15., 183., muted);
+                c.text(&row.subtitle, 251., y + 12., 13., 142., muted);
+                continue;
+            }
+            let slider = row.kind == "morph" || row.kind == "slider";
+            let value = !row.subtitle.is_empty() || !row.colours.is_empty() || slider;
+            c.text(name, 56., y + 11., 15., if value { 183. } else { 332. }, fg);
+            if !row.colours.is_empty() {
+                let index = row.value.max(0) as usize;
+                let first = index
+                    .saturating_sub(3)
+                    .min(row.colours.len().saturating_sub(7));
+                for (j, rgb) in row.colours.iter().skip(first).take(7).enumerate() {
+                    let x = 248. + j as f32 * 21.;
+                    if first + j == index {
+                        c.rect(x - 2., y + 8., 20., 20., WHITE);
+                    }
+                    let [r, g, b] = rgb.map(|v| f32::from(v) / 255.);
+                    c.rect(x, y + 10., 16., 16., [r, g, b, 1.]);
+                }
+            } else if slider {
+                let divisor = if row.kind == "slider" { 10. } else { 100. };
+                let t = (row.value as f32 / divisor).clamp(0., 1.);
+                c.bar(257., y + 17., 131., t);
+            } else if !row.subtitle.is_empty() {
+                c.text(
+                    &format!("< {} >", row.subtitle),
+                    251.,
+                    y + 12.,
+                    13.,
+                    142.,
+                    if active { DARK } else { LIME },
+                );
+            }
+        }
+        if count > if grid { 16 } else { lines } {
+            let total = if grid { count.div_ceil(4) } else { count };
+            let offset = if grid { start / 4 } else { start };
+            let unit = (bottom - top) / total as f32;
+            c.rect(
+                411.,
+                top + offset as f32 * unit,
+                3.,
+                (unit * lines as f32).max(4.),
+                LIME,
+            );
+        }
+    }
+    if let Some(row) = selected {
+        let desc = if row.description == row.title {
+            ""
+        } else {
+            row.description.as_str()
+        };
+        let mut lines = vec![String::new()];
+        for word in desc.split_whitespace() {
+            if lines.last().unwrap().len() + word.len() > 48 && lines.len() < 3 {
+                lines.push(String::new());
+            }
+            let line = lines.last_mut().unwrap();
+            if !line.is_empty() {
+                line.push(' ');
+            }
+            line.push_str(word);
+        }
+        let info = bottom + 16.;
+        let height = if grid { 44. } else { 8. }
+            + if desc.is_empty() {
+                0.
+            } else {
+                13. + lines.len() as f32 * 16.
+            };
+        if height > 10. {
+            c.rect(34., info, 384., height, INK);
+        }
+        if grid {
+            let label = if row.title.is_empty() {
+                &row.description
+            } else {
+                &row.title
+            };
+            c.text(label, 52., info + 12., 15., 257., WHITE);
+            let cost = if row.cost > 0 && row.status != "owned" {
+                format!("$ {}", row.cost)
+            } else {
+                row.status.to_uppercase()
+            };
+            c.text(&cost, 321., info + 14., 11., 79., LIME);
+        }
+        for (i, s) in lines.iter().enumerate() {
+            c.text(
+                s,
+                52.,
+                info + if grid { 40. } else { 11. } + i as f32 * 16.,
+                12.,
+                348.,
+                DIM,
+            );
+        }
+    }
+    if adjusting {
+        c.rect(34., 454., 384., 80., INK);
+        c.text(
+            if v.menu == Menu::TattooAdjust {
+                "D-pad left / right   Ink color"
+            } else {
+                "D-pad   Width / Height"
+            },
+            52.,
+            471.,
+            13.,
+            340.,
+            LIME,
+        );
+        c.text(
+            "X   Mirror       LT / RT   Opacity",
+            52.,
+            503.,
+            13.,
+            340.,
+            WHITE,
+        );
+    }
+    if v.graphic_preview.is_some() {
+        c.paint(
+            [444., 64., 668., 176.],
+            [0., 0., 1., 1.],
+            WHITE,
+            Some("custom_graphics_slot_preview.texture"),
+        );
+    }
+    let extra=super::hud_themes::extra(size);
+    c.rect(34., 648., 1212.+2.*extra, 42., INK);
+    let mut x = 49.;
+    for (key, txt) in [
+        ("A", v.help_a.as_str()),
+        ("B", &v.help_b),
+        (
+            "X",
+            if v.menu == Menu::TattooSources {
+                "Switch layer"
+            } else if v.source_filter.is_some() {
+                "Collection"
+            } else {
+                &v.help_x
+            },
+        ),
+        ("Y", &v.help_y),
+        ("START", &v.help_start),
+    ] {
+        if txt.is_empty() {
+            continue;
+        }
+        x += c.text(key, x, 663., 12., 48., LIME) + 7.;
+        x += c.text(txt, x, 663., 12., 102., WHITE) + 19.;
+    }
+    if !adjusting && v.colour_picker.is_none() {
+        c.text(
+            "LT / RT   Rotate",
+            1100.+2.*extra,
+            663.,
+            12.,
+            352.,
+            DIM,
+        );
+    }
+    if grid {
+        c.text(&format!("$ {}", v.wallet), 52., 617., 12., 204., WHITE);
+    }
+}
+
+pub(super) fn map(
+    assets: &Assets,
+    font: &Font,
+    size: (u32, u32),
+    out: &mut Vec<Batch>,
+    v: skate2_core::ui::city_map::Cursor,
+    facts: &super::MapRenderFacts,
+    ready: bool,
+) {
+    use skate2_core::ui::city_map::{IMAGE, SIZE};
+    let mut c = Canvas {
+        assets,
+        font,
+        size,
+        out,
+    };
+    if v.classic {
+        if facts
+            .snapshot
+            .career
+            .as_ref()
+            .is_none_or(|s| s.popup.is_none())
+        {
+            c.rect(40., 34., 188., 36., INK);
+            c.text("Y   City survey", 55., 45., 14., 154., LIME);
+        }
+        return;
+    }
+    c.rect(-1500., -550., 4280., 1850., [0.045, 0.082, 0.116, 1.]);
+    let [x, z] = v.at;
+    let r = if v.preview.is_some() {
+        v.radius.min(54.)
+    } else {
+        v.radius
+    };
+    let scale = 360. / r;
+    let half = SIZE as f32 / 2.;
+    let project = |[a, b]: [f32; 2]| [640. + (a - x) * scale, 360. + (b - z) * scale];
+    if ready {
+        let [u, w] = project([-half, -half]);
+        let [p, q] = project([half, half]);
+        c.paint([u, w, p, q], [0., 0., 1., 1.], WHITE, Some(IMAGE));
+    }
+    let visible = |a: f32, b: f32| (0.0..1280.).contains(&a) && (0.0..720.).contains(&b);
+    if v.layer < 2 {
+        if v.layer == 0
+            && let Some(career) = facts.snapshot.career.as_ref()
+        {
+            for icon in &career.icons {
+                let [a, b] = project(icon.position);
+                if visible(a, b) {
+                    c.image(&icon.texture, a - 10., b - 10., 20., 20.);
+                }
+            }
+        }
+        for point in &facts.locations {
+            use skate2_core::ui::map_menu::MapCategory;
+            if !matches!(
+                point.category,
+                MapCategory::Landmarks
+                    | MapCategory::Plazas
+                    | MapCategory::Skateparks
+                    | MapCategory::SpawnPoints
+            ) {
+                continue;
+            }
+            let [a, b] = project(point.world_position);
+            if visible(a, b) {
+                c.rect(a - 4., b - 4., 8., 8., INK);
+                c.rect(a - 2., b - 2., 4., 4., WHITE);
+            }
+        }
+    }
+    if v.layer == 0 || v.layer == 3 {
+        let stops = skate2_core::cut_activities::stops();
+        let bits = skate2_core::cut_activities::visited();
+        let mut count = 0;
+        let mut nearest = (f32::INFINITY, "");
+        for stop in stops {
+            let [a, b] = project(stop.point);
+            let done = bits & stop.bit != 0;
+            if done {
+                count += 1;
+            }
+            let d = (x - stop.point[0]).hypot(z - stop.point[1]);
+            if d < nearest.0 {
+                nearest = (d, stop.title);
+            }
+            if visible(a, b) {
+                c.rect(a - 8., b - 8., 16., 16., INK);
+                c.rect(
+                    a - 5.,
+                    b - 5.,
+                    10.,
+                    10.,
+                    if done { LIME } else { [1., 0.54, 0.16, 1.] },
+                );
+            }
+        }
+        if v.layer == 3 {
+            c.rect(30., 148., 340., 111., INK);
+            c.text(
+                &format!("{} / {}    {}", count, stops.len(), nearest.1),
+                48.,
+                164.,
+                14.,
+                307.,
+                LIME,
+            );
+            c.text(
+                "Open the map within 45 m of each stop",
+                48.,
+                193.,
+                13.,
+                305.,
+                WHITE,
+            );
+            c.text(
+                if count == stops.len() {
+                    "Tour complete"
+                } else {
+                    "to complete the tour."
+                },
+                48.,
+                216.,
+                13.,
+                305.,
+                WHITE,
+            );
+        }
+    }
+    let [a, b] = project(v.player);
+    if visible(a, b) {
+        c.rect(a - 6., b - 6., 12., 12., DARK);
+        c.rect(a - 4., b - 4., 8., 8., [0.1, 0.83, 1., 1.]);
+    }
+    for t in [-20., 7.] {
+        c.rect(639. + t, 357., 15., 6., INK);
+        c.rect(637., 359. + t, 6., 15., INK);
+        c.rect(640. + t, 359., 13., 2., LIME);
+        c.rect(639., 360. + t, 2., 13., LIME);
+    }
+    c.rect(30., 30., 340., 112., INK);
+    c.rect(30., 30., 4., 112., LIME);
+    c.text("NEW SAN VANELONA", 54., 49., 18., 282., WHITE);
+    c.text(
+        ["All markers", "Locations", "Terrain", "October Tour"][v.layer as usize],
+        54.,
+        84.,
+        13.,
+        240.,
+        LIME,
+    );
+    c.text(
+        &format!(
+            "X  {x:.0}     Z  {z:.0}       {:.0} m away",
+            (x - v.player[0]).hypot(z - v.player[1])
+        ),
+        54.,
+        112.,
+        13.,
+        280.,
+        DIM,
+    );
+    let m = if r < 120. {
+        10.
+    } else if r < 550. {
+        50.
+    } else {
+        200.
+    };
+    c.rect(1060., 30., 190., 65., INK);
+    c.rect(1078., 76., m * scale, 2., WHITE);
+    c.text(&format!("{m} m"), 1078., 46., 13., 117., WHITE);
+    c.text("N", 1215., 46., 14., 22., LIME);
+    c.rect(30., 628., 1220., 62., INK);
+    c.text(&format!("A   {}", v.status()), 52., 652., 15., 262., LIME);
+    c.text(
+        if v.preview.is_some() {
+            "B   Cancel"
+        } else {
+            "B   Back"
+        },
+        340.,
+        652.,
+        14.,
+        120.,
+        WHITE,
+    );
+    c.text(
+        "LS   Move      LT / RT   Zoom      R3   Center      X   Layers      Y   Challenges",
+        510.,
+        652.,
+        14.,
+        715.,
+        WHITE,
+    );
+}
+
+/// Project a seven-segment LCD through the same FocusLeft transform as
+/// mcQuickMenu. Leave room for the LB glyph, label and reception indicator.
+pub(super) fn clock(m: super::Matrix, size: (u32,u32), out: &mut Vec<Batch>, hour: f32) {
+    const MASK: [u8;10] = [0x3f,0x06,0x5b,0x4f,0x66,0x6d,0x7d,0x07,0x7f,0x6f];
+    const BARS: [[f32;4];7] = [
+        [1.,0.,9.,2.], [8.,1.,10.,8.], [8.,9.,10.,16.], [1.,15.,9.,17.],
+        [0.,9.,2.,16.], [0.,1.,2.,8.], [1.,7.5,9.,9.5],
+    ];
+    let minutes = (hour * 60.) as usize % 1440;
+    let digits = [minutes/600,minutes/60%10,minutes%60/10,minutes%10];
+    let mut vertices = Vec::with_capacity(180);
+    let mut bar = |x:f32, [l,t,r,b]:[f32;4]| {
+        vertices.extend(quad(m,[x+l,62.+t,x+r,62.+b],[0.;4],[0.012,0.105,0.53,1.],size,false));
+    };
+    for (digit,x) in digits.into_iter().zip([366.,379.,400.,413.]) {
+        for (i,bounds) in BARS.into_iter().enumerate() {
+            if MASK[digit] & (1<<i) != 0 {bar(x,bounds);}
+        }
+    }
+    bar(393.,[0.,4.,2.5,6.5]);
+    bar(393.,[0.,11.,2.5,13.5]);
+    out.push(Batch{texture:None,wrapped:false,vertices});
+}

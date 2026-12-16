@@ -237,7 +237,7 @@ impl SettingsMovie {
         let knob = on_knob(&state);
         let was_knob = previous.page == state.page && on_knob(previous);
         let on_postfx_row = |snapshot: &Snapshot| {
-            snapshot.page == Page::Display
+            snapshot.page == Page::Weather
                 && snapshot.rows().get(snapshot.selected) == Some(&Row::PostFxMenu)
         };
         if previous.page != state.page || knob != was_knob
@@ -272,13 +272,13 @@ impl SettingsMovie {
                 0xffff_ffec,
             )?;
         }
-        // PC port: a Physics Settings or Weather Settings value can add or take away a row.
+        // PC port: a Physics Settings or Lighting Settings value can add or take away a row.
         if previous.page != state.page || previous.rows() != state.rows() {
             // options.CreateOptions0008e5..ab1: first position is dummy0;
             // subsequent y = previous.y + previous.GetHeight(), no CAC gap.
             let mut matrix = child(&mut self.root, "dummy0")?.entry.matrix;
             // PC port: a slider or morph row straight under a one-line option row (Field of View's
-            // knob under Weather Settings) would sit on it, and a knob under a selector row
+            // knob under Lighting Settings) would sit on it, and a knob under a selector row
             // (Brightness's under Fullscreen) close under its value; it moves down and the list starts
             // higher by the same amount, so its foot stays where it was.
             let gap = |index: usize| match rows[index].kind.as_str() {
@@ -404,6 +404,11 @@ impl SettingsMovie {
 fn options_row(assets: &Assets, state: &Snapshot, row: Row) -> RenderResult<EditSkaterRow> {
     let title = row.title();
     let title = if title.starts_with("ID_") { assets.localize(title)? } else { title.into() };
+    // Read-only rows carry no selector arrows or A prompt.
+    if row==Row::Weather || (row==Row::PostFx && state.clock.dynamic()) {
+        let value=if row==Row::Weather {"Vanilla".to_owned()} else {assets.localize("ID_COMMON_OFF")?};
+        return Ok(EditSkaterRow {kind:"option".into(),title:format!("{title}   {value}"),..Default::default()});
+    }
     // PC port: a stick page's rows: the multiplier as its value, a deadzone as
     // its percent after its title and as its knob along the morph line, whose
     // ends are the ends of its range.
@@ -446,16 +451,22 @@ fn options_row(assets: &Assets, state: &Snapshot, row: Row) -> RenderResult<Edit
         (String::from_utf16_lossy(&percent), value)
     } else if row == Row::ResolutionScale {
         (format!("{}%", state.values.resolution_scale), 0)
+    } else if row == Row::Timescale {
+        (state.clock.timescale().to_owned(), 0)
+    } else if row == Row::ClockHour {
+        (state.clock.start(), 0)
+    } else if row == Row::DayCycle {
+        (state.clock.label().to_owned(), 0)
     } else if let Row::Theme(setting) = row {
         (state.hud_theme.label(setting).to_owned(), 0)
     } else if let Row::CityMap(setting) = row {
-        (setting.label().to_owned(), 0)
+        (state.city_map.label(setting).to_owned(), 0)
     } else if let Row::Lighting(setting) = row {
         (state.lighting.map_or_else(String::new, |prefs| setting.value(prefs)), 0)
     } else if row.kind() == "selector" {
         let on_off = |on: bool| if on { "ID_COMMON_ON" } else { "ID_COMMON_OFF" };
         let text = match row {
-            Row::PostFx => on_off(state.values.postfx),
+            Row::PostFx => on_off(state.values.postfx && !state.clock.dynamic()),
             Row::Fisheye => on_off(state.values.fisheye),
             Row::FpsCounter => on_off(state.values.fps_counter),
             Row::Fullscreen => on_off(state.values.fullscreen),
@@ -476,13 +487,13 @@ fn options_row(assets: &Assets, state: &Snapshot, row: Row) -> RenderResult<Edit
             Row::BackgroundInput => on_off(state.sticks.background_input),
             Row::PhysicsMode => state.modes.physics.label(),
             Row::Difficulty => state.modes.difficulty.label(),
-            Row::Weather => state.modes.weather.label(),
+            Row::Weather => "Vanilla",
             Row::PuddlePhysics => on_off(state.modes.puddle_physics),
+            Row::SnowCover => if state.modes.instant_snow_cover { "Instant" } else { "Gradual" },
             Row::OnlineSpeed => on_off(state.modes.online_speed),
             Row::ShuvBounce => on_off(state.modes.shuv_bounce),
             Row::BetaMenuAudio => on_off(state.beta_audio.is_some_and(|choices| choices[0])),
             Row::BetaWorldAudio => on_off(state.beta_audio.is_some_and(|choices| choices[1])),
-            Row::BetaOffboard => on_off(state.beta_offboard.unwrap_or(false)),
             Row::Msaa => match state.values.msaa {
                 skate2_core::ui::options::Msaa::Off => "ID_COMMON_OFF",
                 skate2_core::ui::options::Msaa::X2 => "2x",
@@ -648,11 +659,10 @@ mod tests {
                 movie.update(&assets, state, main.as_mut()).unwrap();
                 tick(&mut movie, &mut main, &assets, 90);
                 // Display Settings starts higher by its Brightness knob's gap under Fullscreen, by
-                // the 45 its knob reaches past seven selector rows (`LONGEST_LIST`) and by the row
-                // of its eighth selector, Anti-Aliasing.
+                // the 45 its knob reaches past seven selector rows (`LONGEST_LIST`) at the bottom.
                 assert_eq!(
                     child(&mut movie.root, "mItem1").unwrap().entry.matrix.ty,
-                    anchor.ty - MORPH_UNDER_SELECTOR_GAP - 45. - 58. + 58.
+                    anchor.ty - MORPH_UNDER_SELECTOR_GAP - 45. + 58.
                 );
                 for selected in [0, 1, 0] {
                     state.selected = selected;
@@ -672,7 +682,7 @@ mod tests {
                     .playback
                     .timeline()
                     .frame();
-                state.values.postfx = !state.values.postfx;
+                state.values.fisheye = !state.values.fisheye;
                 movie.update(&assets, state, main.as_mut()).unwrap();
                 assert_eq!(
                     movie
@@ -694,7 +704,7 @@ mod tests {
                 assert_eq!(
                     String::from_utf16(units).unwrap(),
                     assets
-                        .localize(if state.values.postfx {
+                        .localize(if state.values.fisheye {
                             "ID_COMMON_ON"
                         } else {
                             "ID_COMMON_OFF"
@@ -730,13 +740,13 @@ mod tests {
                 ] {
                     state.values.frame_rate_cap = frame_rate_cap;
                     movie.update(&assets, state, main.as_mut()).unwrap();
-                    selector_value(&mut movie, &assets, "mItem2", label);
+                    selector_value(&mut movie, &assets, "mItem1", label);
                 }
                 // So does every Resolution Scale.
                 for scale in skate2_core::ui::options::RESOLUTION_SCALES.step_by(10) {
                     state.values.resolution_scale = scale;
                     movie.update(&assets, state, main.as_mut()).unwrap();
-                    selector_value(&mut movie, &assets, "mItem4", &format!("{scale}%"));
+                    selector_value(&mut movie, &assets, "mItem3", &format!("{scale}%"));
                 }
                 state.values.resolution_scale = 100;
                 // Render the real retained movie at normal and ultrawide sizes.
