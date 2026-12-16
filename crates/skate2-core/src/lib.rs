@@ -25,6 +25,7 @@ pub mod custom_graphics;
 mod appearance_finish;
 mod belts;
 mod pants_cuffs;
+mod shirt_yoke;
 mod pants_fit;
 mod boxer_mesh;
 mod underwear;

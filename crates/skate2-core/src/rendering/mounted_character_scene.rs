@@ -393,6 +393,7 @@ fn decode_character_scene(
     }
     if category == "createacharacter" {
         crate::pants_cuffs::apply(&mut scene);
+        crate::shirt_yoke::apply(&mut scene);
         crate::belts::apply(&mut scene);
         crate::underwear::fit_layers(&mut scene)?;
         crate::pants_fit::add_swatches(mounts, &mut scene);

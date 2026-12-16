@@ -36,3 +36,13 @@ The cuff ring follows the new hem cross-section and uses the garment's material 
 Wear Styles suspends both cuff selectors when the highest roll would travel below the 25 mm overlap allowance. The test uses the model’s authored waist and the same height falloff as the shader. The two saved levels remain intact. The editor, outfit assembly and gameplay read the effective pair, so crossing the threshold also switches the leg and sock meshes. A sweep of the ten supported models with all 16 cuff pairs at one-percent steps down and back up restored every pair. The first available whole percentage varies from 63 to 77.
 
 Three Edit Skater runs loaded all 18 companion archives from Skate2New. The retail and October camo pairs kept asymmetric cuff levels with tube socks, and a third run kept one leg bare and the other unrolled. All three returned to skating, and the saved profiles and gameplay recipes retained the same cuff levels and matching native leg and sock parts.
+
+## 2026-12-16 — Cuff lining and shirt seam
+
+The old rolled band covered the outside of a cut but left a line of sight between the inner edge and the leg. Each perimeter segment now continues inward with three double-sided strips and a reversed fabric UV strip, ending inside the overlap with the underlying leg. Level 3 keeps the clean outside edge.
+
+On plaid OuterTorso a91ec5e3b9cf11fa, the shadow diagnostic showed no cascade transition across the rear line. The ambient pass and side silhouette showed a shelf. Bind-space measurements found two centre-back edges at 1.248 m, 6 mm apart in depth, plus a return at 1.257 m. Interpolate the folded row and its tangent frame between unaffected rows and retain the texture coordinates. Apply to the identified model and matching yokes. Clamp the self-shadow filter inside each cascade and ignore invalid projections. Fade very short-range contact taps on small details.
+
+In the shared Windows Vulkan test directory, compare runtime/fit-loop-shirtvan with fit-loop-shirtnew and fit-loop-shirtambient with fit-loop-ambientnew at 185 completions, Waterfront, Dynamic 23:00. The shelf and heavy band disappear. A fine fabric seam remains. Character, fitted caster and final-pass WGSL validated separately.
+
+The fit-loop-cuffjump capture (hippy-spin at completion 313, Skate 2 physics, 15:00) shows the dark lining of both mid-calf cuffs against the sky with no through-hole in this pose. The complete pants and shirt catalog was not surveyed.

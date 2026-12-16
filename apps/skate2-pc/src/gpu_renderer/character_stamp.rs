@@ -965,13 +965,20 @@ fn tap(uv:vec2<f32>,depth:f32)->f32{
     return select(0.,1.,depth>=moments.x && moments.y!=0.);
 }
 fn csm_shadow_parameters(world:vec4<f32>,bias:f32,radius:f32)->f32{
-    let coord=shadow_uv(world);let depth=coord.z-bias;
-    let u=radius/1024.;let v=radius/512.;
+    let projected=shadow_uv(world);
+    // Two cascades share one atlas. Confine all nine bilinear samples to
+    // their own tile, even when the dressing room widens the filter.
+    let texel=1./vec2<f32>(textureDimensions(shadow_csm));
+    let pad=min(vec2<f32>(.249,.499),(abs(radius)+.5)*texel);
+    let corner=vec2<f32>(select(0.,.5,projected.x>=.5),0.);
+    let coord=vec3<f32>(clamp(projected.xy,corner+pad,corner+vec2<f32>(.5,1.)-pad),projected.z);
+    let depth=coord.z-bias;
+    let u=radius*texel.x;let v=radius*texel.y;
     var sum=tap(coord.xy+vec2<f32>(-u,-v),depth);
     sum+=tap(coord.xy+vec2<f32>(0.,-v),depth);sum+=tap(coord.xy+vec2<f32>(u,-v),depth);
     sum+=tap(coord.xy+vec2<f32>(-u,0.),depth);sum+=tap(coord.xy,depth);sum+=tap(coord.xy+vec2<f32>(u,0.),depth);
     sum+=tap(coord.xy+vec2<f32>(-u,v),depth);sum+=tap(coord.xy+vec2<f32>(0.,v),depth);sum+=tap(coord.xy+vec2<f32>(u,v),depth);
-    return 1.-sum*.111111112;
+    return select(1.,1.-sum*.111111112,projected.x>=0.);
 }
 fn csm_shadow(world:vec4<f32>)->f32{
     return csm_shadow_parameters(world,stamp.attributes[0].x,stamp.attributes[0].z);

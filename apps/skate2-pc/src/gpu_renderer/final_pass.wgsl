@@ -124,7 +124,7 @@ fn contact_light(uv:vec2<f32>,rgb:vec3<f32>)->vec3<f32>{
         let d2=dot(v,v);
         // Reduce silhouette halos from unrelated nearby depth layers.
         let w=max(0.,(dot(v,n)-bias)*inverseSqrt(max(.00001,d2))-.075)
-            *(1.-smoothstep(.015,.86,d2))*(1.-smoothstep(.26,.78,abs(v.z)));
+            *smoothstep(.0001,.0016,d2)*(1.-smoothstep(.015,.86,d2))*(1.-smoothstep(.26,.78,abs(v.z)));
         visibility+=w;
         if w>0. {
             let neighbour=textureLoad(scene,q,0).rgb;

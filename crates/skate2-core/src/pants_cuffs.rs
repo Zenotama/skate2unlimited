@@ -167,7 +167,7 @@ fn fit(source: &NativeMeshGeometry, cuffs: [u8; 2], denim: bool) -> Option<Nativ
         }
         if denim {
             for (edges, level) in hems.iter().zip(cuffs) {
-                if matches!(level, 1 | 2) {
+                if level != 0 {
                     roll_hem(&mut geometry, edges, level);
                 }
             }
@@ -345,6 +345,25 @@ fn roll_hem(geometry: &mut NativeMeshGeometry, edges: &[[u32; 2]], level: u8) {
             append(geometry, v as usize, v as usize, 0., p, 0., None)
         });
         let first = previous[0] as usize;
+        // Continue the actual cut inwards and up the shin. A two-sided
+        // lip alone leaves a sightline to the background between the
+        // trouser wall and the clipped end of the leg. Tuck the final
+        // ring under the leg within the 25 mm overlap on every LOD.
+        let mut inner = previous;
+        for (rise, scale, fabric) in [(0.001, 0.975, 0.002), (0.008, 0.72, 0.014), (0.011, 0.26, 0.025)] {
+            let next = [a, b].map(|v| {
+                let j = v as usize;
+                let [x, y, z] = geometry.positions[j];
+                let point = [center[0] + (x - center[0]) * scale, y + rise,
+                             center[1] + (z - center[1]) * scale];
+                append(geometry, j, j, 0., point, fabric, None)
+            });
+            let [i, j] = inner;
+            let [k, l] = next;
+            geometry.indices.extend([i,j,k, k,j,l, j,i,k, k,l,j]);
+            inner = next;
+        }
+        if level == 3 { continue; }
         for (height, thickness, fabric) in [
             (-0.002, 0.003, 0.002),
             (0.000, 0.005, 0.005),
