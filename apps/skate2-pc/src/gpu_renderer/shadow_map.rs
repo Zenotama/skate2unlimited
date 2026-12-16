@@ -26,7 +26,7 @@
 
 use super::{
     CameraRelativeClip, GpuMap, GpuObject, RenderResult,
-    character::{CharacterShaderFamily, SKINNING},
+    character::{CharacterShaderFamily, SKINNING, stamp::GARMENT_FIT},
     dynamic_object::{self, DynamicObjectDraw},
     raster_state::{CullMode, RasterState},
 };
@@ -138,6 +138,8 @@ pub(super) struct ShadowMaps {
     /// The `shadow` technique for plain28, hair36, lit character/ROPA52,
     /// and full hair/CAS60-byte streams.
     casters: [wgpu::RenderPipeline; 4],
+    fitted_caster: [wgpu::RenderPipeline; 2],
+    fit_layout: wgpu::BindGroupLayout,
     /// The `dynamicobject` effects' `shadow` technique.
     dynamic_caster: wgpu::RenderPipeline,
     /// `Variance_HBlur_PS`, `Variance_HBlur_3_PS`.
@@ -150,6 +152,7 @@ pub(super) struct ShadowMaps {
     world_rows: wgpu::Buffer,
     world_camera: wgpu::Buffer,
     world_camera_binding: wgpu::BindGroup,
+    pub(super) street: super::lamp_shadows::Atlas,
     world_caster: wgpu::RenderPipeline,
     world_resolve: wgpu::RenderPipeline,
     world_image: RefCell<Option<WorldImageKey>>,
@@ -158,6 +161,16 @@ pub(super) struct ShadowMaps {
 }
 
 impl ShadowMaps {
+    // Bind just the existing uniform. The full stamp group samples the
+    // atlas currently being written by this pass.
+    pub(super) fn bind_fit(&self, device: &wgpu::Device, constants: &wgpu::Buffer) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("CAS shadow garment fit"),
+            layout: &self.fit_layout,
+            entries: &[wgpu::BindGroupEntry { binding: 0, resource: constants.as_entire_binding() }],
+        })
+    }
+
     pub(super) fn new(
         device: &wgpu::Device,
         row_layout: &wgpu::BindGroupLayout,
@@ -324,6 +337,49 @@ impl ShadowMaps {
                 multiview_mask: None,
             })
         };
+        let fit_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("CAS shadow garment constants"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        let fitted_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("CAS shadow layout"),
+            bind_group_layouts: &[Some(&camera_layout), Some(row_layout), Some(&fit_layout)],
+            immediate_size: 0,
+        });
+        let fitted_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("CAS fitted shadows"),
+            source: wgpu::ShaderSource::Wgsl(format!("{SKINNING}{CASTER}{GARMENT_FIT}{FITTED_CASTER}").into()),
+        });
+        let fitted_caster = [52,60].map(|stride|device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("CAS fitted shadows"),
+            cache: None,
+            layout: Some(&fitted_layout),
+            vertex: wgpu::VertexState {
+                compilation_options: Default::default(),
+                module: &fitted_module,
+                entry_point: Some("vs_fitted"),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: stride,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x2,2=>Uint8x4,3=>Uint8x4],
+                })],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &fitted_module, entry_point: Some("fs_fitted"),
+                compilation_options: Default::default(), targets: &[],
+            }),
+            primitive: RasterState::culled(CullMode::Back).primitive(),
+            depth_stencil: Some(caster_depth.clone()),
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+        }));
         let dynamic_caster = dynamic_object::caster_pipeline(
             device,
             &camera_layout,
@@ -433,8 +489,11 @@ impl ShadowMaps {
             world_rows,
             world_camera,
             world_camera_binding,
+            street: super::lamp_shadows::Atlas::new(device, &camera_layout),
             world_caster,
             world_resolve,
+            fitted_caster,
+            fit_layout,
             casters: [caster(28), caster(36), caster(52), caster(60)],
             dynamic_caster,
             horizontal: filter(
@@ -569,6 +628,85 @@ impl ShadowMaps {
         Ok(selected.draw_count())
     }
 
+    pub(super) fn record_street(
+        &self, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder,
+        plan: &super::light_grid::LampPlan, map: &GpuMap, objects: &[GpuObject],
+        dynamic: &[DynamicObjectDraw],
+    ) {
+        use super::{lamp_shadows::{COLUMNS, SIZE}, light_grid::in_cone};
+        if plan.count == 0 { return; }
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("Streetlight occlusion"),
+            color_attachments: &[],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &self.street.target,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(1.), store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(0), store: wgpu::StoreOp::Discard,
+                }),
+            }),
+            multiview_mask: None, occlusion_query_set: None, timestamp_writes: None,
+        });
+        pass.set_stencil_reference(COVERAGE_STENCIL);
+        for (tile, &p) in plan.positions[..plan.count].iter().enumerate() {
+            self.street.update(queue, tile, p, map.camera());
+            let [world, relative] = &self.street.cameras[tile];
+            let x = tile as u32 % COLUMNS * SIZE;
+            let y = tile as u32 / COLUMNS * SIZE;
+            pass.set_viewport(x as f32, y as f32, SIZE as f32, SIZE as f32, 0., 1.);
+            pass.set_scissor_rect(x, y, SIZE, SIZE);
+            pass.set_pipeline(&self.world_caster);
+            pass.set_bind_group(0, &world.binding, &[]);
+            map.draw_street_shadow(&mut pass, p);
+            pass.set_pipeline(&self.dynamic_caster);
+            pass.set_bind_group(0, &relative.binding, &[]);
+            for draw in dynamic {
+                if in_cone(p, draw.world_bounds()) {
+                    dynamic_object::draw_caster(&mut pass, draw);
+                }
+            }
+            for object in objects.iter().filter(|o| !o.hidden) {
+                let Some(character) = &object.character else {continue};
+                if character.deck_break.broken || character.shadow_bounds.is_none_or(|(_, b)| in_cone(p,b)) {
+                    self.draw_skinned(&mut pass, object);
+                }
+            }
+        }
+    }
+
+    fn draw_skinned<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, object: &'a GpuObject) {
+        let Some(character) = &object.character else {return};
+        let hair = if character.stamp.as_ref().is_some_and(|s|s.cas){3}else{match character.family {
+            CharacterShaderFamily::Hair | CharacterShaderFamily::HairRopa if character.stamp.is_some()=>3,
+            CharacterShaderFamily::Character | CharacterShaderFamily::Ropa
+                if character.stamp.is_some()=>2,
+            CharacterShaderFamily::Hair | CharacterShaderFamily::HairRopa => 1,
+            CharacterShaderFamily::LivingWorldStamp => 2,
+            _ => 0,
+        }};
+        let split = character.deck_break.broken || character.injuries.as_ref()
+            .is_some_and(|r| r[0][2]>0. || r[46][3]==26. || r[48][3]==26.);
+        if let Some(fit) = character.stamp.as_ref()
+            .filter(|s| s.cas || split)
+            .and_then(|s| s.fitted_shadow.as_ref()) {
+            pass.set_pipeline(&self.fitted_caster[usize::from(hair == 3)]);
+            pass.set_bind_group(2, fit, &[]);
+        } else {
+            pass.set_pipeline(&self.casters[hair]);
+        }
+        pass.set_bind_group(1, &character.binding, &[]);
+        pass.set_vertex_buffer(0, object.mesh.vertices.slice(..));
+        pass.set_index_buffer(
+            object.mesh.indices.slice(..),
+            wgpu::IndexFormat::Uint32,
+        );
+        for (range, base) in object.mesh.draws.iter() {
+            pass.draw_indexed(range.clone(), *base, 0..if character.deck_break.broken {2} else {1+character.injuries.as_ref().map_or(0,|r|r[0][2] as u32)});
+        }
+    }
+
     /// Both cascades, in the original order: casters, horizontal filter,
     /// vertical filter into the cascade's atlas half. Each LivingWorld character
     /// and DMO uses its own ShadowView admission. The selected skater retains
@@ -627,25 +765,9 @@ impl ShadowMaps {
                         };
                         let casts=character.shadow_bounds.map_or(cascades.casts,|(position,bounds)|
                             crate::render_shadows::caster_cascades(&cascades.rows,position,bounds,camera));
-                        if !casts[cascade]{continue;}
-                        let hair = if character.stamp.as_ref().is_some_and(|s|s.cas){3}else{match character.family {
-                            CharacterShaderFamily::Hair | CharacterShaderFamily::HairRopa if character.stamp.is_some()=>3,
-                            CharacterShaderFamily::Character | CharacterShaderFamily::Ropa
-                                if character.stamp.is_some()=>2,
-                            CharacterShaderFamily::Hair | CharacterShaderFamily::HairRopa => 1,
-                            CharacterShaderFamily::LivingWorldStamp => 2,
-                            _ => 0,
-                        }};
-                        pass.set_pipeline(&self.casters[hair]);
-                        pass.set_bind_group(1, &character.binding, &[]);
-                        pass.set_vertex_buffer(0, object.mesh.vertices.slice(..));
-                        pass.set_index_buffer(
-                            object.mesh.indices.slice(..),
-                            wgpu::IndexFormat::Uint32,
-                        );
-                        for (range, base) in object.mesh.draws.iter() {
-                            pass.draw_indexed(range.clone(), *base, 0..1);
-                        }
+                        if !casts[cascade] && !character.deck_break.broken {continue;}
+                        self.draw_skinned(&mut pass, object);
+
                     }
             }
             filter_pass(
@@ -719,6 +841,25 @@ struct ShadowCamera { clip_from_camera: mat4x4<f32> }
 @vertex fn vs_caster(@location(0) position: vec3<f32>, @location(2) weights: vec4<u32>,
                      @location(3) indices: vec4<u32>) -> @builtin(position) vec4<f32> {
     return shadow_camera.clip_from_camera * skin_world(position, weights, indices);
+}
+";
+
+const FITTED_CASTER: &str = r"
+@group(2) @binding(0) var<uniform> stamp:Stamp;
+struct FittedCaster {
+    @builtin(position) position:vec4<f32>,
+    @location(0) bind_position:vec3<f32>,
+    @location(1) fracture:f32,
+}
+@vertex fn vs_fitted(@builtin(instance_index) piece:u32, @location(0) position:vec3<f32>, @location(1) uv:vec2<f32>,
+                     @location(2) weights:vec4<u32>, @location(3) indices:vec4<u32>)->FittedCaster {
+    let bind=position*2.+vec3<f32>(0.,.8,0.);
+    let fit=fit_pants(bind,uv);
+    let pose=deck_piece(fitted_world(position,bind,fit,weights,indices),fit,uv,piece,weights,indices);
+    return FittedCaster(shadow_camera.clip_from_camera*pose.world,fit,pose.fracture);
+}
+@fragment fn fs_fitted(input:FittedCaster) {
+    if concealed_layer(input.bind_position) || split_discard(input.fracture,input.bind_position.x) {discard;}
 }
 ";
 

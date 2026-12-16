@@ -14,6 +14,7 @@ const STREAK_BYTES:usize=36;
 const RAIN_STREAKS:usize=6240;
 
 pub(crate) type LoadingSurface=Arc<OnceLock<Option<Arc<Surface>>>>;
+pub(super) type FrozenWater = (Arc<crate::weather_hydrology::Field>, usize);
 /// `SKATE2_TRACE_RAIN_TIMING`: the rain pass's CPU stages, averaged over 600 frames.
 struct RainTiming {last:Option<std::time::Instant>,stages:[f64;6]}
 static RAIN_TIMING:std::sync::Mutex<([f64;6],u32)>=std::sync::Mutex::new(([0.;6],0));
@@ -55,7 +56,7 @@ pub(crate) fn prepare(builder:&GpuResourceBuilder,world:World,cube:Option<GpuTex
 }
 pub(crate) struct Surface {
     nodes:wgpu::Buffer,triangles:wgpu::Buffer,distribution:wgpu::Buffer,
-    cube:Option<GpuTexture>,binding:OnceLock<wgpu::BindGroup>,world:Arc<World>,
+    cube:Option<GpuTexture>,binding:OnceLock<wgpu::BindGroup>,pub(super) world:Arc<World>,
 }
 pub(crate) fn upload(builder:&GpuResourceBuilder,mut world:World,cube:Option<GpuTexture>)->Option<Arc<Surface>> {
     let mut nodes=vec![0u8;32];nodes[12..16].copy_from_slice(&u32::MAX.to_ne_bytes());nodes[28..32].copy_from_slice(&1u32.to_ne_bytes());
@@ -117,6 +118,7 @@ pub(super) struct Rain {
     hydrology:std::sync::Mutex<crate::weather_hydrology::Manager>,
     water_cells:wgpu::Buffer,water_frame:wgpu::Buffer,wakes:wgpu::Buffer,
     uploaded_water:std::sync::Mutex<Option<Arc<crate::weather_hydrology::Field>>>,
+    last_wet_field: std::sync::Mutex<Option<(String, FrozenWater)>>,
     rainbow:std::sync::Mutex<(bool,String,f32)>,
 }
 impl Rain {
@@ -186,7 +188,7 @@ impl Rain {
         Self{uniform,binding,surface_layout,fallback,sampler,empty,compose:pipeline("vs","fs_compose",None,format),particles:pipeline("vs_drop","fs_drop",Some(wgpu::BlendState::ALPHA_BLENDING),format),
             streaks:pipeline("vs_streak","fs_drop",Some(wgpu::BlendState::ALPHA_BLENDING),format),streak_instances,
             sky,frame_size:[width.max(1),height.max(1)],last_surface:Default::default(),
-            ribbons:Default::default(),presentation:Default::default(),vertices,quad_indices,splashes:Default::default(),hydrology:Default::default(),water_cells,water_frame,wakes,uploaded_water:Default::default(),rainbow:Default::default()}
+            ribbons:Default::default(),presentation:Default::default(),vertices,quad_indices,splashes:Default::default(),hydrology:Default::default(),water_cells,water_frame,wakes,uploaded_water:Default::default(),last_wet_field:Default::default(),rainbow:Default::default()}
     }
     fn resources<'a>(&'a self,device:&wgpu::Device,surface:&'a Surface)->&'a wgpu::BindGroup {
         surface.binding.get_or_init(||device.create_bind_group(&wgpu::BindGroupDescriptor{label:Some("rain receiver resources"),layout:&self.surface_layout,entries:&[
@@ -197,6 +199,11 @@ impl Rain {
             wgpu::BindGroupEntry{binding:4,resource:surface.triangles.as_entire_binding()},
         ]}))
     }
+    pub(super) fn last_water(&self, location: &str) -> Option<FrozenWater> {
+        let last = self.last_wet_field.lock().ok()?;
+        last.as_ref().filter(|(name, _)| name == location).map(|(_, water)| water.clone())
+    }
+
     pub fn record(&self,device:&wgpu::Device,queue:&wgpu::Queue,encoder:&mut wgpu::CommandEncoder,map:&GpuMap,frame:Frame,output:&wgpu::TextureView)->RenderResult<()> {
         let mut frame=frame;
         let mut timing=RainTiming::start();
@@ -210,7 +217,8 @@ impl Rain {
         let surface=retained.as_deref().unwrap_or(&self.empty);
         let field=if retained.is_some() {self.hydrology.lock().map_err(|_|"rain basin lock")?.update(&surface.world,crate::weather_splashes::anchor().unwrap_or(frame.camera),&map.rain_location)}else{None};
         timing.mark(0);
-        let after=frame.mode==Mode::AfterRain;
+        let fog=frame.mode==Mode::Fog;
+        let after=frame.mode==Mode::AfterRain || fog;
         let rainbow_yaw={let mut state=self.rainbow.lock().map_err(|_|"rainbow anchor lock")?;
             if after && (!state.0 || state.1!=map.rain_location) {state.2=frame.axes[2][2].atan2(frame.axes[2][0]);}
             state.0=after;if state.1!=map.rain_location {state.1=map.rain_location.clone();}state.2};
@@ -221,9 +229,23 @@ impl Rain {
                 queue.write_buffer(&self.water_cells,0,&field.gpu_bytes());*uploaded=Some(Arc::clone(field));
             }
             domain[..4].copy_from_slice(&[field.origin[0],field.origin[1],field.step,field.size as f32]);domain[4]=1.;
+            let mode = crate::weather_hydrology::mode_index(frame.mode);
+            if let Ok(mut last) = self.last_wet_field.lock()
+                && last.as_ref().is_none_or(|(name, (old, old_mode))| {
+                    name != &map.rain_location || !Arc::ptr_eq(old, field) || *old_mode != mode
+                })
+            {
+                *last = Some((map.rain_location.clone(), (Arc::clone(field), mode)));
+            }
         }
         queue.write_buffer(&self.water_frame,0,&domain.into_iter().flat_map(f32::to_ne_bytes).collect::<Vec<_>>());
-        let intensity:f32=match frame.mode{Mode::Drizzle|Mode::AfterRain=>0.30,Mode::Rain=>0.65,_=>1.};
+        let intensity:f32=if fog{0.}else if skate2_core::ui::gameplay_modes::current().weather==Mode::Dynamic{
+            let (cloud,rain)=skate2_core::ui::gameplay_modes::weather_front();
+            let damp=((cloud-0.42)/0.09).clamp(0.,1.);
+            0.16*damp+0.84*rain
+        }else if skate2_core::ui::gameplay_modes::current().weather==Mode::PassingStorm{
+            0.2+0.8*skate2_core::ui::gameplay_modes::storm_progress()
+        }else{match frame.mode{Mode::Drizzle|Mode::AfterRain=>0.30,Mode::Rain=>0.65,_=>1.}};
         let wet=0.82_f32*intensity.sqrt();
         let coverage=if intensity>0.75 {0.395+(0.699-0.395)*((intensity-0.75_f32)/0.25).powi(2)*(3.-2.*(intensity-0.75)/0.25)}else{0.395*(intensity/0.75).powf(0.85)};
         // Basin lookup/optical thickness now runs once at native resolution.
@@ -231,10 +253,10 @@ impl Rain {
         let mut values=Vec::from(clip);values.extend(frame.camera);values.push(1.);values.extend([self.frame_size[0] as f32,self.frame_size[1] as f32,0.,0.]);
         values.extend([if after {0.}else{intensity},wet,coverage.min(0.699),frame.clock.rem_euclid(4096.)]);
         values.extend([0.412,if after {0.}else{1.},if retained.is_some(){1.}else{0.},if surface.cube.is_some(){1.}else{0.}]);
-        values.extend(frame.fog);values.extend([0.,0.,1.,0.]);
+        values.extend(frame.fog);values.extend([0.,0.,1.,if crate::weather::hour().is_some(){1.}else{0.}]);
         // Supplied rain's wind, volume and streak look; presets scale density/opacity.
         values.extend([1.45,-0.58,40.,23.2]);values.extend([18.,0.56,0.032,0.28*intensity.sqrt()]);
-        values.extend([0.72,0.79,0.86,if after {1.}else{0.}]);
+        values.extend([0.72,0.79,0.86,if fog {2.}else if after {1.}else{0.}]);
         let lightning=crate::rain_lightning::state(frame.clock,if after {0.}else{intensity});
         crate::rain_lightning::observe(lightning);values.extend(lightning);
         queue.write_buffer(&self.uniform,0,&values.into_iter().flat_map(f32::to_ne_bytes).collect::<Vec<_>>());
@@ -257,7 +279,7 @@ impl Rain {
         timing.mark(2);
         let quads={let mut spray=self.splashes.lock().map_err(|_|"rain spray lock")?;
             queue.write_buffer(&self.wakes,0,&spray.wake_bytes());
-            spray.vertices(&camera,frame.clock,field.as_deref(),frame.mode)};
+            spray.vertices(&camera,frame.clock,if fog{None}else{field.as_deref()},frame.mode)};
         timing.mark(3);
         // Four vertices a streak over the fixed quad indices: a third less upload than six.
         let quads=&quads[..quads.len().min(RAIN_QUADS*4)/4*4];

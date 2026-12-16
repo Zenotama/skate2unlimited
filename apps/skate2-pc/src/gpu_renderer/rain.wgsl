@@ -359,6 +359,27 @@ fn standing_water(pixel:vec2<f32>,state:Pixel)->vec4<f32> {
     }
     let raw_fresnel=.0204+.9796*pow(1.-clamp(dot(normal,view),0.,1.),5.);
     // Rough shallow water retains more of the bottom at grazing angles.
+    // Use actual nearby geometry where the reflected ray intersects visible
+    // depth. Reject the character, underwater samples and viewport borders.
+    if !submerged && reflected.y>0. && length(point-weather.camera.xyz)<35. {
+        for(var j=1;j<=9;j++){
+            let test=point-weather.camera.xyz+reflected*(.12*f32(j*j));
+            let hit=weather.clip*vec4<f32>(test,1.);
+            if hit.w<=.01 {break;}
+            let tc=hit.xy/hit.w*vec2<f32>(.5,-.5)+.5;
+            if any(tc<vec2<f32>(.01))||any(tc>vec2<f32>(.99)){break;}
+            let screen=tc*full;
+            let coord=vec2<i32>(screen);
+            let depth_z=puddle_depth(coord);
+            let scene=unproject(screen,depth_z);
+            let gap=length(test)-length(scene);
+            if gap>=0. && gap<.18*f32(j) && scene.y+weather.camera.y>point.y+.04 && character_at(coord)<.001 {
+                let fade=smoothstep(.015,.13,min(min(tc.x,1.-tc.x),min(tc.y,1.-tc.y)));
+                reflection=mix(reflection,storm_tone(textureSampleLevel(scene_colour,reflection_sampler,tc,0.).rgb),.67*fade);
+                break;
+            }
+        }
+    }
     let reflection_cap=mix(.28,.55,smoothstep(.015,.30,depth));
     let fresnel=select(min(raw_fresnel,reflection_cap),.02,submerged);
     let close=1.-smoothstep(6.,16.,length(point.xz-weather.camera.xz));
@@ -462,8 +483,16 @@ fn rainbow_colour(band:f32)->vec3<f32> {
     let original=textureSampleLevel(scene_colour,reflection_sampler,uv,0.);
     let state=pixel_state(pixel);let mask=state.character;let z=state.depth;var colour=storm_tone(original.rgb);
     let sky=state.sky>.9999;
+    if weather.colour.w>1.5 {
+        let delta=unproject(v.clip.xy,min(.99998,z));
+        let fog_tint=mix(vec3<f32>(.47,.52,.58),vec3<f32>(.66,.69,.72),smoothstep(-.05,.55,normalize(delta).y));
+        let density=exp(-max(0.,delta.y)*.025)*.020;
+        let veil=select(1.-exp(-max(0.,length(delta)-2.)*density),1.,sky);
+        return vec4<f32>(mix(original.rgb,fog_tint,veil),original.a);
+    }
     if sky {
         colour=storm_sky(normalize(unproject(v.clip.xy,.99999)));
+        if weather.fog_k1.w>.5 {colour=mix(original.rgb,colour,.32+.46*weather.state.x);}
     } else if z<.9999999 {
         let coat=standing_water(v.clip.xy,state);colour=colour*coat.a+coat.rgb;
         if mask>.001 {colour=submerged_character(v.clip.xy,state,colour);}
@@ -478,6 +507,7 @@ fn rainbow_colour(band:f32)->vec3<f32> {
         let clear=clear_sky_neighbour(pixel,original.rgb);
         var overcast=storm_sky(direction);
         if weather.colour.w>.5 {overcast=after_rain_sky(direction,clear);}
+        if weather.fog_k1.w>.5 {overcast=mix(clear,overcast,.32+.46*weather.state.x);}
         colour=max(vec3<f32>(0.),colour-storm_tone(clear)*state.sky)+overcast*state.sky;
     }
     let flash=weather.lightning.x;colour*=1.+0.45*flash;

@@ -140,6 +140,7 @@ pub(crate) fn lens(parameters: &mut crate::gpu_renderer::final_pass::FisheyePara
 }
 
 pub(crate) fn settings() -> Option<Preferences> {
+    if skate2_core::ui::world_clock::current().dynamic() {return None;}
     data().map(|_| skate_lighting::current())
 }
 

@@ -9,6 +9,9 @@ struct Parameters {
     dot2: vec4<f32>,
     uv_transform: vec4<f32>,
     display_adjustment: vec4<f32>,
+    projection: vec4<f32>,
+    grade: array<vec4<f32>,3>,
+    sun_screen: vec4<f32>,
 }
 @group(0) @binding(0) var<uniform> parameters: Parameters;
 @group(0) @binding(1) var scene: texture_2d<f32>;
@@ -16,6 +19,8 @@ struct Parameters {
 @group(0) @binding(3) var vignette: texture_2d<f32>;
 @group(0) @binding(4) var clamp_sampler: sampler;
 @group(0) @binding(5) var repeat_sampler: sampler;
+
+@group(0) @binding(6) var scene_depth: texture_depth_2d;
 
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
@@ -29,7 +34,7 @@ struct VertexOutput {
     return output;
 }
 
-fn warped_scene(uv: vec2<f32>) -> vec4<f32> {
+fn warp_uv(uv: vec2<f32>) -> vec2<f32> {
     let centered = uv - vec2<f32>(0.5);
     // Image warp intentionally uses the unscaled UV radius; only the
     // vignette lookup below uses the authored 16:9 aspect correction.
@@ -37,7 +42,10 @@ fn warped_scene(uv: vec2<f32>) -> vec4<f32> {
     let radius2 = square.x + square.y;
     let weighted = radius2 * parameters.warp.x;
     let factor = fma(weighted, radius2, parameters.warp.y);
-    let sample_uv = fma(centered, vec2<f32>(factor), vec2<f32>(0.5));
+    return fma(centered, vec2<f32>(factor), vec2<f32>(0.5));
+}
+fn warped_scene(uv: vec2<f32>) -> vec3<f32> {
+    let sample_uv = warp_uv(uv);
     let colour = textureSample(scene, clamp_sampler, sample_uv);
     // PC brightness lift for world/sky only. The original warp,
     // vignette and noise constants stay separate; HUD draws after this pass.
@@ -49,16 +57,139 @@ fn warped_scene(uv: vec2<f32>) -> vec4<f32> {
         rgb = mix(rgb, vec3<f32>(luminance), rain * 0.5);
         rgb *= 1.0 - rain * 0.1;
     }
-    return vec4<f32>(rgb, colour.a);
+    return rgb;
 }
 // PC Resolution Scale above 100%: four warped samples a quarter of a target pixel from its
 // centre (`step`), a box over the larger scene: at 200% exactly the target pixel's 2x2 texels.
-fn scene_colour(uv: vec2<f32>, step: vec2<f32>) -> vec4<f32> {
+fn resolve_colour(uv: vec2<f32>, step: vec2<f32>) -> vec3<f32> {
     if parameters.display_adjustment.y > 0.5 {
         return 0.25 * (warped_scene(uv - step) + warped_scene(uv + vec2<f32>(step.x, -step.y))
             + warped_scene(uv + vec2<f32>(-step.x, step.y)) + warped_scene(uv + step));
     }
-    return warped_scene(uv);
+    // Spatial edge resolve before grain and HUD. No reprojection history to
+    // smear cuts, map travel, or rapidly moving boards.
+    let centre=warped_scene(uv);
+    let dx=vec2<f32>(step.x*3.,0.);
+    let dy=vec2<f32>(0.,step.y*3.);
+    let a=warped_scene(uv-dx);
+    let b=warped_scene(uv+dx);
+    let c=warped_scene(uv-dy);
+    let d=warped_scene(uv+dy);
+    let luma=vec3<f32>(.2126,.7152,.0722);
+    let slope=abs(vec2<f32>(dot(a-b,luma),dot(c-d,luma)));
+    let contrast=max(slope.x,slope.y);
+    let diagonal=min(slope.x,slope.y)/max(.001,contrast);
+    let weight=smoothstep(.085,.34,contrast)*(.07+.31*diagonal);
+    return mix(centre,(a+b+c+d)*.25,weight);
+}
+// Reconstruct metric view-space positions from the actual projection.
+fn surface_at(p:vec2<i32>,size:vec2<i32>)->vec3<f32>{
+    let pixel=clamp(p,vec2<i32>(0),size-1);
+    let depth=textureLoad(scene_depth,pixel,0);
+    let proj=parameters.projection;
+    let z=select(-proj.w/max(.000001,proj.z-depth),10000.,depth>=.999999);
+    let xy=((vec2<f32>(pixel)+.5)/vec2<f32>(size)*2.-1.)/proj.xy;
+    return vec3<f32>(xy*z,z);
+}
+fn continuous(a:vec3<f32>,b:vec3<f32>)->vec3<f32>{
+    return select(a,b,abs(b.z)<abs(a.z));
+}
+// Short-range ambient occlusion and a small coloured bounce from visible
+// neighbours. Reject depth discontinuities and avoid edge wrap on wide views.
+fn contact_light(uv:vec2<f32>,rgb:vec3<f32>)->vec3<f32>{
+    let size=vec2<i32>(textureDimensions(scene_depth));
+    let p=clamp(vec2<i32>(uv*vec2<f32>(size)),vec2<i32>(0),size-1);
+    let c=surface_at(p,size);
+    if c.z>65. || c.z<.01 {return rgb;}
+    let x=vec2<i32>(1,0);
+    let y=vec2<i32>(0,1);
+    let dx=continuous(surface_at(p+x,size)-c,c-surface_at(p-x,size));
+    let dy=continuous(surface_at(p+y,size)-c,c-surface_at(p-y,size));
+    let normal=cross(dy,dx);
+    let n=normal*inverseSqrt(max(dot(normal,normal),1.e-20));
+    let radius=clamp(.45*abs(parameters.projection.y)*f32(size.y)/c.z,4.,max(4.,.09*f32(size.y)));
+    let footprint=max(length(dx),length(dy));
+    let bias=clamp(footprint*.24,.002,.026);
+    let aspect=abs(parameters.projection.x/parameters.projection.y)*f32(size.x)/f32(size.y);
+    var visibility=0.;
+    var bounce=vec3<f32>(0.);
+    var dir=vec2<f32>(.8,.6);
+    for(var i=0;i<12;i++){
+        let t=(f32(i)+.75)/12.;
+        let q=p+vec2<i32>(round(dir*vec2<f32>(aspect,1.)*(1.+radius*t*t)));
+        dir=vec2<f32>(-.73737*dir.x-.67549*dir.y,.67549*dir.x-.73737*dir.y);
+        if any(q<vec2<i32>(0)) || any(q>=size) {continue;}
+        let v=surface_at(q,size)-c;
+        let d2=dot(v,v);
+        // Reduce silhouette halos from unrelated nearby depth layers.
+        let w=max(0.,(dot(v,n)-bias)*inverseSqrt(max(.00001,d2))-.085)
+            *(1.-smoothstep(.015,.86,d2))*(1.-smoothstep(.26,.78,abs(v.z)));
+        visibility+=w;
+        if w>0. {
+            let neighbour=textureLoad(scene,q,0).rgb;
+            bounce+=w*neighbour*neighbour;
+        }
+    }
+    let fade=1.-smoothstep(32.,65.,c.z);
+    let highlights=smoothstep(.36,.86,max(rgb.r,max(rgb.g,rgb.b)));
+    return rgb*(1.-fade*min(.35,visibility*.094)*(1.-.74*highlights)+fade*bounce*.051);
+}
+// PC clear-sky shafts. Integrate distant bright openings along the
+// projected solar ray. Uniform open sky contributes very little. Use the
+// ungraded scene so HUD text and foreground lamps cannot generate rays.
+fn sun_shafts(uv:vec2<f32>)->vec3<f32>{
+    let sun=parameters.sun_screen;
+    if sun.w<=0. {return vec3<f32>(0.);}
+    let size=textureDimensions(scene_depth);
+    let aspect=f32(size.x)/f32(size.y);
+    let ray=sun.xy-uv;
+    let r=length(ray*vec2<f32>(aspect,1.));
+    if r>=.84 {return vec3<f32>(0.);}
+    let z=surface_at(vec2<i32>(uv*vec2<f32>(size)),vec2<i32>(size)).z;
+    let amount=smoothstep(1.,9.,z)*(1.-.86*smoothstep(80.,230.,z));
+    if amount<=0. {return vec3<f32>(0.);}
+    var open=0.;
+    var weight=0.;
+    let jitter=fract(52.982*fract(dot(floor(uv*vec2<f32>(size)),vec2<f32>(.06711,.00584))));
+    for(var i=0;i<14;i++){
+        let t=(f32(i)+.25+.5*jitter)/14.;
+        let at=uv+ray*t;
+        let w=t*(1.-.72*t);
+        weight+=w;
+        if any(at<vec2<f32>(0.)) || any(at>=vec2<f32>(1.)){continue;}
+        let p=vec2<i32>(at*vec2<f32>(size));
+        let far=surface_at(p,vec2<i32>(size)).z;
+        if far>95. {
+            let color=textureLoad(scene,vec2<i32>(at*vec2<f32>(textureDimensions(scene))),0).rgb;
+            open+=w*smoothstep(95.,235.,far)*smoothstep(.38,.78,dot(color,vec3<f32>(.27,.61,.12)));
+        }
+    }
+    let f=open/weight;
+    let hue=mix(vec3<f32>(1.,.54,.26),vec3<f32>(1.,.92,.78),smoothstep(.01,.58,sun.z));
+    let gain=sun.w*smoothstep(.0,.10,sun.z)*(1.-smoothstep(.05,.84,r));
+    return hue*(.13*gain*amount*f*(1.-.86*f));
+}
+fn scene_colour(uv:vec2<f32>,step:vec2<f32>)->vec3<f32>{
+    let base=resolve_colour(uv,step);
+    let clock=parameters.display_adjustment.w;
+    if clock<=0. {return base;}
+    let rgb=contact_light(warp_uv(uv),base)+sun_shafts(warp_uv(uv));
+    let solar=cos((clock-13.)*.26179939);
+    let day=smoothstep(-.21,.28,solar);
+    let dusk=1.-smoothstep(.02,.43,abs(solar));
+    let luma=dot(rgb,vec3<f32>(.213,.715,.072));
+    let warm=smoothstep(.08,.30,rgb.r-rgb.b)*smoothstep(.24,.60,luma);
+    let moon=rgb*mix(vec3<f32>(.48,.58,.80),vec3<f32>(.99,.88,.82),warm)+vec3<f32>(.014,.019,.038);
+    let night=moon+vec3<f32>(.16,.135,.095)*smoothstep(.56,.84,luma);
+    let graded=vec4<f32>(mix(night,rgb*1.32,day)*mix(vec3<f32>(1.),vec3<f32>(1.14,.95,.81),dusk),1.);
+    let g=parameters.grade;
+    let col=max(vec3<f32>(0.),vec3<f32>(dot(graded,g[0]),dot(graded,g[1]),dot(graded,g[2])));
+    // Continuous shoulder in display space. Scale all channels together
+    // to keep coloured windows, lamps and dusk skies from clipping to white.
+    let peak=max(col.r,max(col.g,col.b));
+    let over=max(0.,peak-.74);
+    let mapped=min(.74,peak)+over/(1.+over/.26);
+    return col*(mapped/max(.00001,peak));
 }
 fn quarter_pixel(uv: vec2<f32>) -> vec2<f32> {
     return vec2<f32>(dpdx(uv.x), dpdy(uv.y)) * 0.25;
@@ -72,7 +203,9 @@ fn vignette_colour(uv: vec2<f32>, x: f32) -> vec4<f32> {
 }
 @fragment fn fs_standard(input: VertexOutput) -> @location(0) vec4<f32> {
     let x = fma(input.uv.x, 1.7777777910232544, -0.8888888955116272);
-    return scene_colour(input.uv, quarter_pixel(input.uv)) * vignette_colour(input.uv, x);
+    // The scene alpha is an internal PostFX signal. The display image is opaque.
+    let colour = scene_colour(input.uv, quarter_pixel(input.uv)) * vignette_colour(input.uv, x).rgb;
+    return vec4<f32>(colour, 1.0);
 }
 @fragment fn fs_noise(input: VertexOutput) -> @location(0) vec4<f32> {
     let first_uv = input.uv * vec2<f32>(10.0, 5.625) + parameters.scroll.xy;
@@ -87,5 +220,6 @@ fn vignette_colour(uv: vec2<f32>, x: f32) -> vec4<f32> {
     let base = scene_colour(input.uv, quarter_pixel(input.uv)) * parameters.fade.x;
     // Noise slots4/11 use separate MUL/ADD; standard slot3 uses MAD.
     let x = input.uv.x * 1.7777777910232544 - 0.8888888955116272;
-    return fma(base, vignette_colour(input.uv, x), vec4<f32>(snow * parameters.fade.y));
+    let colour = fma(base, vignette_colour(input.uv, x).rgb, vec3<f32>(snow * parameters.fade.y));
+    return vec4<f32>(colour, 1.0);
 }

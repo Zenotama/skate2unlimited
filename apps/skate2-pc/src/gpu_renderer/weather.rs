@@ -1,6 +1,7 @@
-//! PC weather's pass: the rain (`rain::Rain`) over a copy of the scene.
+//! PC weather composition over a copy of the scene.
 use super::{GpuMap,RenderResult};
 use crate::weather::Mode;
+use std::sync::OnceLock;
 
 
 #[derive(Clone,Copy)]
@@ -11,7 +12,10 @@ pub(super) struct Frame {
 
 pub(super) struct Weather {
     output:wgpu::TextureView, pub texture:wgpu::Texture,
-    rain:super::rain::Rain,
+    rain: OnceLock<super::rain::Rain>,
+    snow: OnceLock<super::snow::Snow>,
+    inputs: [wgpu::TextureView; 3],
+    multisampled: bool,
 }
 impl Weather {
     #[expect(clippy::too_many_arguments,reason="the retained scene and depth resources")]
@@ -22,10 +26,24 @@ impl Weather {
             dimension:wgpu::TextureDimension::D2,format,usage:wgpu::TextureUsages::RENDER_ATTACHMENT|wgpu::TextureUsages::TEXTURE_BINDING|wgpu::TextureUsages::COPY_SRC,view_formats:&[],
         });
         let output=texture.create_view(&Default::default());
-        let rain=super::rain::Rain::new(device,format,width,height,scene,depth,stencil,multisampled);
-        Self{output,texture,rain}
+        Self {
+            output, texture, rain: OnceLock::new(), snow: OnceLock::new(),
+            inputs: [scene.clone(), depth.clone(), stencil.clone()], multisampled,
+        }
     }
     pub fn record(&self,device:&wgpu::Device,queue:&wgpu::Queue,encoder:&mut wgpu::CommandEncoder,map:&GpuMap,frame:Frame)->RenderResult<()> {
-        self.rain.record(device,queue,encoder,map,frame,&self.output)
+        let [scene, depth, stencil] = &self.inputs;
+        let format = self.texture.format();
+        if frame.mode == Mode::Snow {
+            let renderer = self.snow.get_or_init(|| {
+                super::snow::Snow::new(device, format, scene, depth, stencil, self.multisampled)
+            });
+            let water = self.rain.get().and_then(|rain| rain.last_water(&map.rain_location));
+            return renderer.record(queue, encoder, map, frame, &self.output, water);
+        }
+        let renderer = self.rain.get_or_init(|| {
+            super::rain::Rain::new(device, format, self.texture.width(), self.texture.height(), scene, depth, stencil, self.multisampled)
+        });
+        renderer.record(device,queue,encoder,map,frame,&self.output)
     }
 }

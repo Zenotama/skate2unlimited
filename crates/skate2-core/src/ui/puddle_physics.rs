@@ -22,7 +22,7 @@ static HELD: AtomicBool = AtomicBool::new(false);
 pub fn active() -> bool {
     use super::gameplay_modes::Weather;
     let modes = super::gameplay_modes::current();
-    modes.puddle_physics && matches!(modes.weather, Weather::Drizzle | Weather::Rain | Weather::Storm | Weather::AfterRain)
+    modes.puddle_physics && matches!(super::gameplay_modes::weather(), Weather::Drizzle | Weather::Rain | Weather::Storm | Weather::AfterRain | Weather::PassingStorm)
 }
 
 /// The local board's place and its wheels' water depths, from the frame the renderer drew.

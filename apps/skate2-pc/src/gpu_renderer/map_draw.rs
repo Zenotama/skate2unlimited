@@ -119,6 +119,7 @@ pub(crate) struct MapEnvironment {
 pub(crate) struct FrameEnvironment {
     pub(crate) lighting: Option<skate2_core::skate_lighting::Preferences>,
     pub world_light_mode: u8,
+    pub(crate) frontend: bool,
     pub(crate) exposure: Option<f32>,
     pub(crate) fog_k1: [f32; 4],
     pub(crate) fog_colour: [f32; 4],
@@ -368,7 +369,12 @@ impl MapPipelines {
                     min_binding_size: wgpu::BufferSize::new(GLOBALS_SIZE),
                 },
                 count: None,
-            }],
+            }, super::cloud_volume::Volume::layout(7), wgpu::BindGroupLayoutEntry {
+                binding: 8,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            }, super::lamp_shadows::layout(9), super::reflection_history::layout()[0], super::reflection_history::layout()[1]],
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("map solid/diffuse; not original material lighting"),
@@ -430,11 +436,11 @@ impl MapPipelines {
     }
 
     /// The single per-frame globals constant shared by every map draw.
-    pub(super) fn create_camera(&self, device: &wgpu::Device) -> (wgpu::Buffer, wgpu::BindGroup) {
+    pub(super) fn create_camera(&self, device: &wgpu::Device, clouds: &super::cloud_volume::Volume, street: &wgpu::TextureView, history: &super::reflection_history::History) -> (wgpu::Buffer, wgpu::BindGroup) {
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("map globals (clip-from-world first)"),
             size: GLOBALS_SIZE,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         });
         let binding = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -443,7 +449,9 @@ impl MapPipelines {
             entries: &[wgpu::BindGroupEntry {
                 binding: 0,
                 resource: buffer.as_entire_binding(),
-            }],
+            }, clouds.texture(7), clouds.sampler(8), super::lamp_shadows::binding(9, street),
+                wgpu::BindGroupEntry { binding:10, resource:wgpu::BindingResource::TextureView(&history.view) },
+                wgpu::BindGroupEntry { binding:11, resource:history.camera.as_entire_binding() }],
         });
         (buffer, binding)
     }
@@ -659,12 +667,54 @@ pub(crate) struct GpuMapBuilder {
     device: Arc<wgpu::Device>,
     pipelines: Arc<MapPipelines>,
     objects: Vec<MapObject>,
+    street_lamps: Vec<[f32;3]>,
     instances: Vec<u8>,
     shadow: Option<WorldShadowGeometry>,
     anti_frustums: Vec<Arc<AntiFrustumSet>>,
 }
 
 impl GpuMapBuilder {
+    // Cluster the small bulb shells across UV seams. A single bounds centre for
+    // a district batch would put a light in empty space between the poles.
+    pub(crate) fn add_bulbs(&mut self, positions:&[[f32;3]]) {
+        let mut groups=Vec::<([f32;3],f32)>::new();
+        for &p in positions {
+            if !p.iter().all(|v|v.is_finite()) {continue;}
+            if let Some((centre,count))=groups.iter_mut().find(|(c,_)| {
+                (c[0]-p[0]).powi(2)+(c[1]-p[1]).powi(2)+(c[2]-p[2]).powi(2)<1.44
+            }) {
+                *count+=1.;
+                for i in 0..3 {centre[i]+=(p[i]-centre[i])/ *count;}
+            } else {groups.push((p,1.));}
+        }
+        self.street_lamps.extend(groups.into_iter().filter(|(_,n)|*n>=3.).map(|(p,_)|p));
+    }
+
+    pub(crate) fn add_mast_lamps(&mut self, positions: &[[f32;3]]) {
+        self.street_lamps.extend(super::light_grid::mast_lamps(positions));
+    }
+
+    // Resolve only actual glare submissions. Use the same billboard centre
+    // as glareVS, including UV subrects, and collapse repeated corners.
+    pub(crate) fn add_light_centres(&mut self, mesh: &skate2_formats::render::NativeMeshGeometry) {
+        use skate2_formats::render::{NativeVertexAttributeValues as Values, VertexSemantic};
+        let Some(uv) = mesh.attributes.iter().find(|a| a.semantic == VertexSemantic::TextureCoordinate(0))
+            else { return };
+        let mut previous: Option<[f32; 3]> = None;
+        for (i,p) in mesh.positions.iter().enumerate() {
+            let (u,v) = match &uv.values {
+                Values::Float2(t) => (t[i][0], t[i][1]),
+                Values::Float3(t) => (t[i][0], t[i][1]),
+                Values::Float4(t) => (t[i][0], t[i][1]),
+                _ => return,
+            };
+            let lamp = [p[0]+0.5-u, p[1], p[2]+0.5-v];
+            if previous.is_some_and(|q| (0..3).all(|k| (lamp[k]-q[k]).abs()<0.04)) {continue;}
+            self.street_lamps.push(lamp);
+            previous = Some(lamp);
+        }
+    }
+
     pub(super) fn new(
         device: Arc<wgpu::Device>,
         pipelines: Arc<MapPipelines>,
@@ -674,6 +724,7 @@ impl GpuMapBuilder {
             device,
             pipelines,
             objects: Vec::with_capacity(capacity),
+            street_lamps: Vec::new(),
             instances: Vec::with_capacity(capacity.saturating_mul(INSTANCE_BYTES)),
             shadow: None,
             anti_frustums: Vec::new(),
@@ -894,6 +945,8 @@ impl GpuMapBuilder {
         GpuMap {
             alternate_skies: self.pipelines.alternate_skies.get().cloned().unwrap_or_default(),
             objects: self.objects,
+            blood: Default::default(),
+            street_lamps:self.street_lamps,
             anti_frustums: self.anti_frustums,
             instances,
             clip_from_world,
@@ -905,6 +958,7 @@ impl GpuMapBuilder {
             shadow_commands: Mutex::new(None),
             rain_surface: Arc::default(),
             rain_location: String::new(),
+            lighting_world: None,
             rain_gathered: false,
             sample_count: self.pipelines.sample_count,
         }
@@ -1098,8 +1152,10 @@ struct CachedShadowCommands {
 
 /// One immutable generation of map draws. Only the camera changes per frame.
 pub(crate) struct GpuMap {
+    pub(crate) blood: [[f32; 4]; 24],
     alternate_skies: [Option<Arc<wgpu::BindGroup>>; 2],
     objects: Vec<MapObject>,
+    street_lamps: Vec<[f32;3]>,
     instances: wgpu::Buffer,
     clip_from_world: [f32; 16],
     /// `g_vViewPos` (`UpdateRenderParams` 0x82852780): camera translation.
@@ -1117,6 +1173,7 @@ pub(crate) struct GpuMap {
     /// picked) with its location.
     pub(crate) rain_surface: super::rain::LoadingSurface,
     pub(crate) rain_location: String,
+    pub(crate) lighting_world: Option<String>,
     /// The rain's world model was gathered for this map generation (a weather was picked).
     pub(crate) rain_gathered: bool,
     /// The main pass's samples its pipelines were made for (PC Anti-Aliasing setting).
@@ -1124,12 +1181,21 @@ pub(crate) struct GpuMap {
 }
 
 impl GpuMap {
+    pub(super) fn lighting_location(&self) -> &str {
+        self.lighting_world.as_deref().unwrap_or(&self.rain_location)
+    }
+
+    pub(super) fn outdoors(&self) -> bool {
+        !self.frame.frontend
+    }
+
     /// PC weather: this frame's weather inputs, or none for Vanilla.
     pub(super) fn lighting(&self) -> Option<skate2_core::skate_lighting::Preferences> {
         self.frame.lighting
     }
 
     pub(super) fn weather_frame(&self, eye: Option<&super::stereoscopy::Eye>) -> Option<super::weather::Frame> {
+        if !self.outdoors() { return None; }
         let mode = crate::weather::current();
         if mode == crate::weather::Mode::Vanilla {
             return None;
@@ -1306,6 +1372,27 @@ impl GpuMap {
         eye.map_or(self.clip_from_world, |eye| eye.clip)
     }
 
+    // Cull in lamp space. Off-screen buildings can shade visible pavement.
+    pub(super) fn draw_street_shadow<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, p: [f32;3]) {
+        let outside = |b: Bounds| !super::light_grid::in_cone(
+            p, [b.min.map(|x| x as f32), b.max.map(|x| x as f32)]
+        );
+        pass.set_vertex_buffer(1, self.instances.slice(..));
+        for (index, object) in self.objects.iter().enumerate() {
+            if !object.shadow.as_ref().is_some_and(|s| s.casts) || object.bounds.is_some_and(outside) {
+                continue;
+            }
+            let instance = index as u32;
+            pass.set_vertex_buffer(0, object.mesh.vertices.slice(..));
+            pass.set_index_buffer(object.mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+            for (i, (range, base)) in object.mesh.draws.iter().enumerate() {
+                if !object.island_bounds[i].is_some_and(outside) {
+                    pass.draw_indexed(range.clone(), *base, instance..instance+1);
+                }
+            }
+        }
+    }
+
     /// `g_vViewPos`, the camera every GPU position is relative to.
     pub(super) fn camera(&self) -> [f32; 3] {
         [
@@ -1317,13 +1404,19 @@ impl GpuMap {
 
     /// The per-frame globals. The matrix is camera-relative
     /// (`CameraRelativeClip`); the diagnostic shaders read it and `g_vViewPos`.
-    pub(super) fn globals_bytes(&self) -> [u8; 464] {
+    pub(super) fn globals_bytes(&self) -> [u8; GLOBALS_SIZE as usize] {
         self.globals_bytes_with_exposure(None)
     }
-    pub(super) fn globals_bytes_with_exposure(&self, exposure_override: Option<f32>) -> [u8; 464] {
+    pub(super) fn globals_bytes_with_exposure(&self, exposure_override: Option<f32>) -> [u8; GLOBALS_SIZE as usize] {
         self.globals_for_eye(exposure_override, None)
     }
-    pub(super) fn globals_for_eye(&self, exposure_override:Option<f32>, eye:Option<&super::stereoscopy::Eye>) -> [u8;464] {
+    pub(super) fn globals_for_eye(&self, exposure_override:Option<f32>, eye:Option<&super::stereoscopy::Eye>) -> [u8; GLOBALS_SIZE as usize] {
+        self.globals_with_lamps(exposure_override, eye, &mut Default::default(), None)
+    }
+
+    pub(super) fn globals_with_lamps(&self, exposure_override:Option<f32>, eye:Option<&super::stereoscopy::Eye>,
+        plan: &mut super::light_grid::LampPlan,
+        history: Option<&mut super::light_grid::FixtureHistory>) -> [u8; GLOBALS_SIZE as usize] {
         let mut envattributes2 = self
             .environment
             .as_ref()
@@ -1343,12 +1436,18 @@ impl GpuMap {
             &self.frame.shadows.globals(),
             &self.frame.sky_params,
         );
-        let mut bytes = [0; 464];
+        let mut bytes = [0; GLOBALS_SIZE as usize];
         bytes[..240].copy_from_slice(&base);
         // PC weather: W carries the cloud cover and Y the storm's gust (both unused by the
         // original shaders, zero for Vanilla).
         let mut animation_time = self.frame.animation_time;
-        if crate::weather::current() != crate::weather::Mode::Vanilla {
+        animation_time[3] = 0.; // Only Weather can supply cloud cover.
+        match skate2_core::ui::gameplay_modes::current().weather {
+            crate::weather::Mode::Spring => animation_time[1] = -0.25,
+            crate::weather::Mode::Autumn => animation_time[1] = -0.50,
+            _ => {}
+        }
+        if self.outdoors() && (crate::weather::current() != crate::weather::Mode::Vanilla || crate::weather::cloud_cover()>0.) {
             use crate::weather::Precipitation;
             let cloud = crate::weather::cloud_cover();
             if cloud > 0. {
@@ -1357,7 +1456,13 @@ impl GpuMap {
             let rain = if crate::weather::visible() { crate::weather::current().rain() } else { 0. };
             let phase = (crate::weather::rain_clock() + 3.5).rem_euclid(17.);
             let gust = if (4.0..11.0).contains(&phase) { ((phase - 4.) / 7. * std::f32::consts::PI).sin().powi(2) } else { 0. };
-            animation_time[1] = rain * (0.20 + 0.80 * gust);
+            // Negative Y selects the static ice material and carries the winter transition.
+            // Rain gusts are always positive.
+            animation_time[1] = if crate::weather::current() == crate::weather::Mode::Snow {
+                -1.0 - crate::weather::snow_cover()
+            } else {
+                rain * (0.20 + 0.80 * gust)
+            };
         }
         for (dst, value) in bytes[240..].chunks_exact_mut(4).zip(
             self.frame
@@ -1368,6 +1473,52 @@ impl GpuMap {
                 .chain(self.frame.traffic_lights.into_iter().flatten())
                 .chain(self.frame.camera_axes.into_iter().flatten()),
         ) {
+            dst.copy_from_slice(&value.to_ne_bytes());
+        }
+        if self.outdoors() && crate::weather::visible() && let Some(h)=crate::weather::hour() {
+            let (s,c)=((h-12.)*std::f32::consts::TAU/24.).sin_cos();
+            let clock=[-s,0.9*c,-0.43589*c,h+1.];
+            let mut lamps=crate::weather::lights();
+            if self.frame.world_light_mode==4 {
+                lamps.fill([0.;4]);
+            } else if c<0.25 || crate::weather::cloud_cover()>0.66 {
+                if let Some(history) = history {
+                    history.update(self.lighting_location(), self.camera(), &self.street_lamps,
+                        &mut lamps, std::time::Instant::now());
+                } else {
+                    super::light_grid::streetlights(self.camera(), &self.street_lamps, &mut lamps);
+                }
+            }
+            static TRACE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+            if let Some(mode)=TRACE.get_or_init(||std::env::var("SKATE2_DIAGNOSTIC_CITY_LIGHTS").ok()) {
+                if mode=="off" {lamps.fill([0.;4]);}
+                static LAST: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(usize::MAX);
+                let counts = [1.,2.,3.].map(|kind| lamps.chunks_exact(2).filter(|l| l[0][3]==kind).count());
+                let key = counts[0]+counts[1]*10+counts[2]*100;
+                if LAST.swap(key,std::sync::atomic::Ordering::Relaxed)!=key {
+                    eprintln!("City lights at {h:.2} lenses={} guards={} fixtures={} candidates={} location={} eye={:?} power={:.2}",counts[0],counts[1],counts[2],self.street_lamps.len(), self.lighting_location(), self.camera(), lamps.chunks_exact(2).skip(32).map(|p|p[1][0]).sum::<f32>());
+                }
+            }
+            static DISABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            if !DISABLE.get_or_init(|| std::env::var("SKATE2_DIAGNOSTIC_LAMP_SHADOWS").is_ok_and(|v| v=="off")) {
+                *plan = super::light_grid::shadow_plan(self.camera(), &mut lamps);
+            }
+            if TRACE.get().is_some_and(Option::is_some) {
+                static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(usize::MAX);
+                if N.swap(plan.count, std::sync::atomic::Ordering::Relaxed)!=plan.count {
+                    eprintln!("Street shadow tiles={} at {h:.2}",plan.count);
+                }
+            }
+            let grid = super::light_grid::grid(self.camera(), &lamps);
+            for (dst, bits) in bytes[480+256*16..].chunks_exact_mut(4).zip(grid.into_iter().flatten()) {
+                dst.copy_from_slice(&bits.to_ne_bytes());
+            }
+            for (dst,v) in bytes[464..].chunks_exact_mut(4).zip(clock.into_iter().chain(lamps.into_iter().flatten())){
+                dst.copy_from_slice(&v.to_ne_bytes());
+            }
+        }
+        let offset = bytes.len() - 24 * 16;
+        for (dst, value) in bytes[offset..].chunks_exact_mut(4).zip(self.blood.iter().flatten()) {
             dst.copy_from_slice(&value.to_ne_bytes());
         }
         bytes

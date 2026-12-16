@@ -17,22 +17,28 @@ fn vehicle_lighting(input: PsIn, glass: bool) -> vec4<f32> {
     let view_dir = normalize(-input.relative);
     let reflected = reflect(view_dir,normal);
     let cube = textureSample(i_environment,cube_sampler,vec3<f32>(-reflected.xy,reflected.z));
-    let reflection_colour = cube.rgb*cube.rgb;
+    let reflection_colour = live_reflection(outdoor_reflection(cube.rgb*cube.rgb,-reflected),
+        input.relative+globals.view_position.xyz,-reflected,select(specular*.55,.86,glass));
     let world = vec4<f32>(input.relative+globals.view_position.xyz,1.0);
     // Compiled vehicle_defaultPS pc47 and glass pc40 use g_charattributes[0].z
     // for the PCF radius; the UPDB's hardcoded self-shadow arguments are stale.
-    let shadow = csm_self_shadow(world,vec3<f32>(material.detail_normal_uv_scale.x,0.0,material.detail_normal_uv_scale.z))*world_shadow_value(world);
+    var visibility=world_shadow_value(world);
+    if dynamic_enabled() {visibility=city_visibility(world.xyz,normal);}
+    let shadow = csm_self_shadow(world,vec3<f32>(material.detail_normal_uv_scale.x,0.0,material.detail_normal_uv_scale.z))*visibility;
     let light = globals.light_direction.xyz;
     let fresnel = pow(1.0-clamp(dot(normal,view_dir),0.0,1.0),material.m_params[1].w);
     let spec = phong_specular(normal,view_dir,light,material.m_params[2].w)*shadow;
     let final_spec = (spec*material.m_params[2].xyz + reflection_colour)*fresnel*specular;
-    let ambient = vehicle_ambient(normal,material.m_params[5].w);
-    let key = max(0.0,dot(normal,light))*shadow;
+    var ambient = vehicle_ambient(normal,material.m_params[5].w);
+    if dynamic_enabled() {
+        ambient=vec3<f32>(.86,.93,1.08)*(.20+.05*normal.y+.08*globals.animation_time.w)*material.m_params[5].w;
+    }
+    let key = max(0.0,dot(normal,light))*shadow*cloud_transmission(world.xyz,light);
     if vehicle_diagnostic == 1u { return vec4<f32>(sqrt(max(diffuse.rgb,vec3<f32>(0.0))),1.0); }
     if vehicle_diagnostic == 2u { return vec4<f32>(csm_self_shadow(world,vec3<f32>(material.detail_normal_uv_scale.x,0.0,material.detail_normal_uv_scale.z)),world_shadow_value(world),max(0.0,dot(normal,light)),1.0); }
     if vehicle_diagnostic == 3u { return vec4<f32>(sqrt(ambient),1.0); }
     let colour = diffuse * (key*vec4<f32>(material.m_params[1].xyz,1.0))
-        + vec4<f32>(ambient,1.0)*diffuse + vec4<f32>(final_spec,0.0);
+        + vec4<f32>(ambient,1.0)*diffuse + vec4<f32>(final_spec+lamp_material(world.xyz,normal,diffuse.rgb,vec2<f32>(specular,.76)),0.0);
     let tone = fog_bloom_tone(colour*material.m_params[0].y,input.fog,globals.envattributes2.x);
     return vec4<f32>(tone.rgb,object.i_params.x*select(1.0,material.m_params[4].w,glass));
 }
@@ -49,5 +55,5 @@ fn vehicle_lighting(input: PsIn, glass: bool) -> vec4<f32> {
     let sampled = textureSample(i_diffuse,wrap_sampler,input.uv);
     let diffuse = sampled*sampled;
     let colour = vec4<f32>(diffuse.rgb*material.m_params[1].xyz,diffuse.a)*material.m_params[0].x;
-    return fog_bloom_tone(colour,input.fog,globals.envattributes2.x);
+    return fog_bloom_tone(colour+vec4<f32>(darkness()*diffuse.rgb*3.4,0.),input.fog,globals.envattributes2.x);
 }

@@ -49,7 +49,7 @@ fn traffic_vs(position: vec3<f32>, uv: vec2<f32>, lookup: vec2<f32>, alternate: 
 @fragment fn glarePS(input:StreetIn) -> @location(0) vec4<f32> {
     let diffuse=textureSample(i_diffuse,diffuse_sampler,input.uv);
     if diffuse.a < 1./255. { discard; }
-    return diffuse;
+    return vec4<f32>(diffuse.rgb*(1.+darkness()*3.2),diffuse.a);
 }
 
 struct SpotlightIn {
@@ -75,5 +75,5 @@ struct SpotlightIn {
     let colour=textureSample(i_diffuse,diffuse_sampler,input.uv).rgb;
     // Final program does not normalize the transformed normal or apply fog.
     let view_angle=abs(dot(input.normal,normalize(globals.view_position.xyz-input.world)));
-    return vec4<f32>(colour*colour*view_angle,0.);
+    return vec4<f32>(colour*colour*view_angle*(1.+darkness()*2.2),0.);
 }

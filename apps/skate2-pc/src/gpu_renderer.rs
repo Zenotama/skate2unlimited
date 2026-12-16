@@ -44,7 +44,12 @@ pub(crate) mod final_pass;
 mod postfx;
 mod gpu_profile;
 mod main_target;
+mod cloud_volume;
+mod lamp_shadows;
+mod light_grid;
 mod map_draw;
+mod reflection_history;
+pub(crate) mod window_panes;
 mod mesh_arena;
 mod media_capture;
 mod raster_state;
@@ -58,6 +63,7 @@ pub(crate) mod movie;
 mod pip;
 mod stereoscopy;
 mod weather;
+mod snow;
 pub(crate) mod rain;
 
 pub(crate) use dynamic_object::{
@@ -151,6 +157,7 @@ const NIS_WHITE_BLOWOUT: f32 = 3.0;
 /// LivingWorld DMOs, in material draw order.
 #[derive(Default)]
 pub struct GpuScene {
+    pub(crate) studio: bool,
     pub(crate) stereoscopy: bool,
     pub(crate) stereo_planes: Option<[f32;2]>,
     /// PC port addition, Skate During Turn Wait: the local skater's own camera, drawn into the
@@ -192,6 +199,8 @@ pub struct GpuScene {
     pub(crate) out_of_boundary_amount: Option<f32>,
     pub(crate) map: Option<GpuMap>,
     pub objects: Vec<GpuObject>,
+    /// The local skater's phone, outside the ordered skater and pedestrian bindings.
+    pub(crate) held_phone: Option<GpuObject>,
     /// This frame's DMOs in entity-map order; drawn only with a map, whose
     /// globals they read.
     pub(crate) dynamic_objects: Vec<DynamicObjectDraw>,
@@ -429,6 +438,10 @@ pub struct GpuRenderer {
     shadows: shadow_map::ShadowMaps,
     camera: wgpu::Buffer,
     camera_binding: wgpu::BindGroup,
+    reflections: reflection_history::History,
+    fixtures: light_grid::FixtureHistory,
+    clouds: cloud_volume::Volume,
+    lamp_glow: wgpu::RenderPipeline,
     sampler: Arc<wgpu::Sampler>,
     drawable: bool,
     capture_supported: bool,
@@ -444,6 +457,19 @@ pub struct GpuRenderer {
 }
 
 impl GpuRenderer {
+    pub(crate) fn memory_allocations(&self) -> Option<(usize, u64, u64)> {
+        self.device.generate_allocator_report().map(|r| (
+            r.allocations.len(), r.total_allocated_bytes, r.total_reserved_bytes,
+        ))
+    }
+
+    pub(crate) fn trace_replay_allocations(&self, rendered: u64) {
+        if let Some(report) = self.device.generate_allocator_report() {
+            eprintln!("REPLAY_TEST gpu frame={rendered} live={} blocks={} used={} reserved={}",
+                report.allocations.len(), report.blocks.len(), report.total_allocated_bytes, report.total_reserved_bytes);
+        }
+    }
+
     /// PostFX, fisheye and the Frame Rate Cap from Video Settings; the next frame applies them.
     /// Whether the window shows fullscreen (Display Settings' Fullscreen).
     pub(crate) fn fullscreen(&self) -> bool {
@@ -462,7 +488,10 @@ impl GpuRenderer {
     }
     fn effective_display_settings(&self) -> skate2_core::ui::options::PcDisplaySettings {
         let mut settings = self.display_settings.get();
-        settings.postfx |= self.cutscene_postfx.get();
+        // Preserve the user's Vanilla switch. Scripted cinematic transitions
+        // retain their required post pass even when the user switch is off.
+        settings.postfx = self.cutscene_postfx.get()
+            || (settings.postfx && !skate2_core::ui::world_clock::current().dynamic());
         settings
     }
     pub(crate) fn update_decal(&self, target: &GpuTexture, update: &skate2_core::custom_graphics::DecalUpdate) {
@@ -731,13 +760,17 @@ impl GpuRenderer {
             sample_count,
             &texture_layout,
         ));
-        let (camera, camera_binding) = map_pipelines.create_camera(&device);
+        let lamp_glow = light_grid::glow(&device, format, sample_count, map_pipelines.camera_layout());
+        let clouds = cloud_volume::Volume::for_weather(&device, &queue, crate::weather::needs_cloud_volume());
         let dynamic_object_layout = Arc::new(dynamic_object::object_layout(&device));
         let shadows = shadow_map::ShadowMaps::new(
             &device,
             character_pipelines.row_layout(),
             &dynamic_object_layout,
         );
+        let reflections = reflection_history::History::new(&device, sample_count > 1);
+        let (camera, camera_binding) =
+            map_pipelines.create_camera(&device, &clouds, &shadows.street.depth, &reflections);
         let dynamic_objects = Arc::new(dynamic_object::DynamicObjectPipelines::new(
             &device,
             format,
@@ -803,6 +836,10 @@ impl GpuRenderer {
             shadows,
             camera,
             camera_binding,
+            reflections,
+            fixtures: light_grid::FixtureHistory::default(),
+            clouds,
+            lamp_glow,
             sampler: Arc::new(sampler),
             media_capture: None,
             drawable: size.width != 0 && size.height != 0,
@@ -873,6 +910,9 @@ impl GpuRenderer {
     /// the old count no longer draws until it is built again (`GpuMap::sample_count`).
     fn set_sample_count(&mut self, samples: u32) {
         eprintln!("diagnostic MSAA samples: {samples}");
+        if (self.sample_count > 1) != (samples > 1) {
+            self.reflections.set_msaa(&self.device, samples > 1);
+        }
         self.sample_count = samples;
         let format = self.config.format;
         let shader = self.device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -891,6 +931,7 @@ impl GpuRenderer {
         self.character_pipelines =
             character::CharacterPipelines::new(&self.device, format, samples, &self.object_layout, &self.texture_layout);
         self.map_pipelines = Arc::new(map_draw::MapPipelines::new(&self.device, format, samples, &self.texture_layout));
+        self.lamp_glow = light_grid::glow(&self.device, format, samples, self.map_pipelines.camera_layout());
         self.dynamic_objects = Arc::new(dynamic_object::DynamicObjectPipelines::new(
             &self.device,
             format,
@@ -1127,8 +1168,10 @@ impl GpuRenderer {
         let mut rgba = Vec::with_capacity((row * self.config.height) as usize);
         for source in mapped.chunks_exact(stride as usize).take(self.config.height as usize) {
             for pixel in source[..row as usize].chunks_exact(4) {
-                if bgra { rgba.extend_from_slice(&[pixel[2], pixel[1], pixel[0], pixel[3]]); }
-                else { rgba.extend_from_slice(pixel); }
+                let (red, blue) = if bgra { (pixel[2], pixel[0]) } else { (pixel[0], pixel[2]) };
+                // Some diagnostic views bypass the final blit and still carry effect
+                // data in alpha. Export screen captures as opaque images.
+                rgba.extend_from_slice(&[red, pixel[1], blue, 255]);
             }
         }
         drop(mapped);
@@ -1151,7 +1194,7 @@ impl GpuRenderer {
             self.set_sample_count(samples);
         }
         // A map draw list built for another sample count waits for its rebuild.
-        let map_view = scene.map.as_ref().filter(|map| map.sample_count == self.sample_count);
+        let map_view = scene.map.as_ref().filter(|map| !scene.studio && map.sample_count == self.sample_count);
         // PC Resolution Scale: the scene renders at the scale only where a final blit brings it to
         // the window; a frame without one draws straight into the window, at 100%.
         let wanted = if scene.final_blit.is_some() {
@@ -1176,7 +1219,7 @@ impl GpuRenderer {
         let settings = self.effective_display_settings();
         // Frozen scenes preview exposure immediately, without changing any
         // material gains. Cached owners upload only when the value changes.
-        for object in &scene.objects {
+        for object in scene.objects.iter().chain(&scene.held_phone) {
             if let Some(character) = &object.character { character.apply_display_exposure(&self.character_uploads, settings.postfx); }
         }
         let mode = present_mode(&self.present_modes, self.vsync());
@@ -1259,7 +1302,7 @@ impl GpuRenderer {
         self.particles.set_eye(&self.queue,eye.as_ref());
         self.crowd.set_eye(&self.queue,eye.as_ref());
         if eye.is_some() || objects_corrected {
-            for object in &scene.objects {
+            for object in scene.objects.iter().chain(&scene.held_phone) {
                 let central=*object.central_clip.lock().map_err(|_| "object projection lock")?;
                 let clip=eye.as_ref().map_or(central,|e|e.transform(central));
                 let bytes:Vec<_>=clip.into_iter().flat_map(f32::to_ne_bytes).collect();
@@ -1354,25 +1397,34 @@ impl GpuRenderer {
         pip: PipPass<'_>,
     ) -> RenderResult<RecordedFrame> {
         // A map draw list built for another sample count waits for its rebuild.
-        let map_view = scene.map.as_ref().filter(|map| map.sample_count == self.sample_count);
-        crate::weather::set_visible(map_view.is_some());
+        let map_view = scene.map.as_ref().filter(|map| !scene.studio && map.sample_count == self.sample_count);
+        crate::weather::set_visible(map_view.is_some_and(|map| map.outdoors()));
+        crate::weather::update_snow_cover(map_view.map(|map| map.rain_location.as_str()));
         self.shadows.begin_frame();
         let gpu = self
             .gpu_profile
             .as_mut()
             .map_or_else(Default::default, |profile| profile.begin(&self.device));
+        let mut lamps = light_grid::LampPlan::default();
         if let Some(map) = map_view {
             // The only per-frame map upload: every map draw shares these globals. Skate During
             // Turn Wait's corner, which no PostFX follows, takes PostFX Off's exposure.
             let unexposed = !settings.postfx || matches!(pip, PipPass::Draw(_));
             self.queue
-                .write_buffer(&self.camera, 0, &map.globals_for_eye(unexposed.then_some(1.),eye));
+                .write_buffer(&self.camera, 0, &map.globals_with_lamps(unexposed.then_some(1.), eye, &mut lamps,
+                    matches!(pip, PipPass::None).then_some(&mut self.fixtures)));
+        } else {
+            // A character-only preview must not inherit the last outdoor frame.
+            self.queue.write_buffer(&self.camera, 464, &[0;16]);
         }
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("diagnostic frame"),
             });
+        if let Some(map) = map_view {
+            self.reflections.prepare(&mut encoder, map.lighting_location(), crate::weather::hour());
+        }
         // `RenderModeScene` 0x82857b40 renders both cascades before the scene.
         let (shadows, camera) = map_view.map_or_else(
             || (ShadowCascades::default(), [0.0; 3]),
@@ -1416,6 +1468,9 @@ impl GpuRenderer {
             },
             camera,
         );
+        if let Some(map) = map_view {
+            self.shadows.record_street(&self.queue, &mut encoder, &lamps, map, &scene.objects, dynamic_objects);
+        }
         let dynamic_shadows = dynamic_shadow_start.elapsed();
         if let Some(profile) = &self.gpu_profile {
             profile.stamp(&mut encoder, 1);
@@ -1480,7 +1535,7 @@ impl GpuRenderer {
                         load: if cleared {
                             wgpu::LoadOp::Load
                         } else {
-                            wgpu::LoadOp::Clear(SCENE_CLEAR)
+                            wgpu::LoadOp::Clear(if scene.studio { wgpu::Color { r: 0.105, g: 0.132, b: 0.161, a: 1. } } else { SCENE_CLEAR })
                         },
                         store,
                     },
@@ -1510,6 +1565,7 @@ impl GpuRenderer {
             let mut objects = scene
                 .objects
                 .iter()
+                .chain(&scene.held_phone)
                 .filter(|object| !object.hidden && view_clip.is_none_or(|clip| object.in_view(&clip)))
                 .collect::<Vec<_>>();
             objects.sort_by_key(|object| {
@@ -1603,6 +1659,13 @@ impl GpuRenderer {
                     }
                 }
             }
+            if map_view.is_some_and(|map| map.outdoors())
+                && crate::weather::hour().is_some_and(|h| !(7.5..16.5).contains(&h))
+            {
+                pass.set_pipeline(&self.lamp_glow);
+                pass.set_bind_group(0, &self.camera_binding, &[]);
+                pass.draw(0..6, 0..128);
+            }
             // SceneRenderView::Render 0x828508f8 draws each visible entity's name after the meshes.
             if let Some(names) = &scene.online_names {
                 self.marker_ui.draw_world(&mut pass, names);
@@ -1651,10 +1714,22 @@ impl GpuRenderer {
         if let Some(profile) = &self.gpu_profile {
             profile.stamp(&mut encoder, 3);
         }
+        // No temporal feedback between stereo eyes, menu previews or split screens.
+        if matches!(pip, PipPass::None) && eye.is_none() && map_view.is_some_and(|m| m.outdoors())
+            && crate::weather::visible() && crate::weather::hour().is_some()
+            && scene.final_blit.is_some() && let Some(final_pass) = &self.final_pass {
+            self.reflections.record(&self.device, &mut encoder, final_pass.scene_view(settings.postfx && scene.postfx.is_some()),
+                &self.depth_sample, &self.camera);
+        } else {
+            encoder.clear_buffer(&self.reflections.camera, 0, None);
+        }
         if let Some((parameters,_))=&scene.final_blit {
             // PC weather composes over the scene before the native bloom and grading.
             if let Some(map)=map_view && let Some(frame)=map.weather_frame(eye) {
                 self.final_pass.as_mut().expect("initialized final pass").record_weather(&self.device,&self.queue,&mut encoder,map,frame,settings.postfx)?;
+            }
+            if crate::weather::current() == crate::weather::Mode::Vanilla {
+                self.final_pass.as_mut().expect("initialized final pass").release_weather();
             }
             if let Some((assets,frame))=scene.postfx.as_ref().filter(|_| settings.postfx) {
                 self.final_pass.as_mut().expect("initialized final pass").record_postfx(&self.device,&self.queue,&mut encoder,assets,frame,scene.deck_ao.as_ref(),eye,self.lighting_preview.get())?;
@@ -1692,7 +1767,18 @@ impl GpuRenderer {
                 parameters.brightness *= scene.nis_white_alpha.mul_add(NIS_WHITE_BLOWOUT, 1.);
             }
             parameters.supersample = self.scene_size(self.resolution_scale).0 > self.config.width;
-            self.final_pass.as_mut().expect("initialized final pass").record(&self.queue,&mut encoder,view,&parameters,scene.out_of_boundary_amount,0.0,false)?;
+            let mut sun_screen = [0.;4];
+            let projection = if let Some(map) = map_view.filter(|m| m.outdoors())
+                && !settings.postfx && crate::weather::hour().is_some() {
+                let clip = CameraRelativeClip::new(&map.view_clip(eye), map.camera()).clip_from_camera;
+                let projection = final_pass::contact_projection(clip);
+                if crate::weather::visible() && let Some(hour) = crate::weather::hour() {
+                    sun_screen = final_pass::project_sun(clip, hour);
+                }
+                if projection[0] > 0. { parameters.brightness /= final_pass::UNGRADED_LIFT; }
+                projection
+            } else { [0.;4] };
+            self.final_pass.as_mut().expect("initialized final pass").record(&self.queue,&mut encoder,view,&parameters,scene.out_of_boundary_amount,0.0,false,projection,sun_screen)?;
             // Without PostFX its bloom to white has no pass to lower the bloom threshold in:
             // the NIS fades show as a white cover of the same value over the scene.
             if !settings.postfx && let Some(white) = &scene.nis_white {
@@ -2032,6 +2118,17 @@ impl GpuTextureUploader {
             cube,
         })
     }
+}
+
+pub(crate) fn lens_atlas(source: &NativeTexture) -> Option<(usize, usize, Vec<u8>)> {
+    let level = source.linear_levels.iter().find(|v| v.width <= 512)
+        .or_else(|| source.linear_levels.first())?;
+    let pixels = match source.pixel_format {
+        PIXEL_FORMAT_DXT1 => texture_bc::expand(level, false).ok()?,
+        PIXEL_FORMAT_DXT5 | PIXEL_FORMAT_LIN_DXT5 => texture_bc::expand(level, true).ok()?,
+        _ => return None,
+    };
+    Some((level.width as usize, level.height as usize, pixels))
 }
 
 fn native_texture_layout(source: &NativeTexture) -> RenderResult<(wgpu::TextureFormat, u32, u32)> {
@@ -2446,8 +2543,19 @@ fn draw_object<'a>(pass: &mut wgpu::RenderPass<'a>, object: &'a GpuObject) {
     pass.set_bind_group(0, &object.binding, &[]);
     pass.set_vertex_buffer(0, object.mesh.vertices.slice(..));
     pass.set_index_buffer(object.mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+    let count = object.character.as_ref().filter(|c|c.stamp.is_some()).map_or(1,|c|
+        if c.deck_break.broken {2} else {1+c.injuries.as_ref().map_or(0,|r|r[0][2] as u32)});
     for (range, base) in object.mesh.draws.iter() {
-        pass.draw_indexed(range.clone(), *base, 0..1);
+        pass.draw_indexed(range.clone(), *base, 0..count);
+    }
+    // The same CAS palette skins an exposed fragment. Reserve instances
+    // 0..6 for ordinary geometry and independently detached parts.
+    if let Some(c) = &object.character && c.stamp.as_ref().is_some_and(|s| s.cas)
+        && let Some(rows) = &c.injuries
+    {
+        if rows[0][1] > 0. { pass.draw(0..3, 8..8 + 24 * rows[0][1] as u32); }
+        let jets=rows[0][3] as u32;
+        for i in 0..5 { if jets & (1<<i)!=0 {pass.draw(0..3, 1024+i*384..1024+(i+1)*384);} }
     }
 }
 
@@ -2734,6 +2842,8 @@ pub(crate) struct GpuResourceBuilder {
     map_pipelines: Arc<map_draw::MapPipelines>,
     /// The renderer's CSM atlas, bound as `shadowTexture_CSM0`.
     shadow_atlas: Arc<wgpu::TextureView>,
+    city_depth: wgpu::TextureView,
+    city_rows: wgpu::Buffer,
     /// `PostFX`'s main render target, the `videoscreen` materials' `i_diffuse`.
     main_target: GpuTexture,
 }
@@ -2748,6 +2858,8 @@ impl GpuRenderer {
             sampler: self.sampler.clone(),
             map_pipelines: self.map_pipelines.clone(),
             shadow_atlas: Arc::clone(self.shadows.atlas()),
+            city_depth: self.shadows.world_map().clone(),
+            city_rows: self.shadows.world_rows().clone(),
             main_target: self.main_target.texture(),
         }
     }
@@ -2984,6 +3096,8 @@ impl GpuResourceBuilder {
             &self.queue,
             fresnel_texels,
             &self.shadow_atlas,
+            &self.city_depth,
+            &self.city_rows,
         )))
     }
     /// One material's sampler set in `EnvironmentEffect::channels` order.
@@ -3144,4 +3258,25 @@ fn lighting_stream(
         normal: normal.is_some(),
         decal_uv: decal_uv.is_some(),
     }))
+}
+
+impl GpuObject {
+    pub(crate) fn set_chain_swing(&mut self, motion:[f32;2]) {
+        if let Some(c)=&mut self.character { c.chain_swing=motion; }
+    }
+    pub(crate) fn set_injuries(&mut self, rows: Option<crate::live_injuries::Rows>) {
+        if let Some(c) = &mut self.character {
+            match (rows, &mut c.injuries) {
+                (Some(value), Some(slot)) => **slot = value,
+                (value, _) => c.injuries = value.map(Box::new),
+            }
+        }
+    }
+
+    pub(crate) fn set_deck_break(&mut self, mut pose:skate2_core::deck_break::Pose, eye:[f32;3]) {
+        for p in &mut pose.pieces {
+            for i in 0..3 { p[i]-=eye[i]; }
+        }
+        if let Some(c)=&mut self.character { c.deck_break=pose; }
+    }
 }

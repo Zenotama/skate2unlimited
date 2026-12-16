@@ -970,10 +970,7 @@ const DYNAMIC_OBJECT: &str = r"
 @group(1) @binding(6) var cube_sampler: sampler;
 struct Material { m_params: array<vec4<f32>, 8>, detail_normal_uv_scale: vec4<f32> }
 @group(1) @binding(7) var<uniform> material: Material;
-@group(2) @binding(4) var shadow_world: texture_2d<f32>;
 @group(2) @binding(5) var world_sampler: sampler;
-struct WorldShadow { rows: array<vec4<f32>, 3> }
-@group(2) @binding(6) var<uniform> world_shadow: WorldShadow;
 
 struct PsIn {
     @builtin(position) @invariant position: vec4<f32>,
@@ -1085,7 +1082,7 @@ fn dynamic_object_specular(
     var reflect_vector = reflect(view_dir, normal);
     reflect_vector = vec3<f32>(-reflect_vector.xy, reflect_vector.z);
     let environment = textureSample(i_environment, cube_sampler, reflect_vector).rgb;
-    let reflected = environment * (luminosity + (1.0 - luminosity) * reflection_luminosity)
+    let reflected = outdoor_reflection(environment,-reflect(view_dir,normal)) * (luminosity + (1.0 - luminosity) * reflection_luminosity)
         * masks.b * 1.5;
     let power = 10.0 + masks.g * 290.0;
     let calculated = phong_specular(normal, view_dir, light, power) * vec3<f32>(18.0, 15.0, 10.5)
@@ -1121,9 +1118,14 @@ fn dynamic_object_lit(input: PsIn) -> vec4<f32> {
     let bounce_light = clamp(dot(world_normal, -reflect(light, vec3<f32>(0.0, 1.0, 0.0))), 0.0, 1.0);
     let lighting = vec3<f32>(0.3, 0.3, 0.4) * bounce_light + vec3<f32>(key_light * shadow)
         + vec3<f32>(0.1, 0.1, 0.2);
-    let diff_term = lighting * kd;
+    var diff_term = lighting * kd;
+    if dynamic_enabled() {
+        // The detail normal is already in world_normal. Do not apply a
+        // second, fixed tangent-space light to moving objects.
+        diff_term=city_light(world.xyz,world_normal,csm_self_shadow(world,material.m_params[1].xyz)).rgb;
+    }
     let spec_term = dynamic_object_specular(light, world_normal, view_dir, masks, shadow);
-    let out_colour = vec4<f32>(diff_term * (diffuse.rgb * diffuse.rgb) + spec_term, 1.0);
+    let out_colour = vec4<f32>(diff_term * (diffuse.rgb * diffuse.rgb) + spec_term + artificial_light(world.xyz,world_normal,diffuse.rgb*diffuse.rgb), 1.0);
     let tone = fog_bloom_tone(out_colour * material.m_params[0].y, input.fog, globals.envattributes2.x);
     return vec4<f32>(tone.rgb, diffuse.a);
 }

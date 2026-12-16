@@ -21,11 +21,15 @@ use std::{
     sync::Arc,
 };
 
+#[path = "vehicle_lenses.rs"]
+mod lenses;
+
 struct Mesh {
     part: usize,
     mesh: usize,
     model: Arc<GpuDynamicObjectModel>,
     maximum_bone: u8,
+    effect: DynamicObjectEffect,
 }
 struct Entity {
     recipe: u64,
@@ -39,6 +43,8 @@ pub(crate) struct VehicleRender {
     environment: Arc<EnvironmentLighting>,
     database: Option<AndaleDatabase>,
     meshes: BTreeMap<(u64, u8), Arc<Vec<Mesh>>>,
+    lens_cache: BTreeMap<(u64, u8), Option<[[f32; 3]; 2]>>,
+    pub(crate) headlamps: Vec<([[f32; 3]; 2], [f32; 3])>,
     textures: BTreeMap<u64, GpuTexture>,
     entities: BTreeMap<u32, Entity>,
 }
@@ -49,10 +55,22 @@ impl VehicleRender {
             environment,
             database: None,
             meshes: BTreeMap::new(),
+            lens_cache: BTreeMap::new(),
+            headlamps: Vec::new(),
             textures: BTreeMap::new(),
             entities: BTreeMap::new(),
         }
     }
+    pub(crate) fn wheel_positions<'a>(
+        &'a self,
+        visuals: &'a [SelectedVehicleVisual],
+    ) -> impl Iterator<Item = (u32, [[f32; 3]; 4], f32)> + 'a {
+        visuals.iter().filter_map(|visual| {
+            let entity = self.entities.get(&visual.entity_id)?;
+            (visual.wheel_radius > 0.0).then_some((visual.entity_id, entity.animation.wheel_centres, visual.wheel_radius))
+        })
+    }
+
     pub(crate) fn update(
         &mut self,
         renderer: &GpuRenderer,
@@ -61,6 +79,8 @@ impl VehicleRender {
         camera: [f32; 3],
         restore: Option<&PresentationRestorer>,
     ) -> RenderResult<()> {
+        self.headlamps.clear();
+        let dynamic = crate::weather::hour().is_some();
         if visuals.is_empty() {
             self.entities.clear();
             self.meshes.clear();
@@ -175,6 +195,19 @@ impl VehicleRender {
                 probe.bounds_center(),
                 camera,
             )?;
+            if dynamic && visual.wheel_radius > 0. && entity.opacity.opacity > 0.01 {
+                let frame = lenses::Frame::new(entity.animation.wheel_centres);
+                let pair = self.lens_cache.entry(mesh_key).or_insert_with(|| {
+                    let fit = lenses::fit(&entity.animation, meshes, &frame);
+                    if std::env::var_os("SKATE2_TRACE_LENSES").is_some() {
+                        eprintln!("Headlamps {mesh_key:?} {fit:?}");
+                    }
+                    fit
+                });
+                if let Some(p) = *pair {
+                    self.headlamps.push(frame.sources(p));
+                }
+            }
             for (object, mesh) in entity.objects.iter().zip(meshes.iter()) {
                 let rows = entity
                     .animation
@@ -355,6 +388,7 @@ impl VehicleRender {
                     mesh: mesh_index,
                     model: uploaded,
                     maximum_bone,
+                    effect,
                 });
             }
         }

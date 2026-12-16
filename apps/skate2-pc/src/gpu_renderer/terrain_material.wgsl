@@ -48,6 +48,7 @@ fn terrain_tone(input: PsIn, has_decal: bool) -> vec4<f32> {
         let decal=textureSample(i_last,clamp_sampler,input.decal);
         diffuse=mix(diffuse,decal.rgb*decal.rgb,decal.a);
     }
+    diffuse=blood_surface(diffuse,input.world);
     let masks=mix(mask0,mask1,surface_blend);
     let light=globals.light_direction.xyz;
     let csm=csm_shadow_map(vec4<f32>(input.world,1.),vec3<f32>(-0.005,10.,25.));
@@ -56,12 +57,12 @@ fn terrain_tone(input: PsIn, has_decal: bool) -> vec4<f32> {
         textureSample(i_lightmap,clamp_sampler,input.uv.zw),
         textureSample(i_chromaticity,clamp_sampler,input.uv.zw),input.lightmap_channel,
         vec4<f32>(4.5,4.5,4.5,1.5),vec4<f32>(0.07,0.09,0.1,0.04),50.,
-        select(1.,csm,dot(world_normal,light)>0.));
+        select(1.,csm,dot(world_normal,light)>0.),input.world,world_normal);
     let tangent_space_light=normalize(vec3<f32>(dot(input.tangent,light),dot(input.binormal,light),dot(input.normal,light)));
     let kd=tangent_light(normal,vec3<f32>(0.64,0.64,0.420465),tangent_space_light);
     let view=normalize(globals.view_position.xyz-input.world);
     let specular=calculated_specular_term(light,world_normal,view,masks,lightmap.a);
-    let colour=vec4<f32>(lightmap.rgb*kd*diffuse+specular,1.);
+    let colour=vec4<f32>(lightmap.rgb*kd*diffuse+specular+night_light(input.world,world_normal,diffuse,masks.rg),1.);
     let tone=fog_bloom_tone(colour*input.material.y,input.fog,globals.envattributes2.x);
     return vec4<f32>(tone.rgb,1.);
 }

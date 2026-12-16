@@ -387,11 +387,27 @@ impl World {
     /// Roof cover and receiving terrain are independent, including bowl slopes.
     pub(crate) fn rain_columns(&self, origin:[f32;2], step:f32, size:usize, ceiling:f32)
         -> Vec<crate::weather_hydrology::Ground> {
+        self.surface_columns(origin, step, size, ceiling).0
+    }
+
+    pub(crate) fn snow_columns(&self, origin: [f32; 2], step: f32, size: usize) -> Vec<[f32; 2]> {
+        // Snow settles on the highest exposed surface, including rooftops.
+        // Keep the independent cover height to exclude sheltered ground and water.
+        let (ground, roofs) = self.surface_columns(origin, step, size, f32::INFINITY);
+        ground.into_iter().zip(roofs).map(|(cell, roof)| {
+            [if cell.valid { cell.height } else { -1.0e6 }, roof.max(-1.0e6)]
+        }).collect()
+    }
+
+    fn surface_columns(&self, origin: [f32; 2], step: f32, size: usize, ceiling: f32)
+        -> (Vec<crate::weather_hydrology::Ground>, Vec<f32>) {
         use crate::weather_hydrology::Ground;
         let mut out=vec![Ground::default();size*size];
         let mut cover=vec![f32::NEG_INFINITY;size*size];
         let edge=(size-1) as f32;
-        for triangle in &self.triangles {
+        let end = [origin[0] + edge * step, origin[1] + edge * step];
+        let ranges = self.column_triangle_ranges(origin, end);
+        for triangle in ranges.into_iter().flat_map(|range| &self.triangles[range]) {
             if !triangle.blocks_rain && !triangle.wettable {continue;}
             let [a,b,c]=triangle.points;
             let det=(b[2]-c[2])*(a[0]-c[0])+(c[0]-b[0])*(a[2]-c[2]);
@@ -416,10 +432,31 @@ impl World {
                 }
             }}
         }
-        for (cell,roof) in out.iter_mut().zip(cover) {
+        for (cell, &roof) in out.iter_mut().zip(&cover) {
             cell.exposed=cell.valid && roof<=cell.height+0.12;
         }
-        out
+        (out, cover)
+    }
+
+    fn column_triangle_ranges(&self, origin: [f32; 2], end: [f32; 2]) -> Vec<Range<usize>> {
+        if self.nodes.is_empty() {
+            return std::iter::once(0..self.triangles.len()).collect();
+        }
+        let mut ranges = Vec::new();
+        let mut stack = vec![0];
+        while let Some(index) = stack.pop() {
+            let node = &self.nodes[index];
+            if node.max[0] < origin[0] || node.max[2] < origin[1]
+                || node.min[0] > end[0] || node.min[2] > end[1] {
+                continue;
+            }
+            if let Some(children) = node.children {
+                stack.extend(children.into_iter().rev());
+            } else {
+                ranges.push(node.range.clone());
+            }
+        }
+        ranges
     }
 
     /// Only upward-facing, admitted wet surfaces can produce board spray.

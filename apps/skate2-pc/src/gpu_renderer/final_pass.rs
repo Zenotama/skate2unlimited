@@ -23,6 +23,7 @@ pub(crate) struct FisheyeParameters {
     /// pixel averages it rather than taking one sample. The renderer sets it from the sizes.
     pub(crate) supersample: bool,
 }
+pub(super) const UNGRADED_LIFT: f32 = 1.22 * 1.15 * 1.10;
 impl FisheyeParameters {
     /// PC preference: identity sampling and a white lens mask. Noise and
     /// frontend fades retain their separate owners. The warp magnifies the image, so the game
@@ -32,7 +33,7 @@ impl FisheyeParameters {
         // Explicit PC preferences: compensate the ungraded scene by +22%
         // (October 2), a further +15% (October 6), then +10% (October 12).
         // Applied once before the later HUD/fade/FPS passes.
-        if !settings.postfx { self.brightness *= 1.22 * 1.15 * 1.10; }
+        if !settings.postfx { self.brightness *= UNGRADED_LIFT; }
         // Display Settings' Brightness, over either: at 100% the scene is as before.
         self.brightness *= f32::from(settings.brightness) / 100.;
         self
@@ -100,6 +101,33 @@ pub(super) struct FinalPass {
     weather_stencil: wgpu::TextureView,
     weather_size: (u32, u32),
 }
+// Match map_draw's sky vector and the current eye, including replay FOV.
+// Ignore translation and suppress shafts behind the camera and at night.
+pub(super) fn project_sun(m: [f32; 16], hour: f32) -> [f32; 4] {
+    let (s, c) = ((hour - 12.) * std::f32::consts::TAU / 24.).sin_cos();
+    let project = |r: usize| -s*m[r] + 0.9*c*m[r+4] - 0.43589*c*m[r+8];
+    let w = project(3);
+    if c <= 0. || w <= 0.01 { return [0.; 4]; }
+    let x = project(0) / w;
+    let y = project(1) / w;
+    let fade = ((1.22 - x.abs().max(y.abs())) / 0.32).clamp(0., 1.);
+    if !fade.is_finite() || fade <= 0. { return [0.; 4]; }
+    [0.5+0.5*x, 0.5-0.5*y, c, fade * (1.-crate::weather::cloud_cover())]
+}
+
+// Perspective depth is A + B / z. Derive both from the actual per-eye
+// clip matrix, including replay FOV and changes to the near plane.
+pub(super) fn contact_projection(m: [f32; 16]) -> [f32; 4] {
+    let dot = |i: usize, j: usize| m[i]*m[j]+m[i+4]*m[j+4]+m[i+8]*m[j+8];
+    let ww = dot(3,3);
+    if ww < 1e-6 {return [0.;4];}
+    let a = dot(2,3)/ww;
+    let b = (-a).mul_add(m[15],m[14]);
+    let focal = |i| ((dot(i,i)-dot(i,3).powi(2)/ww)/ww).sqrt();
+    let values = [focal(0),focal(1),a,b];
+    if b < 0. && values.iter().all(|v| v.is_finite()) {values} else {[0.;4]}
+}
+
 impl FinalPass {
     pub(super) fn new(
         device: &wgpu::Device,
@@ -119,7 +147,7 @@ impl FinalPass {
         }
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("original final-blit constants"),
-            size: 8 * 16,
+            size: 13 * 16,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -153,6 +181,16 @@ impl FinalPass {
                 count: None,
             });
         }
+        entries.push(wgpu::BindGroupLayoutEntry {
+            binding: 6,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Depth,
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled,
+            },
+            count: None,
+        });
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("original final blit"),
             entries: &entries,
@@ -164,7 +202,8 @@ impl FinalPass {
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("basictex_fisheye and basictex_fisheye_noise"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("final_pass.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(include_str!("final_pass.wgsl")
+                .replace("texture_depth_2d", if multisampled {"texture_depth_multisampled_2d"} else {"texture_depth_2d"}).into()),
         });
         let pipeline = |entry_point| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -241,7 +280,7 @@ impl FinalPass {
             &layout,
             &uniform,
             [&scene, &noise_texture, &vignette.view],
-            [&clamp, &repeat],
+            [&clamp, &repeat], depth,
         );
         Ok(Self {
             postfx: super::postfx::PostFx::new(device,format,width,height,depth,stencil,&overlay.view,multisampled),
@@ -285,7 +324,7 @@ impl FinalPass {
             &self.layout,
             &self.uniform,
             [&self.scene, &self.noise_texture, &self.vignette.view],
-            [&self.clamp, &self.repeat],
+            [&self.clamp, &self.repeat], depth,
         );
     }
 
@@ -315,6 +354,8 @@ impl FinalPass {
         encoder.copy_texture_to_texture(effect.texture.as_image_copy(),texture.as_image_copy(),texture.size());
         Ok(())
     }
+
+    pub(super) fn release_weather(&mut self) { self.weather = None; }
 
     pub(super) fn exposure(&self)->f32 {self.postfx.exposure}
     pub(super) fn after_submit(&mut self){self.postfx.after_submit();}
@@ -347,6 +388,8 @@ impl FinalPass {
         boundary: Option<f32>,
         white_noise: f32,
         paused: bool,
+        projection: [f32; 4],
+        sun_screen: [f32; 4],
     ) -> RenderResult<()> {
         let noise = self.noise.frame(boundary, white_noise, paused)?;
         let uv_transform = if parameters.widescreen {
@@ -354,6 +397,12 @@ impl FinalPass {
         } else {
             [0.75, 1.0, 0.125, 0.0]
         };
+        // Reuse the PostFX colour math without selecting an authored sky,
+        // LUT, cinematic blend or exposure history from the Vanilla pass.
+        let hour = if projection[0]>0. {crate::weather::hour()} else {None};
+        let daylight = hour.map_or(0., |h| ((h-12.)*std::f32::consts::TAU/24.).cos().clamp(0.,1.));
+        let grade = crate::render_postfx_math::colour_matrix(1.+0.05*daylight, 0.25,
+            1.+0.13*daylight, [0.;3], [1.+0.025*daylight,1.,1.-0.025*daylight]);
         let values = [
             parameters.warp,
             parameters.vignette,
@@ -362,7 +411,8 @@ impl FinalPass {
             noise.map_or([0.0; 4], |n| n.dot1),
             noise.map_or([0.0; 4], |n| n.dot2),
             uv_transform,
-            [parameters.brightness, if parameters.supersample { 1.0 } else { 0.0 }, rain_desaturation(), 0.0],
+            [parameters.brightness, if parameters.supersample { 1.0 } else { 0.0 }, rain_desaturation(), hour.map_or(0.,|h|1.+h)],
+            projection, grade[0], grade[1], grade[2], sun_screen,
         ];
         let bytes: Vec<u8> = values
             .into_iter()
@@ -436,6 +486,7 @@ fn binding(
     uniform: &wgpu::Buffer,
     textures: [&wgpu::TextureView; 3],
     samplers: [&wgpu::Sampler; 2],
+    depth: &wgpu::TextureView,
 ) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("original final-blit inputs"),
@@ -465,12 +516,31 @@ fn binding(
                 binding: 5,
                 resource: wgpu::BindingResource::Sampler(samplers[1]),
             },
+            wgpu::BindGroupEntry {
+                binding: 6,
+                resource: wgpu::BindingResource::TextureView(depth),
+            },
         ],
     })
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn perspective_contact_depth_round_trip() {
+        for near in [0.025_f32, 0.5] {
+            let a = 600. / (600. - near);
+            let m = [0.,0.,a,1., 0.,1.8,0.,0., -0.78,0.,0.,0., 0.,0.,-a*near,0.];
+            let [x,y,k,b] = super::contact_projection(m);
+            assert!((x-0.78).abs()<0.0001 && (y-1.8).abs()<0.0001);
+            for z in [0.8, 5., 60.] {
+                let depth = a*(z-near)/z;
+                assert!((b/(depth-k)-z).abs()<0.001*z);
+            }
+        }
+        assert_eq!(super::contact_projection([0.;16]), [0.;4]);
+    }
+
     #[test]
     fn display_preferences_gain_and_lens_are_independent() {
         let base = super::FisheyeParameters { warp: [0.2, 0.9, 0.3, 0.],

@@ -474,6 +474,7 @@ pub struct AudioSystem {
     frontend_pcm_voices: VecDeque<FrontendPcmVoice>,
     frontend_pcm_enabled: fn() -> bool,
     contest_voice: Option<FrontendPcmVoice>,
+    gameplay_one_shot: Option<FrontendPcmVoice>,
     fe_hud_splices: [FeHudSplice; 10],
     messages: VecDeque<AudioMessage>,
     initialized: bool,
@@ -668,6 +669,7 @@ impl AudioSystem {
             frontend_pcm_voices: VecDeque::new(),
             frontend_pcm_enabled: || false,
             contest_voice: None,
+            gameplay_one_shot: None,
             fe_hud_splices: [FeHudSplice::default(); 10],
             messages: VecDeque::new(),
             initialized: false,
@@ -2259,6 +2261,11 @@ impl AudioSystem {
         self.contest_voice = Some(FrontendPcmVoice { key: 0, samples, cursor: 0 });
     }
 
+    /// Play a PC presentation sound on the SFX slider using 48 kHz stereo PCM.
+    pub fn play_gameplay_one_shot(&mut self, samples: Arc<[f32]>) {
+        self.gameplay_one_shot = Some(FrontendPcmVoice { key: 0, samples, cursor: 0 });
+    }
+
     /// One 256-frame block of the mastering voice, folded to stereo the way RWAC's
     /// `FoldDownMapper` 6-to-2 map does it (`sFoldDownMaps` 28..33: L = C * 0.707, + FL, + SL).
     /// AEMS, the `GlobalEffects` LFOs, Pathfinder, a movie's audio renderer and the skateboards'
@@ -2296,6 +2303,18 @@ impl AudioSystem {
             voice.cursor += count;
             if voice.cursor == voice.samples.len() {
                 self.contest_voice = None;
+            }
+        }
+        if let Some(voice) = &mut self.gameplay_one_shot {
+            let count = (voice.samples.len() - voice.cursor).min(out.len() - start);
+            for (output, sample) in out[start..start + count]
+                .iter_mut().zip(&voice.samples[voice.cursor..voice.cursor + count])
+            {
+                *output += sample * gain;
+            }
+            voice.cursor += count;
+            if voice.cursor == voice.samples.len() {
+                self.gameplay_one_shot = None;
             }
         }
         if self.frontend_pcm_voices.is_empty() {

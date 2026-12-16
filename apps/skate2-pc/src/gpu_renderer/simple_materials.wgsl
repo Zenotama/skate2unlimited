@@ -38,8 +38,9 @@
         textureSample(i_lightmap,clamp_sampler,input.uv.zw),
         textureSample(i_chromaticity,clamp_sampler,input.uv.zw),input.lightmap_channel,
         vec4<f32>(4.5,4.5,4.5,1.5),vec4<f32>(0.07,0.09,0.1,0.04),50.,
-        select(1.,csm,dot(input.geometric_normal,globals.light_direction.xyz)>0.)).rgb;
-    let colour=diffuse*diffuse*max(lighting,vec3<f32>(globals.view_dot_light.z))*input.material.y;
+        select(1.,csm,dot(input.geometric_normal,globals.light_direction.xyz)>0.),input.world,input.geometric_normal).rgb;
+    let colour=diffuse*diffuse*(select(max(lighting,vec3<f32>(globals.view_dot_light.z)),lighting,dynamic_enabled())
+        +artificial_light(input.world,input.geometric_normal,vec3<f32>(1.)))*input.material.y;
     // Final pc31..37: no fog addition and no high-range linear tone branch.
     let inverse=clamp(vec3<f32>(1.)-colour*globals.envattributes2.x,vec3<f32>(0.),vec3<f32>(1.));
     return vec4<f32>(sqrt((vec3<f32>(1.)-inverse*inverse)*0.5),0.);
@@ -50,6 +51,7 @@
     @location(0) position: vec3<f32>,
     @location(1) uv: vec2<f32>,
     @location(7) lightmap_dot: vec4<f32>,
+    @location(10) season: vec4<f32>,
     @location(11) m_params: vec4<f32>,
     @location(12) lm: vec4<f32>
 ) -> PsIn {
@@ -60,6 +62,7 @@
     output.fog=compute_fog_factor(position);
     output.lightmap_channel=lightmap_dot;
     output.material=m_params;
+    output.winter_vegetation=season.w;
     return output;
 }
 
@@ -71,6 +74,7 @@
     @location(7) lightmap_dot: vec4<f32>,
     @location(8) params1: vec4<f32>,
     @location(9) params2: vec4<f32>,
+    @location(10) season: vec4<f32>,
     @location(11) params0: vec4<f32>,
     @location(12) lm: vec4<f32>
 ) -> PsIn {
@@ -78,7 +82,7 @@
     let angle=(globals.animation_time.xxx-scale)*params1.xyz+params2.xyz;
     let reduced=fract(angle*0.159154937+vec3<f32>(0.5))*6.28318548-vec3<f32>(3.14159274);
     // PC weather: the storm's gust (animation_time.y, zero otherwise) sways the authored foliage more.
-    let moved=position+sin(reduced)*(scale*vec3<f32>(params0.w,params1.w,params2.w))*(1.0+globals.animation_time.y);
+    let moved=position+sin(reduced)*(scale*vec3<f32>(params0.w,params1.w,params2.w))*(1.0+max(0.,globals.animation_time.y));
     var output: PsIn;
     output.position=world_clip(moved);
     output.world=moved;
@@ -87,18 +91,20 @@
     output.lightmap_channel=lightmap_dot;
     // treeanimate's final PS does not multiply the exposure by m_params[0].y.
     output.material=vec4<f32>(0.,1.,0.,0.);
+    output.winter_vegetation=season.w;
     return output;
 }
 
 // tree_defaultPS.fpo pc6..14: square selected LM, multiply chromaticity*4.5,
 // MAX with g_ViewDotLight.y, then multiply .x and linear diffuse, m_params[0].y.
 fn foliage_colour(input: PsIn, minimum: f32) -> vec4<f32> {
+    let normal=face_normal(input.world);
     if input.lightmap_channel.w < 0.0 {
         let colour = default_lit(input);
         if colour.a < 80.0 / 255.0 { discard; }
         return skate1_surface_output(colour, input.world.xz);
     }
-    let diffuse=textureSample(i_diffuse,wrap_sampler,input.uv.xy);
+    let diffuse=winter_diffuse(textureSample(i_diffuse,wrap_sampler,input.uv.xy),input.winter_vegetation,input.uv.xy);
     if diffuse.a < 30.0/255.0 { discard; }
     let lm=dot(textureSample(i_lightmap,clamp_sampler,input.uv.zw),input.lightmap_channel);
     let chroma=textureSample(i_chromaticity,clamp_sampler,input.uv.zw).rgb;
@@ -107,7 +113,9 @@ fn foliage_colour(input: PsIn, minimum: f32) -> vec4<f32> {
     if mode == 31101. { lighting = vec3<f32>(0.22 + 0.78 * clamp(lm,0.,1.)); }
     if mode == 31103. { lighting = max(vec3<f32>(lm*lm)*chroma,vec3<f32>(minimum)); }
     if mode == 31104. { lighting = vec3<f32>(1.); }
-    let colour=vec4<f32>(lighting*diffuse.rgb*diffuse.rgb,diffuse.a);
+    if dynamic_enabled() {lighting=local_irradiance(input.world,normal);}
+    let transmission=smoothstep(.05,.34,diffuse.g-diffuse.r*.7)*.14;
+    let colour=vec4<f32>(lighting*diffuse.rgb*diffuse.rgb*(1.+transmission),diffuse.a);
     let tone=fog_bloom_tone(colour*input.material.y,input.fog,globals.envattributes2.x);
     return vec4<f32>(tone.rgb,diffuse.a);
 }
@@ -153,11 +161,15 @@ fn incandescent_colour(input: PsIn) -> vec4<f32> {
     let chroma=textureSample(i_chromaticity,clamp_sampler,uv).rgb;
     let lighting=vec4<f32>(lm*lm*chroma*4.5,lm*lm);
     let diffuse=textureSample(i_diffuse,wrap_sampler,input.uv.xy);
-    let albedo = diffuse.rgb * diffuse.rgb;
+    let albedo = blood_surface(diffuse.rgb * diffuse.rgb,input.world);
     let surface = cross(dpdx(input.world), dpdy(input.world));
     let facing = select(-surface, surface, dot(surface, globals.view_position.xyz-input.world) >= 0.);
     let normal = facing * inverseSqrt(max(dot(facing,facing), 1.e-12));
     let mode = globals.view_position.w;
+    if dynamic_enabled() {
+        let emission=vec3<f32>(1.+darkness()*3.8);
+        return vec4<f32>(albedo*mix(emission,local_irradiance(input.world,normal),clamp(input.material.x,0.,1.)),diffuse.a);
+    }
     if mode == 31104. { return vec4<f32>(albedo,diffuse.a); }
     if mode == 31101. || mode == 31103. {
         let baked = clamp(lm, 0., 1.);
@@ -171,7 +183,7 @@ fn incandescent_colour(input: PsIn) -> vec4<f32> {
         let direct = 0.72 * sun * baked * shadow;
         return vec4<f32>(albedo * (ambient + direct),diffuse.a);
     }
-    return vec4<f32>(albedo,diffuse.a)*((lighting-vec4<f32>(1.))*input.material.x+vec4<f32>(1.));
+    return vec4<f32>(albedo*(1.+darkness()*3.8),diffuse.a)*((lighting-vec4<f32>(1.))*input.material.x+vec4<f32>(1.));
 }
 @fragment fn incandescentPS(input: PsIn) -> @location(0) vec4<f32> {
     if input.lightmap_channel.w < 0.0 {

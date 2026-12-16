@@ -21,7 +21,7 @@ impl FrameUploads {
             device: device.clone(),
             pending: RefCell::new(Pending {
                 // A host allocation size, not a native gameplay constant.
-                // Palettes are about 3 KiB; many share one mapped allocation.
+                // Many active palette uploads share one mapped allocation.
                 belt: wgpu::util::StagingBelt::new(device.clone(), 64 * 1024),
                 encoder: None,
             }),

@@ -141,7 +141,7 @@ impl Voice {
     pub fn mix(&mut self,block:&mut [f32],sfx:f32,paused:bool) {
         let mode=crate::weather::current();
         // Vanilla once the beds have faded: nothing is mixed.
-        if mode==crate::weather::Mode::Vanilla && self.light<1e-4 && self.heavy<1e-4 && !self.thunder.playing {
+        if matches!(mode, crate::weather::Mode::Vanilla | crate::weather::Mode::Snow) && self.light<1e-4 && self.heavy<1e-4 && !self.thunder.playing {
             if self.light!=0. || self.heavy!=0. || self.birds.enabled || self.thunder.enabled {*self=Self{at:self.at,..Self::default()};}
             return;
         }

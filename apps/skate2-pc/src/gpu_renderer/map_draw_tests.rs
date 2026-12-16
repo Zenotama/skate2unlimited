@@ -521,6 +521,25 @@ fn ported_effects_validate_and_draw_on_an_available_adapter() {
         texture_layout: Arc::new(texture_layout),
         sampler: Arc::new(sampler),
         map_pipelines: Arc::clone(&pipelines),
+        city_depth: device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some("world shadow stand-in"),
+                    size: wgpu::Extent3d {
+                        width: 2,
+                        height: 1,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rg16Float,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                })
+                .create_view(&wgpu::TextureViewDescriptor::default()),
+        city_rows: device.create_buffer(&wgpu::BufferDescriptor {
+            label: None, size: 48, usage: wgpu::BufferUsages::UNIFORM, mapped_at_creation: false,
+        }),
         shadow_atlas: Arc::new(
             device
                 .create_texture(&wgpu::TextureDescriptor {
@@ -709,6 +728,7 @@ fn ported_effects_validate_and_draw_on_an_available_adapter() {
         IDENTITY,
         [0.0, 0.0, -1.0],
         FrameEnvironment {
+            frontend: false,
             exposure: Some(1.0),
             fog_k1: [0.004, -0.2, 1.4, 0.0],
             fog_colour: [0.0, 0.0, 0.0, -1.0],
@@ -725,7 +745,9 @@ fn ported_effects_validate_and_draw_on_an_available_adapter() {
             skate3_district: false,
         },
     );
-    let (camera, camera_binding) = pipelines.create_camera(&device);
+    let clouds = crate::gpu_renderer::cloud_volume::Volume::new(&device, &queue);
+    let [_, street] = crate::gpu_renderer::lamp_shadows::views(&device);
+    let (camera, camera_binding) = pipelines.create_camera(&device, &clouds, &street, &crate::gpu_renderer::reflection_history::History::new(&device, false));
     queue.write_buffer(&camera, 0, &map.globals_bytes());
     let target = |format| {
         device

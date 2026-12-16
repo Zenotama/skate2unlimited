@@ -155,7 +155,8 @@ pub(crate) struct Inspection {
     /// PC weather: the rain's world model of the last map build and its receivers' key.
     rain: Option<(u64, crate::gpu_renderer::rain::LoadingSurface)>,
     pending_gpu: Option<std::sync::mpsc::Receiver<Result<(MapBuild, GpuMap), String>>>,
-    retire_gpu: Option<std::sync::mpsc::Sender<RetiredMap>>,
+    // At most one build in flight. Retire its predecessor before starting the next.
+    city_worker: Option<std::sync::mpsc::SyncSender<CityJob>>,
     media_focus:Option<[f32;3]>,
     /// The position the city last streamed at, which a release in the front end streams at again
     /// (the scene itself is away while a build holds it).
@@ -168,7 +169,23 @@ impl Inspection {
     }
     pub(crate) fn light_probe_at(&mut self, position: [f32;3]) -> skate2_formats::irradiance::Coefficients {
         // kbRenderEnableWorldSHProbes82f6f840 has native enabled default.
-        let mut probe = self.world_probes.sample(position, self.environment.use_world_sh_probes, self.environment.default_irradiance);
+        let mut probe = if self.frontend_csm.is_none() && crate::weather::visible()
+            && let Some(hour)=crate::weather::hour()
+        {
+            // Outdoor SH volumes encode the original fixed sun. Supply sky and
+            // ground hemispheres instead. The direct key still comes from the
+            // live shadow pass and the mod's ambient tint applies below.
+            let elevation=((hour-12.)*std::f32::consts::TAU/24.).cos();
+            let day=((elevation+0.1)*3.).clamp(0.,1.);
+            let dusk=day*(1.-(elevation.abs()*2.8).min(1.));
+            let gain=0.105+0.016*day+0.055*crate::weather::cloud_cover();
+            let mut sky=[[0.;4];9];
+            sky[0]=[gain*(0.83+0.17*day),gain*(0.92-0.12*dusk),gain*(1.1-0.32*dusk),0.];
+            sky[2]=[0.021,0.025,0.034,0.];
+            sky
+        } else {
+            self.world_probes.sample(position, self.environment.use_world_sh_probes, self.environment.default_irradiance)
+        };
         if let Some(prefs) = crate::unlimited_lighting::settings() {
             crate::unlimited_lighting::ambient(&mut probe[0], self.environment.default_irradiance[0], prefs);
         }
@@ -309,7 +326,7 @@ impl Inspection {
             diagnostic_pipelines: BTreeMap::new(),
             rain: None,
             pending_gpu: None,
-            retire_gpu: None,
+            city_worker: None,
             media_focus:None,
             city_focus: None,
         })
@@ -551,9 +568,9 @@ impl Inspection {
                 };
                 self.install_map_build(build);
                 // Destruction of thousands of old bindings also belongs off-frame.
-                if let Some(retire) = self.retire_gpu.take() {
+                if let Some(retire) = &self.city_worker {
                     retire
-                        .send(retired)
+                        .send(CityJob::Retire(Box::new(retired)))
                         .map_err(|_| "city GPU retirement worker stopped")?;
                 }
                 Ok(())
@@ -581,26 +598,36 @@ impl Inspection {
     }
     /// A map build of the draws on the city GPU builder thread.
     fn spawn_map_build(&mut self, renderer: &GpuRenderer, queue: NativeRenderQueue, techniques: DiagnosticTechniques) -> RenderResult<()> {
-        let mut build = self.take_map_build(renderer, queue, techniques)?;
+        let build = self.take_map_build(renderer, queue, techniques)?;
         let gpu = renderer.resource_builder();
         let (send, receive) = std::sync::mpsc::sync_channel(1);
-        let (retire, retired) = std::sync::mpsc::channel::<RetiredMap>();
-        std::thread::Builder::new()
-            .name("city-gpu-builder".into())
-            .spawn(move || {
-                let result = build
-                    .build(&gpu)
-                    .map(|map| (build, map))
-                    .map_err(|error| error.to_string());
-                if send.send(result).is_ok() {
-                    // Channel closes on shutdown/error, so this worker cannot outlive its owner.
-                    if let Ok(old) = retired.recv() {
-                        drop(old);
+        // Repeatedly crossing a stream boundary in Replay Editor used to
+        // create a new GPU upload thread per swap. Reuse its driver context,
+        // but always take fresh renderer resources (AA, resize, shadow atlas).
+        if self.city_worker.is_none() {
+            let (worker, jobs) = std::sync::mpsc::sync_channel(2);
+            std::thread::Builder::new()
+                .name("city-gpu-builder".into())
+                .spawn(move || {
+                    while let Ok(job) = jobs.recv() {
+                        match job {
+                            CityJob::Retire(old) => drop(old),
+                            CityJob::Build(job) => {
+                                let (mut build, gpu, reply) = *job;
+                                let result = build.build(&gpu)
+                                    .map(|map| (build, map))
+                                    .map_err(|error| error.to_string());
+                                if reply.send(result).is_err() { break; }
+                            }
+                        }
                     }
-                }
-            })?;
+                })?;
+            self.city_worker = Some(worker);
+        }
+        self.city_worker.as_ref().ok_or("missing city GPU worker")?
+            .send(CityJob::Build(Box::new((build, gpu, send))))
+            .map_err(|_| "city GPU builder stopped")?;
         self.pending_gpu = Some(receive);
-        self.retire_gpu = Some(retire);
         Ok(())
     }
 }
@@ -622,6 +649,7 @@ impl RenderWindowClient for Inspection {
         let map = build.build(&renderer.resource_builder())?;
         self.install_map_build(build);
         Ok(GpuScene {
+            studio: false,
             stereoscopy: false,
             stereo_planes: None,
             pip: None,
@@ -650,6 +678,7 @@ impl RenderWindowClient for Inspection {
             out_of_boundary_amount: None,
             map: Some(map),
             objects: Vec::new(),
+            held_phone: None,
             dynamic_objects: Vec::new(),
             tick_due: None,
             unchanged: false,
@@ -676,6 +705,7 @@ impl RenderWindowClient for Inspection {
         scene: &mut GpuScene,
         now: Instant,
     ) -> RenderResult<()> {
+        scene.studio = false;
         self.follow_sample_count(renderer, scene)?;
         match self.scene_delta.take() {
             Some(delta) => self.animation_clock.advance_scene(delta),
@@ -736,6 +766,9 @@ impl RenderWindowClient for Inspection {
         // check for San Vanelona (PC v0.3.7 RVAs 0x558900 and 0xba8958).
         let lighting = crate::unlimited_lighting::settings();
         let light_direction = lighting.map_or(light_direction, |prefs| crate::unlimited_lighting::sun(light_direction, prefs));
+        let light_direction = if self.frontend_csm.is_none() {
+            crate::weather::daylight(light_direction)
+        } else { light_direction };
         // `RenderShadows_CSM` 0x82855888 runs right after `UpdateRenderParams`.
         let shadows = self
             .shadow_inputs
@@ -750,6 +783,7 @@ impl RenderWindowClient for Inspection {
         self.frame_environment = FrameEnvironment {
             // The sky binding and baked world-lighting hooks also run in San Vanelona.
             lighting,
+            frontend: self.frontend_csm.is_some(),
             world_light_mode: lighting.map_or(0, |prefs| {
                 prefs.get(skate2_core::skate_lighting::Setting::WorldLighting) as u8
             }),
@@ -817,11 +851,14 @@ impl RenderWindowClient for Inspection {
         scene.postfx = Some((self.environment.postfx.clone(), postfx));
         // Object transforms and colors are fixed per generation; camera and
         // WorldPainter blends change, uploaded once per frame.
-        scene
-            .map
-            .as_mut()
-            .ok_or("map draw list not initialized")?
-            .set_view(clip, view_position, self.frame_environment);
+        let map = scene.map.as_mut().ok_or("map draw list not initialized")?;
+        // The base scene name stays the same when an imported city takes
+        // over. Distinguish it for lamp and reflection continuity.
+        let world = self.streaming.as_ref().and_then(|stream| stream.selected_world());
+        if map.lighting_world.as_deref() != world {
+            map.lighting_world = world.map(str::to_owned);
+        }
+        map.set_view(clip, view_position, self.frame_environment);
         Ok(())
     }
 }
@@ -1090,6 +1127,7 @@ struct TextureResolver<'a> {
     uploaded: BTreeMap<TextureSource, Result<(TextureIdentity, GpuTexture), String>>,
     used: BTreeSet<(bool, u64, usize, usize)>,
     uploads: usize,
+    pane_layouts: BTreeMap<(u64, bool), Option<[f32; 2]>>,
     absent: BTreeMap<&'static str, GpuTexture>,
     cubes: BTreeMap<TextureSource, (TextureIdentity, GpuTexture)>,
     /// PC port: the draw being bound is a linked Skate 3 district's.
@@ -1097,6 +1135,22 @@ struct TextureResolver<'a> {
 }
 
 impl TextureResolver<'_> {
+    fn pane_layout(&mut self, guid: u64, skate1: bool) -> Option<[f32;2]> {
+        let key=(guid,skate1);
+        if let Some(layout)=self.pane_layouts.get(&key) {return *layout;}
+        let texture=match self.find(guid)?.1.active? {
+            TextureSource::Proxy(_) => return None,
+            TextureSource::High(h) => self.textures.texture(h)?,
+            TextureSource::Presentation(h) => self.scene.resident_collection(h.collection_index)?
+                .arenas.get(h.arena_index)?.textures.get(h.texture_index)?,
+        };
+        let layout=crate::gpu_renderer::window_panes::analyse(texture,skate1);
+        if std::env::var_os("SKATE2_TRACE_PANES").is_some() {
+            eprintln!("PANE {:?} {} {}x{} S1={skate1}",layout,texture.name,texture.width,texture.height);
+        }
+        self.pane_layouts.insert(key,layout);
+        layout
+    }
     /// The table's slot for a material's texture: a linked Skate 3 district's draw looks among
     /// its own game's textures first, then among Skate 2's (the boot inventory's).
     fn find(&self, guid: u64) -> Option<(usize, skate2_core::shader_texture_table::ShaderTextureSlot<TextureSource>)> {
@@ -1322,6 +1376,32 @@ struct MaterialBindings<'a> {
 /// The original effect's full channel set, instance scalars and `m_params`
 /// for one material, following `AddPegasusMaterialToScope` 0x82e17bb0
 /// (channels from index 2; flag-bit-1 scalars bound as `i_<name>`) and
+// The tree shaders also draw fences and other cutouts. Classify only named
+// vegetation, using the authored diffuse name even when the texture ID is hashed.
+fn winter_vegetation(stream_name: &str) -> f32 {
+    let name = stream_name.to_ascii_lowercase();
+    if ["smallleaves", "smallleafy", "falltreetop"]
+        .iter()
+        .any(|canopy| name.contains(canopy))
+    {
+        return 2.0; // Leaf cards without a supporting trunk.
+    }
+    if ["baretree", "foliage_willow", "foliage_elm", "foliage_oak"]
+        .iter()
+        .any(|species| name.contains(species))
+    {
+        return 1.0; // Mixed leaves and wood.
+    }
+    if ["foliage_", "pinebranch", "org_palm_frond", "grass", "hedge", "bougainvillea", "yucca"]
+        .iter()
+        .any(|plant| name.contains(plant))
+        || name.split(['_', '/', '.']).any(|word| word == "ivy")
+    {
+        return 3.0;
+    }
+    0.0
+}
+
 /// `cMaterialScope::Resolve` 0x82e17a98. Inner Err when any input the effect
 /// samples is absent: that draw keeps the diagnostic path instead of the
 /// original's stale previous-draw texture.
@@ -1549,10 +1629,40 @@ fn environment_material(
                 f32::from(u8::from(find("skate1Lightmap").is_none()))];
         }
     }
+    // These environment effects only consume m_params.y. Skate 1 glass
+    // also owns z, so pack its simple flag into the sign of the x spacing.
+    if matches!(effect, EnvironmentEffect::Base | EnvironmentEffect::Decal
+        | EnvironmentEffect::Transparent | EnvironmentEffect::BuildingCeilingWorld) {
+        let skate1 = lightmap_dot[3] == -3.;
+        let simple = skate1 && m_params[2] > 0.5;
+        let layout = match find("specular").map(|c| &c.value) {
+            Some(PresentationMaterialValue::Raster { guid, .. }) => resolver.pane_layout(*guid, skate1),
+            _ => None,
+        };
+        let [x,y] = layout.unwrap_or([0.;2]);
+        m_params[2] = if simple { -x-1. } else { x };
+        m_params[3] = y;
+    }
     let binding = match material_binding(effect, identities, &textures, bindings)? {
         Ok(binding) => binding,
         Err(reason) => return Ok(Err(reason)),
     };
+    if matches!(
+        effect,
+        EnvironmentEffect::AlphaTest
+            | EnvironmentEffect::S3AlphaTest
+            | EnvironmentEffect::Tree
+            | EnvironmentEffect::TreeAnimate
+            | EnvironmentEffect::VertexAnimate
+            | EnvironmentEffect::S3Tree
+            | EnvironmentEffect::S3TreeAnimate
+            | EnvironmentEffect::S3VertexAnimate
+    ) && let Some(PresentationMaterialValue::Raster { stream_name, .. }) =
+        find("diffuse").map(|channel| &channel.value)
+    {
+        // The cutout shaders leave this instance scalar lane free.
+        scalars[2][3] = winter_vegetation(stream_name);
+    }
     let [
         macro_overlay_uv_scale,
         detail_normal_uv_scale,
@@ -1744,6 +1854,7 @@ impl MapBuild {
             uploaded: BTreeMap::new(),
             used: BTreeSet::new(),
             uploads: 0,
+            pane_layouts: BTreeMap::new(),
             absent: BTreeMap::new(),
             cubes: BTreeMap::new(),
             skate3: false,
@@ -1908,6 +2019,34 @@ impl MapBuild {
                 EnvironmentEffect::from_manifest(&submission.manifest_name)
             };
             if let Some(effect) = family.filter(|_| submission.technique_name == "default") {
+                // Some mast arms and lamp covers share opaque street geometry.
+                // Only use named, world-space fixtures, never the signal cards.
+                if transform.is_none() && matches!(effect, EnvironmentEffect::Base | EnvironmentEffect::Default)
+                    && material.channels.iter().any(|channel| {
+                        if channel.shader_input != "diffuse" {return false;}
+                        let PresentationMaterialValue::Raster{stream_name,..} = &channel.value else {return false};
+                        let name=stream_name.split("_0x").next().unwrap_or_default();
+                        name.eq_ignore_ascii_case("trafficlight_b") || name.eq_ignore_ascii_case("lamppost_a")
+                    }) {
+                    map.add_mast_lamps(&mesh.geometry.positions);
+                }
+                if effect == EnvironmentEffect::Glare {
+                    map.add_light_centres(&mesh.geometry);
+                } else if matches!(effect, EnvironmentEffect::BaseIncandescent | EnvironmentEffect::TransparentIncandescent)
+                    && transform.is_none()
+                {
+                    // Street bulbs are commonly batched into one mesh per block.
+                    // Signs and the red/green signal cards must not become downlights.
+                    let fixture = material.channels.iter().any(|channel| {
+                        if !matches!(channel.shader_input.as_str(),"Name"|"diffuse") {return false;}
+                        let PresentationMaterialValue::Raster {stream_name,..}=&channel.value else {return false};
+                        let name=stream_name.split("_0x").next().unwrap_or_default().to_ascii_lowercase();
+                        ["lamppost","lamp_post","lamppole","streetlamp","streetlight","trafficpolelight",
+                         "trafficpole_incandescent","tunnelpotlight","tunnel_lightsource","glass_light01",
+                         "light_hanging","basic_light"].iter().any(|key| name.contains(key))
+                    });
+                    if fixture {map.add_bulbs(&mesh.geometry.positions);}
+                }
                 // cModelInstance::Resolve 0x82853f90: the videoscreen fx's default technique
                 // samples PostFX's main render target.
                 let main_target = (submission.manifest_name == "videoscreen")
@@ -2040,6 +2179,7 @@ impl MapBuild {
             uploads: texture_uploads,
             ..
         } = resolver;
+        crate::memory_meter::streamed(mesh_uploads, texture_uploads);
         let used_materials = bindings.used;
         // Deferred submissions (effect resolved to the literal "default") are
         // never drawn; count them so a lost effect binding is visible.
@@ -2107,6 +2247,13 @@ impl MapBuild {
         }
         Ok(map)
     }
+}
+
+type CityReply = std::sync::mpsc::SyncSender<Result<(MapBuild, GpuMap), String>>;
+
+enum CityJob {
+    Build(Box<(MapBuild, GpuResourceBuilder, CityReply)>),
+    Retire(Box<RetiredMap>),
 }
 
 // Fields are retained for destruction, never inspected by the worker.
