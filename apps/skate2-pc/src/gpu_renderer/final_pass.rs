@@ -75,7 +75,11 @@ impl FisheyeParameters {
     }
 }
 
+#[path = "eye_adaptation.rs"]
+mod eye_adaptation;
+
 pub(super) struct FinalPass {
+    adaptation: eye_adaptation::Adaptation,
     postfx: super::postfx::PostFx,
     standard: wgpu::RenderPipeline,
     noisy: wgpu::RenderPipeline,
@@ -191,6 +195,15 @@ impl FinalPass {
             },
             count: None,
         });
+        entries.push(wgpu::BindGroupLayoutEntry {
+            binding: 7, visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        });
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("original final blit"),
             entries: &entries,
@@ -275,14 +288,16 @@ impl FinalPass {
         let scene_texture = scene_target(device, format, width, height);
         let scene = scene_texture.create_view(&wgpu::TextureViewDescriptor::default());
         let main_source = main_target.source(device, &scene, width, height);
+        let adaptation=eye_adaptation::Adaptation::new(device,&scene);
         let binding = binding(
             device,
             &layout,
             &uniform,
             [&scene, &noise_texture, &vignette.view],
-            [&clamp, &repeat], depth,
+            [&clamp, &repeat], depth, &adaptation.state,
         );
         Ok(Self {
+            adaptation,
             postfx: super::postfx::PostFx::new(device,format,width,height,depth,stencil,&overlay.view,multisampled),
             standard,
             noisy,
@@ -319,12 +334,13 @@ impl FinalPass {
         self.weather_stencil = stencil.clone();
         self.weather_size = (width, height);
         self.main_source = main_target.source(device, &self.scene, width, height);
+        self.adaptation=eye_adaptation::Adaptation::new(device,&self.scene);
         self.binding = binding(
             device,
             &self.layout,
             &self.uniform,
             [&self.scene, &self.noise_texture, &self.vignette.view],
-            [&self.clamp, &self.repeat], depth,
+            [&self.clamp, &self.repeat], depth, &self.adaptation.state,
         );
     }
 
@@ -401,6 +417,7 @@ impl FinalPass {
         // LUT, cinematic blend or exposure history from the Vanilla pass.
         let hour = if projection[0]>0. {crate::weather::hour()} else {None};
         let daylight = hour.map_or(0., |h| ((h-12.)*std::f32::consts::TAU/24.).cos().clamp(0.,1.));
+        self.adaptation.record(encoder,queue,hour.map(|_|(daylight*3.).min(1.)));
         let grade = crate::render_postfx_math::colour_matrix(1.+0.05*daylight, 0.25,
             1.+0.13*daylight, [0.;3], [1.+0.025*daylight,1.,1.-0.025*daylight]);
         let values = [
@@ -487,6 +504,7 @@ fn binding(
     textures: [&wgpu::TextureView; 3],
     samplers: [&wgpu::Sampler; 2],
     depth: &wgpu::TextureView,
+    exposure: &wgpu::Buffer,
 ) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("original final-blit inputs"),
@@ -520,6 +538,7 @@ fn binding(
                 binding: 6,
                 resource: wgpu::BindingResource::TextureView(depth),
             },
+            wgpu::BindGroupEntry {binding:7, resource:exposure.as_entire_binding()},
         ],
     })
 }

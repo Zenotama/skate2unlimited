@@ -20,6 +20,7 @@ struct Parameters {
 @group(0) @binding(4) var clamp_sampler: sampler;
 @group(0) @binding(5) var repeat_sampler: sampler;
 
+@group(0) @binding(7) var<uniform> adapted:vec4<f32>;
 @group(0) @binding(6) var scene_depth: texture_depth_2d;
 
 struct VertexOutput {
@@ -107,7 +108,7 @@ fn contact_light(uv:vec2<f32>,rgb:vec3<f32>)->vec3<f32>{
     let dy=continuous(surface_at(p+y,size)-c,c-surface_at(p-y,size));
     let normal=cross(dy,dx);
     let n=normal*inverseSqrt(max(dot(normal,normal),1.e-20));
-    let radius=clamp(.45*abs(parameters.projection.y)*f32(size.y)/c.z,4.,max(4.,.09*f32(size.y)));
+    let radius=clamp(.56*abs(parameters.projection.y)*f32(size.y)/c.z,4.,max(4.,.09*f32(size.y)));
     let footprint=max(length(dx),length(dy));
     let bias=clamp(footprint*.24,.002,.026);
     let aspect=abs(parameters.projection.x/parameters.projection.y)*f32(size.x)/f32(size.y);
@@ -122,17 +123,23 @@ fn contact_light(uv:vec2<f32>,rgb:vec3<f32>)->vec3<f32>{
         let v=surface_at(q,size)-c;
         let d2=dot(v,v);
         // Reduce silhouette halos from unrelated nearby depth layers.
-        let w=max(0.,(dot(v,n)-bias)*inverseSqrt(max(.00001,d2))-.085)
+        let w=max(0.,(dot(v,n)-bias)*inverseSqrt(max(.00001,d2))-.075)
             *(1.-smoothstep(.015,.86,d2))*(1.-smoothstep(.26,.78,abs(v.z)));
         visibility+=w;
         if w>0. {
             let neighbour=textureLoad(scene,q,0).rgb;
-            bounce+=w*neighbour*neighbour;
+            // Use the facing side of each local obstruction as a diffuse
+            // bounce source. Avoid transferring bright sky across silhouettes.
+            let nx=continuous(surface_at(q+x,size)-c-v,c+v-surface_at(q-x,size));
+            let ny=continuous(surface_at(q+y,size)-c-v,c+v-surface_at(q-y,size));
+            let receiver=cross(ny,nx);
+            let facing=clamp(dot(receiver,-v)*inverseSqrt(max(1.e-20,d2*dot(receiver,receiver))),0.,1.);
+            bounce+=w*facing*min(neighbour*neighbour,vec3<f32>(.62));
         }
     }
     let fade=1.-smoothstep(32.,65.,c.z);
     let highlights=smoothstep(.36,.86,max(rgb.r,max(rgb.g,rgb.b)));
-    return rgb*(1.-fade*min(.35,visibility*.094)*(1.-.74*highlights)+fade*bounce*.051);
+    return rgb*(1.-fade*min(.35,visibility*.094)*(1.-.74*highlights)+fade*bounce*.106);
 }
 // PC clear-sky shafts. Integrate distant bright openings along the
 // projected solar ray. Uniform open sky contributes very little. Use the
@@ -173,7 +180,9 @@ fn scene_colour(uv:vec2<f32>,step:vec2<f32>)->vec3<f32>{
     let base=resolve_colour(uv,step);
     let clock=parameters.display_adjustment.w;
     if clock<=0. {return base;}
-    let rgb=contact_light(warp_uv(uv),base)+sun_shafts(warp_uv(uv));
+    let protection=smoothstep(.36,.81,max(base.r,max(base.g,base.b)));
+    let gain=mix(adapted.x,1.,protection);
+    let rgb=contact_light(warp_uv(uv),base)*gain+sun_shafts(warp_uv(uv));
     let solar=cos((clock-13.)*.26179939);
     let day=smoothstep(-.21,.28,solar);
     let dusk=1.-smoothstep(.02,.43,abs(solar));
