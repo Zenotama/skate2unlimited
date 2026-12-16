@@ -132,6 +132,8 @@ impl Frame {
         let mut rows = [[0.; 4]; 154];
         let mut cuts=0;
         rows[148..154].copy_from_slice(&self.pelvis_legs);
+        let waist=skate2_core::gore::split_height((self.separated[5][0][3].fract()*16.).round() as u8);
+        rows[147][3]=waist;
         if component=="Organ" {
             rows[135..147].copy_from_slice(&self.soft[20..]);
             rows[147][2]=1.;
@@ -139,8 +141,8 @@ impl Frame {
         // Publish each strip once on an actual torso/head skin palette.
         if view.cpu_rows.is_none() && matches!(view.effect,"cacstamp_face"|"cacstamp_cloth"|"cacstamp_skin"|"cacstamp_shift") {
             for (slot,part) in [(0,13),(1,23)] {
-                if self.soft_drawn[slot] || (slot==0 && self.soft[0][3]==0.)
-                    || (slot==1 && self.soft[20][3]<2. && self.soft[26][3]<2.) {continue;}
+                if (slot==1 && !matches!(component,"Rostral"|"Hair"|"Organ"|"Torso")) || self.soft_drawn[slot] || (slot==0 && self.soft[0][3]==0.)
+                    || (slot==1 && self.soft[20][3]<2. && self.soft[26][3]<2. && self.soft[16][3]!=3.) {continue;}
                 if let Some(index)=view.geometry.skin_palette.iter().position(|&n|
                     view.bone_names.get(usize::from(n)).is_some_and(|s|s.eq_ignore_ascii_case(JOINTS[part]))) {
                     rows[147][slot]=(index+1) as f32;
@@ -197,13 +199,18 @@ impl Frame {
                 }
             }
             if part==13 {
-                centre=[0.,1.011,0.012];
+                centre=[0.,waist,0.012];
                 dir=[0.,-1.,0.];
             }
             let style=(pose[0][3].fract()*16.).round();
             if style>0. {
                 // Keep the jaw clear and vary limb bevels about both axes.
-                let tilt=if part==0 {0.055} else if part==13 {0.10} else {0.32};
+                let tilt=if part==0 {0.} else if part==13 {0.19} else {0.32};
+                if matches!(part,3|4|7|8|16|17|20|21) {
+                    // Vary the plane along the bone as well as its bevel.
+                    let shift=(style-3.5)*if part<10 {0.012}else{0.019};
+                    centre=std::array::from_fn(|k|centre[k]+dir[k]*shift);
+                }
                 dir[0]+=tilt*(style*2.41).cos();
                 dir[2]+=tilt*(style*2.41).sin();
                 let len=dir.iter().map(|x|x*x).sum::<f32>().sqrt().max(0.001);

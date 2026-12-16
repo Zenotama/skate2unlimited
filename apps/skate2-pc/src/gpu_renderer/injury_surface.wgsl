@@ -49,15 +49,15 @@ fn wound_colour(base:vec3<f32>,p:vec3<f32>)->vec4<f32> {
         let xy=vec2<f32>(dot(d,right),dot(d,cross(axis,right)));
         let uv=xy*vec2<f32>(1.09,.92);
         let deep=skull.w>1.;
-        let size=select(.044,.064,deep);
+        let size=select(.044,.074,deep);
         let grain=sin(uv.x*717.+2.*sin(uv.y*389.))*cos(uv.y*541.-sin(uv.x*377.));
         let edge=length(uv)+.005*sin(uv.x*192.+sin(uv.y*71.))+.005*sin(uv.y*224.)+.002*grain;
         let side=smoothstep(-.003,.025,dot(d,axis))*(1.-smoothstep(.132,.17,length(d)));
         let split=abs(uv.x+.25*uv.y+.005*sin(uv.y*165.)+.001*grain);
         let crack=(1.-smoothstep(.001,.004,split))*(1.-smoothstep(size,size+.043,length(uv)));
         let raw=mix(vec3<f32>(.082,.002,.003),vec3<f32>(.43,.025,.013),.52+.39*grain);
-        let rim=1.-smoothstep(.001,.007,abs(edge-size*.73));
-        let torn=mix(raw,vec3<f32>(.82,.64,.42),rim*(.64+.33*grain));
+        let rim=1.-smoothstep(.002,.009,abs(edge-size*.68));
+        let torn=mix(raw,vec3<f32>(.82,.64,.42),rim*(.88+.12*grain));
         let fold=abs(sin(uv.x*316.+2.*sin(uv.y*125.+uv.x*83.))+sin(uv.y*247.+uv.x*69.)*.64);
         let inner=mix(vec3<f32>(.094,.004,.009),vec3<f32>(.61,.175,.14),smoothstep(.08,.87,fold));
         let core=select(raw,inner,deep && axis.y>-.3 && (axis.z<.85 || xy.y>.009));
@@ -107,6 +107,19 @@ fn fragment_vertex(vertex:u32,instance:u32)->Output {
 // The first ring follows the skin palette. The rest follows the recorded
 // particle chain so free ends do not slide with the camera during playback.
 fn soft_vertex(vertex:u32,instance:u32)->Output {
+    if instance>=704u {
+        let id=(instance-704u)/128u;
+        let node=stamp.injuries[131u+id].xyz;
+        let corner=select(vertex,3u-vertex,instance%2u==1u);
+        let t=f32(instance/16u%8u+corner/2u)/8.;
+        let a=f32(instance/2u%8u+corner%2u)*.78539816;
+        let n=vec3<f32>(cos(a)*sin(t*3.141593),cos(t*3.141593),sin(a)*sin(t*3.141593));
+        let seed=f32(id)*1.73;
+        let r=.018+.003*cos(seed)+.003*sin(5.*a+seed)*sin(13.*t);
+        let pos=node+n*r*vec3<f32>(1.23,.79,1.);
+        return Output(object.world_to_clip*vec4<f32>(pos,1.),vec4<f32>(a,t,seed,-9.),n,n,n,pos,
+            vec4<f32>(0.,0.,0.,1.),vec3<f32>(0.),0.);
+    }
     let optic=instance>=288u;
     let globe=instance>=448u;
     let segments=select(9u,select(5u,8u,globe),optic);
@@ -114,12 +127,19 @@ fn soft_vertex(vertex:u32,instance:u32)->Output {
     let side=index/(segments*16u);
     let base=select(115u+side*10u,135u+side*6u,optic);
     let slot=u32(select(stamp.injuries[147].x,stamp.injuries[147].y,optic))-1u;
-    let rest=select(vec3<f32>(select(-.034,.034,side==1u),1.011,.012),eye_centre(side==1u),optic);
-    let home=skin_world((rest-vec3<f32>(0.,.8,0.))*.5,vec4<u32>(255u,0u,0u,0u),vec4<u32>(slot)).xyz;
+    let rest=select(vec3<f32>(select(-.034,.034,side==1u),stamp.injuries[147].w,.012),eye_centre(side==1u),optic);
+    var home=skin_world((rest-vec3<f32>(0.,.8,0.))*.5,vec4<u32>(255u,0u,0u,0u),vec4<u32>(slot)).xyz;
+    if optic {
+        for(var j=0u;j<u32(stamp.injuries[0].z);j++){
+            let cut=26u+5u*j;
+            if stamp.injuries[cut+2u].w==1. {home=debris_world(rest,cut).xyz;break;}
+        }
+    }
     let corner=select(vertex,3u-vertex,index%2u==1u);
     let ring=index/16u%segments+corner/2u;
     let theta=f32(index/2u%8u+corner%2u)*.78539816;
-    let t=f32(ring)/f32(segments);
+    let last=select(segments,5u,!optic && side==1u && stamp.injuries[131].w!=2.);
+    let t=f32(ring)/f32(last);
     let seed=f32(side)*3.8;
     var pos=home;
     var n=vec3<f32>(0.,1.,0.);
@@ -132,7 +152,7 @@ fn soft_vertex(vertex:u32,instance:u32)->Output {
         let correction=select(1.-smoothstep(0.,.54,t),1.,optic);
         let centre=stamp.injuries[base+ring].xyz+shift*correction;
         let a=stamp.injuries[base+max(1u,ring)-1u].xyz;
-        let b=stamp.injuries[base+min(segments,ring+1u)].xyz;
+        let b=stamp.injuries[base+min(last,ring+1u)].xyz;
         let axis=normalize(b-a+vec3<f32>(0.,.00001,.00001));
         let u=normalize(cross(axis,select(vec3<f32>(0.,1.,0.),vec3<f32>(1.,0.,0.),abs(axis.y)>.87)));
         n=u*cos(theta)+cross(axis,u)*sin(theta);
@@ -171,7 +191,10 @@ fn fragment_colour(input:Output)->vec4<f32> {
         let vein=smoothstep(.92,.999,fibre);
         let body=mix(vec3<f32>(.17,.009,.014),vec3<f32>(.57,.098,.083),.45+.21*cos(3.*a+15.*t)+.16*sin(t*79.));
         let tissue=select(body,vec3<f32>(.62,.27,.19),input.uv.w< -6.5);
-        let base=select(tissue,vec3<f32>(.79,.63,.53),input.uv.w< -7.5);
+        var base=select(tissue,vec3<f32>(.79,.63,.53),input.uv.w< -7.5);
+        if input.uv.w< -8.5 {
+            base=mix(vec3<f32>(.11,.005,.014),vec3<f32>(.68,.22,.17),smoothstep(.05,.69,abs(fibre)));
+        }
         let light=max(0.,dot(n,normalize(vec3<f32>(.36,.86,.28))));
         let shade=mix(base,vec3<f32>(.19,.003,.008),.58*vein)*(.48+.57*light)+vec3<f32>(.38)*pow(light,24.);
         return vec4<f32>(cas_tone(shade*stamp.material[0].y,input.fog),object.color.a);

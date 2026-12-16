@@ -155,19 +155,13 @@ fn fit_pants(source:vec3<f32>,uv:vec2<f32>)->vec3<f32> {
     }
     var bind=fit_outer(source);
     if stamp.injuries[50].w>0. {
-        let hit=stamp.injuries[50];
-        let axis=hit.xyz;
-        let rel=source-vec3<f32>(0.,1.636,.007);
-        let depth=dot(rel,axis);
-        let off=rel-axis*depth;
-        let band=smoothstep(1.497,1.556,source.y)*(1.-smoothstep(1.755,1.826,source.y));
-        let dent=(1.-smoothstep(.023,.112,length(off)))*smoothstep(.004,.105,depth)*band;
-        let eye=select(-1.,1.,axis.x>=0.);
-        if stamp.injuries[147].z==1. {return source;}
-        {
-            let shift=vec3<f32>(eye*.012,-.017,.004);
-            bind+=(shift-axis*select(.039,.066,hit.w>=2.))*dent;
+        if stamp.injuries[147].z==1. {
+            // Translate each globe rigidly with its socket, including an
+            // uninjured eye on the edge of a neighbouring impact.
+            let right=source.x>0.;
+            return source+socket_shift(right);
         }
+        bind+=skull_offset(source);
     }
     let mode=stamp.custom[20].w;
     let x=abs(source.x);
@@ -374,8 +368,23 @@ fn elbow_sample(base:u32,i:u32)->f32 {
     let analytic=smoothstep(-.065,.068,f32(i)*.03-.105);
     return select(analytic,mix(analytic,clamp(val-1.,0.,1.),.8),val>=1.);
 }
+fn skull_offset(source:vec3<f32>)->vec3<f32> {
+    let hit=stamp.injuries[50];
+    if hit.w<=0. {return vec3<f32>(0.);}
+    let rel=source-vec3<f32>(0.,1.636,.007);
+    let depth=dot(rel,hit.xyz);
+    let off=rel-hit.xyz*depth;
+    let band=smoothstep(1.497,1.556,source.y)*(1.-smoothstep(1.755,1.826,source.y));
+    let dent=(1.-smoothstep(.023,.112,length(off)))*smoothstep(.004,.105,depth)*band;
+    let split=select(0.,.007*sin(off.x*247.+off.z*149.+off.y*311.),hit.w>=2.);
+    return (vec3<f32>(select(-.012,.012,hit.x>=0.),-.017,.004)-hit.xyz*(select(.039,.066,hit.w>=2.)+split))*dent;
+}
+fn socket_shift(right:bool)->vec3<f32> {
+    // Sample the eyelid surface, not the recessed centre of the eyeball.
+    return skull_offset(vec3<f32>(select(-.031,.031,right),1.648,.089));
+}
 fn eye_centre(right:bool)->vec3<f32> {
-    return vec3<f32>(select(-.031,.031,right),1.648,.075);
+    return vec3<f32>(select(-.031,.031,right),1.648,.075)+socket_shift(right);
 }
 fn loose_eye(root:vec3<f32>,base:u32)->vec3<f32> {
     let tip=stamp.injuries[base+5u].xyz;
@@ -389,7 +398,7 @@ fn fitted_world(position:vec3<f32>,bind:vec3<f32>,fit:vec3<f32>,
     if stamp.injuries[147].z==1. {
         let base=select(135u,141u,bind.x>0.);
         let mode=stamp.injuries[base].w;
-        if mode==1. {return skin_world(local+vec3<f32>(0.,0.,.006),weights,indices);}
+        if mode==1. {return skin_world(local+vec3<f32>(0.,0.,.0025),weights,indices);}
         if mode>=2. {
             let centre=eye_centre(bind.x>0.);
             let home=skin_world((centre-vec3<f32>(0.,.8,0.))*.5,weights,indices);
@@ -509,12 +518,12 @@ fn loose_leg_basis(down:vec3<f32>,lateral:vec3<f32>)->mat3x3<f32> {
     let z=normalize(cross(lateral,y)+vec3<f32>(0.,0.,.000001));
     return mat3x3<f32>(cross(y,z),y,z);
 }
-fn loose_pelvis(p:vec3<f32>,root:vec3<f32>)->vec3<f32> {
+fn loose_pelvis(p:vec3<f32>,root:vec3<f32>,pivot:vec3<f32>)->vec3<f32> {
     let left=stamp.injuries[148].xyz;
     let right=stamp.injuries[151].xyz;
     let lateral=normalize(left-right);
     let pelvis=loose_leg_basis(.5*(left+right)-root,lateral);
-    let centre=root+pelvis*(p-vec3<f32>(0.,1.011,.012));
+    let centre=root+pelvis*(p-pivot);
     let start=select(151u,148u,p.x>0.);
     let hip=stamp.injuries[start].xyz;
     let knee=stamp.injuries[start+1u].xyz;
@@ -533,7 +542,7 @@ fn loose_pelvis(p:vec3<f32>,root:vec3<f32>)->vec3<f32> {
 }
 fn debris_world(p:vec3<f32>,base:u32)->vec4<f32> {
     if stamp.injuries[base+2u].w==14. && stamp.injuries[148].w>0. {
-        return vec4<f32>(loose_pelvis(p,stamp.injuries[base+2u].xyz),1.);
+        return vec4<f32>(loose_pelvis(p,stamp.injuries[base+2u].xyz,stamp.injuries[base].xyz),1.);
     }
     return vec4<f32>(stamp.injuries[base+2u].xyz+debris_rotation(base)*(p-stamp.injuries[base].xyz),1.);
 }
@@ -609,6 +618,16 @@ fn deck_piece(original:vec4<f32>,bind:vec3<f32>,uv:vec2<f32>,piece:u32,weights:v
         var base=26u;
         if stamp.injuries[base+1u].w==2. {
             if piece==0u {return DeckPiece(vec4<f32>(0.,0.,0.,1.),-1.);}
+            if stamp.injuries[147].z==1. {
+                let row=select(135u,141u,bind.x>0.);
+                let mode=stamp.injuries[row].w;
+                if mode>=2. {
+                    let centre=eye_centre(bind.x>0.);
+                    let home=debris_world(centre,base).xyz;
+                    return DeckPiece(vec4<f32>(loose_eye(home,row)+debris_rotation(base)*(bind-centre),1.),1.);
+                }
+                if mode==1. {return DeckPiece(debris_world(bind+vec3<f32>(0.,0.,.005),base),1.);}
+            }
             return DeckPiece(debris_world(bind,base),1.);
         }
         var d=cut_distance(bind,base);

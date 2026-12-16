@@ -747,7 +747,7 @@ fn surface_vertex(position:vec3<f32>,uv:vec2<f32>,stored_weights:vec4<u32>,store
         n_world=basis*binormal;
     }
     return Output(object.world_to_clip*world,vec4<f32>(sock_uv(uv),0.,0.),t_world,n_world,cross(t_world,n_world),world.xyz,
-        palette.living_world[3]*amount+vec4<f32>(0.,0.,0.,1.),fitted,fracture);
+        palette.living_world[3]*amount+vec4<f32>(0.,0.,0.,1.),select(fitted,bind,stamp.injuries[50].w>0. && bind.y>1.50),fracture);
 }
 
 fn iris_finish(rgb:vec3<f32>,uv:vec2<f32>,x:f32)->vec3<f32> {

@@ -778,16 +778,39 @@ impl LiveSkatingView {
             crate::weather_splashes::publish_actor(shadow.0, shadow.1, visual.local_skater_feet, visual.simulation_tick, replay.is_some());
         }
         let black_fades = self.black_fades;
+        // Gate archived effects at presentation too. Never mutate the
+        // captured samples when the viewer changes their preferences.
+        use skate2_core::gore::Setting as G;
+        let prefs=skate2_core::gore::current();
+        let mut injuries=visual.injuries;
+        let mut soft=visual.soft;
+        let mut headwear=visual.headwear;
+        let mut separated=visual.separated;
+        if !prefs.on(G::Blood) {
+            let skull=injuries[23];
+            injuries=[0;25];
+            if skull>=7 {injuries[23]=skull;}
+        }
+        if !prefs.on(G::Head) {injuries[23]=0;}
+        if !prefs.on(G::Hats) {headwear[0]=Default::default();}
+        if !prefs.on(G::Glasses) {headwear[1]=Default::default();}
+        if !prefs.on(G::Dismember) {separated=Default::default();}
+        if !prefs.on(G::Split) {separated[5]=Default::default();}
+        if !prefs.on(G::Eyes) {soft[20..].fill([0.;4]);}
+        if !prefs.on(G::Tissue) {soft[..20].fill([0.;4]);}
+        if !prefs.on(G::Split) {
+            soft[..16].fill([0.;4]);
+            if soft[16][3]!=3. {soft[16..20].fill([0.;4]);}
+        }
+        if !prefs.on(G::Head) && soft[16][3]==3. {soft[16..20].fill([0.;4]);}
         self.retained = Some(RetainedFrame {
             simulation_tick: visual.simulation_tick,
-            injuries: visual.injuries,
-            headwear: visual.headwear,
-            footwear: visual.footwear,
-            separated: visual.separated,
+            injuries, headwear, separated,
+            footwear: if prefs.on(G::Shoes) {visual.footwear} else {Default::default()},
             pelvis_legs:visual.pelvis_legs,
-            soft:visual.soft,
-            spray:visual.spray,
-            blood: visual.blood,
+            soft,
+            spray: if prefs.on(G::Blood) {visual.spray} else {Default::default()},
+            blood: if prefs.on(G::Blood) {visual.blood} else {[[0.;4];384]},
             deck_break: visual.deck_break,
             hom_visual: visual.hom_visual,
             traffic_light_status: visual.traffic_light_status,
