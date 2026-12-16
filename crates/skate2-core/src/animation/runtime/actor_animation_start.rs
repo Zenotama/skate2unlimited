@@ -127,6 +127,7 @@ impl ActorConstruction {
         animation
             .try_initialize_body(inputs, source)
             .map_err(Error::Body)?;
+        animation.set_local_style(player==0 && id==u64::MAX);
         start.body_returned = true;
         animation
             .try_initialize_hand(false, lookup(source, b"SkaterLeftHand", 0)?)

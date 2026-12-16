@@ -370,7 +370,9 @@ fn try_continuous<N: ReckoningNumeric, C: ActionInputFillCvars, S: ActionInputIn
     };
     let left_abs = left_angle.abs();
     let gesture_allowed = !r.left_bumper && !r.right_bumper;
-    let gesture_up = gesture_allowed && rising(p.dpad_up, r.dpad_up);
+    let burst = r.left_stick_in && r.right_stick_in && r.dpad_up;
+    let burst_edge = burst && !(p.left_stick_in && p.right_stick_in && p.dpad_up);
+    let gesture_up = gesture_allowed && !burst && rising(p.dpad_up, r.dpad_up);
     let gesture_down = gesture_allowed && rising(p.dpad_down, r.dpad_down);
     let gesture_left = gesture_allowed && rising(p.dpad_left, r.dpad_left);
     let gesture_right = gesture_allowed && rising(p.dpad_right, r.dpad_right);
@@ -395,7 +397,7 @@ fn try_continuous<N: ReckoningNumeric, C: ActionInputFillCvars, S: ActionInputIn
     cvars
         .capture_boolean(UseTriggersForExplicitWipeout)
         .map_err(Cvar)?;
-    let wipeout = if cvars.boolean(UseTriggersForExplicitWipeout).map_err(Cvar)? {
+    let wipeout = burst_edge || if cvars.boolean(UseTriggersForExplicitWipeout).map_err(Cvar)? {
         left_full
             && right_full
             && r.left_stick_in
@@ -632,6 +634,8 @@ fn try_continuous<N: ReckoningNumeric, C: ActionInputFillCvars, S: ActionInputIn
         (gesture_left, "GestureLeft", 1.0),
         (gesture_right, "GestureRight", 1.0),
         (gesture_up, "GestureUp", 1.0),
+        (rising(p.left_stick_in,r.left_stick_in) && !r.right_stick_in && !left_air
+            && !right_air && gesture_allowed && !wipeout, "PCPlayIdle", 1.0),
         (left_full, "LeftGroundGrab", 1.0),
         (right_full, "RightGroundGrab", 1.0),
         (left_air, "LeftAirGrab", 1.0),

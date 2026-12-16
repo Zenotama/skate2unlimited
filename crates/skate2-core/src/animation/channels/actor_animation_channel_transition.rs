@@ -342,7 +342,7 @@ impl<K, W> ActorAnimationConstruction<K, W> {
             .as_ref()
             .ok_or(E::MissingOwner("construction map"))?
             .construction_map;
-        let map = map.slots[..map.len]
+        let mut map = map.slots[..map.len]
             .iter()
             .map(|e| {
                 e.as_ref()
@@ -350,6 +350,7 @@ impl<K, W> ActorAnimationConstruction<K, W> {
                     .ok_or(E::MissingOwner("construction map entry"))
             })
             .collect::<Result<Vec<_>, _>>()?;
+        crate::unlimited_animations::trick_styles::mark(&mut map,self.base.as_ref().is_some_and(|b|b.local_style));
         let playback = initialized
             .playback
             .as_ref()

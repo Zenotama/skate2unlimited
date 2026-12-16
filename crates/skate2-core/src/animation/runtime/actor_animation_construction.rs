@@ -382,6 +382,7 @@ pub(crate) struct ActorAnimatableBase {
     pub(crate) base_animation: AnimationPointerState,
     pub(crate) body_root: Option<blend_anim::BodyAnimationReference>,
     pub(crate) attributes_pool: AnimationPointerState,
+    pub(crate) local_style:bool,
     pub(crate) construction_map: AnimationFixedStorage<(FastString30, FastString30), 6>,
     pub(crate) tree_store: AnimationTreeStore,
     pub(crate) transition_store: AnimationTransitionStore,
@@ -420,6 +421,7 @@ impl ActorAnimatableBase {
             base_animation: Null,
             body_root: None,
             attributes_pool: Null,
+            local_style:false,
             construction_map: AnimationFixedStorage::empty(),
             tree_store: AnimationTreeStore::new(),
             transition_store: AnimationTransitionStore::new(),
@@ -1272,3 +1274,10 @@ mod blend_space_dispatch;
 pub(crate) mod locomotion_turn;
 #[path = "../../session/edit_skater_player_attributes.rs"]
 pub(crate) mod edit_skater_attributes;
+
+
+impl<K,W> ActorAnimationConstruction<K,W>{
+    pub(crate) fn set_local_style(&mut self,local:bool){
+        if let Some(base)=&mut self.base{base.local_style=local;}
+    }
+}

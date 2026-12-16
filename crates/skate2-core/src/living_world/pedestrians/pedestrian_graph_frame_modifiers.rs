@@ -201,7 +201,14 @@ impl FrameServices<'_>{
     /// Refresh precedes GetLocal's null gate. NPC traversal follows manager order.
     pub(crate) fn evaluate_skater_modifier(&mut self,entity:&mut Entity)->Result<(),String>{
         if !entity.navigation_modifiers.as_ref().ok_or("navigation modifiers absent")?.skater.enabled{return Ok(());}
-        let tuning=self.cvars.try_pedestrian_skater_avoidance_tuning().map_err(|e|format!("skater avoidance tuning: {e:?}"))?;
+        let mut tuning=self.cvars.try_pedestrian_skater_avoidance_tuning().map_err(|e|format!("skater avoidance tuning: {e:?}"))?;
+        if crate::realistic::world() {
+            tuning.predict_time *= 1.35;
+            tuning.outer_radius *= 1.20;
+            tuning.influence_radius *= 1.20;
+            tuning.large_avoid_distance *= 1.12;
+            tuning.avoid_npc_skaters = true;
+        }
         entity.navigation_modifiers.as_mut().unwrap().skater.refresh_tuning(&tuning);
         let local_index=self.world.local_skater_identity.as_ref().ok_or("avoidance SkaterManager absent")?
             .try_local_index().map_err(|e|e.to_string())?;

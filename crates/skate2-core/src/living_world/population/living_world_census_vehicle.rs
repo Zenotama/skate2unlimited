@@ -223,6 +223,9 @@ impl VehicleCensusFrame<'_> {
                 .max_vehicles
                 .ok_or(E::MissingOwner("CensusMan frame-saver vehicle allowance"))?
         };
+        let limit = if force_spawn || !allow_culling { limit } else {
+            crate::ui::world_clock::ambient_limit(limit, true)
+        };
         if limit <= 0 {
             return Ok(None);
         }

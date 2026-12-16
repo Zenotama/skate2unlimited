@@ -967,6 +967,10 @@ impl SelectedPlayerTick {
                     .collect();
                 player.set_shove_skaters(targets);
             }
+            let (injuries, passive) = local_actor.cached_physical_allocation().ok().and_then(|p| {
+                p.owner().phys_out().lock().ok().map(|out| (out.bail_injuries(),out.passive_bail))
+            }).unwrap_or_default();
+            player.set_bail_injuries(injuries,passive);
             player.advance(world, ground, request.dt, self.raw_controller).map_err(E::Skate3)?;
             // The Actor's side of the source tick (its reset reply, then PostUpdate's breadcrumb
             // Update) with this world's network and living-world services; the Actor's manager

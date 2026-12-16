@@ -613,7 +613,7 @@ impl<K, W> ActorAnimationConstruction<K, W> {
                         ],
                     )?;
                     self.update_attribute("YSpeed", metrics.vertical_speed, stage)?;
-                    self.update_attribute("ZSpeed", metrics.forward_speed, stage)?;
+                    self.update_attribute("ZSpeed", crate::unlimited_animations::stride_blend(metrics.forward_speed), stage)?;
                     let old = action;
                     if action == 1 {
                         projected_action = 1;

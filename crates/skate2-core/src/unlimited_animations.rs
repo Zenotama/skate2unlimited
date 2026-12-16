@@ -8,6 +8,7 @@ use std::{
 use skate2_formats::{andale::{AndaleDatabase, PackedFastString}, mount::MountedBig};
 
 mod banks;
+pub(crate) mod trick_styles;
 pub(crate) mod face_preview;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -41,11 +42,11 @@ static MERGED: [OnceLock<Option<Vec<u8>>>; BANKS.len()] = [const { OnceLock::new
 static ALIASES: OnceLock<banks::OffboardAliases> = OnceLock::new();
 static PED_TAUNT: OnceLock<Option<Vec<u8>>> = OnceLock::new();
 
-fn settings_root() -> PathBuf {
+pub(crate) fn settings_root() -> PathBuf {
     std::env::var_os("SKATE2_SAVE_ROOT").map_or_else(|| PathBuf::from("saves"), PathBuf::from)
 }
 
-fn write_settings(name: &str, value: &str) -> io::Result<()> {
+pub(crate) fn write_settings(name: &str, value: &str) -> io::Result<()> {
     let root = settings_root();
     fs::create_dir_all(&root)?;
     let path = root.join(name);
@@ -100,13 +101,6 @@ pub(crate) fn offboard_enabled() -> bool {
     installed() && settings().load(Relaxed) & OFFBOARD != 0
 }
 
-pub(crate) fn toggle_offboard() -> io::Result<()> {
-    let next = settings().load(Relaxed) ^ OFFBOARD;
-    write_settings(OFFBOARD_SETTINGS, if next & OFFBOARD == 0 { "0\n" } else { "1\n" })?;
-    settings().store(next, Relaxed);
-    Ok(())
-}
-
 pub(crate) fn push_styles() -> [u8; 2] {
     let text = fs::read_to_string(settings_root().join(PUSH_SETTINGS)).unwrap_or_default();
     let mut fields = text.split_ascii_whitespace().map(|s| s.parse::<u8>().ok().filter(|s| usize::from(*s) < STYLES.len()).unwrap_or(0));
@@ -131,11 +125,11 @@ pub(crate) fn pro_style_name(style: u32) -> Option<&'static [u8]> {
 }
 
 pub(crate) fn displayed_push_style(stored: u32, selected: u8) -> usize {
-    match style(stored, selected) {
-        0 | 2 => 9,
-        1 => 6,
-        value => value,
-    }
+    style(stored,selected)
+}
+
+pub(crate) fn preview_style(stored:u32,selected:u8)->usize{
+    match style(stored,selected){ 0|2=>9,1=>6,id=>id }
 }
 
 pub(crate) fn push_style_label(stored: u32, selected: u8) -> &'static str {
@@ -143,8 +137,58 @@ pub(crate) fn push_style_label(stored: u32, selected: u8) -> &'static str {
 }
 
 pub(crate) fn step_push_style(stored: u32, selected: u8, forward: bool) -> u8 {
-    let index = displayed_push_style(stored, selected) - 3;
-    3 + ((index + if forward { 1 } else { 6 }) % 7) as u8
+    let index = displayed_push_style(stored, selected);
+    ((index+if forward{1}else{STYLES.len()-1})%STYLES.len()) as u8
+}
+
+const MOTION_FILE:&str="skate2-movement.txt";
+fn motion_bits()->&'static AtomicU8{
+    static VALUE:OnceLock<AtomicU8>=OnceLock::new();
+    VALUE.get_or_init(||AtomicU8::new(fs::read_to_string(settings_root().join(MOTION_FILE)).ok()
+        .and_then(|s|s.trim().parse().ok()).unwrap_or(0)))
+}
+pub(crate) fn movement(row:crate::ui::edit_skater::EditSkaterOption)->u8{
+    use crate::ui::edit_skater::EditSkaterOption as O;
+    match row{O::WalkBank=>1,O::RunBank=>2,O::RestBank=>4,_=>0}
+}
+// Keep the original three settings bits as the low bit of each choice.
+pub(crate) fn preview_motion(row:crate::ui::edit_skater::EditSkaterOption)->Option<usize>{
+    let mask=movement(row);
+    let base=match mask {1=>10,2=>13,4=>16,_=>return None};
+    Some(base+motion_index(motion_bits().load(Relaxed),mask)%3)
+}
+fn motion_index(bits:u8, mask:u8)->usize {
+    usize::from(bits & mask != 0) + 2 * usize::from(bits & (mask<<3) != 0)
+}
+pub(crate) fn motion_label(mask:u8)->&'static str {
+    let names=match mask {
+        1=>["#Standard","#Easy","#Brisk"],
+        2=>["#Standard","#Athletic","#Jog"],
+        _=>["#Standard","#Relaxed","#Restless"],
+    };
+    names[motion_index(motion_bits().load(Relaxed),mask)%3]
+}
+pub(crate) fn cycle_motion(mask:u8,forward:bool)->io::Result<()>{
+    let old=motion_bits().load(Relaxed);
+    let next=(motion_index(old,mask)+if forward{1}else{2})%3;
+    let bits=(old & !(mask | (mask<<3))) | [0,mask,mask<<3][next];
+    write_settings(MOTION_FILE,&bits.to_string())?;
+    motion_bits().store(bits,Relaxed);
+    Ok(())
+}
+
+pub(crate) fn idle_rate()->f32 {
+    [1.,0.72,1.22][motion_index(motion_bits().load(Relaxed),4)%3]
+}
+
+// Blend existing slow, run and sprint cycles without changing player velocity.
+pub(crate) fn stride_blend(speed:f32)->f32{
+    let bits=motion_bits().load(Relaxed);
+    if bits & 0b011011 == 0 {return speed}
+    let t=((speed.abs()-1.7)/1.4).clamp(0.,1.);
+    let slow=[1.,0.76,1.18][motion_index(bits,1)%3];
+    let fast=[1.,1.19,0.84][motion_index(bits,2)%3];
+    speed*(slow+(fast-slow)*t*t*(3.-2.*t))
 }
 
 pub(crate) fn fixed_face_frame(maximum: usize, id: u32) -> u32 {
@@ -159,11 +203,43 @@ pub(crate) fn stream_face_limit(maximum: usize) -> usize {
     }
 }
 
-pub(crate) fn offboard_alias(name: &PackedFastString<6>) -> Option<PackedFastString<6>> {
-    if !offboard_enabled() {
+// 0 inherits the existing Beta Off-Board setting. Explicit overrides belong to the local skater.
+fn mount_choices()-> &'static AtomicU8 {
+    static BITS: OnceLock<AtomicU8> = OnceLock::new();
+    BITS.get_or_init(||AtomicU8::new(fs::read_to_string(settings_root().join("skate2-mounts.txt"))
+        .ok().and_then(|v|v.trim().parse().ok()).unwrap_or(0)))
+}
+fn mount_index(air:bool)->u8 {
+    ((mount_choices().load(Relaxed) >> (2*u8::from(air))) & 3).min(2)
+}
+pub(crate) fn mount_beta(air:bool)->bool {
+    match mount_index(air) {1=>false,2=>true,_=>offboard_enabled()}
+}
+pub(crate) fn mount_label(air:bool)-> &'static str {
+    match mount_index(air) {1=>"#Retail",2=>"#October",_ if offboard_enabled()=>"#Auto (October)",_=>"#Auto (Retail)"}
+}
+pub(crate) fn step_mount(air:bool, forward:bool)->io::Result<()>{
+    let shift=2*u8::from(air);
+    let next=(mount_index(air)+if forward{1}else{2})%3;
+    let bits=(mount_choices().load(Relaxed)&!(3<<shift))|(next<<shift);
+    write_settings("skate2-mounts.txt",&bits.to_string())?;
+    mount_choices().store(bits,Relaxed);
+    Ok(())
+}
+pub(crate) fn offboard_alias(name: &PackedFastString<6>,local:bool) -> Option<PackedFastString<6>> {
+    let aliases=ALIASES.get()?;
+    let words=*aliases.get(&name.words)?;
+    let beta=if local {
+        match name.decode().ok()?.as_str() {
+            "ofb_mount_run_0_from_rf"|"ofb_mount_run_0_from_lf"=>mount_beta(false),
+            "ofb_mount_air_jlf_bs"|"ofb_mount_air_jrf_bs"=>mount_beta(true),
+            _=>offboard_enabled()
+        }
+    } else {offboard_enabled()};
+    if !beta {
         return None;
     }
-    Some(PackedFastString { words: *ALIASES.get()?.get(&name.words)? })
+    Some(PackedFastString { words })
 }
 
 fn merge(pack: &MountedBig, path: &str, stock: &[u8], bank: usize) -> Result<Vec<u8>> {

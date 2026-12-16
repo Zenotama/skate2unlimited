@@ -14,6 +14,7 @@ pub struct VehicleAnimation {
     skeleton: AnimationSkeleton,
     bind: Vec<AndaleSqt>,
     ordered: [usize; 8],
+    pub wheel_centres: [[f32; 3]; 4],
     pub palette: CharacterPalette,
 }
 impl VehicleAnimation {
@@ -69,6 +70,7 @@ impl VehicleAnimation {
             skeleton,
             bind,
             ordered,
+            wheel_centres: [[0.0; 3]; 4],
             palette: CharacterPalette::with_default_bone(
                 scene,
                 &CharacterHierarchy {
@@ -109,6 +111,10 @@ impl VehicleAnimation {
                 .collect(),
         };
         let global = self.skeleton.global_matrices(&pose)?;
+        self.wheel_centres = std::array::from_fn(|index| {
+            let matrix = compose_pose_matrix(world, global[self.ordered[index + 2]]);
+            [matrix[12], matrix[13], matrix[14]]
+        });
         let skin = global
             .into_iter()
             .zip(self.palette.skinning().hierarchy_inverse_bind_pose.iter())

@@ -1118,6 +1118,17 @@ impl PathController {
             && !frame.context.in_front_end
             && let Some(local) = frame.context.local_player_position
         {
+            if crate::realistic::world() {
+                // Prefer connected authored lines with room for the next trick. Never
+                // bypass eligibility, heading or the normal path occupancy penalty.
+                let end = (index + 36).min(count);
+                let room = (end - index).max(0) as u32;
+                let has_event = (index + 1..end).any(|i| {
+                    let n = path::node(path, i);
+                    n.event_type != 0 || n.bit_flags & path::NODE_AIRBORNE != 0
+                });
+                score = score.saturating_add((36 - room) * 10 + if has_event { 0 } else { 145 });
+            }
             let squared = path::min_dist_squared_approx(path, vmx::xyz(local), index);
             let distance = vmx::sqrt_guarded(squared);
             let term = ((distance * 30.0) as i64 as u32).min(1500);

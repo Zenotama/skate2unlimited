@@ -23,6 +23,7 @@ pub struct SelectedVehicleVisual {
     /// The wheels and lights of the vehicle's own record, as a presentation entity
     /// created with it takes them.
     pub wheels: VehicleWheels,
+    pub wheel_radius: f32,
     pub colours: [[f32; 4]; 2],
     pub irradiance: [[f32; 4]; 9],
     pub opacity_parameters: crate::LivingWorldOpacityParameters,
@@ -145,6 +146,7 @@ pub(crate) fn vehicle_visuals(
             pose_name: std::str::from_utf8(name.bytes()).map_err(error)?.to_owned(),
             transform,
             wheels,
+            wheel_radius: v.wheels.radius,
             colours,
             irradiance,
             opacity_parameters: crate::LivingWorldOpacityParameters::try_read(&model)

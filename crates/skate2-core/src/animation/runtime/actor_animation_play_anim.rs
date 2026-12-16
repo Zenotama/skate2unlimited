@@ -448,7 +448,7 @@ impl<K, W> ActorAnimationConstruction<K, W> {
             .ok_or(E::MissingOwner("body animation pool"))?
             .runtime;
         pool.clear();
-        let map = base.construction_map.slots[..base.construction_map.len]
+        let mut map = base.construction_map.slots[..base.construction_map.len]
             .iter()
             .map(|entry| {
                 entry
@@ -457,6 +457,7 @@ impl<K, W> ActorAnimationConstruction<K, W> {
                     .ok_or(E::MissingOwner("construction map entry"))
             })
             .collect::<Result<Vec<_>, _>>()?;
+        crate::unlimited_animations::trick_styles::mark(&mut map,base.local_style);
         let playback = initialized
             .playback
             .as_ref()

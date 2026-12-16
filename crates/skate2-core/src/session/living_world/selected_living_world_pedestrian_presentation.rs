@@ -232,6 +232,8 @@ impl super::super::SelectedRecipeFrame<'_>{
 pub struct SelectedPedestrianVisual {
     pub spawn_opacity:f32,
     pub entity_id:u32,
+    pub(crate) foot_contacts: u8,
+    pub guard_forward: Option<[f32; 3]>,
     pub recipe_id:u64,
     /// `cLivingWorldPresEntity::mModelAttribs`' `livingworld_models` collection.
     pub model_key:u64,
@@ -283,6 +285,31 @@ impl PedestrianPlacement {
     }
 }
 impl SelectedPedestrianVisual {
+    /// Shoe positions from the pedestrian animation's planted-feet flags.
+    pub fn planted_feet(&self) -> [Option<crate::SnowSole>; 2] {
+        if self.foot_contacts & 0x30 == 0 {
+            return [None; 2];
+        }
+        let Some(pose) = self.pose.as_deref() else { return [None; 2] };
+        let Ok(palette) = self.palette.try_lock() else { return [None; 2] };
+        let inverse = &palette.skinning().hierarchy_inverse_bind_pose;
+        let world = glam::Mat4::from_cols_array(&self.transform);
+        let world_bone = |name: &str| {
+            let index = self.hierarchy.bone_names.iter().position(|bone| bone.eq_ignore_ascii_case(name))?;
+            let bind = glam::Vec3::from_array(crate::board_size::bind_origin(inverse.get(index)?)?);
+            let skin = glam::Mat4::from_cols_array(pose.get(index)?);
+            Some(world.transform_point3(skin.transform_point3(bind)))
+        };
+        [(0x20, "LeftFoot", "LeftToeBase"), (0x10, "RightFoot", "RightToeBase")].map(|(flag, ankle, toe)| {
+            if self.foot_contacts & flag == 0 { return None; }
+            let ankle = world_bone(ankle)?;
+            let toe = world_bone(toe)?;
+            let foot = toe - ankle;
+            let length = (1.9 * foot.length()).clamp(0.19, 0.36);
+            crate::SnowSole::new(toe, foot, length, length * 0.36, -length * 0.24)
+        })
+    }
+
     /// Each frame owns its immutable synchronized pose. Only one playback
     /// palette per living pedestrian is needed; copying all of its per-mesh
     /// matrices, packed matrices and GPU rows every tick multiplies the archive.
@@ -328,9 +355,17 @@ impl SelectedPedestrianVisual {
     pub fn select_geometry_lod(&self,camera:[f32;3],placement:&PedestrianPlacement)->Result<u8,String>{
         let mut palette=self.palette.lock().map_err(|_|"pedestrian LOD palette lock")?;
         let position=placement.position;
+        // Switch to coarser pedestrians a little farther away. Give the
+        // current LOD a dead band so camera sway cannot flap between meshes.
+        let current=palette.skinning().lod_level;
+        let mut thresholds=self.geometry_lod_squared;
+        for (i,distance) in thresholds.iter_mut().enumerate() {
+            let range=if i>=usize::from(current) {1.22} else {1.10};
+            *distance*=range*range;
+        }
         let lod=palette.scene().distance_lod(
             [position[0],position[1],position[2],1.],
-            [camera[0],camera[1],camera[2],1.],self.geometry_lod_squared).map_err(|e|e.to_string())?;
+            [camera[0],camera[1],camera[2],1.],thresholds).map_err(|e|e.to_string())?;
         if palette.skinning().lod_level!=lod {
             let matrices=self.pose.as_deref().ok_or("pedestrian LOD pose before Sync")?;
             palette.select_pedestrian_lod(&self.hierarchy,lod).map_err(|e|e.to_string())?;
@@ -389,7 +424,7 @@ pub(crate) fn no_sim_visual(id:u32,recipe_id:u64,model_key:u64,palette:&Arc<Mute
     let transform=[1.,0.,0.,0.,0.,1.,0.,0.,0.,0.,1.,0.,0.,0.,0.,1.];
     let placement=PedestrianPlacement::new(transform,local_bounds);
     let model=vault.instance(0x70f2_41a7_4e74_0a66,model_key);
-    Ok(SelectedPedestrianVisual{entity_id:id,recipe_id,model_key,spawn_opacity:0.,
+    Ok(SelectedPedestrianVisual{entity_id:id,recipe_id,model_key,spawn_opacity:0.,foot_contacts:0,guard_forward:None,
         palette:Arc::clone(palette),colours,irradiance,material_lod_distance:distances[0],
         geometry_lod_squared:distances.map(|value|value*value),hierarchy:Arc::clone(hierarchy),
         pose:pose.matrices().map_err(|e|format!("crowd pose: {e:?}"))?.map(Arc::from),transform,
@@ -453,6 +488,8 @@ pub(crate) fn pedestrian_visuals(world:&PhysicalAssemblyWorld,
             presentation.pose.matrices().map_err(|e|format!("pedestrian LOD pose: {e:?}"))?.map(Arc::from)
         };
         visuals.push(SelectedPedestrianVisual{entity_id:id,recipe_id:core.recipe_id,model_key:core.model_key,
+            foot_contacts:entity.state_out.flags,
+            guard_forward:entity.security_guard.is_some().then_some([transform[8],transform[9],transform[10]]),
             spawn_opacity:if presentation.marquee.is_some(){0.}else{1.},
             palette:Arc::clone(&presentation.palette),colours,irradiance,material_lod_distance:distances[0],
             geometry_lod_squared:distances.map(|value|value*value),hierarchy,

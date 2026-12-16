@@ -181,6 +181,9 @@ impl PedestrianCensusFrame<'_> {
         } else {
             allowance.wrapping_sub(self.census.pedestrian_reserve)
         };
+        let limit = if force_spawn || !allow_culling { limit } else {
+            crate::ui::world_clock::ambient_limit(limit, false)
+        };
         if limit <= 0 || limit <= services.count() as i32 {
             return Ok(None);
         }

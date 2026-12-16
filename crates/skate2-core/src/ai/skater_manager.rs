@@ -1151,6 +1151,7 @@ impl AiSkaterManager {
         } else {
             (cvars::AMBIENT_UNSPAWN_DISTANCE_IN_GAME, cvars::AMBIENT_UNSPAWN_Y_DIFFERENCE_IN_GAME)
         };
+        let distance = if !frame.in_front_end && crate::realistic::world() { distance * 1.25 } else { distance };
         let distance_sqr = distance * distance;
         for skater in frame.skaters {
             if !skater.ai.as_ref().is_some_and(|ai| ai.client_type == AiClientType::Ambient) {

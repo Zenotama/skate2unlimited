@@ -19,7 +19,7 @@ impl FacePlaybackData {
         name: &FastString36,
         construction_map: &[(FastString30, FastString30)],
     ) -> Result<Option<AnimationNodeHandle>, AnimationTreeError> {
-        let alias = crate::unlimited_animations::offboard_alias(name);
+        let alias = crate::unlimited_animations::offboard_alias(name, crate::unlimited_animations::trick_styles::local(construction_map));
         for database in &self.databases {
             if let Some(alias) = alias
                 && let Some(node) = construct_database_tree(database, pool, &alias, construction_map)?
@@ -67,6 +67,8 @@ fn construct_database_tree(
     construction_map: &[(FastString30, FastString30)],
 ) -> Result<Option<AnimationNodeHandle>, AnimationTreeError> {
     use AnimationTreeError as E;
+    let override_name=crate::unlimited_animations::trick_styles::motion_alias(name,construction_map);
+    let name=override_name.as_ref().unwrap_or(name);
     let descriptor = {
         let retained = database.lock().map_err(|_| E::Lock)?;
         let parsed = retained.parsed.as_ref().ok_or(E::MissingRecord)?;
@@ -153,7 +155,12 @@ fn construct_database_tree(
                 let payload = bytes
                     .get(record.data_range.clone())
                     .ok_or(E::MissingRecord)?;
-                Descriptor::ConstructionChoice(construction_choice(payload, construction_map)?)
+                if let Some(value)=crate::unlimited_animations::trick_styles::selector(name,construction_map) {
+                    let key=FastString30::encode("ProSkater").unwrap();
+                    Descriptor::ConstructionChoice(construction_choice(payload,&[(key,value)])?)
+                } else {
+                    Descriptor::ConstructionChoice(construction_choice(payload, construction_map)?)
+                }
             }
             9 | 10 => {
                 let bytes = retained.bytes.as_deref().ok_or(E::MissingRecord)?;
@@ -209,13 +216,14 @@ fn construct_database_tree(
     match descriptor {
         Descriptor::Clip(record_index) => {
             let node = pool.push_clip()?;
+            let idle = *name == FastString36::encode("ofb_idle_0_cyc").expect("stock idle");
             pool.initialize_clip(
                 &node,
                 AnimationClipRef {
                     database: Arc::clone(database),
                     record_index,
                 },
-                1.0,
+                if idle { crate::unlimited_animations::idle_rate() } else { 1.0 },
                 0.0,
             )?;
             Ok(Some(node))

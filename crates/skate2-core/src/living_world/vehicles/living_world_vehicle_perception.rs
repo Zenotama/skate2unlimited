@@ -26,6 +26,7 @@ impl Vehicle {
         numeric: &mut N,
     ) -> Result<(), PerceptionError<N::Error>> {
         use PerceptionError as E;
+        let attentive = crate::realistic::world();
         self.entity_in_vision = false;
         let mut nearest = [f32::MAX; 4];
         // Entity points FIRST, then skater points. Equal-distance ties keep
@@ -43,7 +44,7 @@ impl Vehicle {
             ),
         ] {
             for point in points {
-                if !point.compulsory_stop {
+                if !point.compulsory_stop && !attentive {
                     let speed = self.motion.speed * f32::from_bits(0x4066_6666);
                     let threshold = self.driver.scalar(speed_key).map_err(E::Attribute)?;
                     // Raw bgt: unordered follows the flag/WillRunRedLight arm.
@@ -63,7 +64,10 @@ impl Vehicle {
                     std::array::from_fn(|i| point.position[i] - self.core.target_transform[3][i]);
                 let distance = try_length(delta, numeric).map_err(E::Numeric)?;
                 let gap: [f32; 4] = point.radius.map(|radius| (distance - radius) - half_length);
-                let limit = self.motion.minimum_entity_distance + self.motion.speed;
+                // Extend reaction time for moving traffic. Keep the lane polygon
+                // test so pedestrians beside the road do not stop a whole lane.
+                let reaction = if attentive { 1.42 } else { 1.0 };
+                let limit = self.motion.minimum_entity_distance + self.motion.speed * reaction;
                 if !gap.iter().all(|&gap| limit > gap) {
                     continue;
                 }

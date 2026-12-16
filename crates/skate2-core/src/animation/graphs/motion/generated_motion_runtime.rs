@@ -189,13 +189,37 @@ impl GeneratedMotionController<ActorIdentity> {
             indices: &super::data::INDICES,
             current: self.current_state,
         };
-        let selected = graph.next(&mut |mask, expression, parent| {
-            let condition = &mut |index| self.condition(actor, context, index, parent);
+        let mut selected = graph.next(&mut |mask, expression, parent| {
+            let condition = &mut |index| {
+                if self.current_state == super::ids::state::RAND_1_712
+                    && index == super::ids::condition::PHYSICS_SPEED_COMPARE_ABS_LESS_0_1
+                    && actor.lifecycle_animation(2)?.lock().map_err(|_| MotionUpdateError::Lock)?
+                        .base().is_some_and(|base| base.local_style)
+                {
+                    return Ok(self.time_in_state.get(&self.current_state).is_none_or(|t| *t<3.));
+                }
+                self.condition(actor, context, index, parent)
+            };
             match mask {
                 graph::Mask::Pre => selection::expression(expression, condition),
                 graph::Mask::Sustain => sustain::expression(expression, condition),
             }
         })?;
+        // Request the retail standing animation once. Let the graph retain
+        // control of every transition out of normal riding, including bails.
+        use super::ids::state;
+        if matches!(self.current_state, state::DEFAULT_1170 | state::AGGRESSIVE_OR_LOOSE_1169)
+            && selected.state == self.current_state && selected.transition == NULL_INDEX
+            && actor.action_intent_value_from_checked_entity(
+                &crate::play_animation::FastString36::encode("PCPlayIdle").unwrap())
+                .map_err(MotionUpdateError::GrindCondition)?.is_some()
+            && actor.lifecycle_animation(2)?.lock().map_err(|_| MotionUpdateError::Lock)?
+                .base().is_some_and(|base| base.local_style)
+        {
+            selected.state = state::RAND_1_712;
+            selected.transition = super::data::STATES[usize::from(state::STILL_1171)].transitions.index;
+            if std::env::var_os("SKATE2_TRACE_IDLE").is_some() { eprintln!("PC idle requested from {}",self.current_state); }
+        }
         if self.current_state != selected.state
             && self.current_behaviours.contains(&1932)
             && std::env::var_os("SKATE2_TRACE_PUSH_INTERRUPTION").is_some()
