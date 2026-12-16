@@ -1368,6 +1368,7 @@ pub(crate) fn solid_texture(name: &str, bgra: [u8; 4]) -> skate2_core::texture::
 /// Per-generation original-effect material bindings, reused across
 /// generations by texture identity.
 struct MaterialBindings<'a> {
+    probe: Option<Arc<wgpu::BindGroup>>,
     renderer: &'a GpuResourceBuilder,
     cache: &'a mut BTreeMap<MaterialKey, Arc<wgpu::BindGroup>>,
     used: BTreeSet<MaterialKey>,
@@ -1688,6 +1689,16 @@ fn material_binding(
     textures: &[GpuTexture],
     bindings: &mut MaterialBindings<'_>,
 ) -> RenderResult<Result<Arc<wgpu::BindGroup>, String>> {
+    // Reuse the main pass's original diffuse texture, never recursively
+    // bind a material containing the reflection target in its own capture.
+    bindings.probe = if matches!(effect, EnvironmentEffect::Default | EnvironmentEffect::Base
+        | EnvironmentEffect::Decal | EnvironmentEffect::BuildingCeilingWorld
+        | EnvironmentEffect::BaseTerrain | EnvironmentEffect::DecalTerrain
+        | EnvironmentEffect::S3Default | EnvironmentEffect::S3Base | EnvironmentEffect::S3BaseReflective
+        | EnvironmentEffect::S3BaseReflectiveSimple | EnvironmentEffect::S3Decal
+        | EnvironmentEffect::S3EnvironmentDiffuse) {
+        textures.first().and_then(|t| t.binding.clone())
+    } else {None};
     let key = (effect, identities);
     bindings.used.insert(key.clone());
     if let Some(binding) = bindings.cache.get(&key) {
@@ -1860,6 +1871,7 @@ impl MapBuild {
             skate3: false,
         };
         let mut bindings = MaterialBindings {
+            probe:None,
             renderer,
             cache: &mut self.material_cache,
             used: BTreeSet::new(),
@@ -2051,6 +2063,7 @@ impl MapBuild {
                 // samples PostFX's main render target.
                 let main_target = (submission.manifest_name == "videoscreen")
                     .then(|| renderer.main_target());
+                bindings.probe=None;
                 let routed = match environment_material(
                     effect,
                     material,
@@ -2078,6 +2091,7 @@ impl MapBuild {
                 };
                 match routed {
                     Ok(()) => {
+                        map.set_probe_diffuse(bindings.probe.take());
                         *original.entry(effect).or_default() += 1;
                         continue;
                     }

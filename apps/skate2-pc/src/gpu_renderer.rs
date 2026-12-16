@@ -138,7 +138,7 @@ impl GpuObject {
 #[derive(Clone)]
 pub struct GpuTexture {
     view: Arc<wgpu::TextureView>,
-    binding: Option<Arc<wgpu::BindGroup>>,
+    pub(crate) binding: Option<Arc<wgpu::BindGroup>>,
     cube: bool,
 }
 
@@ -768,7 +768,7 @@ impl GpuRenderer {
             character_pipelines.row_layout(),
             &dynamic_object_layout,
         );
-        let reflections = reflection_history::History::new(&device, sample_count > 1);
+        let reflections = reflection_history::History::new(&device, sample_count > 1, &texture_layout);
         let (camera, camera_binding) =
             map_pipelines.create_camera(&device, &clouds, &shadows.street.depth, &reflections);
         let dynamic_objects = Arc::new(dynamic_object::DynamicObjectPipelines::new(
@@ -1423,7 +1423,11 @@ impl GpuRenderer {
                 label: Some("diagnostic frame"),
             });
         if let Some(map) = map_view {
-            self.reflections.prepare(&mut encoder, map.lighting_location(), crate::weather::hour());
+            let hour = crate::weather::hour().filter(|_|map.outdoors() && crate::weather::visible());
+            self.reflections.prepare(&mut encoder, map.lighting_location(), hour);
+            if let Some(hour) = hour {
+                self.reflections.probe.capture(&mut encoder,&self.queue,map,hour);
+            }
         }
         // `RenderModeScene` 0x82857b40 renders both cascades before the scene.
         let (shadows, camera) = map_view.map_or_else(

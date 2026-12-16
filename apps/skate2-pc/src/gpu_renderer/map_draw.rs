@@ -374,7 +374,14 @@ impl MapPipelines {
                 visibility: wgpu::ShaderStages::FRAGMENT,
                 ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                 count: None,
-            }, super::lamp_shadows::layout(9), super::reflection_history::layout()[0], super::reflection_history::layout()[1]],
+            }, super::lamp_shadows::layout(9), super::reflection_history::layout()[0], super::reflection_history::layout()[1],
+            wgpu::BindGroupLayoutEntry{
+                binding:12,visibility:wgpu::ShaderStages::FRAGMENT,count:None,
+                ty:wgpu::BindingType::Texture{
+                    sample_type:wgpu::TextureSampleType::Float{filterable:true},
+                    view_dimension:wgpu::TextureViewDimension::Cube,multisampled:false,
+                },
+            }],
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("map solid/diffuse; not original material lighting"),
@@ -451,7 +458,8 @@ impl MapPipelines {
                 resource: buffer.as_entire_binding(),
             }, clouds.texture(7), clouds.sampler(8), super::lamp_shadows::binding(9, street),
                 wgpu::BindGroupEntry { binding:10, resource:wgpu::BindingResource::TextureView(&history.view) },
-                wgpu::BindGroupEntry { binding:11, resource:history.camera.as_entire_binding() }],
+                wgpu::BindGroupEntry { binding:11, resource:history.camera.as_entire_binding() },
+                wgpu::BindGroupEntry{binding:12,resource:wgpu::BindingResource::TextureView(&history.probe.view)}],
         });
         (buffer, binding)
     }
@@ -549,7 +557,11 @@ fn map_pipeline(
     })
 }
 
+#[path = "city_probe.rs"]
+pub(super) mod city_probe;
+
 struct MapObject {
+    probe: Option<Arc<wgpu::BindGroup>>,
     mesh: GpuMesh,
     pipeline: Arc<wgpu::RenderPipeline>,
     /// Group 1: diagnostic diffuse or an original effect's material samplers.
@@ -674,6 +686,10 @@ pub(crate) struct GpuMapBuilder {
 }
 
 impl GpuMapBuilder {
+    pub(crate) fn set_probe_diffuse(&mut self, diffuse:Option<Arc<wgpu::BindGroup>>) {
+        if let Some(obj)=self.objects.last_mut(){obj.probe=diffuse;}
+    }
+
     // Cluster the small bulb shells across UV seams. A single bounds centre for
     // a district batch would put a light in empty space between the poles.
     pub(crate) fn add_bulbs(&mut self, positions:&[[f32;3]]) {
@@ -911,6 +927,7 @@ impl GpuMapBuilder {
             .extend_from_slice(&uniform_bytes(world_from_mesh.unwrap_or(&IDENTITY), &color));
         self.instances.extend_from_slice(&material.bytes());
         self.objects.push(MapObject {
+            probe: None,
             mesh: mesh.clone(),
             pipeline,
             texture,

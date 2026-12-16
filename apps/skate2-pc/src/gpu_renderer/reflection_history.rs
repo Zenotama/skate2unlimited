@@ -3,6 +3,7 @@
 use wgpu::{BindGroupLayoutEntry, BindingType, ShaderStages};
 
 pub(super) struct History {
+    pub(super) probe: super::map_draw::city_probe::Probe,
     pub view: wgpu::TextureView,
     pub camera: wgpu::Buffer,
     reduce: wgpu::ComputePipeline,
@@ -30,7 +31,7 @@ pub(super) fn layout() -> [BindGroupLayoutEntry; 2] {
 }
 
 impl History {
-    pub fn new(device: &wgpu::Device, multisampled: bool) -> Self {
+    pub fn new(device: &wgpu::Device, multisampled: bool, diffuse:&wgpu::BindGroupLayout) -> Self {
         let view = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Dynamic reflection scene and distance"),
             size: wgpu::Extent3d {width:640,height:360,depth_or_array_layers:1},
@@ -44,7 +45,7 @@ impl History {
             usage:wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation:false,
         });
-        Self { view, camera, reduce: Self::pipeline(device, multisampled),
+        Self { probe:super::map_draw::city_probe::Probe::new(device,diffuse), view, camera, reduce: Self::pipeline(device, multisampled),
             location: String::new(), hour: None }
     }
 
@@ -61,6 +62,7 @@ impl History {
             delta.min((24.-delta).abs())<0.25
         });
         if !continuous || self.location!=location {
+            self.probe.reset();
             encoder.clear_buffer(&self.camera,0,None);
         }
         if self.location!=location { location.clone_into(&mut self.location); }

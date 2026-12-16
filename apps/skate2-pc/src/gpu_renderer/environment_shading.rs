@@ -1968,6 +1968,7 @@ struct Globals {
 @group(0) @binding(8) var cloud_sampler: sampler;
 @group(0) @binding(9) var street_depth: texture_depth_2d;
 struct LastCamera { clip:mat4x4<f32>, eye:vec4<f32> }
+@group(0) @binding(12) var city_cube:texture_cube<f32>;
 @group(0) @binding(10) var reflection_scene:texture_2d<f32>;
 @group(0) @binding(11) var<uniform> last_camera:LastCamera;
 fn street_fetch(pixel:vec2<i32>)->f32 {return textureLoad(street_depth,pixel,0);}
@@ -1995,7 +1996,7 @@ fn window_light(pos:vec3<f32>, normal:vec3<f32>, uv:vec2<f32>, pitch:vec2<f32>, 
     let dark=darkness();
     let d=distance(pos,globals.view_position.xyz);
     if !dynamic_enabled() || dark<=0. || glass<=.12 || min(count.x,count.y)<1. ||
-        d>285. || abs(normal.y)>.34 {return vec3<f32>(0.);}
+        d>365. || abs(normal.y)>.34 {return vec3<f32>(0.);}
     let cell=floor(grid);
     let id=vec3<f32>(cell, dot(count,vec2<f32>(5.,37.))+select(13.,0.,abs(normal.x)>.707));
     let activity=city_hash(id);
@@ -2004,7 +2005,7 @@ fn window_light(pos:vec3<f32>, normal:vec3<f32>, uv:vec2<f32>, pitch:vec2<f32>, 
     let arc=cos((hour-3.)*.26179939);
     let share=.43-.29*smoothstep(.12,.94,arc);
     let on=smoothstep(activity-.047,activity+.047,share);
-    let fade=(1.-smoothstep(124.,285.,d))*(1.-smoothstep(.16,.62,max(footprint.x,footprint.y)));
+    let fade=(1.-smoothstep(154.,365.,d))*(1.-smoothstep(.24,.80,max(footprint.x,footprint.y)));
     let edge=abs(fract(grid)-.5);
     // The original specular mask draws the frame. Fade the inset on
     // sub-pixel dividers to avoid flicker while the camera moves.
@@ -2163,10 +2164,16 @@ fn compute_fog_factor(position: vec3<f32>) -> vec4<f32> {
         let tint=mix(haze,sunset,dusk)+forward*day*vec3<f32>(.21,.16,.10)
             +scatter*mix(vec3<f32>(1.,.88,.72),vec3<f32>(1.,.43,.15),dusk);
         let air=air_column(globals.view_position.y,position.y);
-        let density=mix(.00096,.00159,dusk)*(1.+.39*forward)*air;
+        let horizon=exp(-3.5*abs(direction.y));
+        let density=mix(.00083,.00140,dusk)*(1.+.33*forward+.32*horizon)*air;
         let start=mix(16.,7.,dusk);
         let transmission=exp(-density*max(0.,view_distance-start));
-        return vec4<f32>(tint*(1.-transmission),transmission);
+        // Wavelength-dependent Rayleigh scatter is stronger in blue
+        // daylight and fades through the warm low-sun aerosol layer.
+        let phase_r=.75*(1.+mu*mu);
+        let rayleigh=day*(1.-dusk)*phase_r*vec3<f32>(.012,.031,.069);
+        let horizon_light=dusk*horizon*vec3<f32>(.08,.039,.016);
+        return vec4<f32>((tint+rayleigh+horizon_light)*(1.-transmission),transmission);
     }
     var f1 = clamp(view_distance * globals.fog_k1.x + globals.fog_k1.y, 0.0, 1.0);
     f1 = pow(f1, globals.fog_k1.z);
@@ -2296,7 +2303,11 @@ fn city_visibility(world:vec3<f32>, normal:vec3<f32>)->f32 {
             occlusion=mix(occlusion,filtered*.125,.88*smoothstep(.35,1.45,radius));
         }
     }
-    return 1.-occlusion*(1.-smoothstep(.80,.995,edge));
+    // Round the outer corners of the shadow footprint. Fade distant
+    // coverage before the moving projection reaches its last texels.
+    let extent=mix(edge,length(xy),.48);
+    let ramp=1.-smoothstep(.76,.996,extent);
+    return 1.-occlusion*ramp;
 }
 
 fn dynamic_enabled()->bool {
@@ -2420,7 +2431,12 @@ fn outdoor_reflection(probe:vec3<f32>, ray:vec3<f32>)->vec3<f32> {
     // Suppress daylight baked into the environment below the horizon.
     let reflected_night=mix(vec3<f32>(.047,.071,.125),vec3<f32>(.12,.17,.26),sky_mask);
     let detail=probe*mix(reflected_night,vec3<f32>(.85,.9,.96),day);
-    return mix(detail,sky,.68*sky_mask);
+    let fallback=mix(detail,sky,.68*sky_mask);
+    let hit=textureSampleLevel(city_cube,cloud_sampler,ray,0.);
+    // Ignore empty sky and near-camera occluders. Distant geometry
+    // gradually hands back to the sky and authored environment.
+    let coverage=smoothstep(.008,.035,hit.a)*(1.-smoothstep(.62,1.,hit.a));
+    return mix(fallback,hit.rgb,.74*coverage);
 }
 fn local_irradiance(world:vec3<f32>,normal:vec3<f32>)->vec3<f32>{
     let actor=csm_shadow_map(vec4<f32>(world,1.),vec3<f32>(-.005,10.,25.));
@@ -2442,7 +2458,11 @@ fn city_light(world:vec3<f32>,normal:vec3<f32>,actor_visibility:f32)->vec4<f32>{
     let ground=mix(vec3<f32>(.048,.061,.09),vec3<f32>(.069,.057,.046),day);
     let upper=sky*(.245+.13*air);
     let wrap=mix(sky_fraction,sky_fraction*sky_fraction,day*.74);
-    let ambient=mix(ground,upper,wrap)*tint;
+    // Skylight and ground bounce vary with exposure to the solar disc.
+    // Keep shaded walls cool and pick up a warm bounce toward sunset.
+    let low_sun=(1.-rise)*day;
+    let bounce_tint=mix(vec3<f32>(1.),vec3<f32>(1.42,1.06,.73),low_sun);
+    let ambient=mix(ground*bounce_tint,upper,wrap)*tint;
     let facing=max(0.,dot(n,sun))*actor_visibility;
     var transmission=1.;
     if facing>0. {transmission=cloud_transmission(world,sun);}
