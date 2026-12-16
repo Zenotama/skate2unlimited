@@ -171,7 +171,11 @@ fn try_auto_teleport<S: WipeoutRecoverySource>(
     }
     // Local players stay in the ragdoll until they request a reset.
     // Timed turns must still hand off to the next player.
-    let Some(limit) = source.turn_bail_limit()? else { return Ok(false) };
+    let limit = match source.turn_bail_limit()? {
+        Some(seconds) => seconds,
+        None if crate::gore::on(crate::gore::Setting::Recovery) => f32::INFINITY,
+        None => return Ok(false),
+    };
     let maximum = source.global(MAX_AUTO_TIME)?;
     // PC port: in an online turn the wipeout ends by the game's limit at the latest, however long
     // its Hall of Meat moves keep the body from settling, so the turn passes on.

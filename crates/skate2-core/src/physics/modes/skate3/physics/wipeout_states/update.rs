@@ -218,7 +218,7 @@ pub(crate) fn advance(physics: &mut Skate3PhysicsState, skater: &mut Skate3Contr
     );
     // Retain passive debris in offline play until manual reset. The
     // impalement safety exit and an already requested reset still win.
-    if !physics.network_active && skater.passive_bail && !pending
+    if !physics.network_active && !crate::gore::on(crate::gore::Setting::Recovery) && !pending
         && !state.below_surface && !state.special_surface
     {
         state.teleport_pending = false;

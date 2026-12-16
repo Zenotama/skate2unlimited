@@ -60,7 +60,7 @@ impl AudioFrame {
         let local = &self.skaters.iter().rev().find(|s| s.local)?.phys_out;
         if local.overall_wipeout_duration <= 0.0 && !self.security.tazer { return None; }
         Some(BailVisual { time: local.overall_wipeout_duration,
-            score: local.hom_score, effect_enabled: false, tazer: self.security.tazer })
+            score: local.hom_score, effect_enabled: local.hom_effect_enabled && crate::gore::on(crate::gore::Setting::Overlay), tazer: self.security.tazer })
     }
 }
 
@@ -219,7 +219,7 @@ impl<T, C> SelectedLiveSession<T, C> {
         let tazer = self.live_security_presentation().is_some_and(|state| state.tazer);
         if local.overall_wipeout_duration <= 0.0 && !tazer { return None; }
         Some(BailVisual { time: local.overall_wipeout_duration,
-            score: local.hom_score, effect_enabled: false, tazer })
+            score: local.hom_score, effect_enabled: local.hom_effect_enabled && crate::gore::on(crate::gore::Setting::Overlay), tazer })
     }
 
     fn live_security_presentation(&self) -> Option<SecurityPresentation> {

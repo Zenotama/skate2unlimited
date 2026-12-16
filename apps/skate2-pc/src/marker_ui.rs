@@ -2478,7 +2478,12 @@ impl MarkerUi {
             renderer.dimensions(), &mut batches, true, None)?;
         flatten(&self.assets,&self.jacked.root,IDENTITY,Colour::default(),
             renderer.dimensions(),&mut batches)?;
-        // Injury visuals replace the Hall of Meat points layer.
+        if skate2_core::gore::on(skate2_core::gore::Setting::Score) && !hud_hidden
+            && matches!(self.hud_binding.hom_scoring,skate2_core::challenge::hud::Binding::Main
+                | skate2_core::challenge::hud::Binding::Group(true)) {
+            flatten(&self.assets, &self.hom.root, IDENTITY, Colour::default(),
+                renderer.dimensions(), &mut batches)?;
+        }
         if let Some(root) = &self.signup_poster.root {
             flatten(&self.assets, root, IDENTITY, Colour::default(), renderer.dimensions(), &mut batches)?;
         }

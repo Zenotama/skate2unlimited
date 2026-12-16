@@ -457,6 +457,8 @@ fn options_row(assets: &Assets, state: &Snapshot, row: Row) -> RenderResult<Edit
         (state.clock.start(), 0)
     } else if row == Row::DayCycle {
         (state.clock.label().to_owned(), 0)
+    } else if let Row::Gore(setting) = row {
+        (state.gore.label(setting).to_owned(),0)
     } else if let Row::Theme(setting) = row {
         (state.hud_theme.label(setting).to_owned(), 0)
     } else if let Row::CityMap(setting) = row {

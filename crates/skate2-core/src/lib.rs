@@ -29,6 +29,7 @@ mod shirt_yoke;
 mod pants_fit;
 mod boxer_mesh;
 mod underwear;
+pub mod gore;
 pub mod hud_theme;
 pub mod skate1_city;
 pub mod skate_lighting;

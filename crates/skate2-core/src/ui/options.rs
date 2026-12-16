@@ -67,6 +67,7 @@ pub enum Page {
     Hidden,
     Options,
     Unlimited,
+    Gore,
     Audio,
     Video,
     Theme,
@@ -114,6 +115,8 @@ pub enum Row {
     AudioSettings,
     VideoSettings,
     UnlimitedSettings,
+    GoreSettings,
+    Gore(crate::gore::Setting),
     ThemeSettings,
     CityMapSettings,
     CityMap(crate::skate1_city::settings::Setting),
@@ -216,7 +219,7 @@ impl Row {
             Self::MusicPlayer | Self::AudioSettings | Self::VideoSettings | Self::ControlSettings | Self::DisplaySettings
             | Self::OnlineSettings | Self::StickSettings | Self::LeftStick | Self::RightStick | Self::ResetSticks
             | Self::PhysicsSettings | Self::WeatherSettings | Self::PollingDelay
-            | Self::PostFxMenu | Self::LightingPage(_) | Self::UnlimitedSettings | Self::ThemeSettings | Self::CityMapSettings => "option",
+            | Self::PostFxMenu | Self::LightingPage(_) | Self::UnlimitedSettings | Self::GoreSettings | Self::ThemeSettings | Self::CityMapSettings => "option",
             Self::SfxVolume | Self::DialogueVolume | Self::MusicVolume | Self::RainVolume => "slider",
             Self::StickDeadzone | Self::StickAntiDeadzone | Self::TriggerThreshold | Self::InputDelay
             | Self::FieldOfView | Self::Brightness => "morph",
@@ -225,7 +228,7 @@ impl Row {
             | Self::MiniMap | Self::Hud | Self::OffboardYAxis | Self::Vibration | Self::ShowLobbyChat
             | Self::ShowGhostPlayers | Self::SkateDuringTurnWait | Self::StickMultiplier | Self::PhysicsMode | Self::Difficulty
             | Self::DayCycle | Self::Timescale | Self::ClockHour | Self::Weather | Self::SnowCover | Self::PuddlePhysics | Self::OnlineSpeed | Self::ShuvBounce | Self::PollingRate
-            | Self::BackgroundInput | Self::BetaMenuAudio | Self::BetaWorldAudio | Self::Lighting(_) | Self::Theme(_) | Self::CityMap(_) => "selector",
+            | Self::BackgroundInput | Self::BetaMenuAudio | Self::BetaWorldAudio | Self::Lighting(_) | Self::Theme(_) | Self::Gore(_) | Self::CityMap(_) => "selector",
         }
     }
     /// `gGameOptionsItems`' title id; the PC rows carry literal text.
@@ -236,6 +239,8 @@ impl Row {
             Self::AudioSettings => "ID_GAMESETTINGS_AUDIO_SETTINGS",
             Self::VideoSettings => "Gameplay Settings",
             Self::UnlimitedSettings => "Unlimited Settings",
+            Self::GoreSettings => "Gore Settings",
+            Self::Gore(s) => s.title(),
             Self::ThemeSettings => "Theme Settings",
             Self::CityMapSettings => "Map Settings",
             Self::CityMap(setting) => setting.title(),
@@ -471,6 +476,7 @@ pub struct Snapshot {
     pub skate3_linked: bool,
     pub beta_audio: Option<[bool; 2]>,
     pub lighting: Option<crate::skate_lighting::Preferences>,
+    pub gore: crate::gore::Preferences,
     pub hud_theme: crate::hud_theme::Preferences,
     pub clock: super::world_clock::Settings,
     pub city_map_installed: bool,
@@ -481,8 +487,12 @@ impl Snapshot {
     pub fn rows(&self) -> &'static [Row] {
         match self.page {
             Page::Hidden => &[],
-            Page::Unlimited if self.city_map_installed => &[Row::ThemeSettings, Row::CityMapSettings, Row::WeatherSettings],
-            Page::Unlimited => &[Row::ThemeSettings, Row::WeatherSettings],
+            Page::Gore => {
+                static ROWS:std::sync::LazyLock<[Row;15]>=std::sync::LazyLock::new(||crate::gore::ALL.map(Row::Gore));
+                &*ROWS
+            }
+            Page::Unlimited if self.city_map_installed => &[Row::ThemeSettings, Row::CityMapSettings, Row::WeatherSettings, Row::GoreSettings],
+            Page::Unlimited => &[Row::ThemeSettings, Row::WeatherSettings, Row::GoreSettings],
             Page::Options if self.in_game && self.skate3_linked => IN_GAME_LINKED,
             Page::Options if self.in_game => IN_GAME,
             Page::Options if self.skate3_linked => FRONT_END_LINKED,
@@ -547,6 +557,7 @@ impl Snapshot {
             Page::RightStick => "Right Stick",
             Page::PollingDelay => "Polling & Delay",
             Page::Physics => "Physics Settings",
+            Page::Gore => "Gore Settings",
             Page::Unlimited => "Unlimited Settings",
             Page::Weather => "Lighting Settings",
             Page::Hidden | Page::Options => "ID_GAMESETTINGS_TITLE",
@@ -788,6 +799,7 @@ impl Controller {
         self.state.video = video;
         self.state.skate3_linked = crate::skate3::is_linked();
         self.state.lighting = crate::skate_lighting::available().then(crate::skate_lighting::current);
+        self.state.gore = crate::gore::current();
         self.state.hud_theme = crate::hud_theme::current();
         self.state.clock = super::world_clock::current();
         self.state.city_map_installed = crate::skate1_city::installed();
@@ -867,8 +879,9 @@ impl Controller {
                 Page::LeftStick => (Page::StickSettings, 0),
                 Page::RightStick => (Page::StickSettings, 1),
                 Page::PollingDelay => (Page::Control, CONTROL.iter().position(|&row| row == Row::PollingDelay).unwrap_or(0)),
-                Page::Theme | Page::CityMap | Page::Weather => {
+                Page::Gore | Page::Theme | Page::CityMap | Page::Weather => {
                     let row = match self.state.page {
+                        Page::Gore => Row::GoreSettings,
                         Page::Theme => Row::ThemeSettings,
                         Page::CityMap => Row::CityMapSettings,
                         _ => Row::WeatherSettings,
@@ -926,6 +939,7 @@ impl Controller {
                     self.state.page = Page::Audio;
                 }
                 Row::UnlimitedSettings => self.state.page = Page::Unlimited,
+                Row::GoreSettings => self.state.page = Page::Gore,
                 Row::ThemeSettings => self.state.page = Page::Theme,
                 Row::CityMapSettings => {
                     self.state.city_map = crate::skate1_city::settings::current();
@@ -957,6 +971,18 @@ impl Controller {
                         self.sounds.push(if input.left { "FE_SOUND_CORE_NAV_LEFT" } else { "FE_SOUND_CORE_NAV_RIGHT" });
                     }
                     Err(error) => eprintln!("Clock settings failed {error}"),
+                }
+            }
+            return Action::None;
+        }
+        if let Row::Gore(setting) = row {
+            if (input.left != input.right || input.select) && self.state.gore.available(setting) {
+                match crate::gore::adjust(setting) {
+                    Ok(value) => {
+                        self.state.gore=value;
+                        self.sounds.push(if input.left {"FE_SOUND_CORE_NAV_LEFT"}else{"FE_SOUND_CORE_NAV_RIGHT"});
+                    }
+                    Err(error)=>eprintln!("Cannot save Gore Settings: {error}"),
                 }
             }
             return Action::None;

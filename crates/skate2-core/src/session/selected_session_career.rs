@@ -1090,6 +1090,10 @@ impl CareerSession {
 
     /// A popup is open: the progression and confirmation dialogs or the several-challenges
     /// choice (`StateManagerFrontEnd::mPopupList`).
+    pub(super) fn bail_menu_visible(&self) -> bool {
+        self.popup_open() || !self.pausing.is_empty()
+    }
+
     pub(super) fn popup_open(&self) -> bool {
         self.hud.dialog.is_some() || self.hud.sign_up_choice.is_some()
     }
@@ -3436,6 +3440,13 @@ impl<T, C> SelectedLiveSession<T, C> {
                 Output::GrantAchievement{achievement,time_delay}=>{
                     let owners=&self.inner.player.as_ref().ok_or_else(||error("achievement player absent"))?.selected.owners;
                     owners.services.skaters.backend().grant_achievement(achievement as usize,time_delay as u32).map_err(error)?;
+                }
+                Output::OpenHomResults if crate::gore::on(crate::gore::Setting::Score) => {
+                    let seconds=self.inner.player.as_ref().ok_or_else(||error("HoM player absent"))?
+                        .selected.owners.cvars.try_hom_animation_time().map_err(error)?;
+                    career.hud.hom_results=Some(crate::challenge::hom_results::view(career.system.world(),seconds));
+                    career.hom_results_ready=false;
+                    if career.pausing.last()!=Some(&PausingState::HomResults) {career.pausing.push(PausingState::HomResults);}
                 }
                 Output::OpenHomResults => {
                     // Consume Continue without opening a modal or pausing the ragdoll.
