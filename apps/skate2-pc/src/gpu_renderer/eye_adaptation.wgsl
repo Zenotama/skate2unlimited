@@ -46,7 +46,10 @@ fn extract_glare(@builtin(global_invocation_id) id:vec3<u32>){
         let p=min(id.xy*4u+vec2<u32>(k%4u,k/4u),textureDimensions(scene)-1u);
         let c=textureLoad(scene,vec2<i32>(p),0).rgb;
         let peak=max(c.r,max(c.g,c.b));
-        light+=c*c*(smoothstep(.71,.96,peak)/max(.21,1.-.88*peak*peak));
+        // Keep saturated signs and lamps bright without giving a broad pale sky
+        // the same gain as a filament. The meter measures bright screen area.
+        let knee=smoothstep(.69,.98,peak);
+        light+=c*c*(knee/max(.21,1.-.88*peak*peak));
     }
     textureStore(output_image,vec2<i32>(id.xy),vec4<f32>(light/16.,1.));
 }
@@ -64,4 +67,27 @@ fn blur_glare(@builtin(global_invocation_id) id:vec3<u32>){
         }
     }
     textureStore(output_image,vec2<i32>(id.xy),vec4<f32>(light/256.,1.));
+}
+
+// Retain a tight core and scatter a fraction of its energy into a wider skirt.
+// The binomial prefilter above suppresses gaps between the wider taps.
+// Reuse the extraction target, keeping the two-buffer allocation.
+@compute @workgroup_size(8,8)
+fn diffuse_glare(@builtin(global_invocation_id) id:vec3<u32>){
+    if any(id.xy>=textureDimensions(output_image)){return;}
+    let p=vec2<i32>(id.xy);
+    let core=textureLoad(scene,p,0).rgb;
+    let limit=vec2<i32>(textureDimensions(scene))-1;
+    var skirt=vec3<f32>(0.);
+    var weight=0.;
+    for(var y=-2;y<=2;y++){
+        for(var x=-2;x<=2;x++){
+            let delta=vec2<i32>(x,y);
+            let w=1./(1.+.65*f32(x*x+y*y));
+            let q=clamp(p+delta*3,vec2<i32>(0),limit);
+            skirt+=textureLoad(scene,q,0).rgb*w;
+            weight+=w;
+        }
+    }
+    textureStore(output_image,p,vec4<f32>(mix(core,skirt/weight,.44),1.));
 }

@@ -15,6 +15,7 @@ pub(crate) struct Probe {
     faces: [wgpu::TextureView; 6],
     depth: wgpu::TextureView,
     camera: wgpu::Buffer,
+    restart_views: wgpu::Buffer,
     binding: wgpu::BindGroup,
     pipeline: wgpu::RenderPipeline,
     vehicles: wgpu::RenderPipeline,
@@ -252,6 +253,12 @@ impl Probe {
             faces,
             depth,
             camera,
+            restart_views: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("City reflection restart views"),
+                size: 6 * 96,
+                mapped_at_creation: false,
+                usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
+            }),
             binding,
             pipeline,
             vehicles,
@@ -286,21 +293,30 @@ impl Probe {
         if reset {
             self.next = 0;
         }
-        let face = self.next;
-        self.next = (face + 1) % 6;
-        let clip = face_clip(face, eye);
-        let volume = ClipVolume::new(&clip);
+        // A teleport or a time jump invalidates all six directions together.
+        // Populate them before the main draw instead of leaving five faces
+        // transparent. Ordinary streaming still costs one face per frame.
+        let first = self.next;
+        let count = if reset { 6 } else { 1 };
+        self.next = (first + count) % 6;
         let (s, c) = ((hour - 12.) * std::f32::consts::TAU / 24.).sin_cos();
-        let data: Vec<_> = clip
-            .into_iter()
-            .chain(eye)
-            .chain([1., -s, 0.9 * c, -0.43589 * c, hour + 1.])
-            .flat_map(f32::to_ne_bytes)
-            .collect();
-        queue.write_buffer(&self.camera, 0, &data);
-        for i in 0..6 {
-            if !reset && i != face {
-                continue;
+        for face in first..first + count {
+            let clip = face_clip(face, eye);
+            let volume = ClipVolume::new(&clip);
+            let data: Vec<_> = clip
+                .into_iter()
+                .chain(eye)
+                .chain([1., -s, 0.9 * c, -0.43589 * c, hour + 1.])
+                .flat_map(f32::to_ne_bytes)
+                .collect();
+            if reset {
+                // Queue writes all precede the submission. Encode the camera
+                // changes between passes so each face uses its own projection.
+                let offset = face as u64 * 96;
+                queue.write_buffer(&self.restart_views, offset, &data);
+                encoder.copy_buffer_to_buffer(&self.restart_views, offset, &self.camera, 0, 96);
+            } else {
+                queue.write_buffer(&self.camera, 0, &data);
             }
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("City cube face"),
@@ -308,7 +324,7 @@ impl Probe {
                 timestamp_writes: None,
                 occlusion_query_set: None,
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &self.faces[i],
+                    view: &self.faces[face],
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -325,9 +341,6 @@ impl Probe {
                     }),
                 }),
             });
-            if i != face {
-                continue;
-            }
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &self.binding, &[]);
             pass.set_vertex_buffer(1, map.instances.slice(..));

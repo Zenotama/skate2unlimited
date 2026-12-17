@@ -23,8 +23,8 @@ CE is a C++20 and Vulkan implementation of Skate 3 TU3. Read its [README](https:
 | New maps | Object Dropper, retail world streaming and existing imports. | [Blender maps](https://github.com/driifty/Skate-3-Community-Edition/blob/459d1324ce0cb82b1a3aaede17dcba3e3be05b8e/docs/CUSTOM_MAPS.md), map packs with events, skate.Park and [Skater XL support](https://github.com/driifty/Skate-3-Community-Edition/blob/459d1324ce0cb82b1a3aaede17dcba3e3be05b8e/research/SKATERXL_MAPS.md). CE reads supported Unity scene bundles into its custom map representation. Map scripts, plug-ins and some visual features are unsupported. |
 | Skaters | [Edit Skater](unlimited-studio-city.md), individual trick variants and previews, retail and beta apparel, layered shirts, outfits and face/body controls. | [Body source and item filtering](https://github.com/driifty/Skate-3-Community-Edition/blob/459d1324ce0cb82b1a3aaede17dcba3e3be05b8e/docs/MODDING.md#skate-2-and-skate-1-items-and-the-y-filter-in-edit-skater), including Skate 1's male body, source badges, separate saved looks by gender, stacked jewelry, pro clothing and props. Quick Change edits common setup options without going back through the entire editor. The launcher exports skater cards with cosmetics. |
 | Garments | [Independent boxers, waist and cuffs](unlimited-pants-waist-fit.md), belts, sleeve controls, T-shirt hems and [animated body fitting](unlimited-asset-audit.md). | [Garment fitting](https://github.com/driifty/Skate-3-Community-Edition/blob/459d1324ce0cb82b1a3aaede17dcba3e3be05b8e/research/CREATE_A_SKATER.md) transfers joint weights, considers multiple layers and measures excess width. [Cloth and hair](https://github.com/driifty/Skate-3-Community-Edition/blob/459d1324ce0cb82b1a3aaede17dcba3e3be05b8e/research/CLOTH_HAIR.md) covers the ROPA simulation and accessory ropes. I found no documented equivalent of our entire waist and cuff workflow. |
-| Graphics on gear | [Four image slots](../../crates/skate2-core/src/custom_graphics.rs), logo positioning, tattoos and [grip cutouts, matching ply and bolts](unlimited-appearance-finishes.md). | [Cosmetic Kit](https://github.com/driifty/Skate-3-Community-Edition/blob/459d1324ce0cb82b1a3aaede17dcba3e3be05b8e/docs/COSMETIC_KIT.md) for materials and custom geometry. Animated media, drag-and-drop pictures and CE item sharing. Check the [later grip implementation](https://github.com/driifty/Skate-3-Community-Edition/blob/459d1324ce0cb82b1a3aaede17dcba3e3be05b8e/research/CREATE_A_SKATER.md#L1073-L1103) when evaluating animation support. |
-| Lighting | [Moving sun, moon, phone clock, PC sync, time scales, local lighting and fixture shadows](unlimited-wardrobe-city.md). Weather is held at Vanilla in normal play. | [Graphics Overhaul](https://github.com/driifty/Skate-3-Community-Edition/blob/459d1324ce0cb82b1a3aaede17dcba3e3be05b8e/docs/MODDING.md#graphics-overhauls-menus) adds selectable HDR skies, glow and lamp editing, skin scattering, live reflections, water controls, seasons and rays. [Weather](https://github.com/driifty/Skate-3-Community-Edition/blob/459d1324ce0cb82b1a3aaede17dcba3e3be05b8e/research/modding/WEATHER.md) depends on the overhaul and changes presentation. I found no matching automatic PC clock cycle in the reviewed CE controls. |
+| Graphics on gear | [Eight image slots](../../crates/skate2-core/src/custom_graphics.rs), [animated GIFs on gear](unlimited-animated-graphics.md), logo positioning, tattoos and [grip cutouts, matching ply and bolts](unlimited-appearance-finishes.md). | [Cosmetic Kit](https://github.com/driifty/Skate-3-Community-Edition/blob/459d1324ce0cb82b1a3aaede17dcba3e3be05b8e/docs/COSMETIC_KIT.md) for materials and custom geometry. Animated media, drag-and-drop pictures and CE item sharing. Check the [later grip implementation](https://github.com/driifty/Skate-3-Community-Edition/blob/459d1324ce0cb82b1a3aaede17dcba3e3be05b8e/research/CREATE_A_SKATER.md#L1073-L1103) when evaluating animation support. |
+| Lighting | [Moving sun, moon, phone clock, PC sync, time scales, local lighting and fixture shadows](unlimited-wardrobe-city.md). [Adaptive exposure, glare and reflection updates](#dynamic-glare-and-reflection-restart). Weather is held at Vanilla in normal play. | [Graphics Overhaul](https://github.com/driifty/Skate-3-Community-Edition/blob/459d1324ce0cb82b1a3aaede17dcba3e3be05b8e/docs/MODDING.md#graphics-overhauls-menus) adds selectable HDR skies, glow and lamp editing, skin scattering, live reflections, water controls, seasons and rays. [Weather](https://github.com/driifty/Skate-3-Community-Edition/blob/459d1324ce0cb82b1a3aaede17dcba3e3be05b8e/research/modding/WEATHER.md) depends on the overhaul and changes presentation. I found no matching automatic PC clock cycle in the reviewed CE controls. |
 | HUD and audio | Screen-edge setting, studio interface, optional HUD assets, phone prop, gameplay feedback and beta audio. | [HUD](https://github.com/driifty/Skate-3-Community-Edition/blob/459d1324ce0cb82b1a3aaede17dcba3e3be05b8e/research/modding/MOVABLE_HUD.md) with movable elements and saved layouts, game-era styling, color and font controls, plus Windows media integration. |
 | Replay | [Timeline, trim, cameras, keys and effects](../../crates/skate2-core/src/ui/replay_editor.rs), [video/photo export](../MEDIA_EXPORT.md), local Skate.Reel and custom damage playback. | [Replay Studio](https://github.com/driifty/Skate-3-Community-Edition/blob/459d1324ce0cb82b1a3aaede17dcba3e3be05b8e/research/REPLAY_STUDIO.md) adds mouse editing, independent projects, FX packs and render overrides. [Demos](https://github.com/driifty/Skate-3-Community-Edition/blob/459d1324ce0cb82b1a3aaede17dcba3e3be05b8e/docs/DEMOS.md) can show inputs and validate runs, with build sensitivity. [TAS](https://github.com/driifty/Skate-3-Community-Edition/blob/459d1324ce0cb82b1a3aaede17dcba3e3be05b8e/docs/TAS.md) requires a separate pack. [Personal bests](https://github.com/driifty/Skate-3-Community-Edition/blob/459d1324ce0cb82b1a3aaede17dcba3e3be05b8e/research/modding/PB_LEADERBOARD.md) tie scores to saved runs. |
 | Career and competition | Skate 2 career work in progress, beta/cut challenges, local Party Play, own skater, instant restart and imported events. | CE's release disables story progression and unlocks rewards. Its expanded Party Play includes solo sessions, repeatable rounds, custom challenge packs and Rock Blocks variants. These are separate from CE's ongoing career research. |
@@ -232,3 +232,36 @@ Release verification with scratch saves, custom archives, 3440×1440, Vulkan and
 - The 1920-tick main-menu-freeskate run with Skate 3 physics reached S1_BAM at Matrix Plaza via Time Travel. The final capture and log show the new location at night with 27 fixtures. The earlier idle-only Waterfront run remained in Skate 2. No return trip, full workspace suite, uncapped performance comparison or long soak for this revision.
 
 Installed executable SHA-256 9BFD5EFC73A51C687DCBEFD8AC99E4474A46D0A23A4287B18D70EB89E803FEEA with rollback skate2-pc.pre-prism.bak. No companion updates.
+
+## Dynamic glare and reflection restart
+
+The highlight filter now combines the tight binomial core with a
+wider normalized skirt. It reuses the two quarter-resolution buffers.
+The final composite suppresses glare over already bright pixels and
+allows more spill into adjacent dark pixels. There is no change to
+the display colour space. Gameplay remains SDR and weather stays off.
+
+At startup, after location or time discontinuities, and after a large
+camera jump, the local reflection probe previously cleared six faces
+and drew just one. It now captures all six before the main draw. A
+576-byte staging buffer supplies distinct camera transforms between
+passes. The steady-state update is still one face per frame. Resets
+cost five extra face draws and moving reflections can still lag.
+The city probe still approximates materials and uses the resident
+map geometry at the moment of capture.
+
+The standalone Vulkan tests use the production shader. The exposure
+meter distinguished shade from open sky, preserved shade gain with a
+four-pixel highlight and adapted faster into sun than back into shade.
+A second probe used a 127 by 127 scene with a single four-pixel-square
+lamp. Light reached four quarter-resolution texels to either side,
+the central intensity stayed higher and the far edge stayed black.
+
+On the release build at Waterfront, the Dynamic noon run completed 410
+ticks and the 23:00 run completed 340. A diagnostic teleport at frame 145
+in the latter moved the skater on foot. The probe trace contained two
+full restart sets at noon and three at night, always faces 0 through 5.
+Across the 160-tick Vanilla control there were no probe captures. Checked
+the final captures. This verifies draw submission and the resulting scene,
+not a pixel-perfect comparison of each reflected object or a frame-time
+benchmark.

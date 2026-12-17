@@ -140,3 +140,127 @@ fn adapt_between_shadow_and_open_sky() {
     assert!(lamp[0] - leaving[0] > entering[0] - bright[0]);
     assert!(bright[2] > 0.8_f32 && shade[2] == 0.);
 }
+
+/// Probe the actual filter chain at an odd size. A single 4x4 lamp should
+/// retain its core, light pixels outside the old blur and leave far black alone.
+#[test]
+fn glare_has_a_finite_skirt() {
+    let instance =
+        wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle().with_env());
+    let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
+        return;
+    };
+    let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: None,
+        source: wgpu::ShaderSource::Wgsl(
+            include_str!("../src/gpu_renderer/eye_adaptation.wgsl").into(),
+        ),
+    });
+    let image = |side, format, usage| {
+        device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d {
+                width: side,
+                height: side,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | usage,
+            view_formats: &[],
+        })
+    };
+    let scene = image(
+        127,
+        wgpu::TextureFormat::Rgba8Unorm,
+        wgpu::TextureUsages::COPY_DST,
+    );
+    let mut lamp = vec![0; 127 * 127 * 4];
+    for y in 64..68 {
+        lamp[(127 * y + 64) * 4..(127 * y + 68) * 4].fill(255);
+    }
+    let layout = wgpu::TexelCopyBufferLayout {
+        offset: 0,
+        bytes_per_row: Some(127 * 4),
+        rows_per_image: None,
+    };
+    queue.write_texture(scene.as_image_copy(), &lamp, layout, scene.size());
+    let ping = || {
+        image(
+            32,
+            wgpu::TextureFormat::Rgba16Float,
+            wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC,
+        )
+    };
+    let (a, b) = (ping(), ping());
+    let mut encoder = device.create_command_encoder(&Default::default());
+    for (name, src, dst) in [
+        ("extract_glare", &scene, &a),
+        ("blur_glare", &a, &b),
+        ("diffuse_glare", &b, &a),
+    ] {
+        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: None,
+            module: &shader,
+            entry_point: Some(name),
+            cache: None,
+            layout: None,
+            compilation_options: Default::default(),
+        });
+        let binding = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &pipeline.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(
+                        &src.create_view(&Default::default()),
+                    ),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(
+                        &dst.create_view(&Default::default()),
+                    ),
+                },
+            ],
+        });
+        let mut pass = encoder.begin_compute_pass(&Default::default());
+        pass.set_pipeline(&pipeline);
+        pass.set_bind_group(0, &binding, &[]);
+        pass.dispatch_workgroups(4, 4, 1);
+    }
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: 8192,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    encoder.copy_texture_to_buffer(
+        a.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                bytes_per_row: Some(256),
+                ..layout
+            },
+        },
+        a.size(),
+    );
+    queue.submit(Some(encoder.finish()));
+    let (send, receive) = std::sync::mpsc::channel();
+    buffer
+        .slice(..)
+        .map_async(wgpu::MapMode::Read, move |r| send.send(r).unwrap());
+    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    receive.recv().unwrap().unwrap();
+    let bytes = buffer.slice(..).get_mapped_range().unwrap();
+    // Half-float positive finite values sort in unsigned bit order.
+    let red = |x: usize| u16::from_le_bytes([bytes[4096 + x * 8], bytes[4097 + x * 8]]);
+    assert!(red(16) < 0x7c00 && red(16) > red(20) && red(20) > 0);
+    assert_eq!(red(20), red(12));
+    assert_eq!(red(31), 0);
+}

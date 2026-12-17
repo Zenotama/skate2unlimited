@@ -8,7 +8,7 @@ pub(super) struct Adaptation {
     pipeline: wgpu::ComputePipeline,
     binding: wgpu::BindGroup,
     pub glow: wgpu::TextureView,
-    filters: [(wgpu::ComputePipeline, wgpu::BindGroup); 2],
+    filters: [(wgpu::ComputePipeline, wgpu::BindGroup); 3],
     groups: [u32; 2],
     last: Option<(Instant, f32)>,
 }
@@ -108,9 +108,10 @@ impl Adaptation {
             filters: [
                 filter("extract_glare", scene, &highlights),
                 filter("blur_glare", &highlights, &glow),
+                filter("diffuse_glare", &glow, &highlights),
             ],
             groups: [width.div_ceil(8), height.div_ceil(8)],
-            glow,
+            glow: highlights,
             state,
             timing,
             pipeline,

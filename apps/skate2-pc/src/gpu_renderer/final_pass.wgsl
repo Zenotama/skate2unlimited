@@ -185,7 +185,9 @@ fn scene_colour(uv:vec2<f32>,step:vec2<f32>)->vec3<f32>{
     let gain=mix(adapted.x,1.,protection);
     let coord=warp_uv(uv);
     let halo=textureSampleLevel(glare,clamp_sampler,coord,0.).rgb;
-    let rgb=contact_light(coord,base)*gain+sun_shafts(coord)+halo*(.085-.065*adapted.z);
+    // Diffuse point lights into shadow while protecting already bright surfaces.
+    let glare_gain=(.105-.085*adapted.z)*(1.-.72*protection);
+    let rgb=contact_light(coord,base)*gain+sun_shafts(coord)+halo*glare_gain;
     let solar=cos((clock-13.)*.26179939);
     let day=smoothstep(-.21,.28,solar);
     let dusk=1.-smoothstep(.02,.43,abs(solar));
