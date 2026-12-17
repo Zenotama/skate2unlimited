@@ -1,25 +1,18 @@
 struct Stamp { material:array<vec4<f32>,7>, sh:array<vec4<f32>,9>, attributes:array<vec4<f32>,3>,
     light:vec4<f32>, csm:array<vec4<f32>,4>, camera_lod:vec4<f32>, custom:array<vec4<f32>,22>, injuries:array<vec4<f32>,154> }
-// Bind-space contour shared by the boxer shell and outer garment.
-// Evaluate the seat at its final height so it stays on the pelvis while
-// pockets, waistband and cuffs move with the garment.
+// Legacy fit for imported waistlines and shirt hems only.
 fn hip_contour(xz:vec2<f32>,y:f32)->vec2<f32> {
     let hip=1.-smoothstep(.876,1.043,y);
     let seat=1.-smoothstep(.0,.137,abs(y-.906));
     let centre=vec2<f32>(0.,.011-.010*seat);
     let radial=xz-centre;
-    // The generated liner has no retail blend targets. Apply the same
-    // Size offset to its contour, the torso overlap and the fitted denim.
-    let fitted=stamp.custom[20].w==1. || stamp.custom[20].w==2.;
-    let size=select(stamp.custom[16].w,max(0.,stamp.custom[16].w),fitted);
+    let size=stamp.custom[16].w;
     let radii=vec2<f32>(.131+.025*hip,.108+.005*hip+.007*seat)+size*vec2<f32>(.049,.056);
     let unit=radial/max(length(radial/radii),.001);
     let back=smoothstep(.015,.089,-unit.y);
     let shaping=back*(.006*seat*smoothstep(.0,.05,abs(unit.x))-.003*seat);
     let seat_fit=centre+unit-vec2<f32>(0.,shaping);
     if y<.910 || stamp.custom[7].y<.98 {return seat_fit;}
-    // Seat and legs retain their existing fit. Blend out to the measured
-    // bare torso just under the elastic, even with no outer garment.
     let v=xz-vec2<f32>(0.,.011);
     let radius=torso_sample(v).x+.0035+.006*max(0.,size);
     let rim=vec2<f32>(0.,.011)+v*(radius/max(.001,length(v)));
@@ -34,6 +27,34 @@ fn torso_sample(v:vec2<f32>)->vec2<f32> {
     let t=clamp(atan2(max(.000001,abs(v.x)),v.y)*2.86478898,0.,9.);
     let i=min(8u,u32(t));
     return mix(torso_pair(i),torso_pair(i+1u),t-f32(i));
+}
+
+// Measured torso edge and retail low-waist band use the same polar axis.
+// Follow the elastic with a short flare, then continue down to the seat.
+// Both layers query the same radius. The slider never enters this curve.
+fn boxer_radius(dir:vec2<f32>, y:f32, rim:vec2<f32>, size:f32)->f32 {
+    let side=dir.x*dir.x;
+    let back=max(0.,-dir.y);
+    let measured=rim.y>.98;
+    let neutral=mix(.106,.130,side);
+    let radius=select(neutral+size*.05,rim.x,measured);
+    let height=select(1.03+.024*side,rim.y,measured);
+    let band=smoothstep(.002,.043,height+.003-y);
+    let ease=mix(.003,.012,side)+.008*back*back;
+    let seat=smoothstep(.0,.11,.973-y);
+    let fullness=.012*side+.015*back*back;
+    return radius+.0028+ease*band+fullness*seat;
+}
+
+// Use the native cut wherever it already clears the boxers. Tighten a
+// loose strap only as it slides, without reshaping the fabric below it.
+fn trouser_radius(native:f32, surface:f32, below:f32, drop:f32, lift:f32)->f32 {
+    let strap=1.-smoothstep(.039,.075,below);
+    let cinch=strap*smoothstep(0.,.065,drop);
+    let minimum=surface+.0065+lift;
+    let outside=max(native,minimum);
+    let fitted=mix(outside,minimum+.18*(outside-minimum),cinch);
+    return mix(native,fitted,1.-smoothstep(.045,.092,below));
 }
 
 // Contour the unscaled deck around both trucks. Leave the hardware and axle spacing intact.
@@ -288,25 +309,23 @@ fn fit_pants(source:vec3<f32>,uv:vec2<f32>)->vec3<f32> {
         let legs=bind.xz+(bind.xz-centre)*(.34*size);
         let axis=vec2<f32>(0.,.011);
         let offset=bind.xz-axis;
-        let seat=bind.xz+offset*vec2<f32>(.31,.47)*size;
-        var cloth=mix(legs,seat,smoothstep(.75,.833,bind.y));
+        let dir=offset/max(.00001,length(offset));
         let rim=torso_sample(offset);
         var height=bind.y;
         if rim.y>.98 && bind.y>.97 {
             let depth=uv.y*.281;
             let contact=1.-smoothstep(.0,.043,depth);
             height+=clamp(rim.y+.003-depth-bind.y,-.008,.009)*contact;
-            cloth=mix(cloth,axis+normalize(offset)*(rim.x+.0028),contact);
         }
-        // Ease only the buried part of the boxer into the trouser shell.
-        // Keep a small overlap at the top to cover the moving belt seam.
-        if waist.z>0. {
-            let edge=hip_contour(bind.xz,bind.y);
-            let radius=length(cloth-axis);
-            let limit=length(edge-axis)+.001;
-            let excess=max(0.,radius-limit)*smoothstep(-.029,.002,waist.z-bind.y);
-            cloth=axis+(cloth-axis)*(1.-excess/max(radius,.001)-.095*smoothstep(.001,.049,waist.z-bind.y));
-        }
+        let radius=boxer_radius(dir,height,rim,size);
+        // Carry the outside panel down past the lowest belt. Leave
+        // inner saddle vertices on the authored split between the legs.
+        let outside=smoothstep(.071,.105,length(offset));
+        let panel=mix(smoothstep(.824,.850,height),smoothstep(.784,.845,height),outside);
+        var cloth=mix(legs,axis+dir*radius,panel);
+        // Keep the first folded row behind the belt, including at low LOD.
+        let buried=smoothstep(.022,.054,waist.z-height);
+        cloth=axis+(cloth-axis)*(1.-.10*buried);
         return vec3<f32>(cloth.x,height,cloth.y);
     }
     if waist.w==3. {
@@ -322,15 +341,6 @@ fn fit_pants(source:vec3<f32>,uv:vec2<f32>)->vec3<f32> {
         return bind+vec3<f32>(v.x,0.,v.y)*expand;
     }
     if waist.w!=1. {return bind;}
-    if waist.x>=0. {
-        // Some high cuts curl back underneath their original sewn strip.
-        // Carry the fly, strap and buckle forward together where they
-        // would intersect the longer band. Leave the rise and knees alone.
-        let high=smoothstep(.990,1.011,waist.z);
-        let front=smoothstep(.035,.108,bind.z);
-        let belt=smoothstep(waist.z-.107,waist.z-.036,bind.y);
-        return bind+vec3<f32>(0.,0.,.014*high*front*belt);
-    }
     let cut=stamp.custom[16].z;
     let shorts=cut==2.;
     let slim=cut==1.;
@@ -353,7 +363,7 @@ fn fit_pants(source:vec3<f32>,uv:vec2<f32>)->vec3<f32> {
         let gather=sag*stack*select(.064,.042,slim)*(.84+.61*ripple);
         base=trouser_axis(y,side)+away*(1.+gather/max(.001,length(away)));
     }
-    if shorts {
+    if shorts && sag>0. {
         // The calf sits behind the knee. Translate the entire opening
         // down that centreline, then clear the outer knee-high sock.
         let calf=1.-smoothstep(.345,.525,y);
@@ -365,28 +375,19 @@ fn fit_pants(source:vec3<f32>,uv:vec2<f32>)->vec3<f32> {
         let ratio=length(rel/leg_radius);
         base=bind.xz+hem*(shift+rel*max(0.,1./max(.30,ratio)-1.));
     }
-    // Cinch the strap and loops even when the belt is hidden. Below
-    // them the liner is a clearance limit, not a replacement silhouette.
-    let edge=hip_contour(base,y);
-    let radial=normalize(base-vec2<f32>(0.,.011)+vec2<f32>(.000001));
-    let band=smoothstep(waist.z-.106,waist.z-.054,y);
-    let envelope=smoothstep(.778,.868,y);
-    let relief=clamp(dot(base-edge,radial)-.015,-.010,.013);
-    // At low settings the front panel crosses the moving upper leg.
-    // Reserve a few more mm at the fly to clear the stationary liner.
-    let fly=smoothstep(.037,.10,edge.y)*(1.-smoothstep(.94,.995,waist.z));
-    let clearance=mix(.014,.0075,band)+.22*relief+.005*fly;
-    // Bring the upper lip in over the elastic at full height. Keep
-    // clearance over the moving seat and below the belt unchanged.
-    let tuck=smoothstep(.993,1.029,y)*smoothstep(.972,1.029,waist.z);
+    let below=waist.z-y;
+    if below>=.092 {return vec3<f32>(base.x,y,base.y);}
+    let axis=vec2<f32>(0.,.011);
+    let radial=base-axis;
+    let radius=max(.00001,length(radial));
+    let dir=radial/radius;
+    let surface=boxer_radius(dir,y,torso_sample(radial),max(0.,stamp.custom[16].w));
     let keeper=uv.x>=4. && uv.x<7.1;
     let bridge=uv.x>=6. && uv.x<7.1;
     let hardware=uv.x>=8. && uv.x<=9. && uv.y>=8. && uv.y<13.;
     let gear=select(.0045,.011,uv.y>=10.);
     let lift=select(select(0.,gear,hardware),select(.001,.0085,bridge),keeper);
-    let outer=edge+radial*(mix(clearance,.0025,tuck)+lift);
-    let free=base+radial*max(0.,dot(outer-base,radial))*envelope;
-    let fit=mix(free,outer,select(band,1.,keeper || hardware));
+    let fit=axis+dir*trouser_radius(radius,surface,below,sag,lift);
     return vec3<f32>(fit.x,y,fit.y);
 }
 
@@ -550,7 +551,9 @@ fn fitted_world(position:vec3<f32>,bind:vec3<f32>,fit:vec3<f32>,
     // Retain authored skin at a fixed cuff and for cuts with no shin joint.
     let shift=select(0.,slide*smoothstep(.255,.371,fit.y),lower>0.);
     let influence=select(max(smoothstep(.56,.737,bind.y),shift),1.,waist.w==2. || twist.z==2.);
-    return mix(original,anchored,influence);
+    // Preserve authored weights through the first few slider increments.
+    let travel=select(1.,smoothstep(0.,.048,-waist.x),waist.w==1.);
+    return mix(original,anchored,influence*travel);
 }
 
 // Rotate the separated portion of the actual equipped mesh as a single

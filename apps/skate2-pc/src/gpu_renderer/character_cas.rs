@@ -207,7 +207,13 @@ fn cas_colour(input:Output)->vec4<f32>{
  let outer=.5+atan2(p.x,centre_z-p.z)*.15915494;
  let side=select(-1.,1.,p.x>=0.);
  let thigh=.5+side*(.25-atan2(centre_z-p.z,abs(p.x)-.093)*.07957747);
- let band_u=mix(thigh,outer,smoothstep(.787,.866,p.y));
+ // Keep the weave straight down the fly and across the saddle.
+ // Return to the cylindrical wrap around the outside of each thigh.
+ let wrap=mix(thigh,outer,smoothstep(.787,.866,p.y));
+ let width=abs(p.x)*1.30;
+ let panel=.5+side*select(width,.5-width,p.z>=centre_z);
+ let panel_weight=(1.-smoothstep(.055,.117,abs(p.x)))*(1.-smoothstep(.84,.93,p.y));
+ let band_u=mix(wrap,panel,panel_weight);
  let band_v=1.-abs(fract((1.055-p.y)/.109)*2.-1.);
  let swatch_y=((clamp(cloth_style,1.,2.)-1.)*64.+2.5+band_v*59.)/128.;
  // Pattern units are roughly metres of cloth in bind pose. Integer repeats

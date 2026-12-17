@@ -165,3 +165,41 @@ and a low-waist Skate 3 crouch. The buckle was clear in the editor.
 
 Installed stripped executable SHA-256
 F2942F6EB87C59B9BFF53E510AD21BC3AC072B82871755C53BB8D5A45FF1C09F.
+
+## 2026-12-17 Continuous waist and seat fit
+
+Unlimited customization. Straight Leg Dark Denim with Gingham reproduced
+the narrowing above the strap in the previous build. The visible boxer
+was being constrained to an older contour as far as 29 mm above the belt.
+The first downward step also switched from native trousers to a different
+seat profile and a different set of skin weights.
+
+Both layers now use the same radial clearance calculation from the
+measured torso edge. Keep the curved elastic. Ease out once over the
+upper band, then continue to the seat without a reverse taper. The
+fold into the pants starts 22 mm inside them. Below the waist, retain
+the original cut outside the 92 mm fit zone. Blend into the sliding leg
+weights over 48 mm of travel. Use a flatter mapping across the fly so
+the fabric pattern does not form a V between the legs. The dimensions
+are artistic choices for the PC customization.
+
+The garment_travel GPU test samples the production functions in 1 mm
+steps at front, side and back with two rim sizes. It checks for inward
+turns, clearance at the strap, sudden changes in radius and deformation
+outside the fit zone. Both GPU tests and both assembled WGSL programs
+passed. The numeric tests cover the radial profile in bind space.
+Inspect poses in the renderer as well.
+
+Used scratch outfits and a matched front, side and rear camera. Compared
+the previous release with Straight Leg Dark Denim at full and 90 percent
+height and with Bottoms > None. The first pass also checked Army Cargo,
+tight jeans, a beltless middle setting and maximum Size under jeans.
+After refining the lowest belt overlap, repeated the two high settings,
+minimum height, standalone at two sizes, crouches in both physics modes
+and a hippy jump. All 36 sampled pose records at ticks 277 and 278 in
+the three motion runs matched the previous boxer test. The inward pinch
+was gone in these views. Patterns can still stretch in deep bends.
+No full catalog sweep, workspace tests or Clippy run. No companion files.
+
+Verified installed stripped executable SHA-256
+C90B7A8D7C68497AAD253C5E8C27FA76D0EF5DE69C850A0FFFB451FAC6FBC8CD.
