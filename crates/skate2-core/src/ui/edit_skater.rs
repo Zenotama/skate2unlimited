@@ -928,7 +928,7 @@ impl EditSkaterOption {
             },
             Self::WaistHeight => OptionDefinition {
                 title: "#Waist Height",
-                description: "#Lower the bottoms or raise them to the waist to cover the underwear.",
+                description: "#Lower the bottoms or raise them back to their original height.",
                 submenu: None,
                 kind: "morph",
             },

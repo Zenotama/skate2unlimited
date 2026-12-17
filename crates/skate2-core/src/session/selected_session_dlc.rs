@@ -25,7 +25,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             entry("Custom Graphics", "Import local artwork and place, resize, or rotate it.", None),
             entry("Face Details", "Customize iris color, freckles, eyeliner, and face paint.", None),
             entry("Board Finish", "Change the grip pattern, ply color, and truck bolt color.", None),
-            entry("Pants Fit and Belts", "Adjust waist height, underwear, cuffs, and achievement buckles.", None),
+            entry("Pants Fit and Belts", "Adjust waist height, cuffs, and achievement buckles.", None),
             entry("Snow", "Add winter weather, ice, wheel tracks, and footprints.", None),
             entry("Sidekick", "Hold LB to take out the phone. Skate 1 artwork and sounds are optional.", None),
             entry("Skate 2 NPC Accessories", "Wear accessories from the original skaters and NPCs.", None),

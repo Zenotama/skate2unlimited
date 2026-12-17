@@ -1165,7 +1165,8 @@ impl EditSkaterFrontend {
                         self.source = if self.unified { 0 } else if self.controller.skate1_pool { 6 } else if self.controller.skate2_npc_pool { 5 }
                             else if self.controller.skate3_beta_pool { 4 } else if self.controller.skate3_pool { 3 }
                             else if self.controller.skate2_beta_pool { 2 } else { 1 };
-                        if m == M::Slappys && (!self.record.data.is_male || self.controller.skate3_pool) {
+                        if m == M::Slappys && (!crate::underwear::FITTED_LINER
+                            || !self.record.data.is_male || self.controller.skate3_pool) {
                             let rows = self.controller.options().iter().copied()
                                 .filter(|row| *row != O::Underwear).collect();
                             self.controller.set_options(rows);

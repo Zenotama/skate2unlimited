@@ -61,3 +61,57 @@ Validation on the native release using scratch saves and Vulkan
 - Inspected uncuffed standing and takeoff frames in the first fit pass. After the crease adjustment, checked two saved mid-calf cuffed outfits at 3440 by 1440. The fitted jeans at 85% in frame 177 and Denim Pirate (dda123e20d7d7eb8) at minimum in frame 180 had continuous covered legs. Repeated the deep crouch at both stops under Skate 2 and at minimum under Skate 3. No full clothing catalog sweep or exact reproduction of the user's camera and slider combination.
 
 Release SHA-256 940C028A82C9F69B9542826EC5AF3B466C620B99EFC303CAC63605D648AAEE57. Rollback skate2-pc.pre-risebend.bak. No companion data changes.
+
+## 2026-12-17 Stock body inspection and fabric travel
+
+This PC inspection pass supersedes the generated liner and 626 mm lock
+described above. The male None item keeps its existing saved identifier
+and thigh-down compatibility. With FITTED_LINER disabled the render copy
+omits the placeholder before requesting assets. It keeps the Pants slot
+and any real garment, leaves the skin at its native boundaries and adds
+no geometry between the waist and thighs. The Underwear picker is hidden.
+Saved style choices remain available if the layer returns.
+
+Retail first-LOD indexed vertex maxima in bind-space metres, using
+2 * position.y + 0.8 and separating the sewn strip at texture V < 0.097
+
+| Model | Outer rim | Stock strip |
+| --- | ---: | ---: |
+| Fitted jeans a73c86be25b7126d | 1.01556 | 1.05489 |
+| Baggy jeans dda123e20d7d7eb8 | 1.01693 | 1.05489 |
+| Low jeans fbd178f2d716711a | 0.98932 | 1.05489 |
+| Cargo pants a9d4c98f5c94c86b | 1.01274 | 1.04659 |
+| Plaid shorts f3f8a5e0ff4d841d | 1.01382 | 1.05489 |
+
+The Retro Shorts crest at 1.05489 is a poor proxy for denim height.
+At full height the waist offset is exactly zero and both vertex and
+skinning paths bypass custom waist fitting. Lowering uses the existing
+per-model rim calibration and the 0.856 m lower limit. The sewn strip
+travels with the garment. A gap can open because there is no generated
+surface joining the native body sections.
+
+Long pants carry the fly and inseam down together and take up slack toward
+each finished hem. Sliding rows follow the calf offset and transfer to the
+shin at their destination height. This is procedural deformation with
+unchanged skeleton and simulation. Shorts keep their separate travel curve.
+The GPU regression in apps/skate2-pc/tests/garment_travel.rs exercises
+the production function across seven long-cut heights, four cuff settings
+and 1 mm steps at minimum waist. The lowest spacing was 29.36% with no
+inverted rows. The uncuffed 705 mm row on the fitted pair reached 545.5 mm.
+
+Validation on the Windows release with original game data and scratch saves
+
+- Rendered real recipes containing the None alias, fitted jeans, jeans
+  with the alias and an empty Pants slot. The render copies kept only
+  the real models. All four source recipes remained equal to their inputs.
+- In Edit Skater, selected Bottoms > None from a fitted pair. The marker
+  survived a save and reload. Front, side, rear and outdoor views show
+  the gap. Checked fitted jeans at both stops and a cuffed baggy pair
+  in a hippy jump. Captured crouches in Skate 2 and Skate 3 physics.
+  All twelve Skate 2 adjusted-pose records at ticks 277 and 278 matched
+  the previous release. This checks the traced pose, not every joint.
+- Both shader programs validated and the GPU travel test passed. No
+  full catalog sweep, workspace test or Clippy run. No new companion data.
+
+Installed stripped executable SHA-256
+5B13EE1E4588CBA8E253F1BEA722D390B0733452DC192FAF086BB5408C6A380E.

@@ -1,6 +1,5 @@
-//! The stock catalog entry supplies only leg compatibility and material bindings.
-//! Both render paths replace the entire garment with the same fitted mesh.
-//! Layer only in the render recipe so saves still have exactly one bottoms item.
+//! Keep the saved None identifier and retail thigh-down compatibility.
+//! During base mesh inspection the render recipe omits this placeholder.
 use skate2_formats::{
     cac_parts::{CacPartDb, DATABASE_PATH},
     mount::MountSet,
@@ -14,7 +13,7 @@ const RETRO_SHORTS: u64 = 0x8ad9_f5b7_b499_2261;
 const GREY: u64 = 0x0000_5b18_03e3_87e5;
 const SLOT: u8 = 15;
 
-// Reuse the retired optional item's ID so existing saves load in underwear.
+// Keep existing saves and the None row on the same part ID.
 pub(crate) fn underwear_part() -> skate2_formats::skater_profile::CacPartId {
     skate2_formats::skater_profile::CacPartId {
         model: MODEL,
@@ -56,11 +55,32 @@ pub(crate) fn add_catalog_item(db: &mut CacPartDb) -> Result<()> {
     Ok(())
 }
 
-/// Keep the worn garment first. Leg selection, cuffs and hardware belong to it.
+// Leave the experimental liner available in source while inspecting stock
+// body sections. The catalog and saved customizations stay reversible.
+pub(crate) const FITTED_LINER: bool = false;
+
+fn without_liner(recipe: &CharacterRecipe) -> Option<CharacterRecipe> {
+    let placeholder = |model: &CharacterModel| model.asset_id == MODEL;
+    if !recipe.components.iter().any(|part| {
+        part.name == "Pants" && part.models.iter().any(placeholder)
+    }) {
+        return None;
+    }
+    let mut bare = recipe.clone();
+    for part in bare.components.iter_mut().filter(|part| part.name == "Pants") {
+        part.models.retain(|model| !placeholder(model));
+    }
+    Some(bare)
+}
+
+/// Only the render copy may change. Preserve leg selection and component indices.
 pub(crate) fn layered(
     mounts: &MountSet,
     recipe: &CharacterRecipe,
 ) -> Result<Option<CharacterRecipe>> {
+    if !FITTED_LINER {
+        return Ok(without_liner(recipe));
+    }
     if !recipe.customizations.as_ref().is_some_and(|c| c.is_male) {
         return Ok(None);
     }
