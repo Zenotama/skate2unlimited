@@ -185,7 +185,7 @@ impl EditSkaterProfileStore {
     }
 
     pub(crate) fn load_graphics(&self) -> Result<crate::custom_graphics::Slots, EditSkaterProfileError> {
-        self.profile.as_ref().map_or(Ok(Default::default()), crate::custom_graphics::load).map_err(Into::into)
+        self.profile.as_ref().map_or(Ok(Default::default()), |profile| crate::custom_graphics::load(profile, &self.path)).map_err(Into::into)
     }
 
     pub(crate) fn save_graphic(
@@ -199,11 +199,20 @@ impl EditSkaterProfileStore {
         if next.cac_record()?.is_none() {
             next.set_cac_record(create_record)?;
         }
+        use crate::custom_graphics::gif_store;
+        let previous = gif_store::reference(&next, slot);
         crate::custom_graphics::write(&mut next, slot, image)?;
         let bytes = next.encode()?;
         let validated = SkaterProfile::parse(&bytes)?;
-        let slots = crate::custom_graphics::load(&validated)?;
+        let current = gif_store::reference(&validated, slot);
+        if let Some(gif) = image.and_then(|image| image.gif.as_deref()) {
+            gif_store::store(&self.path, slot, gif)?;
+        }
+        let slots = crate::custom_graphics::load(&validated, &self.path)?;
         self.commit(&bytes, validated)?;
+        if let Some(old) = previous.filter(|old| Some(*old) != current) {
+            gif_store::retire(&self.path, slot, old);
+        }
         Ok(slots)
     }
 

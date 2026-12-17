@@ -125,6 +125,7 @@ pub struct CharacterLodAsset {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct CharacterTextureAsset {
+    pub animation: Option<crate::custom_graphics::Animation>,
     pub source_asset_id: u64,
     pub loaded_asset_id: u64,
     pub entry_path: String,

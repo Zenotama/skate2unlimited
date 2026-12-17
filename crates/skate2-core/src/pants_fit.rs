@@ -252,6 +252,7 @@ pub(crate) fn add_swatches(mounts: &MountSet, scene: &mut CharacterScene) {
     custom_graphics::replace_texture(
         &mut texture,
         Image {
+            gif: None,
             width: 512,
             height: 128,
             pixels,
@@ -260,6 +261,7 @@ pub(crate) fn add_swatches(mounts: &MountSet, scene: &mut CharacterScene) {
     texture.linear_levels.truncate(4);
     texture.mip_levels = texture.linear_levels.len() as u32;
     scene.textures.push(CharacterTextureAsset {
+        animation: None,
         source_asset_id: SWATCH_ID,
         loaded_asset_id: SWATCH_ID,
         entry_path: "underwear swatches".into(),

@@ -17,6 +17,7 @@ pub fn decode(format: u32, level: &LinearTextureLevel) -> Result<Image> {
                 .map(|p| [p[0], p[1], p[2], p[3]])
                 .collect();
             return Ok(Image {
+                gif: None,
                 width: level.width as usize,
                 height: level.height as usize,
                 pixels,
@@ -31,6 +32,7 @@ pub fn decode(format: u32, level: &LinearTextureLevel) -> Result<Image> {
         .map(|c| [c[2], c[1], c[0], c[3]])
         .collect();
     Ok(Image {
+        gif: None,
         width: level.width as usize,
         height: level.height as usize,
         pixels,

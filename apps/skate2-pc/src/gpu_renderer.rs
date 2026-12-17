@@ -109,6 +109,7 @@ pub struct GpuMesh {
 }
 
 pub struct GpuObject {
+    pub(crate) graphics: Vec<(u64, GpuTexture, Arc<crate::animated_graphics::Playback>)>,
     pub mesh: GpuMesh,
     uniform: wgpu::Buffer,
     central_clip: std::sync::Mutex<[f32;16]>,
@@ -1221,6 +1222,11 @@ impl GpuRenderer {
         // Frozen scenes preview exposure immediately, without changing any
         // material gains. Cached owners upload only when the value changes.
         for object in scene.objects.iter().chain(&scene.held_phone) {
+            for (_, target, playback) in &object.graphics {
+                if let Some(update) = playback.poll() {
+                    self.update_decal(target, &update);
+                }
+            }
             if let Some(character) = &object.character { character.apply_display_exposure(&self.character_uploads, settings.postfx); }
         }
         let mode = present_mode(&self.present_modes, self.vsync());
@@ -3072,6 +3078,7 @@ impl GpuResourceBuilder {
             }],
         });
         GpuObject {
+            graphics: Vec::new(),
             central_clip: std::sync::Mutex::new(*matrix),
             mesh,
             uniform,

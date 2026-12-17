@@ -29,6 +29,7 @@ pub(super) fn decode(dds: &[u8]) -> Option<Image> {
                 && payload.len() == LEGACY_EDGE * LEGACY_EDGE * 4 =>
         {
             Some(Image {
+                gif: None,
                 width,
                 height,
                 pixels: payload
@@ -62,6 +63,7 @@ pub(super) fn encode_native(image: &Image) -> Vec<u8> {
     dds[84..88].copy_from_slice(b"DXT5");
     for mip in levels {
         let image = Image {
+            gif: None,
             width: mip.width as usize,
             height: mip.height as usize,
             pixels: mip
@@ -81,7 +83,7 @@ pub(super) fn square_thumbnail(image: &Image) -> Image {
     let mut pixels = vec![[0; 4]; LEGACY_EDGE * LEGACY_EDGE];
     let offset = LEGACY_EDGE * (LEGACY_EDGE / 4);
     pixels[offset..offset + fitted.pixels.len()].copy_from_slice(&fitted.pixels);
-    Image { width: LEGACY_EDGE, height: LEGACY_EDGE, pixels }
+    Image { gif: None, width: LEGACY_EDGE, height: LEGACY_EDGE, pixels }
 }
 
 fn downsample(image: &Image, width: usize, height: usize) -> Image {
@@ -107,7 +109,7 @@ fn downsample(image: &Image, width: usize, height: usize) -> Image {
             *pixel = [b, g, r, ((alpha + count / 2) / count) as u8];
         }
     }
-    Image { width, height, pixels }
+    Image { gif: None, width, height, pixels }
 }
 
 
@@ -120,5 +122,5 @@ pub(super) fn decode_blocks(width: usize, height: usize, data: Vec<u8>) -> Optio
         bytes_per_block: 16, row_pitch: block_width * 16, data,
     }, true).ok()?;
     let pixels = rgba.chunks_exact(4).map(|c| [c[2], c[1], c[0], c[3]]).collect();
-    Some(Image { width, height, pixels })
+    Some(Image { gif: None, width, height, pixels })
 }

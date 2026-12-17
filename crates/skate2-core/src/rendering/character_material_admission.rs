@@ -997,6 +997,10 @@ impl CharacterMaterialAdmission {
     pub(crate) fn set_colours(&mut self, colours: Vec<skate2_formats::recipe::customizations::Colour>) {
         self.colours = Some(colours);
     }
+    pub fn animation(&self, source: &crate::texture::NativeTexture) -> Option<&crate::custom_graphics::Animation> {
+        self.scene.textures.iter().find(|asset| std::ptr::eq(&asset.texture, source))?.animation.as_ref()
+    }
+
     pub fn meshes(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
         self.entries.iter().map(|e| (e.part, e.mesh))
     }

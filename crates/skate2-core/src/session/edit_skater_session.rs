@@ -211,6 +211,7 @@ impl EditSkaterSession {
         self.elapsed_millisecond_fraction+=f64::from(elapsed_seconds)*1000.;
         let elapsed_ms=self.elapsed_millisecond_fraction.floor() as u32;
         self.elapsed_millisecond_fraction-=f64::from(elapsed_ms);
+        let adjusting = self.frontend.controller.menu() == EditSkaterMenu::GraphicAdjust;
         let effects = self.frontend.update(
             input,
             elapsed_ms,
@@ -242,7 +243,11 @@ impl EditSkaterSession {
                     % std::f32::consts::TAU;
             }
         }
-        if effects.recipe_changed {
+        // Live edits upload a still preview. Rebind the final animated composition
+        // once on exit even when the last preview already matched its placement.
+        let resume = adjusting && menu != EditSkaterMenu::GraphicAdjust
+            && self.frontend.graphics.iter().flatten().any(|image| image.gif.is_some());
+        if effects.recipe_changed || resume {
             let underwear = self.frontend.controller.menu() == crate::ui::edit_skater::EditSkaterMenu::Underwear;
             let worn = if underwear || (self.frontend.controller.menu().is_tattoo_menu() && crate::unlimited_tattoos::installed()) {
                 let mut preview = self.frontend.preview_record().clone();
@@ -259,9 +264,9 @@ impl EditSkaterSession {
             // scene's every model and texture from the archives each frame.
             let active_tattoo = self.frontend.active_tattoo_adjustment();
             self.requested = None;
-            if active_tattoo == self.character.active_tattoo && Self::colours_alone(&self.worn, &worn) {
+            if !resume && active_tattoo == self.character.active_tattoo && Self::colours_alone(&self.worn, &worn) {
                 self.apply_colours(worn);
-            } else if active_tattoo.is_some() || self.frontend.controller.menu() == EditSkaterMenu::GraphicAdjust
+            } else if resume || active_tattoo.is_some() || self.frontend.controller.menu() == EditSkaterMenu::GraphicAdjust
                 || worn.1.is_male != self.worn.1.is_male
             {
                 // Direct decal editing requires its target texture on this very frame.
@@ -334,7 +339,8 @@ impl EditSkaterSession {
             self.frontend.refresh_graphic_slot();
             // Rebuild the editor alone if it already wears that graphic.
             let wears_graphic = self.worn.1.stamps.iter().any(|stamp| crate::custom_graphics::references_slot(stamp, slot));
-            if wears_graphic {
+            let grip = crate::appearance_finish::Finish::GripArt.read(&self.worn.1.colours, self.worn.1.is_male).1;
+            if wears_graphic || (grip > 0 && (usize::from(grip) - 1) % crate::custom_graphics::COUNT == slot) {
                 let male = self.frontend.preview_record().data.is_male;
                 let hierarchy = Self::cached_hierarchy(mounts, &mut self.hierarchies, male)?;
                 self.character = Self::build_character(mounts, &self.db, &self.vault, &self.cvars, self.worn.clone(), hierarchy, None, Some(&mut self.cache))?;

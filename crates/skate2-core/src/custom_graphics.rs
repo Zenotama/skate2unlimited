@@ -10,6 +10,11 @@ use skate2_formats::{
 
 pub(crate) mod artwork;
 mod blocks;
+mod animation;
+pub(crate) mod gif_store;
+pub use animation::Animation;
+pub const GIF_LIMIT: usize = 16 * 1024 * 1024;
+const GIF_LEAF: &str = "UnlimitedAnimatedGraphics";
 mod canvas;
 pub(crate) mod garment;
 pub(crate) mod placement;
@@ -101,6 +106,8 @@ pub(crate) type Slots = [Option<Arc<Image>>; COUNT];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Image {
+    /// Optional local animation. Sharing and legacy readers only see the poster.
+    pub gif: Option<Arc<[u8]>>,
     pub width: usize,
     pub height: usize,
     pub pixels: Vec<[u8; 4]>,
@@ -109,7 +116,7 @@ pub struct Image {
 impl Image {
     /// The desktop importer hands in a fitted BGRA canvas, which the save stores with alpha.
     pub fn imported(pixels: Vec<[u8; 4]>) -> Option<Self> {
-        (pixels.len() == WIDTH * HEIGHT).then_some(Self { width: WIDTH, height: HEIGHT, pixels })
+        (pixels.len() == WIDTH * HEIGHT).then_some(Self { gif: None, width: WIDTH, height: HEIGHT, pixels })
     }
 }
 
@@ -118,14 +125,25 @@ fn tuples(index: usize) -> std::ops::Range<usize> {
     start..start + 3
 }
 
-pub(crate) fn load(profile: &SkaterProfile) -> std::result::Result<Slots, ProfileError> {
+pub(crate) fn load(profile: &SkaterProfile, path: &Path) -> std::result::Result<Slots, ProfileError> {
     let leaf = profile.leaf("CAC", LEAF)?;
     let high_res = profile.leaf(HIGH_RES_SAVABLE, HIGH_RES_LEAF)?;
+    let gifs = profile.leaf(HIGH_RES_SAVABLE, GIF_LEAF)?.filter(|leaf| leaf.version == 1);
+    let attach = |index: usize, mut image: Image| {
+        if let Some((tag, bytes)) = gifs.as_ref().and_then(|leaf| leaf.tuples.get(index))
+            .and_then(|row| row.split_at_checked(4))
+            && let Some(blocks) = high_res.as_ref().and_then(|leaf| leaf.tuples.get(index))
+            && tag == skate2_formats::big::djb2(blocks).to_le_bytes()
+        {
+            image.gif = gif_store::read(path, index, bytes);
+        }
+        Arc::new(image)
+    };
     Ok(std::array::from_fn(|index| {
         if index>=RETAIL{
             let data=high_res.as_ref().filter(|leaf|leaf.version==1)?.tuples.get(index)?;
             if data.len()!=WIDTH*HEIGHT{return None}
-            return canvas::decode_blocks(WIDTH,HEIGHT,data.clone()).map(Arc::new);
+            return canvas::decode_blocks(WIDTH,HEIGHT,data.clone()).map(|image| attach(index, image));
         }
         let row = leaf.as_ref()?.tuples.get(tuples(index))?;
         let byte_count = u32::from_be_bytes(row[1].as_slice().try_into().ok()?) as usize;
@@ -137,7 +155,7 @@ pub(crate) fn load(profile: &SkaterProfile) -> std::result::Result<Slots, Profil
                 *fingerprint == skate2_formats::big::djb2(native).to_le_bytes() && blocks.len() == WIDTH * HEIGHT
             })
             .and_then(|(_, blocks)| canvas::decode_blocks(WIDTH, HEIGHT, blocks.to_vec()));
-        high_res.or_else(|| canvas::decode(native)).map(Arc::new)
+        high_res.map(|image| attach(index, image)).or_else(|| canvas::decode(native).map(Arc::new))
     }))
 }
 
@@ -154,6 +172,24 @@ pub(crate) fn write(profile: &mut SkaterProfile, index: usize, image: Option<&Im
         .map_or_else(|| vec![vec![0]; COUNT], |leaf| leaf.tuples);
     large.resize(COUNT,vec![0]);
     large[index] = vec![0];
+    let save = |profile: &mut SkaterProfile, large: &[Vec<u8>]| {
+        let gif = image.and_then(|poster| poster.gif.as_deref());
+        let existing = profile.leaf(HIGH_RES_SAVABLE, GIF_LEAF)?;
+        if gif.is_some() || existing.is_some() {
+            let mut rows = existing.map(|leaf| leaf.tuples).unwrap_or_default();
+            rows.resize(COUNT, vec![0]);
+            rows[index] = vec![0];
+            if let Some(bytes) = gif {
+                if bytes.len() > GIF_LIMIT || !bytes.starts_with(b"GIF") {
+                    return Err(ProfileError("invalid animated graphic"));
+                }
+                rows[index] = skate2_formats::big::djb2(&large[index]).to_le_bytes().to_vec();
+                rows[index].extend_from_slice(&gif_store::id(bytes).to_le_bytes());
+            }
+            profile.set_leaf(HIGH_RES_SAVABLE, &["CAC"], GIF_LEAF, 1, &rows)?;
+        }
+        profile.set_leaf(HIGH_RES_SAVABLE, &["CAC"], HIGH_RES_LEAF, 1, large)
+    };
     // The retail profile layout stays byte-for-byte compatible. Extra images
     // belong exclusively to the PC leaf and reuse a retail stamp material.
     if index>=RETAIL{
@@ -161,7 +197,7 @@ pub(crate) fn write(profile: &mut SkaterProfile, index: usize, image: Option<&Im
             if (image.width,image.height,image.pixels.len())!=(WIDTH,HEIGHT,WIDTH*HEIGHT){return Err(ProfileError("invalid graphic dimensions"))}
             large[index]=blocks::blocks(image).into_iter().collect();
         }
-        return profile.set_leaf(HIGH_RES_SAVABLE,&["CAC"],HIGH_RES_LEAF,1,&large);
+        return save(profile, &large);
     }
     let row = leaf.tuples.get_mut(tuples(index)).ok_or(ProfileError("missing custom graphics slot"))?;
     if row.iter().map(Vec::len).ne([CAPACITY, 4, 256]) {
@@ -185,7 +221,7 @@ pub(crate) fn write(profile: &mut SkaterProfile, index: usize, image: Option<&Im
         row[2][..path.len()].copy_from_slice(path.as_bytes());
     }
     profile.set_leaf("CAC", &[], LEAF, 7, &leaf.tuples)?;
-    profile.set_leaf(HIGH_RES_SAVABLE, &["CAC"], HIGH_RES_LEAF, 1, &large)
+    save(profile, &large)
 }
 
 pub(crate) fn local_path(index: usize) -> String {
@@ -201,9 +237,10 @@ fn resident_slots() -> &'static RwLock<Slots> {
     static SLOTS: OnceLock<RwLock<Slots>> = OnceLock::new();
     SLOTS.get_or_init(|| {
         let slots = crate::edit_skater_profile::EditSkaterProfileStore::default_path().ok()
-            .and_then(|path| std::fs::read(path).ok())
-            .and_then(|bytes| SkaterProfile::parse(&bytes).ok())
-            .and_then(|profile| load(&profile).ok()).unwrap_or_default();
+            .and_then(|path| {
+                let profile = SkaterProfile::parse(&std::fs::read(&path).ok()?).ok()?;
+                load(&profile, &path).ok()
+            }).unwrap_or_default();
         RwLock::new(slots)
     })
 }
@@ -264,6 +301,7 @@ fn add_grip_art(scene:&mut crate::character::CharacterScene) {
     };
     replace_texture(&mut texture,(*image).clone());
     scene.textures.push(CharacterTextureAsset{
+        animation: image.gif.clone().map(Animation::single),
         source_asset_id:GRIP_ART,loaded_asset_id:GRIP_ART,entry_path:"Grip print".into(),texture
     });
 }
@@ -288,7 +326,7 @@ pub(crate) fn apply_to_scene(scene: &mut crate::character::CharacterScene) {
         let image = if let Some(image) = shared_artwork(custom, index) {
             image
         } else {
-            Image { width: 1, height: 1, pixels: vec![[0; 4]] }
+            Image { gif: None, width: 1, height: 1, pixels: vec![[0; 4]] }
         };
         replace_texture(&mut texture.texture, image);
     }
@@ -320,6 +358,7 @@ pub(crate) fn mip_levels(mut image: Image, minimum: [usize; 2]) -> Vec<LinearTex
             width,
             height,
             pixels,
+            ..
         } = &image;
         levels.push(LinearTextureLevel {
             level: levels.len() as u32,
@@ -355,6 +394,7 @@ pub(crate) fn mip_levels(mut image: Image, minimum: [usize; 2]) -> Vec<LinearTex
             })
             .collect();
         image = Image {
+            gif: None,
             width: w,
             height: h,
             pixels: next,

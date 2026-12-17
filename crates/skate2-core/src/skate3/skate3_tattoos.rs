@@ -260,7 +260,7 @@ fn fit_model(model: &mut crate::character::CharacterModelAsset, reference: &Refe
     let name = format!("skate 3 tattoo zones {:#018x}", model.asset_id);
     Some((
         stats,
-        CharacterTextureAsset { source_asset_id: guid, loaded_asset_id: guid, entry_path: name.clone(), texture: zone_texture(guid, name, texels) },
+        CharacterTextureAsset { animation: None, source_asset_id: guid, loaded_asset_id: guid, entry_path: name.clone(), texture: zone_texture(guid, name, texels) },
     ))
 }
 

@@ -64,6 +64,14 @@ impl GraphicPicker {
 }
 
 fn decode(path: &Path) -> Result<Image, Box<dyn std::error::Error>> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path)?;
+    let mut header = [0; 6];
+    if file.read_exact(&mut header).is_ok() && matches!(&header, b"GIF87a" | b"GIF89a") {
+        let mut bytes = header.to_vec();
+        file.by_ref().take(skate2_core::custom_graphics::GIF_LIMIT as u64).read_to_end(&mut bytes)?;
+        return super::animated_graphics::poster(bytes.into());
+    }
     #[cfg(windows)]
     if let Ok(image) = decode_windows(path) {
         return Ok(image);
@@ -148,14 +156,18 @@ fn decode_windows(path: &Path) -> Result<Image, Box<dyn std::error::Error>> {
 }
 
 fn decode_portable(path: &Path) -> Result<Image, Box<dyn std::error::Error>> {
-    use image::{ImageReader, Limits, RgbaImage, imageops::{self, FilterType}};
+    use image::{ImageReader, Limits};
     let mut reader = ImageReader::open(path)?.with_guessed_format()?;
     let mut limits = Limits::default();
     limits.max_image_width = Some(16_384);
     limits.max_image_height = Some(16_384);
     limits.max_alloc = Some(256 * 1024 * 1024);
     reader.limits(limits);
-    let source = reader.decode()?.into_rgba8();
+    fit_frame(reader.decode()?.into_rgba8())
+}
+
+pub(crate) fn fit_frame(source: image::RgbaImage) -> Result<Image, Box<dyn std::error::Error>> {
+    use image::{RgbaImage, imageops::{self, FilterType}};
     let (width, height) = source.dimensions();
     if width == 0 || height == 0 {
         return Err("Image has no pixels".into());

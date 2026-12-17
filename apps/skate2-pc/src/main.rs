@@ -229,6 +229,7 @@ mod game_update;
 mod dlc_link;
 mod skate3_link;
 mod song_picker;
+mod animated_graphics;
 mod custom_graphics_picker;
 mod input_fuzz;
 mod live_skating_client;

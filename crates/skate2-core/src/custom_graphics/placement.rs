@@ -262,6 +262,7 @@ pub struct Decal {
     layers: Vec<Layer>,
 }
 
+#[derive(Clone)]
 struct Layer {
     placement: Placement,
     artwork: Artwork,
@@ -275,6 +276,7 @@ impl Decal {
             (EDGE, EDGE)
         };
         Image {
+            gif: None,
             width,
             height,
             pixels: vec![[0; 4]; width * height],
@@ -287,6 +289,38 @@ impl Decal {
             layer.artwork.paint(layer.placement, &mut image);
         }
         image
+    }
+
+    pub(crate) fn animation(self) -> Option<super::Animation> {
+        let mut sources = Vec::new();
+        let mut slots = Vec::new();
+        for (i, layer) in self.layers.iter().enumerate() {
+            if let Some(bytes) = &layer.artwork.source.gif {
+                let stream = sources.iter().position(|gif| Arc::ptr_eq(gif, bytes))
+                    .unwrap_or_else(|| { sources.push(bytes.clone()); sources.len() - 1 });
+                slots.push((i, stream));
+            }
+        }
+        if sources.is_empty() { return None; }
+        Some(super::Animation::new(sources, move |frames| {
+            let mut layers = self.layers.clone();
+            for &(layer, stream) in &slots {
+                layers[layer].artwork.source = frames[stream].clone();
+            }
+            let decal = Decal { alias: self.alias, key: self.key, layers };
+            // Match the editor's aligned patch. Never rebuild the full deck atlas per frame.
+            let (image, origin, minimum) = if decal.layers[0].artwork.native_deck {
+                let [width, height] = DECK_PATCH_SIZE;
+                let mut patch = Image { gif: None, width, height, pixels: vec![[0; 4]; width * height] };
+                for layer in &decal.layers {
+                    render(&layer.artwork, layer.placement, &mut patch, DECK_ATLAS, DECK_PATCH_ORIGIN);
+                }
+                (patch, DECK_PATCH_ORIGIN.map(|v| v as u32), [2, 4])
+            } else {
+                (decal.render(), [0, 0], [1, 1])
+            };
+            super::DecalUpdate { asset: decal.alias, origin, levels: super::mip_levels(image, minimum) }
+        }))
     }
 
     pub fn into_live(self, location: u8) -> Option<LiveArtwork> {
@@ -321,6 +355,7 @@ impl LiveArtwork {
         if self.artwork.native_deck {
             let [width, height] = DECK_PATCH_SIZE;
             let mut patch = Image {
+                gif: None,
                 width,
                 height,
                 pixels: vec![[0; 4]; width * height],
@@ -345,6 +380,7 @@ impl LiveArtwork {
     }
 }
 
+#[derive(Clone)]
 pub struct Artwork {
     source: Arc<Image>,
     bounds: Option<[Bounds; 4]>,
@@ -627,7 +663,10 @@ pub fn prepare(
                     artwork: Artwork {
                         // The deck uses the full creator canvas. Clothing fits the visible design
                         // just like a brand logo so transparent margins don't consume its range.
-                        ink: if local && stamp.key == 2 && super::canvas::rectangular(&image) {
+                        ink: if image.gif.is_some() && stamp.key != 2 {
+                            // A moving design may be transparent in its first frame.
+                            Some(([0, 0], [image.width - 1, image.height - 1]))
+                        } else if local && stamp.key == 2 && super::canvas::rectangular(&image) {
                             None
                         } else {
                             character_texture::ink_bounds(&image)

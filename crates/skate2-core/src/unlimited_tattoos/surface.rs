@@ -33,6 +33,7 @@ impl Patch {
             asset: super::ATLAS,
             origin,
             base: Image {
+                gif: None,
                 width,
                 height,
                 pixels: vec![[255; 4]; width * height],
@@ -131,6 +132,7 @@ pub(super) fn crop(source: &Image, [x, y]: [usize; 2], [width, height]: [usize; 
         })
         .collect();
     Image {
+        gif: None,
         width,
         height,
         pixels,
@@ -171,6 +173,7 @@ pub(super) fn upscale(source: Image, [width, height]: [usize; 2]) -> Image {
         }
     }
     Image {
+        gif: None,
         width,
         height,
         pixels,

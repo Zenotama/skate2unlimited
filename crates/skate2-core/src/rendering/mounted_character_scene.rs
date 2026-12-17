@@ -93,6 +93,7 @@ pub(crate) fn own_character_scene_with_decals(
         for decal in decals {
             if let Some(asset) = scene.textures.iter_mut().find(|asset| asset.source_asset_id == decal.alias) {
                 crate::custom_graphics::replace_texture(&mut asset.texture, decal.render());
+                asset.animation = decal.animation();
             }
         }
     }
@@ -354,6 +355,7 @@ fn decode_character_scene(
             .into());
         }
         textures.push(CharacterTextureAsset {
+            animation: None,
             source_asset_id: request.source_asset_id,
             loaded_asset_id: request.loaded_asset_id,
             entry_path: request.entry_path.clone(),
@@ -441,6 +443,7 @@ fn add_missing_texture(
     let guid = skate2_formats::hash::rw_hash64_string(MISSING_TEXTURE);
     let texture = own_texture_asset(&arena, &resources, guid)?;
     scene.textures.push(CharacterTextureAsset {
+        animation: None,
         source_asset_id: guid,
         loaded_asset_id: guid,
         entry_path: BOOT_TEXTURES.to_owned(),

@@ -245,6 +245,10 @@ impl EditSkaterRoomView {
                 eprintln!("CAS live morph frame: {updated_meshes} mesh uploads in {:.3} ms", started.elapsed().as_secs_f64() * 1000.0);
             }
             for update in character.decal_updates.drain(..) {
+                // A live adjustment owns the texture until the new placement is built.
+                if let Some(owner) = scene.objects.first_mut() {
+                    owner.graphics.retain(|(guid, _, _)| *guid != update.asset);
+                }
                 self.wardrobe_textures.remove(&update.asset);
                 if let Some(textures) = self.live_decals.get(&update.asset) {
                     for texture in textures {

@@ -55,7 +55,22 @@ pub(crate) fn create_objects_with_decals(
         .then(std::time::Instant::now);
     let (mut reused, mut uploaded) = (0, 0);
     let mut used = BTreeSet::new();
+    // Share a stream between all meshes sampling the same private texture.
+    // Animated targets must never enter the static wardrobe cache.
+    let mut animated = std::collections::BTreeMap::<u64, crate::gpu_renderer::GpuTexture>::new();
+    let mut playback = Vec::new();
     let mut upload = |source: &skate2_core::texture::NativeTexture| -> RenderResult<crate::gpu_renderer::GpuTexture> {
+        if let Some(plan) = materials.animation(source) {
+            if let Some(texture) = animated.get(&source.guid) {
+                return Ok(texture.clone());
+            }
+            let texture = renderer.upload_native_texture(source)?;
+            if let Some(worker) = crate::animated_graphics::Playback::start(plan.clone()) {
+                playback.push((source.guid, texture.clone(), worker));
+            }
+            animated.insert(source.guid, texture.clone());
+            return Ok(texture);
+        }
         if let Some(cache) = cache.as_deref_mut() {
             used.insert(source.guid);
             if let Some((previous, gpu)) = cache.get(&source.guid) && previous == source {
@@ -164,6 +179,10 @@ pub(crate) fn create_objects_with_decals(
         }
         renderer.set_character_fog(&object, frame)?;
         output.push((binding, object));
+    }
+    // All draws in this character are replaced together on an outfit change.
+    if let Some((_, owner)) = output.first_mut() {
+        owner.graphics = playback;
     }
     if let Some(cache) = cache {
         cache.retain(|id, _| used.contains(id));
