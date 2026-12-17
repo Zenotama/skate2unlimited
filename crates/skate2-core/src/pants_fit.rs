@@ -90,7 +90,9 @@ impl Fit {
                 eprintln!("Garment waist {position} model {model:x}");
             }
         });
-        let height = (HIGH_WAIST - self.low).mul_add(position, self.low);
+        // The stock waistband is below the separate sewn-in strip.
+        // The high stop must reproduce this cut without lifting either.
+        let height = self.waist + (self.low - self.waist) * (1. - position);
         [[height - self.waist, self.waist, height, 1.], [0.; 4]]
     }
 }

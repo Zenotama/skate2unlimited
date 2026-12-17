@@ -130,17 +130,21 @@ fn cuff_height(x:f32)->f32 {
     return select(select(0.,.21,level==1.),select(.34,.50,level==3.),level>=2.);
 }
 
-// Long pants only. The knee and lower thigh stay in anatomical space.
-// Distribute take-up over the rise, with short eased ends and a constant
-// slope in between. Even at maximum sag the rows keep over 35% spacing.
-// Stop just below the strap so that the rim and belt move together.
-fn denim_travel(y:f32, rim:f32)->f32 {
-    let span=rim-.058-.626;
-    let ease=.067;
-    let t=clamp(y-.626,0.,span);
+// Slide fabric over the joints. Keep the hem and folded lip fixed,
+// ease into the stack, then carry the rise and fly down together.
+fn denim_travel(y:f32, cuff:f32)->f32 {
+    let start=max(.107,cuff+.042);
+    let span=.698+.265*cuff-start;
+    let ease=.061;
+    let t=clamp(y-start,0.,span);
     let lo=max(0.,ease-t);
     let hi=max(0.,t-span+ease);
     return clamp((t-.5*ease+(lo*lo-hi*hi)/(2.*ease))/(span-ease),0.,1.);
+}
+
+fn trouser_axis(y:f32, side:f32)->vec2<f32> {
+    let t=smoothstep(.36,.589,y);
+    return vec2<f32>(side*mix(.106,.094,t),mix(-.041,.016,t));
 }
 
 fn fit_pants(source:vec3<f32>,uv:vec2<f32>)->vec3<f32> {
@@ -313,7 +317,7 @@ fn fit_pants(source:vec3<f32>,uv:vec2<f32>)->vec3<f32> {
         let expand=overlap*smoothstep(.54,.83,r)*max(0.,1./max(.74,r)-1.);
         return bind+vec3<f32>(v.x,0.,v.y)*expand;
     }
-    if waist.w!=1. {return bind;}
+    if waist.w!=1. || waist.x>=0. {return bind;}
     let cut=stamp.custom[16].z;
     let shorts=cut==2.;
     let slim=cut==1.;
@@ -321,19 +325,21 @@ fn fit_pants(source:vec3<f32>,uv:vec2<f32>)->vec3<f32> {
     let cuff_y=cuff_height(bind.x);
     var travel=smoothstep(.56,.85,bind.y);
     if sag>0. {
-        travel=select(denim_travel(bind.y,waist.y),smoothstep(.105,.69,bind.y),shorts);
+        travel=select(denim_travel(bind.y,cuff_y),smoothstep(.105,.69,bind.y),shorts);
     }
-    // Keep the cuff anchored. Take up slack over the shin, tapering off
-    // before the knee. Expand around each leg axis, never the body origin.
     let y=bind.y+waist.x*travel;
     let side=select(-1.,1.,bind.x>0.);
-    let centre=vec2<f32>(side*mix(.105,.092,smoothstep(.42,.64,y)),mix(-.029,.018,smoothstep(.38,.60,y)));
-    let away=bind.xz-centre;
-    let radius=max(.001,length(away));
-    let ripple=sin(47.*y+side*.72)+.34*sin(69.*y+2.7*side);
-    let stack=smoothstep(.097,.19,y)*(1.-smoothstep(.29,.404,y));
-    let gather=sag*stack*select(.046,.022,slim)*(.72+.57*ripple)*select(1.,smoothstep(cuff_y+.06,cuff_y+.14,bind.y),cuff_y>0.);
-    var base=bind.xz+away*(gather/radius);
+    var base=bind.xz;
+    if sag>0. && !shorts {
+        // Follow the offset between calf and thigh. Stack excess above
+        // the finished edge of this leg, including asymmetric rolls.
+        let away=bind.xz-trouser_axis(bind.y,side);
+        let distance=y-max(.09,cuff_y);
+        let ripple=sin(68.*distance+side*.72+away.y*11.)+.34*sin(113.*distance+2.7*side);
+        let stack=smoothstep(.038,.079,distance)*(1.-smoothstep(.146,.29,distance));
+        let gather=sag*stack*select(.064,.042,slim)*(.84+.61*ripple);
+        base=trouser_axis(y,side)+away*(1.+gather/max(.001,length(away)));
+    }
     if shorts {
         // The calf sits behind the knee. Translate the entire opening
         // down that centreline, then clear the outer knee-high sock.
@@ -438,6 +444,7 @@ fn fitted_world(position:vec3<f32>,bind:vec3<f32>,fit:vec3<f32>,
         }
     }
     if waist.w!=1. && waist.w!=2. && waist.w!=7. && waist.w!=17. && waist.w!=19. {return original;}
+    if waist.w==1. && waist.x>=0. {return original;}
     let joints=select(waist.xy,stamp.custom[21].xy,waist.w==1.);
     if joints.x<1. {return original;}
     let hips=u32(joints.x-1.);
@@ -462,7 +469,11 @@ fn fitted_world(position:vec3<f32>,bind:vec3<f32>,fit:vec3<f32>,
     let turn=select(twist.y,twist.x,left);
     let thigh=select(upper,turn,turn>0.);
     if thigh<1. {return mix(original,torso,smoothstep(.745,1.005,fit.y));}
-    let shin=select(0.,1.-smoothstep(.425,.532,fit.y),lower>0.);
+    // A sliding thigh row is coarser than the original knee rings.
+    // Interpolate over its neighbours to avoid a single angular crease.
+    let slide=smoothstep(.0,.046,bind.y-fit.y);
+    let knee=mix(smoothstep(.425,.532,fit.y),smoothstep(.403,.567,fit.y),slide);
+    let shin=select(0.,1.-knee,lower>0.);
     let twist_weight=select(1.,.70,upper>0.);
     let w=vec3<u32>(round(255.*vec3<f32>((1.-shin)*twist_weight,shin,0.)));
     let leg_pose=skin_world(local,vec4<u32>(w,0u),
@@ -522,9 +533,10 @@ fn fitted_world(position:vec3<f32>,bind:vec3<f32>,fit:vec3<f32>,
             anchored+=vec4<f32>(radial*(lift/max(.080,length(radial))),0.);
         }
     }
-    // The same rest-pose rows always retain the authored knee weights.
-    // The anatomical thigh/seat binding takes over above the joint.
-    let influence=select(smoothstep(.56,.737,bind.y),1.,waist.w==2. || twist.z==2.);
+    // Transfer sliding rows across the knee at their destination height.
+    // Retain authored skin at a fixed cuff and for cuts with no shin joint.
+    let shift=select(0.,slide*smoothstep(.255,.371,fit.y),lower>0.);
+    let influence=select(max(smoothstep(.56,.737,bind.y),shift),1.,waist.w==2. || twist.z==2.);
     return mix(original,anchored,influence);
 }
 
