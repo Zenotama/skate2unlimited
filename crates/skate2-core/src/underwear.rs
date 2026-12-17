@@ -1,5 +1,5 @@
 //! Keep the saved None identifier and retail thigh-down compatibility.
-//! During base mesh inspection the render recipe omits this placeholder.
+//! None draws the same boxer shell as supported pants, with the legs exposed.
 use skate2_formats::{
     cac_parts::{CacPartDb, DATABASE_PATH},
     mount::MountSet,
@@ -55,32 +55,11 @@ pub(crate) fn add_catalog_item(db: &mut CacPartDb) -> Result<()> {
     Ok(())
 }
 
-// Leave the experimental liner available in source while inspecting stock
-// body sections. The catalog and saved customizations stay reversible.
-pub(crate) const FITTED_LINER: bool = false;
-
-fn without_liner(recipe: &CharacterRecipe) -> Option<CharacterRecipe> {
-    let placeholder = |model: &CharacterModel| model.asset_id == MODEL;
-    if !recipe.components.iter().any(|part| {
-        part.name == "Pants" && part.models.iter().any(placeholder)
-    }) {
-        return None;
-    }
-    let mut bare = recipe.clone();
-    for part in bare.components.iter_mut().filter(|part| part.name == "Pants") {
-        part.models.retain(|model| !placeholder(model));
-    }
-    Some(bare)
-}
-
 /// Only the render copy may change. Preserve leg selection and component indices.
 pub(crate) fn layered(
     mounts: &MountSet,
     recipe: &CharacterRecipe,
 ) -> Result<Option<CharacterRecipe>> {
-    if !FITTED_LINER {
-        return Ok(without_liner(recipe));
-    }
     if !recipe.customizations.as_ref().is_some_and(|c| c.is_male) {
         return Ok(None);
     }
@@ -128,7 +107,10 @@ pub(crate) fn layered(
 /// Retire only the old UV island. Preserve vertex and draw numbering for
 /// blend shapes, skin palettes, cloth and belt geometry. Cargo LOD 2 shares
 /// the last edge with the denim, so classify complete triangles only.
-pub(crate) fn fit_layers(scene: &mut crate::character::CharacterScene) -> Result<()> {
+pub(crate) fn fit_layers(
+    mounts: &MountSet,
+    scene: &mut crate::character::CharacterScene,
+) -> Result<()> {
     use skate2_formats::render::{
         NativeVertexAttributeValues as Values, PRIMITIVE_TYPE_TRIANGLE_LIST, VertexSemantic,
     };
@@ -136,10 +118,11 @@ pub(crate) fn fit_layers(scene: &mut crate::character::CharacterScene) -> Result
         if !part.models.iter().any(|m| m.asset_id == MODEL) {
             continue;
         }
+        let band = crate::boxer_mesh::Band::load(mounts)?;
         for model in &mut part.models {
             if model.asset_id == MODEL {
                 for (level, lod) in model.lods.iter_mut().enumerate() {
-                    crate::boxer_mesh::install(lod, level)?;
+                    crate::boxer_mesh::install(lod, level, band)?;
                 }
                 continue;
             }

@@ -10,7 +10,8 @@ fn hip_contour(xz:vec2<f32>,y:f32)->vec2<f32> {
     let radial=xz-centre;
     // The generated liner has no retail blend targets. Apply the same
     // Size offset to its contour, the torso overlap and the fitted denim.
-    let size=stamp.custom[16].w;
+    let fitted=stamp.custom[20].w==1. || stamp.custom[20].w==2.;
+    let size=select(stamp.custom[16].w,max(0.,stamp.custom[16].w),fitted);
     let radii=vec2<f32>(.131+.025*hip,.108+.005*hip+.007*seat)+size*vec2<f32>(.049,.056);
     let unit=radial/max(length(radial/radii),.001);
     let back=smoothstep(.015,.089,-unit.y);
@@ -264,46 +265,49 @@ fn fit_pants(source:vec3<f32>,uv:vec2<f32>)->vec3<f32> {
         return vec3<f32>(xz.x,y,xz.y);
     }
     if waist.w==7. {
-        // Keep the original width, depth and navel position. Extend
-        // only the sloped boundary row behind the horizontal elastic.
+        // Only imported flat-cut waistlines need a torso extension.
+        if waist.z<=0. {return bind;}
         let v=bind.xz-vec2<f32>(0.,.011);
         let native=torso_sample(v);
         let height=select(1.028+.027*smoothstep(.035,.13,abs(bind.x)),native.y,native.y>.98);
         let hem=(1.-smoothstep(.003,.020,bind.y-height))*(1.-smoothstep(.19,.23,abs(bind.x)));
-        if waist.z>0. {
-            let y=mix(bind.y,min(bind.y,waist.z),hem);
-            return vec3<f32>(bind.x,y,bind.z);
-        }
-        let y=mix(bind.y,min(bind.y,.999),hem);
+        let y=mix(bind.y,min(bind.y,waist.z),hem);
         return vec3<f32>(bind.x,y,bind.z);
     }
     if waist.w==5. {
         // Scale only the septum arc about its contact with the nose.
         return waist.xyz+(bind-waist.xyz)*stamp.custom[21].x;
     }
-    if waist.w==4. {
-        // Standalone boxers end at .731, and skin is hidden above .747.
-        // Taper the thigh into the folded edge before that overlap ends.
-        let centre=vec3<f32>(sign(bind.x)*.093,bind.y,.015);
-        // The last visible skin row needs clearance under the folded
-        // hem at both Size endpoints, including the outside of the thigh.
-        return mix(bind,centre,.235*smoothstep(.686,.741,bind.y));
-    }
+    if waist.w==4. {return bind;}
     if waist.w==2. {
-        // The same contour fits both garments at the same bind height.
-        // Contract only buried cloth to keep the outside panel clear in motion.
-        let edge=hip_contour(bind.xz,bind.y);
+        // Keep the sampled retail band in bind space. Size expands the
+        // seat about the pelvis and the openings about each thigh.
+        // The stock bind shape already matches the slim endpoint.
+        let size=max(0.,stamp.custom[16].w);
         let centre=vec2<f32>(sign(bind.x)*.093,.015);
-        let ease=1.-smoothstep(.731,.802,bind.y);
-        let edge_taper=select(vec2<f32>(.085,.055),vec2<f32>(.025,.021),waist.z==0.);
-        let legs=bind.xz+(bind.xz-centre)*(.32*stamp.custom[16].w-edge_taper*ease);
-        let cloth=mix(legs,edge,smoothstep(.819,.887,bind.y));
-        let overlap=smoothstep(.006,.052,waist.z-bind.y);
-        let welt=.001*(1.-smoothstep(.0004,.002,abs(bind.y-.994)));
-        // Ease the side seam under the waistband as it crosses the hip.
-        let side_seam=smoothstep(.09,.145,abs(cloth.x))*(1.-smoothstep(.83,.90,bind.y));
-        let fitted=cloth*(1.-.085*overlap+welt*5.)-vec2<f32>(sign(cloth.x)*.0025*side_seam,0.);
-        return vec3<f32>(fitted.x,bind.y,fitted.y);
+        let legs=bind.xz+(bind.xz-centre)*(.34*size);
+        let axis=vec2<f32>(0.,.011);
+        let offset=bind.xz-axis;
+        let seat=bind.xz+offset*vec2<f32>(.31,.47)*size;
+        var cloth=mix(legs,seat,smoothstep(.75,.833,bind.y));
+        let rim=torso_sample(offset);
+        var height=bind.y;
+        if rim.y>.98 && bind.y>.97 {
+            let depth=uv.y*.281;
+            let contact=1.-smoothstep(.0,.043,depth);
+            height+=clamp(rim.y+.003-depth-bind.y,-.008,.009)*contact;
+            cloth=mix(cloth,axis+normalize(offset)*(rim.x+.0028),contact);
+        }
+        // Ease only the buried part of the boxer into the trouser shell.
+        // Keep a small overlap at the top to cover the moving belt seam.
+        if waist.z>0. {
+            let edge=hip_contour(bind.xz,bind.y);
+            let radius=length(cloth-axis);
+            let limit=length(edge-axis)+.001;
+            let excess=max(0.,radius-limit)*smoothstep(-.029,.002,waist.z-bind.y);
+            cloth=axis+(cloth-axis)*(1.-excess/max(radius,.001)-.095*smoothstep(.001,.049,waist.z-bind.y));
+        }
+        return vec3<f32>(cloth.x,height,cloth.y);
     }
     if waist.w==3. {
         // Only move tight portions of the hem. Loose garments and sleeves
@@ -317,7 +321,16 @@ fn fit_pants(source:vec3<f32>,uv:vec2<f32>)->vec3<f32> {
         let expand=overlap*smoothstep(.54,.83,r)*max(0.,1./max(.74,r)-1.);
         return bind+vec3<f32>(v.x,0.,v.y)*expand;
     }
-    if waist.w!=1. || waist.x>=0. {return bind;}
+    if waist.w!=1. {return bind;}
+    if waist.x>=0. {
+        // Some high cuts curl back underneath their original sewn strip.
+        // Carry the fly, strap and buckle forward together where they
+        // would intersect the longer band. Leave the rise and knees alone.
+        let high=smoothstep(.990,1.011,waist.z);
+        let front=smoothstep(.035,.108,bind.z);
+        let belt=smoothstep(waist.z-.107,waist.z-.036,bind.y);
+        return bind+vec3<f32>(0.,0.,.014*high*front*belt);
+    }
     let cut=stamp.custom[16].z;
     let shorts=cut==2.;
     let slim=cut==1.;
@@ -764,6 +777,6 @@ fn concealed_layer(p:vec3<f32>)->bool {
            (waist.w==8. && abs(p.x)<.264) ||
            (waist.w==2. && p.y < waist.z-.055) ||
 
-           (waist.w==4. && p.y>.747) ||
-           (waist.w==7. && p.y<select(1.002,waist.z-.001,waist.z>0.) && abs(p.x)<.20);
+           (waist.w==4. && p.y>.737) ||
+           (waist.w==7. && waist.z>0. && p.y<waist.z-.001 && abs(p.x)<.20);
 }

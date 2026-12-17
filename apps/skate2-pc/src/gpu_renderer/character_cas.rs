@@ -126,7 +126,7 @@ fn sewing_line(distance:f32,half_width:f32,px:f32)->f32 {
     return (1.-smoothstep(width-blur,width+blur,abs(distance)))*half_width/width;
 }
 
-fn boxer_tailoring(base:vec3<f32>,p:vec3<f32>,u:f32,style:f32,px:f32)->vec3<f32>{
+fn boxer_tailoring(base:vec3<f32>,p:vec3<f32>,u:f32,depth:f32,style:f32,px:f32)->vec3<f32>{
     let y=p.y;
     let x=p.x;
     let fine=1.-smoothstep(.0008,.0035,px);
@@ -177,16 +177,16 @@ fn boxer_tailoring(base:vec3<f32>,p:vec3<f32>,u:f32,style:f32,px:f32)->vec3<f32>
     if style==5. || style==8. {stripe=vec3<f32>(.68,.066,.10);}
     let rib=.92+.055*fine*cos(1709.0264*u)+.028*sin(301.593*u);
     var elastic=trim*rib;
-    let bands=min(abs(y-1.005),abs(y-.999));
+    let bands=min(abs(depth-.007),abs(depth-.013));
     elastic=mix(elastic,stripe,sewing_line(bands,.00135,px)*.94);
-    elastic*=1.-.23*sewing_line(y-.986,.001,px);
-    elastic+=thread*sewing_line(y-.989,.0009,px)*(.75+.25*fine*sin(1055.575*u));
-    let tab=vec2<f32>(x-.057,y-.997);
+    elastic*=1.-.23*sewing_line(depth-.026,.001,px);
+    elastic+=thread*sewing_line(depth-.023,.0009,px)*(.75+.25*fine*sin(1055.575*u));
+    let tab=vec2<f32>(x-.057,.015-depth);
     let label=front*(1.-smoothstep(.0,.001,max(abs(tab.x)-.014,abs(tab.y)-.010)));
     let chevron=sewing_line(abs(tab.x)*.69-tab.y-.002,.00125,px)*(1.-smoothstep(.006,.008,abs(tab.x)));
     elastic=mix(elastic,mix(vec3<f32>(.12,.13,.16),vec3<f32>(.94,.9,.78),chevron),label);
-    cloth*=1.-.26*sewing_line(y-.981,.0019,px);
-    return clamp(mix(cloth,elastic,smoothstep(.981,.983,y)),vec3<f32>(0.),vec3<f32>(1.));
+    cloth*=1.-.26*sewing_line(depth-.031,.0019,px);
+    return clamp(mix(cloth,elastic,1.-smoothstep(.029,.031,depth)),vec3<f32>(0.),vec3<f32>(1.));
 }
 fn cas_colour(input:Output)->vec4<f32>{
  let mode=stamp.custom[4].x;
@@ -289,7 +289,7 @@ fn cas_colour(input:Output)->vec4<f32>{
      let thread=select(.13,.44,cloth_style>=4.);
      fabric=vec3<f32>(thread*grain);
    }
-   fabric=boxer_tailoring(fabric,p,band_u,cloth_style,fabric_px);
+   fabric=boxer_tailoring(fabric,p,band_u,input.uv.y*.281,cloth_style,fabric_px);
    sample=vec4<f32>(fabric,.08);
  }
  let normal_detail=select(1.,0.,replace_underwear);

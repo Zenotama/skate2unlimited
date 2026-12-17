@@ -397,7 +397,7 @@ fn decode_character_scene(
         crate::pants_cuffs::apply(&mut scene);
         crate::shirt_yoke::apply(&mut scene);
         crate::belts::apply(&mut scene);
-        crate::underwear::fit_layers(&mut scene)?;
+        crate::underwear::fit_layers(mounts, &mut scene)?;
         crate::pants_fit::add_swatches(mounts, &mut scene);
     }
     add_missing_texture(mounts, &mut scene)?;

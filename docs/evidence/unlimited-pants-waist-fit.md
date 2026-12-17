@@ -115,3 +115,53 @@ Validation on the Windows release with original game data and scratch saves
 
 Installed stripped executable SHA-256
 5B13EE1E4588CBA8E253F1BEA722D390B0733452DC192FAF086BB5408C6A380E.
+
+## 2026-12-17 Straight Leg Dark Denim waist reference
+
+Unlimited customization, separate from retail behavior. Bottoms > None
+again displays the boxer layer. The brief stock inspection above records
+the previous build. No migration of the saved None marker or styles is
+needed.
+
+The English part labels identify Straight Leg Dark Denim as model
+`fbd178f2d716711a` with material `555703e387e5`. Remer and Easy Raw share
+`e47da4384aa71459`. Army Cargo uses `a9d4c98f5c94c86b`. Baggy Blues
+appears on both `a9be32856faaa8cb` and `dda123e20d7d7eb8`.
+
+Read the mounted straight-leg LOD 0 once and keep its three exposed
+waist loops. Their UV V values cluster around 0.010, 0.055 and 0.081.
+Exclude the 0.096 return inside the jeans. The front of the strip runs
+from about (Y 1.031, Z 0.117) to (Y 0.987, Z 0.124) in metres.
+Resample around the circumference for both detail levels. Follow the
+curved edge with the elastic and overlap the torso by about 3 mm.
+The lower seat, saddle and two openings at Y 0.731 are new geometry
+guided by the supplied outline. No game mesh is distributed.
+
+The former high-stop bypass kept the front of the tight jeans inside
+the longer band. At full height, ease the upper fly, strap and hardware
+forward together by up to 14 mm on high cuts. The stock height, knees
+and leg transforms stay unchanged. Imported flat-cut waistlines retain
+their existing torso extension.
+
+Validation with the original data and scratch saves
+
+- Checked winding, shared saddle, normal lengths, normalized weights and
+  curved elastic for both resolutions. Checked actual donor rows for
+  monotonic height. Mounted 24 recipes across two sizes, including None,
+  an empty slot and ten retail cuts. Source recipes remained unchanged.
+- Both WGSL programs validated. The seven-cut GPU travel regression passed.
+- First release pass checked all five named items, both Baggy Blues cuts,
+  standalone boxers at both Size stops, a beltless middle setting, a
+  cuffed jump, and selecting None followed by a save and reload.
+  Crouch traces at ticks 277 and 278 matched the stock inspection build
+  in all 12 records per mode in Skate 2 and Skate 3 physics.
+- This is sampled coverage. Inner thigh prints stretch across the saddle.
+  No full catalog, workspace or Clippy run. No new companion data.
+
+After the buckle adjustment the release passed seven further runs with
+the same scratch setup. Checked high fitted jeans, Army Cargo, high
+Baggy Blues, standalone boxers, lowered jeans, a high-waist crouch
+and a low-waist Skate 3 crouch. The buckle was clear in the editor.
+
+Installed stripped executable SHA-256
+F2942F6EB87C59B9BFF53E510AD21BC3AC072B82871755C53BB8D5A45FF1C09F.
