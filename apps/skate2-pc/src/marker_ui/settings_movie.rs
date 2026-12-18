@@ -221,8 +221,20 @@ impl SettingsMovie {
     fn layout(&mut self, assets: &Assets, previous: &Snapshot, main_letterbox: Option<&mut LetterBox>) -> RenderResult<()> {
         let state = self.state;
         let letterbox = options_letterbox(&mut self.letterbox, main_letterbox, self.in_front_end);
-        let rows = state
-            .rows()
+        // Keep the controller's indices absolute while recycling the seven
+        // visible APT selector clips. A new window needs a fresh highlight.
+        let window = |s: &Snapshot| {
+            let count = s.rows().len();
+            if matches!(s.page, Page::Graphics | Page::Gore) {
+                selector_window(count, s.selected)
+            } else {
+                0..count
+            }
+        };
+        let visible = window(&state);
+        let moved = visible != window(previous);
+        let selected = state.selected.saturating_sub(visible.start);
+        let rows = state.rows()[visible.clone()]
             .iter()
             .map(|&row| options_row(assets, &state, row))
             .collect::<RenderResult<Vec<_>>>()?;
@@ -240,16 +252,21 @@ impl SettingsMovie {
             snapshot.page == Page::Weather
                 && matches!(snapshot.rows().get(snapshot.selected), Some(Row::PostFxMenu | Row::HdrCalibration))
         };
-        if previous.page != state.page || knob != was_knob
+        if moved || previous.page != state.page || knob != was_knob
             || on_postfx_row(&state) != on_postfx_row(previous)
         {
-            if previous.page != state.page {
+            if moved || previous.page != state.page {
                 let title = state.title();
                 let title = if title.starts_with("ID_") { assets.localize(title)? } else { title.into() };
+                let title = if visible.len() < state.rows().len() {
+                    format!("{title}  ({}-{} / {})", visible.start + 1, visible.end, state.rows().len())
+                } else { title };
                 letterbox.set_title(&title)?;
             }
             // GetButtonHelpTextA 0x82644128 names A only over `option` rows.
-            let help: &[(&str, &str)] = if matches!(state.page, Page::Lighting(_) | Page::Hdr) {
+            let help: &[(&str, &str)] = if state.page == Page::Graphics {
+                &[("B", "ID_COMMON_BACK"), ("X", "#Reset (Restart to Apply)")]
+            } else if matches!(state.page, Page::Lighting(_) | Page::Hdr) {
                 &[("B", "ID_COMMON_BACK"), ("X", "#Reset Page")]
             } else if on_postfx_row(&state) || (state.page != Page::Display
                 && rows.first().is_some_and(|row| row.kind == "option"))
@@ -273,7 +290,7 @@ impl SettingsMovie {
             )?;
         }
         // PC port: a Physics Settings or Lighting Settings value can add or take away a row.
-        if previous.page != state.page || previous.rows() != state.rows() {
+        if moved || previous.page != state.page || previous.rows() != state.rows() {
             // options.CreateOptions0008e5..ab1: first position is dummy0;
             // subsequent y = previous.y + previous.GetHeight(), no CAC gap.
             let mut matrix = child(&mut self.root, "dummy0")?.entry.matrix;
@@ -308,7 +325,7 @@ impl SettingsMovie {
                 };
                 matrix.ty += gap(index);
                 let mut clip = Clip::new(assets, asset, character)?;
-                edit_skater_movie::highlight(&mut clip, assets, row, index == state.selected)?;
+                edit_skater_movie::highlight(&mut clip, assets, row, index == selected)?;
                 self.root.children.insert(
                     index as i32 + 100,
                     Child {
@@ -338,12 +355,12 @@ impl SettingsMovie {
             for (index, row) in rows.iter().enumerate() {
                 let clip = self.root.named(&[&format!("mItem{index}")])?;
                 if previous.selected != state.selected {
-                    edit_skater_movie::highlight(clip, assets, row, index == state.selected)?;
+                    edit_skater_movie::highlight(clip, assets, row, index == selected)?;
                 } else if row.kind == "selector" {
                     // SetState50 refreshes the value without replaying selection.
                     edit_skater_movie::selector_subtitle(clip, assets, &row.subtitle)?;
                 } else if row.kind == "slider" {
-                    edit_skater_movie::slider_value(clip, assets, &row.subtitle, row.value, index == state.selected)?;
+                    edit_skater_movie::slider_value(clip, assets, &row.subtitle, row.value, index == selected)?;
                 } else if row.kind == "morph" {
                     edit_skater_movie::morph_value(clip, assets, &row.title, row.value)?;
                 }
@@ -457,6 +474,8 @@ fn options_row(assets: &Assets, state: &Snapshot, row: Row) -> RenderResult<Edit
         (state.clock.start(), 0)
     } else if row == Row::DayCycle {
         (state.clock.label().to_owned(), 0)
+    } else if let Row::Graphics(control) = row {
+        (state.graphics.label(control).to_owned(), 0)
     } else if let Row::Hdr(control) = row {
         (state.hdr.label(control, state.detected_peak), 0)
     } else if let Row::Gore(setting) = row {
@@ -1053,5 +1072,23 @@ mod tests {
 
     fn shown<'a>(movie: &'a mut SettingsMovie, main: &'a mut Option<LetterBox>) -> &'a mut LetterBox {
         options_letterbox(&mut movie.letterbox, main.as_mut(), movie.in_front_end)
+    }
+}
+
+fn selector_window(count: usize, selected: usize) -> std::ops::Range<usize> {
+    const VISIBLE: usize = 7;
+    let first = selected.saturating_sub(VISIBLE / 2).min(count.saturating_sub(VISIBLE));
+    first..(first + VISIBLE).min(count)
+}
+
+#[test]
+fn long_lists_always_show_the_selected_row() {
+    for count in 1..=32 {
+        for row in 0..count {
+            let range = selector_window(count, row);
+            assert!(range.contains(&row));
+            assert_eq!(range.len(), count.min(7));
+            assert!(range.end <= count);
+        }
     }
 }

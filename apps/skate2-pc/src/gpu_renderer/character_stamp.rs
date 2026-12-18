@@ -185,7 +185,7 @@ impl Pipelines {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
-            anisotropy_clamp: 16,
+            anisotropy_clamp: skate2_core::ui::graphics::active().anisotropy(),
             ..Default::default()
         });
         let border = device
@@ -211,7 +211,7 @@ impl Pipelines {
                 // 1 = (self shadow, world shadow, N.L); CAS 2 = the key light, 3 = ambient plus rim;
                 // defaultcharacter 4 = (inside the world map, its uncovered channel, height test),
                 // 5 = (world map u, v, height).
-                format!("{SKINNING}{GARMENT_FIT}{SHADER}{}{}", surface::SHADER, cas::SHADER.replace(
+                format!("{}{SKINNING}{GARMENT_FIT}{SHADER}{}{}", crate::gpu_renderer::colour::configure(crate::gpu_renderer::colour::SAMPLE), surface::SHADER, cas::SHADER.replace(
                     "const CHARACTER_LIGHT_VIEW:u32=0u;",
                     &format!("const CHARACTER_LIGHT_VIEW:u32={}u;", std::env::var("SKATE2_CHARACTER_LIGHT_VIEW")
                         .ok().and_then(|view| view.parse::<u32>().ok()).unwrap_or(0)),
@@ -630,6 +630,7 @@ struct LampFrame {
 @group(3) @binding(13) var cloud_volume:texture_3d<f32>;
 @group(3) @binding(14) var cloud_sampler:sampler;
 @group(3) @binding(15) var street_depth: texture_depth_2d;
+fn street_tile_size()->i32 {return i32(textureDimensions(street_depth).x)/4;}
 fn street_fetch(pixel:vec2<i32>)->f32 {return textureLoad(street_depth,pixel,0);}
 struct Object { world_to_clip:mat4x4<f32>, color:vec4<f32> }
 struct WorldShadow {rows:array<vec4<f32>,3>}
@@ -1013,7 +1014,7 @@ struct PlainOutput { @builtin(position) @invariant position:vec4<f32>,
         palette.living_world[3]*amount+vec4<f32>(0.,0.,0.,1.));
 }
 fn plain_colour(input:PlainOutput)->vec4<f32>{
-    let sampled=textureSample(diffuse,normal_sampler,input.uv).xyz;
+    let sampled=colour_sample(diffuse,diffuse_sampler,input.uv).xyz;
     var colour=sampled*sampled;
     if colour.y<.001225 {colour=colour.x*palette.living_world[0].xyz+colour.z*palette.living_world[1].xyz;}
     let parameters=palette.living_world[4];
@@ -1043,7 +1044,7 @@ fn irradiance(n:vec3<f32>)->vec3<f32>{
     return max(value,vec3<f32>(.036,.040,.042));
 }
 fn stamp_colour(input:Output)->vec4<f32>{
-    let sample=textureSample(diffuse,normal_sampler,input.uv.xy);
+    let sample=colour_sample(diffuse,diffuse_sampler,input.uv.xy);
     var colour=sample.xyz*sample.xyz;
     if colour.y<.001225 {colour=colour.x*palette.living_world[0].xyz+colour.z*palette.living_world[1].xyz;}
     let normal=textureSample(normal_map,normal_sampler,input.uv.xy).xyz*2.-vec3<f32>(1.);
@@ -1075,7 +1076,7 @@ fn stamp_colour(input:Output)->vec4<f32>{
 // Final livingworld_stamp_crowdPS: the default lighting with only the CSM self-shadow, no
 // colorize, LOD blend, gain, fog or tone; alpha marks a texel's colorize green as 0, else 1.
 fn stamp_crowd_colour(input:Output)->vec4<f32>{
-    let sample=textureSample(diffuse,normal_sampler,input.uv.xy);
+    let sample=colour_sample(diffuse,diffuse_sampler,input.uv.xy);
     let colour=sample.xyz*sample.xyz;
     let normal=textureSample(normal_map,normal_sampler,input.uv.xy).xyz*2.-vec3<f32>(1.);
     let n=normalize(normal.x*input.tangent+normal.y*input.binormal+normal.z*input.normal);
@@ -1100,7 +1101,7 @@ fn stamp_crowd_colour(input:Output)->vec4<f32>{
 mod tests {
     #[test]
     fn the_programs_validate() {
-        let source = format!("{}{}{}{}{}", super::SKINNING, super::GARMENT_FIT, super::SHADER, super::surface::SHADER, super::cas::SHADER);
+        let source = format!("{}{}{}{}{}{}", crate::gpu_renderer::colour::SAMPLE, super::SKINNING, super::GARMENT_FIT, super::SHADER, super::surface::SHADER, super::cas::SHADER);
         let module = wgpu::naga::front::wgsl::parse_str(&source).expect("livingworld_stamp WGSL");
         wgpu::naga::valid::Validator::new(wgpu::naga::valid::ValidationFlags::all(), wgpu::naga::valid::Capabilities::all())
             .validate(&module)

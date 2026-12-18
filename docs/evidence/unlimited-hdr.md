@@ -2,6 +2,90 @@
 
 Unlimited presentation enhancement, independent of the original console reference.
 
+## Advanced Graphics
+
+**Unlimited Settings → Advanced Graphics** contains the shared Vanilla and
+Dynamic quality controls. Use left and right to cycle a value or X to reset
+the page. The game saves to `skate2-graphics.txt` under the save root.
+Restart the game to apply these settings. The renderer and streaming workers
+use one fixed set per launch so existing textures, shader variants, culling
+and atlas coordinates stay in sync.
+
+| Control | Default | Choices and scope |
+| --- | --- | --- |
+| Sun Shadows | 1024 | 512, 1024, 2048 or 4096 pixels per cascade and for the world map |
+| Lamp Shadows | 512 | 512, 1024 or 2048 pixels per tile for active shadow-casting streetlights |
+| Shadow Distance | 1.5x | Original, 1.5x or 2x for the outer cascade, caster range and lamp selection distance |
+| Linear Textures | On | Use sRGB decoding before filtering surface colour textures |
+| Anisotropy | 16x | 1x, 4x, 8x or 16x for supported surface samplers |
+| Color Mipmaps | Generate Missing | Original or Generate Missing for eligible single-level colour textures |
+| HDR Composite | FP16 | Standard or FP16 when an HDR display is active |
+| HDR Screenshots | Off | Off or PFM alongside normal live screenshots on HDR |
+| HDR HUD Blend | Original | Original for authored opacity, Translucent for linear-light UI blending |
+
+The near cascade retains its footprint. Translation snaps to the configured
+texel grid. Dynamic caster edges tighten near contact and soften with blocker
+height. The streetlight filter works in tile-local coordinates and clamps
+each tap to its own tile. These settings do not add Dynamic lamps to Vanilla
+or replace the original shadow geometry for vegetation and fences. Larger
+maps cost memory and GPU time. A 4096 cascade pair or eight 2048 lamp tiles
+each contain about 33.6 million texels before counting other targets.
+
+Character and environment surface colours use separate views from masks,
+normal maps and lighting data. Filtered RGB returns to the palette used by
+the material equations. Alpha stays linear. Authored mip chains are retained.
+For eligible surfaces with no mipmaps and longest side 16 through 1024,
+the GPU builds an sRGB chain on demand and caches it with its source.
+Render targets, UI, sky gradients, water and special effect inputs keep
+their existing sampling. Missing mip generation and linear sampling can
+be switched independently.
+
+Advanced Graphics and Gore Settings show a window of up to seven selectors.
+The title gives the visible range. Moving the highlight through either end
+of the full list wraps with the original controller behaviour.
+
+The default HDR HUD mode composites flat artwork at its original display
+opacity below paper white. This keeps faint atlas texels around text and
+glowing icons from turning into bright rectangles. The uncovered scene
+retains its share of above-white light. Translucent restores linear-light
+blending for a lighter appearance on dark UI panels. Both modes clamp
+artwork tints and keep opaque UI white at calibrated paper white. SDR
+continues to use linear blending.
+
+FP16 uses a separate premultiplied HUD layer (about 63.3 MiB at 3840×2160).
+The HDR pass scales the scene by its brightest channel before adding UI at
+paper white. Movies, picture-in-picture, legacy FPS digits, export and
+frames without a final lens pass retain the compatible path. The optional
+`.hdr.pfm` file holds the HDR display signal before panel processing, as
+bottom-up little-endian RGB float32 in scRGB units (1.0 = 80 nits). Allow
+about 95 MiB per 4K image. Standard screenshots and replay exports stay SDR.
+
+When MSAA is active, environment shaders interpolate surface attributes
+inside the covered portion of the triangle. The lens uses nearest covered
+depth for occlusion, fog and focus. Cinematic character masking averages
+stencil coverage across the samples.
+
+### Advanced Graphics validation
+
+At the Waterfront night start on an RTX 3060 with Vulkan, the 3840×2160
+companion capture had a row of bright specks along the distant canopy.
+In the fixed crop x=2200..2369, y=985..1119 (top left origin), the number
+of pixels with all three channels above 85 fell from 40 to 0 at 2x MSAA
+and from 36 to 0 at 4x. No screen-space speck removal was applied.
+
+Release runs covered Vanilla and Dynamic, rain, night, SDR, HDR, PostFX
+off, 125% scaling, shadow quality extremes and both HUD modes. All four
+4K PFM captures contained finite values. During a Kickflip the trick
+label region peaked at 180 nits in both modes at 180-nit paper white,
+while each full frame exceeded 490 nits. The exact challenge banner and
+glowing icon were not reproduced. These checks measure the game signal,
+not the display's own tone mapping.
+
+Controller checks reached Auto-Respawn at row 15 and HDR HUD Blend at row
+9. Restart checks retained 2048 sun shadows and Translucent HUD blending.
+Focused Rust tests and shader validation were used in addition to the
+game runs. The full workspace suite was not run.
+
 ## Selecting an output
 
 Enable HDR on the Windows display, then open **Unlimited Settings → Lighting
@@ -122,17 +206,16 @@ baked lighting. Neither path applies lens effects to the screen HUD.
 The lens uses the original gamma-2 transfer at output. Startup frames with
 no lens pass, the in-world video feed and the corner camera each encode at
 their own output boundary. The flat UI still samples and tints native artwork
-in its authored space. The fragment decodes this colour to linear sRGB and
+in its authored space. With linear HUD blending the fragment decodes this colour to linear sRGB and
 the GPU blends it over the decoded destination using straight alpha. APT
 panels, fades, replay watermarks and the FPS overlay use the same blend.
 Opaque movie and camera blits still write their display bytes directly.
 
-The HDR display pass restores the uncovered scene's rounding error in
+The Standard HDR display pass restores the uncovered scene's rounding error in
 linear light. It computes the extra highlight and shadow contribution from
 the scene colour and weights it by the uncovered fraction. This keeps a
-translucent icon's hue independent of the light behind it. UI coverage and
-the SDR capture image remain byte precision. The normal path reuses the
-existing allocations. On SDR adapters without mutable surface views a
+translucent icon's hue independent of the light behind it. On this path UI coverage and
+the SDR capture image remain byte precision. On SDR adapters without mutable surface views a
 single cached full-size 8-bit intermediate is presented with a fitted blit.
 
 At 3840x2160, replacing a full-size RGBA8 target costs about 31.6 MiB per

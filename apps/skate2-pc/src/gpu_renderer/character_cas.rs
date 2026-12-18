@@ -235,7 +235,7 @@ fn cas_colour(input:Output)->vec4<f32>{
  let tattoo_scale=select(vec2<f32>(.25,.5),vec2<f32>(0.),tattoo_index>7.);
  let tattoo_offset=vec2<f32>(.25*f32(i32(floor(tattoo_index))%4),select(0.,.5,tattoo_index>3.));
  let tattoo_sample=textureSample(cas_decal,normal_sampler,uv*tattoo_scale+tattoo_offset);
- var sample=textureSample(diffuse,normal_sampler,grip_uv(input.uv.xy,input.bind_position));
+ var sample=colour_sample(diffuse,diffuse_sampler,grip_uv(input.uv.xy,input.bind_position));
  // Limit anisotropy across the inseam when the thighs separate. Use
  // a small neighbouring patch of the same atlas, anchored in garment
  // coordinates, keeping the fly, pockets and buckle on their native UVs.

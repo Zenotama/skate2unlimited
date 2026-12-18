@@ -5,7 +5,6 @@ use super::{
     light_grid::{TILES, lamp_clip},
 };
 
-pub(super) const SIZE: u32 = 512;
 pub(super) const COLUMNS: u32 = 4;
 
 pub(super) struct Atlas {
@@ -38,11 +37,12 @@ pub(super) fn binding(binding: u32, depth: &wgpu::TextureView) -> wgpu::BindGrou
 }
 
 pub(super) fn views(device: &wgpu::Device) -> [wgpu::TextureView; 2] {
+    let size = skate2_core::ui::graphics::active().street();
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("Streetlight shadow atlas"),
         size: wgpu::Extent3d {
-            width: SIZE * COLUMNS,
-            height: SIZE * (TILES as u32 / COLUMNS),
+            width: size * COLUMNS,
+            height: size * (TILES as u32 / COLUMNS),
             depth_or_array_layers: 1,
         },
         mip_level_count: 1,

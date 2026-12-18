@@ -211,7 +211,7 @@ impl CharacterPipelines {
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("source character skinning / diagnostic diffuse"),
-            source: wgpu::ShaderSource::Wgsl(format!("{SKINNING}{SHADER}").into()),
+            source: wgpu::ShaderSource::Wgsl(format!("{}{SKINNING}{SHADER}", super::colour::configure(super::colour::SAMPLE)).into()),
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("character palette pipeline"),
@@ -352,6 +352,14 @@ impl GpuRenderer {
             .into();
         let mut object =
             self.create_textured_object(mesh, pose.world_to_clip, &object_color(pose), diffuse)?;
+        let view = diffuse.colour_view(&self.device, &self.queue, &self.colour_mips);
+        object.texture_binding = Some(std::sync::Arc::new(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Skater colour"), layout: &self.texture_layout,
+            entries: &[
+                wgpu::BindGroupEntry {binding: 0, resource: wgpu::BindingResource::TextureView(view)},
+                wgpu::BindGroupEntry {binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler)},
+            ],
+        })));
         let rows = self
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -869,7 +877,7 @@ fn skin_position(position: vec3<f32>, stored_weights: vec4<u32>,
     return output;
 }
 @fragment fn fs_main(@location(0) @interpolate(perspective, centroid) uv: vec4<f32>) -> @location(0) vec4<f32> {
-    let sampled = textureSample(diffuse, diffuse_sampler, uv.xy);
+    let sampled = colour_sample(diffuse, diffuse_sampler, uv.xy);
     // Deliberately opaque unlit diffuse inspection on the gamma-2 surface.
     return vec4<f32>(sampled.rgb * sampled.rgb, 1.0);
 }
@@ -877,7 +885,7 @@ fn skin_position(position: vec3<f32>, stored_weights: vec4<u32>,
 // (defaultcharacter.fx:72, defaultcharacter_ropa.fx:84), carried in the
 // Object colour alpha; ALPHATESTENABLE GREATEREQUAL ALPHAREF 1 rejects first.
 @fragment fn fs_ghost(@location(0) @interpolate(perspective, centroid) uv: vec4<f32>) -> @location(0) vec4<f32> {
-    let sampled = textureSample(diffuse, diffuse_sampler, uv.xy);
+    let sampled = colour_sample(diffuse, diffuse_sampler, uv.xy);
     let alpha = object.color.a;
     if (alpha < 0.0039215689) {
         discard;
@@ -888,7 +896,7 @@ fn skin_position(position: vec3<f32>, stored_weights: vec4<u32>,
 // `vDiffuse.a = tex2D(i_alpha, In.UV.zw)` keeps the fetch's first lane and
 // `outcolor.a = vDiffuse.a * i_params[0].x` (the Object colour alpha).
 @fragment fn fs_hair(@location(0) @interpolate(perspective, centroid) uv: vec4<f32>) -> @location(0) vec4<f32> {
-    let sampled = textureSample(diffuse, diffuse_sampler, uv.xy);
+    let sampled = colour_sample(diffuse, diffuse_sampler, uv.xy);
     let coverage = textureSample(hair_alpha, hair_alpha_sampler, uv.zw).r;
     return vec4<f32>(sampled.rgb * sampled.rgb, coverage * object.color.a);
 }

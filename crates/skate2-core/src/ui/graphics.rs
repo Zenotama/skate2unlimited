@@ -1,0 +1,178 @@
+//! GPU resources stay consistent across streamed materials until the next launch.
+use std::{
+    io,
+    path::PathBuf,
+    sync::{OnceLock, RwLock},
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Control {
+    Sun,
+    Street,
+    Distance,
+    Textures,
+    Filtering,
+    Mips,
+    Composite,
+    Capture,
+    Hud,
+}
+use Control::*;
+pub const ALL: [Control; 9] = [
+    Sun, Street, Distance, Textures, Filtering, Mips, Composite, Capture, Hud,
+];
+impl Control {
+    pub const fn title(self) -> &'static str {
+        match self {
+            Sun => "Sun Shadows",
+            Street => "Lamp Shadows",
+            Distance => "Shadow Distance",
+            Textures => "Linear Textures",
+            Filtering => "Anisotropy",
+            Mips => "Color Mipmaps",
+            Composite => "HDR Composite",
+            Capture => "HDR Screenshots",
+            Hud => "HDR HUD Blend",
+        }
+    }
+    fn choices(self) -> &'static [&'static str] {
+        match self {
+            Sun => &["512", "1024", "2048", "4096"],
+            Street => &["512", "1024", "2048"],
+            Distance => &["Original", "1.5x", "2x"],
+            Filtering => &["1x", "4x", "8x", "16x"],
+            Mips => &["Original", "Generate Missing"],
+            Composite => &["Standard", "FP16"],
+            Capture => &["Off", "PFM"],
+            Hud => &["Original", "Translucent"],
+            Textures => &["Off", "On"],
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Settings([u8; 9]);
+impl Default for Settings {
+    fn default() -> Self {
+        Self([1, 0, 1, 1, 3, 1, 1, 0, 0])
+    }
+}
+impl Settings {
+    pub fn label(self, c: Control) -> &'static str {
+        c.choices()[self.0[c as usize] as usize]
+    }
+    pub fn sun(self) -> u32 {
+        512 << self.0[Sun as usize]
+    }
+    pub fn street(self) -> u32 {
+        512 << self.0[Street as usize]
+    }
+    pub fn distance(self) -> f32 {
+        1. + 0.5 * f32::from(self.0[Distance as usize])
+    }
+    pub fn linear(self) -> bool {
+        self.0[Textures as usize] != 0
+    }
+    pub fn anisotropy(self) -> u16 {
+        [1, 4, 8, 16][self.0[Filtering as usize] as usize]
+    }
+    pub fn mips(self) -> bool {
+        self.0[Mips as usize] != 0
+    }
+    pub fn float_hud(self) -> bool {
+        self.0[Composite as usize] != 0
+    }
+    pub fn capture(self) -> bool {
+        self.0[Capture as usize] != 0
+    }
+    pub fn translucent_hud(self) -> bool {
+        self.0[Hud as usize] != 0
+    }
+    fn step(&mut self, c: Control, right: bool) {
+        let v = &mut self.0[c as usize];
+        let n = c.choices().len() as u8;
+        *v = (*v + if right { 1 } else { n - 1 }) % n;
+    }
+    fn decode(text: &str) -> Option<Self> {
+        let mut fields = text.split_whitespace();
+        let mut s = Self::default();
+        for c in ALL {
+            let Some(value) = fields.next() else {
+                return (c == Hud).then_some(s);
+            };
+            let i = value.parse::<u8>().ok()?;
+            if usize::from(i) >= c.choices().len() {
+                return None;
+            }
+            s.0[c as usize] = i;
+        }
+        fields.next().is_none().then_some(s)
+    }
+    fn encode(self) -> String {
+        self.0.map(|n| n.to_string()).join(" ") + "\n"
+    }
+}
+
+fn path() -> PathBuf {
+    std::env::var_os("SKATE2_SAVE_ROOT")
+        .map_or_else(|| PathBuf::from("saves"), PathBuf::from)
+        .join("skate2-graphics.txt")
+}
+fn saved() -> &'static RwLock<Settings> {
+    static SETTINGS: OnceLock<RwLock<Settings>> = OnceLock::new();
+    SETTINGS.get_or_init(|| {
+        RwLock::new(
+            std::fs::read_to_string(path())
+                .ok()
+                .and_then(|s| Settings::decode(&s))
+                .unwrap_or_default(),
+        )
+    })
+}
+pub fn current() -> Settings {
+    *saved().read().unwrap()
+}
+pub fn active() -> Settings {
+    static ACTIVE: OnceLock<Settings> = OnceLock::new();
+    *ACTIVE.get_or_init(current)
+}
+pub fn adjust(c: Control, right: bool, reset: bool) -> io::Result<Settings> {
+    let _ = active();
+    let mut old = saved().write().unwrap();
+    let mut next = *old;
+    if reset {
+        next = Settings::default()
+    } else {
+        next.step(c, right)
+    }
+    let file = path();
+    std::fs::create_dir_all(file.parent().unwrap())?;
+    std::fs::write(file, next.encode())?;
+    *old = next;
+    Ok(next)
+}
+
+#[test]
+fn quality_ranges_and_persistence() {
+    let mut s = Settings::default();
+    for c in ALL {
+        let initial = s;
+        for _ in c.choices() {
+            s.step(c, true);
+            assert_eq!(Settings::decode(&s.encode()), Some(s));
+            assert!(s.sun() * 2 <= 8192 && s.street() * 4 <= 8192);
+        }
+        assert_eq!(s, initial);
+        s.step(c, false);
+        s.step(c, true);
+        assert_eq!(s, initial);
+    }
+    assert!(
+        !Settings::decode("1 0 1 1 3 1 1 0")
+            .unwrap()
+            .translucent_hud()
+    );
+    for invalid in ["", "4 1 1 1 1 1 1 1", "0 3 0 0 0 0 0 0", "0 0 0 0 0 0 2 0"] {
+        assert!(Settings::decode(invalid).is_none());
+    }
+}

@@ -29,8 +29,8 @@
 
 fn terrain_tone(input: PsIn, has_decal: bool) -> vec4<f32> {
     let uv2=input.uv.xy*input.data_constants.w;
-    let diffuse0=textureSample(i_diffuse,wrap_sampler,input.uv.xy).rgb;
-    let diffuse1=textureSample(i_diffuse2,wrap_sampler,uv2).rgb;
+    let diffuse0=colour_sample(i_diffuse,wrap_sampler,input.uv.xy).rgb;
+    let diffuse1=colour_sample(i_diffuse2,wrap_sampler,uv2).rgb;
     let normal0=textureSample(i_normal,wrap_sampler,input.uv.xy).rgb*2.0-vec3<f32>(1.);
     let normal1=textureSample(i_normal2,wrap_sampler,uv2).rgb*2.0-vec3<f32>(1.);
     let mask0=textureSample(i_specular,wrap_sampler,input.uv.xy).rgb;
@@ -45,7 +45,7 @@ fn terrain_tone(input: PsIn, has_decal: bool) -> vec4<f32> {
     let surface_blend=1.0-abs(pow(abs(world_normal.y),input.material1.z)-input.material1.w);
     var diffuse=2.0*mix(diffuse0*diffuse0,diffuse1*diffuse1,surface_blend)*overlay;
     if has_decal {
-        let decal=textureSample(i_last,clamp_sampler,input.decal);
+        let decal=colour_sample(i_last,clamp_sampler,input.decal);
         diffuse=mix(diffuse,decal.rgb*decal.rgb,decal.a);
     }
     diffuse=blood_surface(diffuse,input.world);

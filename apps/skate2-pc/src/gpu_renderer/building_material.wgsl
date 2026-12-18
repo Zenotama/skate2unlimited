@@ -12,7 +12,7 @@
 @group(1) @binding(9) var cube_sampler: sampler;
 
 @fragment fn buildingPS(input: PsIn) -> @location(0) vec4<f32> {
-    let diffuse=textureSample(i_diffuse,wrap_sampler,input.uv.xy);
+    let diffuse=colour_sample(i_diffuse,wrap_sampler,input.uv.xy);
     let masks=textureSample(i_specular,wrap_sampler,input.uv.xy).rgb;
     let normal=textureSample(i_normal,wrap_sampler,input.uv.xy).rgb*2.0-vec3<f32>(1.);
     let view=normalize(normalize(globals.view_position.xyz-input.world));
@@ -29,7 +29,7 @@
     let floor_fraction=fract(input.uv.y*input.data_constants.y);
     let distance=(horizontal_length*floor_fraction*input.data_constants.x)/view.y;
     let strip_uv=(input.world.xz+normalize(view.xz)*distance)*0.3;
-    let strip=textureSample(i_diffuse2,wrap_sampler,strip_uv).rgb;
+    let strip=colour_sample(i_diffuse2,wrap_sampler,strip_uv).rgb;
     let colour=blood_surface(diffuse.rgb*diffuse.rgb+strip*strip*(1.0-diffuse.a),input.world);
     let specular=specular_term(input.world,light,world_normal,view,masks,lightmap.a);
     // Only the glazing receives interior light. Prefer the ceiling shader's

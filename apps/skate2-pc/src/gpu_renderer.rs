@@ -46,6 +46,7 @@ mod gpu_profile;
 mod hdr;
 mod main_target;
 mod cloud_volume;
+mod colour;
 mod lamp_shadows;
 mod light_grid;
 mod linear_scene;
@@ -140,6 +141,7 @@ impl GpuObject {
 /// diffuse bind group.
 #[derive(Clone)]
 pub struct GpuTexture {
+    colour: Arc<std::sync::OnceLock<wgpu::TextureView>>,
     view: Arc<wgpu::TextureView>,
     pub(crate) binding: Option<Arc<wgpu::BindGroup>>,
     cube: bool,
@@ -440,6 +442,7 @@ pub struct GpuRenderer {
     texture_layout: Arc<wgpu::BindGroupLayout>,
     textured_pipeline: wgpu::RenderPipeline,
     character_pipelines: character::CharacterPipelines,
+    colour_mips: colour::Generator,
     map_pipelines: Arc<map_draw::MapPipelines>,
     /// The `dynamicobject` effects the spawned DMOs draw with.
     dynamic_objects: Arc<dynamic_object::DynamicObjectPipelines>,
@@ -863,6 +866,7 @@ impl GpuRenderer {
             fixtures: light_grid::FixtureHistory::default(),
             clouds,
             lamp_glow,
+            colour_mips: Default::default(),
             sampler: Arc::new(sampler),
             media_capture: None,
             sdr_intermediate: None,
@@ -1135,7 +1139,14 @@ impl GpuRenderer {
     /// Capture uses the same rendered surface; no alternate scene/pipeline.
     pub fn render_capture(&mut self, scene: &GpuScene, path: &std::path::Path) -> RenderResult<()> {
         let (width, height, rgba) = self.capture_pixels(scene, false)?;
-        write_bmp(path, width, height, width * 4, &rgba, false)
+        write_bmp(path, width, height, width * 4, &rgba, false)?;
+        if skate2_core::ui::graphics::active().capture()
+            && let Some(pass) = &self.hdr.pass
+            && let Err(error) = pass.save_pfm(&self.device, &self.queue, &path.with_extension("hdr.pfm"))
+        {
+            eprintln!("HDR screenshot could not be written: {error}");
+        }
+        Ok(())
     }
 
     /// ScreenshotBackEnd::GrabScreenshot 0x82562588 reads the post-effect scene,
@@ -1318,6 +1329,12 @@ impl GpuRenderer {
             _ => None,
         };
         let pip_layout = pip_eye.and(pip_layout);
+        // Movies and the corner camera are opaque byte blits. Keep their
+        // layer order on the compatible composite during those frames.
+        let float_hud = self.hdr.pass.as_ref().is_some_and(|p| p.overlay.is_some())
+            && scene.final_blit.is_some() && self.media_capture.is_none()
+            && pip_layout.is_none() && scene.movie.is_none()
+            && (!self.display_settings.get().fps_counter || scene.fps_ui.is_some());
         let pip_targets = if pip_eye.is_some() { self.pip_targets.take() } else { None };
         let passes: Vec<(Option<stereoscopy::Eye>, bool)> =
             pip_eye.map(|eye| (Some(eye), true)).into_iter().chain(eyes.into_iter().map(|eye| (eye, false))).collect();
@@ -1379,7 +1396,7 @@ impl GpuRenderer {
                 scope.spawn(move |_| *map = Some(runs.encode(source,eye.as_ref())));
             }
             let capture = if pip_pass || eye.is_some_and(|e|e.field==0) {None} else {capture};
-            let recorded = self.record_frame(scene, settings, &render_texture, &view, capture, eye.as_ref(), pip);
+            let recorded = self.record_frame(scene, settings, &render_texture, &view, capture, eye.as_ref(), pip, float_hud);
             // While the map's runs finish, the submissions the GPU has completed release
             // their resources here rather than in this frame's submit.
             let _ = self.device.poll(wgpu::PollType::Poll);
@@ -1423,7 +1440,7 @@ impl GpuRenderer {
         }
         if let Some(pass) = &self.hdr.pass {
             pass.calibrate(&self.queue, self.hdr_preview.get(),
-                scene.final_blit.is_some() && self.media_capture.is_none(), scene.final_blit.is_some());
+                scene.final_blit.is_some() && self.media_capture.is_none(), scene.final_blit.is_some(), float_hud);
             self.queue.submit(Some(pass.draw(&self.device, &frame.texture)));
         }
         let record_duration=record_start.elapsed();
@@ -1460,8 +1477,21 @@ impl GpuRenderer {
         capture: Option<(&wgpu::Buffer, u32, bool)>,
         eye: Option<&stereoscopy::Eye>,
         pip: PipPass<'_>,
+        float_hud: bool,
     ) -> RenderResult<RecordedFrame> {
-        let hud = marker_ui::hud_view(frame);
+        let authored = self.hdr.pass.is_some() && !skate2_core::ui::graphics::active().translucent_hud();
+        let byte_hud = if authored {
+            frame.create_view(&Default::default())
+        } else {
+            marker_ui::hud_view(frame)
+        };
+        let overlay = self.hdr.pass.as_ref().and_then(|p| p.overlay.as_ref()).filter(|_| float_hud).cloned();
+        let hud = overlay.as_ref().unwrap_or(&byte_hud);
+        let capture_hud = float_hud && capture.is_some();
+        let draw_hud = |pipeline: &marker_ui::Pipeline, encoder: &mut wgpu::CommandEncoder, list: &marker_ui::DrawList| {
+            pipeline.draw_screen(encoder, hud, list, authored);
+            if capture_hud { pipeline.draw_screen(encoder, &byte_hud, list, authored); }
+        };
         // A map draw list built for another sample count waits for its rebuild.
         let map_view = scene.map.as_ref().filter(|map| !scene.studio && map.sample_count == self.sample_count);
         crate::weather::set_visible(map_view.is_some_and(|map| map.outdoors()));
@@ -1861,10 +1891,23 @@ impl GpuRenderer {
             } else { [0.;4] };
             self.final_pass.as_mut().expect("initialized final pass").record(&self.queue,&mut encoder,view,&parameters,scene.out_of_boundary_amount,0.0,false,projection,sun_screen,
                 self.hdr.pass.is_some(),settings.postfx && scene.postfx.is_some(),self.hdr.pass.as_ref().filter(|_| self.media_capture.is_none()).map(|pass| &pass.light))?;
+            if let Some(view) = &overlay {
+                let _clear = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("Clear HDR UI coverage"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view, resolve_target: None, depth_slice: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    ..Default::default()
+                });
+            }
             // Without PostFX its bloom to white has no pass to lower the bloom threshold in:
             // the NIS fades show as a white cover of the same value over the scene.
             if !settings.postfx && let Some(white) = &scene.nis_white {
-                self.marker_ui.draw(&mut encoder, &hud, white);
+                draw_hud(&self.marker_ui, &mut encoder, white);
             }
             }
         } else {
@@ -1913,13 +1956,13 @@ impl GpuRenderer {
         // AptRenderingIntegration::Render2D (0x82631b70): a movie not in the foreground
         // renders before the APT levels, one in the foreground after them.
         // FrontEndManager::Render2D (0x82633be0) draws the chase arrows before
-        if let Some(black) = &scene.fade_black { self.marker_ui.draw(&mut encoder, &hud, black); }
+        if let Some(black) = &scene.fade_black { draw_hud(&self.marker_ui, &mut encoder, black); }
         // AptIntegration::Render2D.
-        if let Some(arrows) = &scene.chase_arrows { self.marker_ui.draw(&mut encoder, &hud, arrows); }
+        if let Some(arrows) = &scene.chase_arrows { draw_hud(&self.marker_ui, &mut encoder, arrows); }
         if let Some(movie) = scene.movie.filter(|movie| !movie.foreground) {
             self.movie.borrow().draw(&self.queue, &mut encoder, view, &movie, size);
         }
-        if let Some(ui) = &scene.marker_ui { self.marker_ui.draw(&mut encoder, &hud, ui); }
+        if let Some(ui) = &scene.marker_ui { draw_hud(&self.marker_ui, &mut encoder, ui); }
         // PC port addition, Skate During Turn Wait: the local skater's own view, drawn before this
         // frame, in its corner over the scene and the HUD (the watched player's gap and trick
         // notices stay under it) and under the front end's fade. The game shows none while a menu
@@ -1928,13 +1971,13 @@ impl GpuRenderer {
             self.pip_composite.draw(&self.queue, &mut encoder, view, targets, layout, dynamic);
         }
         // FrontEndManager::RenderBackground82630dc0 covers the scene and APT.
-        if let Some(fade) = &scene.frontend_fade { self.marker_ui.draw(&mut encoder, &hud, fade); }
+        if let Some(fade) = &scene.frontend_fade { draw_hud(&self.marker_ui, &mut encoder, fade); }
         if let Some(movie) = scene.movie.filter(|movie| movie.foreground) {
             self.movie.borrow().draw(&self.queue, &mut encoder, view, &movie, size);
         }
         if self.display_settings.get().fps_counter {
             if let Some(fps) = &scene.fps_ui {
-                self.marker_ui.draw(&mut encoder, &hud, fps);
+                draw_hud(&self.marker_ui, &mut encoder, fps);
             } else {
                 self.fps.draw(&mut encoder, view, self.config.width, self.config.height);
             }
@@ -2069,7 +2112,7 @@ fn create_texture_bindings(device: &wgpu::Device) -> (wgpu::BindGroupLayout, wgp
         mipmap_filter: wgpu::MipmapFilterMode::Linear,
         // Presentation enhancement; wgpu clamps to 16 and uses 1 on hardware
         // without anisotropic filtering.
-        anisotropy_clamp: 16,
+        anisotropy_clamp: skate2_core::ui::graphics::active().anisotropy(),
         ..Default::default()
     });
     (texture_layout, sampler)
@@ -2123,7 +2166,7 @@ impl GpuTextureUploader {
             dimension: wgpu::TextureDimension::D2,
             format,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
+            view_formats: &[format.add_srgb_suffix()],
         });
         for level in &source.linear_levels {
             let expanded;
@@ -2197,6 +2240,7 @@ impl GpuTextureUploader {
             }))
         });
         Ok(GpuTexture {
+            colour: Default::default(),
             view: Arc::new(view),
             binding,
             cube,
@@ -2936,6 +2980,7 @@ pub(crate) struct GpuResourceBuilder {
     object_layout: Arc<wgpu::BindGroupLayout>,
     texture_layout: Arc<wgpu::BindGroupLayout>,
     sampler: Arc<wgpu::Sampler>,
+    colour_mips: colour::Generator,
     map_pipelines: Arc<map_draw::MapPipelines>,
     /// The renderer's CSM atlas, bound as `shadowTexture_CSM0`.
     shadow_atlas: Arc<wgpu::TextureView>,
@@ -2952,6 +2997,7 @@ impl GpuRenderer {
             queue: self.queue.clone(),
             object_layout: self.object_layout.clone(),
             texture_layout: self.texture_layout.clone(),
+            colour_mips: self.colour_mips.clone(),
             sampler: self.sampler.clone(),
             map_pipelines: self.map_pipelines.clone(),
             shadow_atlas: Arc::clone(self.shadows.atlas()),
@@ -3216,10 +3262,17 @@ impl GpuResourceBuilder {
                 );
             }
         }
-        let views = textures
-            .iter()
-            .map(|texture| &*texture.view)
-            .collect::<Vec<_>>();
+        // Keep display-authored skies, effects, masks and packed data native.
+        use EnvironmentEffect::*;
+        let surface = !matches!(effect, Sky | S3Sky | TrafficLightOne | TrafficLightTwo
+            | Glare | GodraySpotlight | Water | Ocean | FlowingWater);
+        let views = textures.iter().zip(channels).map(|(texture, &channel)| {
+            if surface && matches!(channel, "diffuse" | "diffuse2" | "decal") {
+                texture.colour_view(&self.device, &self.queue, &self.colour_mips)
+            } else {
+                &*texture.view
+            }
+        }).collect::<Vec<_>>();
         Ok(Arc::new(self.map_pipelines.environment.material(
             &self.device,
             effect,

@@ -194,7 +194,9 @@ fn cascades_with_top(
         [0.0, -depth_scale, 0.0, snap(depth_scale * max_height)]
     };
     let rows = SCALE_LEVEL.map(|level| {
-        let scale = level * attributes.scale;
+        // Retain near-field density while extending the far cascade.
+        let range = if level == SCALE_LEVEL[0] { 1. } else { shadow_range() };
+        let scale = level * attributes.scale * range;
         let centre: [f32; 3] = std::array::from_fn(|lane| {
             (inputs.camera_forward[lane] * scale)
                 .mul_add(attributes.offset[lane], inputs.camera_position[lane])
@@ -238,7 +240,7 @@ pub(crate) fn caster_cascades(
     bounds: [[f32; 3]; 2],
     camera: [f32; 3],
 ) -> [bool; 2] {
-    let near = distance_squared(position, camera) < MAX_SHADOW_DISTANCE_SQUARED;
+    let near = distance_squared(position, camera) < MAX_SHADOW_DISTANCE_SQUARED * shadow_range().powi(2);
     let first = light_view(&rows[0], &bounds);
     let second = light_view(&rows[1], &bounds);
     [
@@ -249,7 +251,16 @@ pub(crate) fn caster_cascades(
 
 /// `floor(v * 256) * (1/256)`, the translation snap (`f28`/`f27`).
 fn snap(value: f32) -> f32 {
-    (value * 256.0).floor() * 0.003_906_25
+    snap_to_grid(value, skate2_core::ui::graphics::active().sun())
+}
+
+fn snap_to_grid(value: f32, size: u32) -> f32 {
+    let half = size as f32 * 0.5;
+    (value * half).floor() / half
+}
+
+fn shadow_range() -> f32 {
+    skate2_core::ui::graphics::active().distance()
 }
 
 fn normalized(vector: [f32; 3]) -> [f32; 3] {
@@ -437,12 +448,22 @@ mod tests {
     }
 
     #[test]
+    fn one_texel_snap_is_stable_in_both_directions() {
+        for size in [512,1024,2048,4096] {
+            let texel=2./size as f32;
+            assert_eq!(snap_to_grid(-0.1*texel,size),-texel);
+            assert_eq!(snap_to_grid(0.99*texel,size),0.);
+            assert_eq!(snap_to_grid(1.01*texel,size),texel);
+        }
+    }
+    #[test]
     fn cascades_map_their_extent_to_the_unit_square() {
         let inputs = inputs();
         let cascades = cascades(light(), &ATTRIBUTES, &inputs);
         let forward = normalized([0.3, -1.0, 0.2].map(|lane: f32| -lane));
         let side = normalized([-forward[2], 0.0, forward[0]]);
-        for (cascade, level) in SCALE_LEVEL.into_iter().enumerate() {
+        for (cascade, mut level) in SCALE_LEVEL.into_iter().enumerate() {
+            if cascade == 1 { level *= shadow_range(); }
             let scale = level * ATTRIBUTES.scale;
             let centre: [f32; 3] = std::array::from_fn(|lane| {
                 inputs.camera_position[lane] + inputs.camera_forward[lane] * scale
@@ -483,8 +504,8 @@ mod tests {
             assert!((first[0].mul_add(scale_x, offset_x) - second[0]).abs() < 1e-4);
             assert!((first[1].mul_add(scale_y, offset_y) - second[1]).abs() < 1e-4);
         }
-        assert!((scale_x - 0.25).abs() < 1e-5);
-        assert!((scale_y - 0.25).abs() < 1e-5);
+        assert!((scale_x - 0.25 / shadow_range()).abs() < 1e-5);
+        assert!((scale_y - 0.25 / shadow_range()).abs() < 1e-5);
     }
 
     #[test]
@@ -492,7 +513,7 @@ mod tests {
         let inputs = inputs();
         assert_eq!(cascades(light(), &ATTRIBUTES, &inputs).casts, [true, false]);
         let far = ShadowCasterInputs {
-            skater_hips: [60.0, 21.0, -27.0],
+            skater_hips: [10.0 + 50.0 * shadow_range(), 21.0, -27.0],
             ..inputs
         };
         assert_eq!(cascades(light(), &ATTRIBUTES, &far).casts, [false, false]);

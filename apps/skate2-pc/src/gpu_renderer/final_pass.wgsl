@@ -93,7 +93,11 @@ fn resolve_colour(uv: vec2<f32>, step: vec2<f32>) -> vec4<f32> {
 // Reconstruct metric view-space positions from the actual projection.
 fn surface_at(p:vec2<i32>,size:vec2<i32>)->vec3<f32>{
     let pixel=clamp(p,vec2<i32>(0),size-1);
-    let depth=textureLoad(scene_depth,pixel,0);
+    // Use the frontmost covered surface even when sample zero sees sky.
+    var depth=textureLoad(scene_depth,pixel,0);
+    for(var i=1u;i<1u /*depth_count*/;i++){
+        depth=min(depth,textureLoad(scene_depth,pixel,i32(i)));
+    }
     let proj=parameters.projection;
     let z=select(-proj.w/max(.000001,proj.z-depth),10000.,depth>=.999999);
     let xy=((vec2<f32>(pixel)+.5)/vec2<f32>(size)*2.-1.)/proj.xy;

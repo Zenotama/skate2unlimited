@@ -218,7 +218,8 @@ impl FinalPass {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("basictex_fisheye and basictex_fisheye_noise"),
             source: wgpu::ShaderSource::Wgsl(include_str!("final_pass.wgsl")
-                .replace("texture_depth_2d", if multisampled {"texture_depth_multisampled_2d"} else {"texture_depth_2d"}).into()),
+                .replace("texture_depth_2d", if multisampled {"texture_depth_multisampled_2d"} else {"texture_depth_2d"})
+                .replace("1u /*depth_count*/", if multisampled {"textureNumSamples(scene_depth)"} else {"1u"}).into()),
         });
         let pipeline = |entry_point, precise: bool| {
             let targets = [Some(format.into()), Some(wgpu::TextureFormat::Rgba16Float.into())];

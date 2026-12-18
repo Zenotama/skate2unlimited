@@ -7,11 +7,12 @@ fn street_visibility(v:vec3<f32>,cosine:f32,axis:vec4<f32>)->f32 {
     let edge=max(abs(xy.x),abs(xy.y));
     if edge>=1. {return 1.;}
     let tile=u32(axis.y);
-    let origin=vec2<i32>(i32(tile%4u),i32(tile/4u))*512;
-    let center=(xy*.5+.5)*512.;
+    let size=street_tile_size();
+    let origin=vec2<i32>(i32(tile%4u),i32(tile/4u))*size;
+    let center=(xy*.5+.5)*f32(size);
     let base=vec2<i32>(floor(center));
     let slope=sqrt(max(0.,1.-cosine*cosine))/max(.25,cosine);
-    let bias=.009+h*(3.8/512.)*(.24+1.35*slope);
+    let bias=.009+h*(3.8/f32(size))*(.24+1.35*slope);
     let z=(18./17.6)*(1.-.4/max(.4,h-bias));
     var blocked=0.;
     var blocker_depth=0.;
@@ -20,7 +21,7 @@ fn street_visibility(v:vec3<f32>,cosine:f32,axis:vec4<f32>)->f32 {
         for(var x=-1;x<=1;x++){
             let at=base+vec2<i32>(x,y);
             let w=1.5-abs(vec2<f32>(at)+.5-center);
-            let d=street_fetch(origin+clamp(at,vec2<i32>(0),vec2<i32>(511)));
+            let d=street_fetch(origin+clamp(at,vec2<i32>(0),vec2<i32>(size-1)));
             let occluded=select(0.,w.x*w.y,d<z);
             blocked+=occluded;
             blocker_depth+=occluded*d;
@@ -32,13 +33,13 @@ fn street_visibility(v:vec3<f32>,cosine:f32,axis:vec4<f32>)->f32 {
     // sharp while more distant casters soften away from their base.
     if shadow>.001 && shadow<.999 {
         let caster=.4/max(.02,1.-(17.6/18.)*blocker_depth/blocked);
-        let spread=clamp(.085*512./(3.8*h)*(h-caster)/caster,0.,3.2);
+        let spread=clamp(.085*f32(size)/(3.8*h)*(h-caster)/caster,0.,3.2);
         if spread>.75 {
             var disk=0.;
             var dir=vec2<f32>(.924,.383);
             for(var i=0;i<8;i++){
                 let at=vec2<i32>(floor(center+dir*spread));
-                let d=street_fetch(origin+clamp(at,vec2<i32>(0),vec2<i32>(511)));
+                let d=street_fetch(origin+clamp(at,vec2<i32>(0),vec2<i32>(size-1)));
                 disk+=select(0.,.125,d<z);
                 dir=vec2<f32>(dir.x-dir.y,dir.x+dir.y)*.70710678;
             }

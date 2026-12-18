@@ -32,7 +32,7 @@
     return output;
 }
 @fragment fn advertisementPS(input: PsIn) -> @location(0) vec4<f32> {
-    let diffuse=textureSample(i_diffuse,wrap_sampler,input.uv.xy).rgb;
+    let diffuse=colour_sample(i_diffuse,wrap_sampler,input.uv.xy).rgb;
     let csm=csm_shadow_map(vec4<f32>(input.world,1.),vec3<f32>(-0.005,10.,25.));
     let lighting=shadowed_lightmap(
         textureSample(i_lightmap,clamp_sampler,input.uv.zw),
@@ -103,7 +103,7 @@ fn foliage_colour(input: PsIn, minimum: f32) -> vec4<f32> {
         if colour.a < 80.0 / 255.0 { discard; }
         return skate1_surface_output(colour, input.world.xz);
     }
-    let diffuse=winter_diffuse(textureSample(i_diffuse,wrap_sampler,input.uv.xy),input.winter_vegetation,input.uv.xy);
+    let diffuse=winter_diffuse(colour_sample(i_diffuse,wrap_sampler,input.uv.xy),input.winter_vegetation,input.uv.xy);
     if diffuse.a < 30.0/255.0 { discard; }
     let lm=dot(textureSample(i_lightmap,clamp_sampler,input.uv.zw),input.lightmap_channel);
     let chroma=textureSample(i_chromaticity,clamp_sampler,input.uv.zw).rgb;
@@ -159,7 +159,7 @@ fn incandescent_colour(input: PsIn) -> vec4<f32> {
     let lm=dot(((lm0+lm1)+lm2)+lm3,input.lightmap_channel)*0.25;
     let chroma=textureSample(i_chromaticity,clamp_sampler,uv).rgb;
     let lighting=vec4<f32>(lm*lm*chroma*4.5,lm*lm);
-    let diffuse=textureSample(i_diffuse,wrap_sampler,input.uv.xy);
+    let diffuse=colour_sample(i_diffuse,wrap_sampler,input.uv.xy);
     let albedo = blood_surface(diffuse.rgb * diffuse.rgb,input.world);
     let surface = cross(dpdx(input.world), dpdy(input.world));
     let facing = select(-surface, surface, dot(surface, globals.view_position.xyz-input.world) >= 0.);
@@ -195,7 +195,7 @@ fn incandescent_colour(input: PsIn) -> vec4<f32> {
 }
 @fragment fn incandescentAlphaPS(input: PsIn) -> @location(0) vec4<f32> {
     if input.lightmap_channel.w < 0.0 {
-        let diffuse = textureSample(i_diffuse, wrap_sampler, input.uv.xy);
+        let diffuse = colour_sample(i_diffuse, wrap_sampler, input.uv.xy);
         let alpha = select(diffuse.a, textureSample(i_chromaticity, wrap_sampler, input.uv.xy).a,
             input.lightmap_channel.w < -1.5);
         if alpha < 1.0 / 255.0 { discard; }

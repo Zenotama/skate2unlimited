@@ -23,6 +23,8 @@ pub(crate) struct WorldPanel {
 }
 pub(super) struct Pipeline {
     pipeline: wgpu::RenderPipeline,
+    float_pipeline: wgpu::RenderPipeline,
+    authored_pipeline: wgpu::RenderPipeline,
     world_pipeline: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
     samplers: [wgpu::Sampler; 2],
@@ -92,7 +94,7 @@ impl Pipeline {
         let world_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label:Some("APT world eye"), bind_group_layouts:&[Some(&layout),Some(&eye.layout)],immediate_size:0,
         });
-        let create = |world| device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let create = |world, float, authored| device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             cache: None,
             label: Some("APT original geometry and fonts"),
             layout: Some(if world {&world_layout} else {&pipeline_layout}),
@@ -109,9 +111,9 @@ impl Pipeline {
             fragment: Some(wgpu::FragmentState {
                 compilation_options: Default::default(),
                 module: &shader,
-                entry_point: if world { Some("fs_world") } else { Some("fs") },
+                entry_point: Some(if world { "fs_world" } else if authored { "fs_authored" } else { "fs" }),
                 targets: &[Some(wgpu::ColorTargetState {
-                    format: if world { super::SCENE_FORMAT } else { format.add_srgb_suffix() },
+                    format: if world || float { super::SCENE_FORMAT } else if authored { format } else { format.add_srgb_suffix() },
                     blend: Some(wgpu::BlendState {
                         color: wgpu::BlendComponent {
                             src_factor: wgpu::BlendFactor::SrcAlpha,
@@ -140,8 +142,10 @@ impl Pipeline {
             multisample: wgpu::MultisampleState {count:if world{samples}else{1},..Default::default()},
             multiview_mask: None,
         });
-        let pipeline=create(false);
-        let world_pipeline=create(true);
+        let pipeline=create(false,false,false);
+        let authored_pipeline=create(false,false,true);
+        let float_pipeline=create(false,true,!skate2_core::ui::graphics::active().translucent_hud());
+        let world_pipeline=create(true,false,false);
         let texture = device.create_texture_with_data(
             queue,
             &wgpu::TextureDescriptor {
@@ -169,6 +173,8 @@ impl Pipeline {
         ));
         Self {
             pipeline,
+            float_pipeline,
+            authored_pipeline,
             world_pipeline,
             layout,
             samplers,
@@ -205,6 +211,13 @@ impl Pipeline {
         view: &wgpu::TextureView,
         list: &DrawList,
     ) {
+        self.draw_screen(encoder, view, list, false);
+    }
+
+    pub(super) fn draw_screen(
+        &self, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView,
+        list: &DrawList, authored: bool,
+    ) {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             multiview_mask: None,
             label: Some("APT HUD"),
@@ -221,7 +234,13 @@ impl Pipeline {
             timestamp_writes: None,
             occlusion_query_set: None,
         });
-        pass.set_pipeline(&self.pipeline);
+        pass.set_pipeline(if view.texture().format() == super::SCENE_FORMAT {
+            &self.float_pipeline
+        } else if authored {
+            &self.authored_pipeline
+        } else {
+            &self.pipeline
+        });
         pass.set_vertex_buffer(0, list.vertices.slice(..));
         for (range, binding) in &list.draws {
             pass.set_bind_group(0, binding.as_ref(), &[]);

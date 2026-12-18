@@ -75,6 +75,7 @@ fn dynamic_highlights_keep_hue_and_reflections_follow_the_sky() {
 fn city_lamps_reach_ground_and_objects_but_not_behind_the_car() {
     // Use the production light function with a private, controlled frame.
     let actual=compute_material(&format!("{}{}",include_str!("local_lights.wgsl"),r"
+fn street_tile_size()->i32 {return 512;}
 fn street_fetch(pixel:vec2<i32>)->f32 {return 1.;}
 struct TestFrame {
     view_position: vec4<f32>,
@@ -114,6 +115,7 @@ var<private> globals:TestFrame;
 #[test]
 fn city_lamp_gloss_and_lens_follow_geometry() {
     let actual=compute_material(&format!("{}{}",include_str!("local_lights.wgsl"),r"
+fn street_tile_size()->i32 {return 512;}
 fn street_fetch(pixel:vec2<i32>)->f32 {return 1.;}
 struct TestFrame {
     view_position: vec4<f32>,
@@ -153,6 +155,7 @@ var<private> globals:TestFrame;
 #[test]
 fn each_street_shadow_attenuates_only_its_own_lamp() {
     let actual=compute_material(&format!("{}{}",include_str!("local_lights.wgsl"),r"
+fn street_tile_size()->i32 {return 512;}
 fn street_fetch(pixel:vec2<i32>)->f32 {return select(1.,0.91,pixel.x<512);}
 struct TestFrame {
     view_position: vec4<f32>,

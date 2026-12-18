@@ -7,10 +7,15 @@ struct Controls {
 }
 @group(0) @binding(1) var<uniform> controls: Controls;
 @group(0) @binding(2) var lighting: texture_2d<f32>;
+@group(0) @binding(3) var overlay: texture_2d<f32>;
 
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
     let uv = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
     return vec4<f32>(uv * 2. - 1., 0., 1.);
+}
+
+fn encode(c: vec3<f32>) -> vec3<f32> {
+    return select(1.055*pow(c,vec3(1./2.4))-.055,12.92*c,c<=vec3(.0031308));
 }
 
 fn decode(c: vec3<f32>) -> vec3<f32> {
@@ -37,6 +42,29 @@ fn detail(peak: f32) -> f32 {
             }
             return vec4<f32>(vec3<f32>(nits/80.),1.);
         }
+    }
+    if controls.flags.w > .5 {
+        // Fully floating-point presentation. UI is premultiplied and
+        // anchored at paper white, independent of the scene shoulder.
+        let scene = textureLoad(lighting, at, 0);
+        let hud = textureLoad(overlay, at, 0);
+        let light = decode(max(scene.rgb,vec3(0.)));
+        let peak = max(light.r,max(light.g,light.b));
+        let hue = light / max(.00001,peak);
+        let energy = saturate(scene.a*levels.z)*smoothstep(.12,.79,peak);
+        let diffuse = min(1.,peak)*levels.x*detail(peak);
+        let nits = min(levels.y,diffuse+(levels.y-levels.x)*energy);
+        let behind = hue*nits;
+        let uncovered = 1.-saturate(hud.a);
+        var result = behind*uncovered+hud.rgb*levels.x;
+        if controls.flags.w > 1.5 && hud.a > 0. {
+            // Reproduce native source-over opacity below paper white. Only
+            // the uncovered portion of scene highlights can exceed it.
+            let base = min(behind,vec3(levels.x));
+            let composite = hud.rgb + encode(base/levels.x)*uncovered;
+            result = decode(saturate(composite))*levels.x+(behind-base)*uncovered;
+        }
+        return vec4(clamp(result,vec3(0.),vec3(levels.y))/80.,1.);
     }
     let pixel = textureLoad(image, at, 0);
     var composite = decode(pixel.rgb);

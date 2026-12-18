@@ -146,8 +146,9 @@ pub(super) struct LampPlan {
 pub(super) fn shadow_plan(eye: [f32; 3], lamps: &mut Lamps) -> LampPlan {
     let mut plan = LampPlan::default();
     let distance = |p: &[f32;4]| (p[0]-eye[0]).hypot(p[2]-eye[2]);
+    let limit = 48. * skate2_core::ui::graphics::active().distance();
     let edge = lamps.chunks_exact(2).skip(32).filter(|l| l[0][3]==3.)
-        .nth(TILES).map_or(48., |l| distance(&l[0]).min(48.));
+        .nth(TILES).map_or(limit, |l| distance(&l[0]).min(limit));
     for l in lamps.chunks_exact_mut(2).skip(32).filter(|l| l[0][3]==3.).take(TILES) {
         let t = ((edge-distance(&l[0])) / (edge*0.22).clamp(1.5,9.)).clamp(0.,1.);
         if t <= 0. {break;}

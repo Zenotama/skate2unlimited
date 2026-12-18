@@ -68,6 +68,7 @@ pub enum Page {
     Options,
     Unlimited,
     Gore,
+    Graphics,
     Hdr,
     Audio,
     Video,
@@ -116,6 +117,8 @@ pub enum Row {
     AudioSettings,
     VideoSettings,
     UnlimitedSettings,
+    GraphicsSettings,
+    Graphics(super::graphics::Control),
     HdrCalibration,
     Hdr(super::hdr::Control),
     GoreSettings,
@@ -222,7 +225,7 @@ impl Row {
             Self::MusicPlayer | Self::AudioSettings | Self::VideoSettings | Self::ControlSettings | Self::DisplaySettings
             | Self::OnlineSettings | Self::StickSettings | Self::LeftStick | Self::RightStick | Self::ResetSticks
             | Self::PhysicsSettings | Self::WeatherSettings | Self::PollingDelay
-            | Self::HdrCalibration | Self::PostFxMenu | Self::LightingPage(_) | Self::UnlimitedSettings | Self::GoreSettings | Self::ThemeSettings | Self::CityMapSettings => "option",
+            | Self::GraphicsSettings | Self::HdrCalibration | Self::PostFxMenu | Self::LightingPage(_) | Self::UnlimitedSettings | Self::GoreSettings | Self::ThemeSettings | Self::CityMapSettings => "option",
             Self::SfxVolume | Self::DialogueVolume | Self::MusicVolume | Self::RainVolume => "slider",
             Self::StickDeadzone | Self::StickAntiDeadzone | Self::TriggerThreshold | Self::InputDelay
             | Self::FieldOfView | Self::Brightness => "morph",
@@ -231,7 +234,7 @@ impl Row {
             | Self::MiniMap | Self::Hud | Self::OffboardYAxis | Self::Vibration | Self::ShowLobbyChat
             | Self::ShowGhostPlayers | Self::SkateDuringTurnWait | Self::StickMultiplier | Self::PhysicsMode | Self::Difficulty
             | Self::DayCycle | Self::Timescale | Self::ClockHour | Self::Weather | Self::SnowCover | Self::PuddlePhysics | Self::OnlineSpeed | Self::ShuvBounce | Self::PollingRate
-            | Self::BackgroundInput | Self::BetaMenuAudio | Self::BetaWorldAudio | Self::Hdr(_) | Self::Lighting(_) | Self::Theme(_) | Self::Gore(_) | Self::CityMap(_) => "selector",
+            | Self::BackgroundInput | Self::BetaMenuAudio | Self::BetaWorldAudio | Self::Graphics(_) | Self::Hdr(_) | Self::Lighting(_) | Self::Theme(_) | Self::Gore(_) | Self::CityMap(_) => "selector",
         }
     }
     /// `gGameOptionsItems`' title id; the PC rows carry literal text.
@@ -242,6 +245,8 @@ impl Row {
             Self::AudioSettings => "ID_GAMESETTINGS_AUDIO_SETTINGS",
             Self::VideoSettings => "Gameplay Settings",
             Self::UnlimitedSettings => "Unlimited Settings",
+            Self::GraphicsSettings => "Advanced Graphics",
+            Self::Graphics(control) => control.title(),
             Self::HdrCalibration => "HDR Calibration",
             Self::Hdr(control) => control.title(),
             Self::GoreSettings => "Gore Settings",
@@ -481,6 +486,7 @@ pub struct Snapshot {
     pub skate3_linked: bool,
     pub beta_audio: Option<[bool; 2]>,
     pub lighting: Option<crate::skate_lighting::Preferences>,
+    pub graphics: super::graphics::Settings,
     pub hdr: super::hdr::Settings,
     pub detected_peak: u16,
     pub gore: crate::gore::Preferences,
@@ -494,6 +500,11 @@ impl Snapshot {
     pub fn rows(&self) -> &'static [Row] {
         match self.page {
             Page::Hidden => &[],
+            Page::Graphics => {
+                static ROWS: std::sync::LazyLock<[Row; super::graphics::ALL.len()]> =
+                    std::sync::LazyLock::new(|| super::graphics::ALL.map(Row::Graphics));
+                &*ROWS
+            }
             Page::Hdr => {
                 use super::hdr::Control;
                 &[Row::Hdr(Control::Output), Row::Hdr(Control::White), Row::Hdr(Control::Peak),
@@ -503,8 +514,8 @@ impl Snapshot {
                 static ROWS:std::sync::LazyLock<[Row;15]>=std::sync::LazyLock::new(||crate::gore::ALL.map(Row::Gore));
                 &*ROWS
             }
-            Page::Unlimited if self.city_map_installed => &[Row::ThemeSettings, Row::CityMapSettings, Row::WeatherSettings, Row::GoreSettings],
-            Page::Unlimited => &[Row::ThemeSettings, Row::WeatherSettings, Row::GoreSettings],
+            Page::Unlimited if self.city_map_installed => &[Row::ThemeSettings, Row::CityMapSettings, Row::WeatherSettings, Row::GoreSettings, Row::GraphicsSettings],
+            Page::Unlimited => &[Row::ThemeSettings, Row::WeatherSettings, Row::GoreSettings, Row::GraphicsSettings],
             Page::Options if self.in_game && self.skate3_linked => IN_GAME_LINKED,
             Page::Options if self.in_game => IN_GAME,
             Page::Options if self.skate3_linked => FRONT_END_LINKED,
@@ -569,6 +580,7 @@ impl Snapshot {
             Page::RightStick => "Right Stick",
             Page::PollingDelay => "Polling & Delay",
             Page::Physics => "Physics Settings",
+            Page::Graphics => "Advanced Graphics",
             Page::Hdr => "HDR Calibration",
             Page::Gore => "Gore Settings",
             Page::Unlimited => "Unlimited Settings",
@@ -816,6 +828,7 @@ impl Controller {
         self.state.video = video;
         self.state.skate3_linked = crate::skate3::is_linked();
         self.state.lighting = crate::skate_lighting::available().then(crate::skate_lighting::current);
+        self.state.graphics = super::graphics::current();
         self.state.hdr = super::hdr::current();
         self.state.gore = crate::gore::current();
         self.state.hud_theme = crate::hud_theme::current();
@@ -897,8 +910,9 @@ impl Controller {
                 Page::LeftStick => (Page::StickSettings, 0),
                 Page::RightStick => (Page::StickSettings, 1),
                 Page::PollingDelay => (Page::Control, CONTROL.iter().position(|&row| row == Row::PollingDelay).unwrap_or(0)),
-                Page::Gore | Page::Theme | Page::CityMap | Page::Weather => {
+                Page::Graphics | Page::Gore | Page::Theme | Page::CityMap | Page::Weather => {
                     let row = match self.state.page {
+                        Page::Graphics => Row::GraphicsSettings,
                         Page::Gore => Row::GoreSettings,
                         Page::Theme => Row::ThemeSettings,
                         Page::CityMap => Row::CityMapSettings,
@@ -961,6 +975,7 @@ impl Controller {
                     self.state.page = Page::Audio;
                 }
                 Row::UnlimitedSettings => self.state.page = Page::Unlimited,
+                Row::GraphicsSettings => self.state.page = Page::Graphics,
                 Row::HdrCalibration => self.state.page = Page::Hdr,
                 Row::GoreSettings => self.state.page = Page::Gore,
                 Row::ThemeSettings => self.state.page = Page::Theme,
@@ -994,6 +1009,18 @@ impl Controller {
                         self.sounds.push(if input.left { "FE_SOUND_CORE_NAV_LEFT" } else { "FE_SOUND_CORE_NAV_RIGHT" });
                     }
                     Err(error) => eprintln!("Clock settings failed {error}"),
+                }
+            }
+            return Action::None;
+        }
+        if let Row::Graphics(control) = row {
+            if input.misc || input.left != input.right || input.select {
+                match super::graphics::adjust(control, !input.left, input.misc) {
+                    Ok(value) => {
+                        self.state.graphics = value;
+                        self.sounds.push(if input.left { "FE_SOUND_CORE_NAV_LEFT" } else { "FE_SOUND_CORE_NAV_RIGHT" });
+                    }
+                    Err(error) => eprintln!("Cannot save advanced graphics: {error}"),
                 }
             }
             return Action::None;

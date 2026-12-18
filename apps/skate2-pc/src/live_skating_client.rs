@@ -2489,7 +2489,9 @@ impl LiveSkatingClient {
                     let display = target.starts_with("display");
                     let control = target.starts_with("control");
                     let delay = target == "control_delay";
-                    let hdr = target == "hdr";
+                    let graphics = matches!(target.as_str(), "graphics" | "graphics_hud");
+                    let gore = target == "gore";
+                    let hdr = target == "hdr" || graphics || gore;
                     let wanted = if hdr {
                         Row::UnlimitedSettings
                     } else if physics {
@@ -2507,6 +2509,27 @@ impl LiveSkatingClient {
                         Page::Hidden if hdr && self.options_page_adjusted
                             && self.session.main_menu_frame()?.is_some_and(|frame| frame.menu_visible && frame.selected != 0) => 0x0002,
                         Page::Options if hdr && row != Some(wanted) => 0x0001,
+                        Page::Unlimited if gore && row == Some(Row::GoreSettings) => 0x1000,
+                        Page::Unlimited if gore => 0x0002,
+                        Page::Gore if gore && options.selected + 1 < options.rows().len() => 0x0001,
+                        Page::Gore if gore => {
+                            self.options_page_adjusted = true;
+                            if tick == 1020 { crate::render_window::request_diagnostic_capture(); }
+                            if tick % 60 == 0 { eprintln!("Gore Settings row {} of {}", options.selected+1, options.rows().len()); }
+                            if tick >= 1260 { 0x0010 } else { 0 }
+                        }
+                        Page::Unlimited if graphics && row == Some(Row::GraphicsSettings) => 0x1000,
+                        Page::Unlimited if graphics => 0x0002,
+                        Page::Graphics if target == "graphics_hud" && options.selected == 0 => 0x0001,
+                        Page::Graphics if graphics && !self.options_page_adjusted => {
+                            self.options_page_adjusted = true;
+                            0x0008
+                        }
+                        Page::Graphics if graphics => {
+                            if tick == 1020 { crate::render_window::request_diagnostic_capture(); }
+                            if tick % 60 == 0 { eprintln!("Advanced Graphics: {:?}", options.graphics); }
+                            if tick >= 1260 { 0x0010 } else { 0 }
+                        }
                         Page::Unlimited if hdr && row == Some(Row::WeatherSettings) => 0x1000,
                         Page::Unlimited if hdr => 0x0002,
                         Page::Weather if hdr && row == Some(Row::HdrCalibration) => 0x1000,

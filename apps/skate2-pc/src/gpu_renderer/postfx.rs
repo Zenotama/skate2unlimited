@@ -302,7 +302,9 @@ impl PostFx {
             label: Some("native PostFX shaders"),
             source: wgpu::ShaderSource::Wgsl(if multisampled {
                 include_str!("postfx.wgsl").replace("texture_depth_2d", "texture_depth_multisampled_2d")
-                    .replace("texture_2d<u32>", "texture_multisampled_2d<u32>").into()
+                    .replace("texture_2d<u32>", "texture_multisampled_2d<u32>")
+                    .replace("1u /*depth_count*/", "textureNumSamples(depth)")
+                    .replace("1u /*stencil_count*/", "textureNumSamples(stencil)").into()
             } else {
                 include_str!("postfx.wgsl").into()
             }),

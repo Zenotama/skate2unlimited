@@ -267,4 +267,36 @@ fn scrgb_separates_scene_highlights_from_white_ui() {
     for (actual, expected) in mixed.into_iter().zip([90., 19.26, 387.5, 80.]) {
         assert!((actual - expected).abs() < 3., "{mixed:?}");
     }
+
+    // With FP16 selected the presentation must not read the packed composite.
+    if let Some(overlay) = &pass.overlay {
+        let mut encoder = device.create_command_encoder(&Default::default());
+        {
+            let _clear = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                color_attachments: &[attachment(
+                    overlay,
+                    wgpu::Color {
+                        r: 0.5,
+                        g: 0.107,
+                        b: 0.,
+                        a: 0.5,
+                    },
+                )],
+                ..Default::default()
+            });
+        }
+        queue.submit([encoder.finish()]);
+        queue.write_texture(pass.texture.as_image_copy(), &[0; 28], layout, size);
+        set_levels([180., 775., 1., 0., 0., 1., 0., 1.]);
+        let precise = read()[0];
+        for (actual, expected) in precise.into_iter().zip([90., 19.26, 387.5, 80.]) {
+            assert!((actual - expected).abs() < 0.4, "{precise:?}");
+        }
+        // Original opacity blends the authored 0.5 red over black before
+        // decoding. Bright blue behind the HUD only leaks by uncovered area.
+        set_levels([180., 775., 1., 0., 0., 1., 0., 2.]);
+        let authored = read()[0];
+        assert!((authored[0] - 38.53).abs() < 0.2, "{authored:?}");
+        assert!((authored[2] - (38.53 + (775. - 180.) * 0.5)).abs() < 0.4, "{authored:?}");
+    }
 }

@@ -13,6 +13,21 @@ struct Parameters { v: array<vec4<f32>, 33>, }
 @group(0) @binding(7) var stencil: texture_2d<u32>;
 @group(0) @binding(8) var left_eye: texture_2d<f32>;
 @group(0) @binding(9) var city_grunge: texture_2d<f32>;
+// Colour was already resolved across samples. A single uncovered sample
+// must not put a distant blur or an unrelated stencil on the foreground.
+fn closest_depth(pixel:vec2<i32>)->f32 {
+    var z=textureLoad(depth,pixel,0);
+    for(var i=1u;i<1u /*depth_count*/;i++){
+        z=min(z,textureLoad(depth,pixel,i32(i)));
+    }
+    return z;
+}
+fn character_coverage(pixel:vec2<i32>)->f32 {
+    var sum=0.;
+    let count=1u /*stencil_count*/;
+    for(var i=0u;i<count;i++){sum+=f32(textureLoad(stencil,pixel,i32(i)).x);}
+    return sum/(255.*f32(count));
+}
 struct Vertex { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32>, }
 @vertex fn vs(@builtin(vertex_index) i: u32) -> Vertex {
     let x = f32((i << 1u) & 2u); let y = f32(i & 2u);
@@ -109,7 +124,7 @@ fn skate1_lens(uv: vec2<f32>) -> vec3<f32> {
     if p.v[16].w == 0.0 || p.v[31].y <= 1.0 { return sharp; }
     let depth_size = vec2<i32>(textureDimensions(depth));
     let pixel = clamp(vec2<i32>(uv * vec2<f32>(depth_size)), vec2<i32>(0), depth_size - vec2<i32>(1));
-    let depth_value = textureLoad(depth, pixel, 0);
+    let depth_value = closest_depth(pixel);
     let view_depth = p.v[31].x / (depth_value - p.v[31].y);
     let blur = clamp((view_depth - p.v[16].x) * p.v[16].y, 0.0, 1.0);
     if blur == 0.0 { return sharp; }
@@ -193,14 +208,14 @@ fn lit_scene(light:vec3<f32>, gain:f32, uv:vec2<f32>) -> vec4<f32> {
 // feeds the unported DOF.
 @fragment fn visual(v:Vertex) -> @location(0) vec4<f32> {
     let colour=lit_scene(sample_at(v.uv).rgb,1.41412354,v.uv);
-    let d=textureLoad(depth,vec2<i32>(v.position.xy),0);
+    let d=closest_depth(vec2<i32>(v.position.xy));
     let z=p.v[31].x/(d-p.v[31].y);
     let w=clamp(z*p.v[30].xy+p.v[30].zw,vec2(0.),vec2(1.));
     let far=vec3(dot(p.v[27],colour),dot(p.v[28],colour),dot(p.v[29],colour));
     let graded=matrix(colour)*w.x+far*w.y;
     // visualFX_PS slot 14/19/27/28: stencil byte, saturate(2*s),
     // g_StencilLerpMod (1 during HoM, ICE's character mask otherwise).
-    let s=f32(textureLoad(stencil,vec2<i32>(v.position.xy),0).x)/255.;
+    let s=character_coverage(vec2<i32>(v.position.xy));
     let mask=clamp(2.*s,0.,1.)*p.v[32].y*(1.-p.v[32].z);
     return vec4(graded+(colour.rgb-graded)*mask,0.);
 }
@@ -216,7 +231,7 @@ fn lit_scene(light:vec3<f32>, gain:f32, uv:vec2<f32>) -> vec4<f32> {
     let xray=textureSampleLevel(overlay,linear_clamp,screen_uv,0.);
     let size=textureDimensions(stencil);
     let pixel=clamp(vec2<i32>(screen_uv*vec2<f32>(size)),vec2(0),vec2<i32>(size)-1);
-    let s=f32(textureLoad(stencil,pixel,0).x)/255.;
+    let s=character_coverage(pixel);
     let modulation=vec4(1.)+p.v[32].x*(2.*xray-vec4(1.));
     graded*=vec4(modulation.rgb*modulation.rgb,modulation.a);
     graded+=(value-graded)*(s*p.v[32].x)*(1.-p.v[32].z);

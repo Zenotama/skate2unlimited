@@ -7,6 +7,7 @@ struct Probe {
 }
 @group(0) @binding(0) var<uniform> globals: Probe;
 @group(0) @binding(1) var street_depth:texture_depth_2d;
+fn street_tile_size()->i32 {return i32(textureDimensions(street_depth).x)/4;}
 fn street_fetch(pixel:vec2<i32>)->f32 {return textureLoad(street_depth,pixel,0);}
 @group(1) @binding(0) var diffuse: texture_2d<f32>;
 struct Vertex {

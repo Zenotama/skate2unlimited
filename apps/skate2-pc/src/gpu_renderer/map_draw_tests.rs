@@ -519,6 +519,7 @@ fn ported_effects_validate_and_draw_on_an_available_adapter() {
             },
         )),
         texture_layout: Arc::new(texture_layout),
+        colour_mips: Default::default(),
         sampler: Arc::new(sampler),
         map_pipelines: Arc::clone(&pipelines),
         city_depth: device
@@ -559,6 +560,7 @@ fn ported_effects_validate_and_draw_on_an_available_adapter() {
                 .create_view(&wgpu::TextureViewDescriptor::default()),
         ),
         main_target: GpuTexture {
+            colour: Default::default(),
             view: Arc::new(
                 device
                     .create_texture(&wgpu::TextureDescriptor {
@@ -569,7 +571,7 @@ fn ported_effects_validate_and_draw_on_an_available_adapter() {
                         dimension: wgpu::TextureDimension::D2,
                         format: wgpu::TextureFormat::Rgba8Unorm,
                         usage: wgpu::TextureUsages::TEXTURE_BINDING,
-                        view_formats: &[],
+                        view_formats: &[wgpu::TextureFormat::Rgba8UnormSrgb],
                     })
                     .create_view(&wgpu::TextureViewDescriptor::default()),
             ),

@@ -53,10 +53,6 @@ pub(super) struct DynamicCasters<'a> {
     pub(super) casts: &'a [[bool; 2]],
 }
 
-/// Width and height of one cascade (`m_pShadowMap_Z`, `m_pShadowMap_HBLUR`).
-const CASCADE_SIZE: u32 = 512;
-/// The same size in viewport units.
-const CASCADE_PIXELS: f32 = 512.0;
 const CASTER_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth24PlusStencil8;
 /// The `shadow` technique's STENCILREF.
 const COVERAGE_STENCIL: u32 = 255;
@@ -176,6 +172,9 @@ impl ShadowMaps {
         row_layout: &wgpu::BindGroupLayout,
         dynamic_object_layout: &wgpu::BindGroupLayout,
     ) -> Self {
+        let quality = skate2_core::ui::graphics::active();
+        let cascade_size = quality.sun();
+        eprintln!("Advanced Graphics {quality:?}, cascade {cascade_size}, street {}", quality.street());
         let normalized = device.features().contains(wgpu::Features::TEXTURE_FORMAT_16BIT_NORM
             | wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES);
         let blur_format = if normalized { wgpu::TextureFormat::Rg16Unorm }
@@ -188,7 +187,7 @@ impl ShadowMaps {
                 label: Some(label),
                 size: wgpu::Extent3d {
                     width,
-                    height: CASCADE_SIZE,
+                    height: cascade_size,
                     depth_or_array_layers: 1,
                 },
                 mip_level_count: 1,
@@ -200,7 +199,7 @@ impl ShadowMaps {
                 view_formats: &[],
             })
         };
-        let caster_texture = texture("m_pShadowMap_Z", CASCADE_SIZE, CASTER_FORMAT);
+        let caster_texture = texture("m_pShadowMap_Z", cascade_size, CASTER_FORMAT);
         let aspect_view = |aspect| {
             caster_texture.create_view(&wgpu::TextureViewDescriptor {
                 aspect,
@@ -209,10 +208,10 @@ impl ShadowMaps {
         };
         let caster_depth = aspect_view(wgpu::TextureAspect::DepthOnly);
         let caster_stencil = aspect_view(wgpu::TextureAspect::StencilOnly);
-        let blur_target = texture("m_pShadowMap_HBLUR", CASCADE_SIZE, blur_format)
+        let blur_target = texture("m_pShadowMap_HBLUR", cascade_size, blur_format)
             .create_view(&wgpu::TextureViewDescriptor::default());
         let atlas = Arc::new(
-            texture("m_pShadowMap_ATLAS", 2 * CASCADE_SIZE, atlas_format)
+            texture("m_pShadowMap_ATLAS", 2 * cascade_size, atlas_format)
                 .create_view(&wgpu::TextureViewDescriptor::default()),
         );
 
@@ -484,7 +483,7 @@ impl ShadowMaps {
             world_image: RefCell::new(None),
             pending_world_image: RefCell::new(None),
             reuse_world_image: std::env::var_os("SKATE2_REDRAW_WORLD_SHADOWS").is_none(),
-            world_map: texture("m_pWorldShadowMap", CASCADE_SIZE, atlas_format)
+            world_map: texture("m_pWorldShadowMap", cascade_size, atlas_format)
                 .create_view(&wgpu::TextureViewDescriptor::default()),
             world_rows,
             world_camera,
@@ -633,7 +632,8 @@ impl ShadowMaps {
         plan: &super::light_grid::LampPlan, map: &GpuMap, objects: &[GpuObject],
         dynamic: &[DynamicObjectDraw],
     ) {
-        use super::{lamp_shadows::{COLUMNS, SIZE}, light_grid::in_cone};
+        use super::{lamp_shadows::COLUMNS, light_grid::in_cone};
+        let size = skate2_core::ui::graphics::active().street();
         if plan.count == 0 { return; }
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("Streetlight occlusion"),
@@ -653,10 +653,10 @@ impl ShadowMaps {
         for (tile, &p) in plan.positions[..plan.count].iter().enumerate() {
             self.street.update(queue, tile, p, map.camera());
             let [world, relative] = &self.street.cameras[tile];
-            let x = tile as u32 % COLUMNS * SIZE;
-            let y = tile as u32 / COLUMNS * SIZE;
-            pass.set_viewport(x as f32, y as f32, SIZE as f32, SIZE as f32, 0., 1.);
-            pass.set_scissor_rect(x, y, SIZE, SIZE);
+            let x = tile as u32 % COLUMNS * size;
+            let y = tile as u32 / COLUMNS * size;
+            pass.set_viewport(x as f32, y as f32, size as f32, size as f32, 0., 1.);
+            pass.set_scissor_rect(x, y, size, size);
             pass.set_pipeline(&self.world_caster);
             pass.set_bind_group(0, &world.binding, &[]);
             map.draw_street_shadow(&mut pass, p);
@@ -818,13 +818,15 @@ fn filter_pass(
         timestamp_writes: None,
     });
     if let Some(cascade) = half {
+        let cascade_size = target.texture().height();
+        let cascade_pixels = cascade_size as f32;
         let (left, x) = if cascade == 0 {
             (0, 0.0)
         } else {
-            (CASCADE_SIZE, CASCADE_PIXELS)
+            (cascade_size, cascade_pixels)
         };
-        pass.set_viewport(x, 0.0, CASCADE_PIXELS, CASCADE_PIXELS, 0.0, 1.0);
-        pass.set_scissor_rect(left, 0, CASCADE_SIZE, CASCADE_SIZE);
+        pass.set_viewport(x, 0.0, cascade_pixels, cascade_pixels, 0.0, 1.0);
+        pass.set_scissor_rect(left, 0, cascade_size, cascade_size);
     }
     pass.set_pipeline(pipeline);
     pass.set_bind_group(0, binding, &[]);
@@ -884,7 +886,7 @@ const WORLD_RESOLVE: &str = r"
 // Host depth-aspect loads already expose that normalized depth.
 @fragment fn fs_world_depth(@builtin(position) position: vec4<f32>) -> @location(0) vec2<f32> {
     let pixel = vec2<i32>(position.xy);
-    let uv = position.xy / 512.0;
+    let uv = position.xy / vec2<f32>(textureDimensions(caster_depth));
     let edge = vec2<f32>(1.0) - clamp(abs(uv - vec2<f32>(0.5)) - vec2<f32>(0.449999988), vec2<f32>(0.0), vec2<f32>(1.0)) * 20.0;
     let uncovered = 1.0 - f32(textureLoad(caster_stencil, pixel, 0).r) / 255.0;
     return vec2<f32>(textureLoad(caster_depth, pixel, 0), (uncovered * edge.x) * edge.y);
@@ -898,7 +900,7 @@ const HORIZONTAL: &str = r"
 @group(0) @binding(1) var caster_stencil: texture_2d<u32>;
 // x the depth, y the coverage (stencil 255 / 255).
 fn caster(pixel: vec2<i32>, dx: i32) -> vec2<f32> {
-    let at = vec2<i32>(clamp(pixel.x + dx, 0, 511), pixel.y);
+    let at = vec2<i32>(clamp(pixel.x + dx, 0, i32(textureDimensions(caster_depth).x)-1), pixel.y);
     let stencil = f32(textureLoad(caster_stencil, at, 0).r);
     return vec2<f32>(textureLoad(caster_depth, at, 0), stencil / 255.0);
 }
@@ -946,13 +948,13 @@ fn caster(pixel: vec2<i32>, dx: i32) -> vec2<f32> {
 const VERTICAL: &str = r"
 @group(0) @binding(0) var horizontal: texture_2d<f32>;
 fn blurred(pixel: vec2<i32>, dy: i32) -> vec2<f32> {
-    return textureLoad(horizontal, vec2<i32>(pixel.x, clamp(pixel.y + dy, 0, 511)), 0).xy;
+    return textureLoad(horizontal, vec2<i32>(pixel.x, clamp(pixel.y + dy, 0, i32(textureDimensions(horizontal).y)-1)), 0).xy;
 }
 fn counted(coverage: f32) -> f32 {
     return clamp(coverage * 9999999.0, 0.0, 1.0);
 }
 @fragment fn fs_five_taps(@builtin(position) position: vec4<f32>) -> @location(0) vec2<f32> {
-    let pixel = vec2<i32>(i32(position.x) & 511, i32(position.y));
+    let pixel = vec2<i32>(i32(position.x) % i32(textureDimensions(horizontal).x), i32(position.y));
     let centre = blurred(pixel, 0);
     let up2 = blurred(pixel, -2);
     let down2 = blurred(pixel, 2);
@@ -970,7 +972,7 @@ fn counted(coverage: f32) -> f32 {
     return vec2<f32>(depth, coverage);
 }
 @fragment fn fs_three_taps(@builtin(position) position: vec4<f32>) -> @location(0) vec2<f32> {
-    let pixel = vec2<i32>(i32(position.x) & 511, i32(position.y));
+    let pixel = vec2<i32>(i32(position.x) % i32(textureDimensions(horizontal).x), i32(position.y));
     let centre = blurred(pixel, 0);
     let down1 = blurred(pixel, 1);
     let up1 = blurred(pixel, -1);

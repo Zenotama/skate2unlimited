@@ -2,8 +2,8 @@
 @group(1) @binding(1) var diffuse_sampler: sampler;
 struct StreetIn {
     @builtin(position) @invariant position: vec4<f32>,
-    @location(0) uv: vec2<f32>,
-    @location(1) fog: vec4<f32>,
+    @location(0) @interpolate(perspective, centroid) uv: vec2<f32>,
+    @location(1) @interpolate(perspective, centroid) fog: vec4<f32>,
     @location(2) @interpolate(flat) exposure: f32,
 }
 fn traffic_vs(position: vec3<f32>, uv: vec2<f32>, lookup: vec2<f32>, alternate: vec2<f32>, exposure: f32, status: vec4<f32>) -> StreetIn {
@@ -54,9 +54,9 @@ fn traffic_vs(position: vec3<f32>, uv: vec2<f32>, lookup: vec2<f32>, alternate: 
 
 struct SpotlightIn {
     @builtin(position) @invariant position: vec4<f32>,
-    @location(0) uv: vec2<f32>,
-    @location(1) world: vec3<f32>,
-    @location(2) normal: vec3<f32>,
+    @location(0) @interpolate(perspective, centroid) uv: vec2<f32>,
+    @location(1) @interpolate(perspective, centroid) world: vec3<f32>,
+    @location(2) @interpolate(perspective, centroid) normal: vec3<f32>,
 }
 @vertex fn spotlightVS(@location(0) position:vec3<f32>, @location(1) uv:vec2<f32>,
     @location(2) world0:vec4<f32>, @location(3) world1:vec4<f32>,

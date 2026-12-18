@@ -47,7 +47,7 @@ impl MainTarget {
                 dimension: wgpu::TextureDimension::D2,
                 format,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
+                view_formats: &[format.add_srgb_suffix()],
             })
             .create_view(&wgpu::TextureViewDescriptor::default());
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -132,6 +132,7 @@ impl MainTarget {
     /// The texture the `videoscreen` materials bind as `i_diffuse`.
     pub(super) fn texture(&self) -> GpuTexture {
         GpuTexture {
+            colour: Default::default(),
             view: Arc::clone(&self.view),
             binding: None,
             cube: false,

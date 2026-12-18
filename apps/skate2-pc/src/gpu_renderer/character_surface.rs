@@ -43,7 +43,7 @@ pub(super) const SHADER:&str=r"
     result.uv=vec4<f32>(uv,alpha_uv);return result;
 }
 fn surface_colour(input:Output,hair:bool,hair_ropa:bool)->vec4<f32>{
-    let sample=textureSample(diffuse,normal_sampler,grip_uv(input.uv.xy,input.bind_position));
+    let sample=colour_sample(diffuse,diffuse_sampler,grip_uv(input.uv.xy,input.bind_position));
     var colour=sample*sample;
     // PC port: Edit Griptape's colour over a deck's top face, as `cas_colour` lays it.
     if stamp.custom[2].w>0. && all(input.uv.xy>=stamp.custom[3].xy) && all(input.uv.xy<=stamp.custom[3].zw) {
