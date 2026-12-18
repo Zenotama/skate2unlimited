@@ -366,7 +366,8 @@ impl FinalPass {
     /// PC weather over the radiance buffer before the shared tone curve, bloom,
     /// cinematic flashes and colour grading.
     pub(super) fn record_weather(&mut self,device:&wgpu::Device,queue:&wgpu::Queue,
-        encoder:&mut wgpu::CommandEncoder,map:&super::GpuMap,frame:super::weather::Frame,use_fx_buffer:bool)->RenderResult<()> {
+        encoder:&mut wgpu::CommandEncoder,map:&super::GpuMap,frame:super::weather::Frame,use_fx_buffer:bool,
+        probe:&wgpu::TextureView,probe_active:bool)->RenderResult<()> {
         let texture=if use_fx_buffer {self.postfx.scene_texture()} else {&self.scene_texture};
         let view=if use_fx_buffer {self.postfx.scene_view()} else {&self.scene};
         let format=texture.format();
@@ -376,7 +377,7 @@ impl FinalPass {
             self.weather=Some((effect,format,use_fx_buffer));
         }
         let (effect,_,_)=self.weather.as_ref().expect("weather pass made");
-        effect.record(device,queue,encoder,map,frame)?;
+        effect.record(device,queue,encoder,map,frame,probe,probe_active)?;
         encoder.copy_texture_to_texture(effect.texture.as_image_copy(),texture.as_image_copy(),texture.size());
         Ok(())
     }

@@ -616,7 +616,7 @@ fn alpha_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     })
 }
 
-fn row_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+pub(super) fn row_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("character row layout"),
         entries: &[wgpu::BindGroupLayoutEntry {

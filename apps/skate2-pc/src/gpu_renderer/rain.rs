@@ -123,7 +123,7 @@ pub(super) struct Rain {
 }
 impl Rain {
     pub fn new(device:&wgpu::Device,format:wgpu::TextureFormat,width:u32,height:u32,
-        scene:&wgpu::TextureView,depth:&wgpu::TextureView,stencil:&wgpu::TextureView,multisampled:bool)->Self {
+        scene:&wgpu::TextureView,depth:&wgpu::TextureView,stencil:&wgpu::TextureView,multisampled:bool,probe:&wgpu::TextureView)->Self {
         let uniform=device.create_buffer(&wgpu::BufferDescriptor{label:Some("Underground rain frame"),size:224,
             usage:wgpu::BufferUsages::UNIFORM|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false});
         let sky=sky::Sky::new(device);
@@ -136,6 +136,13 @@ impl Rain {
         let wakes=device.create_buffer(&wgpu::BufferDescriptor{label:Some("eight water-contact wakes"),size:256,
             usage:wgpu::BufferUsages::STORAGE|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false});
         let mut entries=frame_layout_entries(multisampled);
+        entries.push(wgpu::BindGroupLayoutEntry {
+            binding:9, visibility:wgpu::ShaderStages::FRAGMENT, count:None,
+            ty:wgpu::BindingType::Texture {
+                sample_type:wgpu::TextureSampleType::Float{filterable:true},
+                view_dimension:wgpu::TextureViewDimension::Cube,multisampled:false,
+            },
+        });
         let frame_layout=device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor{label:Some("rain scene snapshot with native stencil"),entries:&entries});
         entries.clear();
         let binding=device.create_bind_group(&wgpu::BindGroupDescriptor{label:Some("rain snapshot"),layout:&frame_layout,entries:&[
@@ -148,6 +155,7 @@ impl Rain {
             wgpu::BindGroupEntry{binding:6,resource:water_cells.as_entire_binding()},
             wgpu::BindGroupEntry{binding:7,resource:water_frame.as_entire_binding()},
             wgpu::BindGroupEntry{binding:8,resource:wakes.as_entire_binding()},
+            wgpu::BindGroupEntry{binding:9,resource:wgpu::BindingResource::TextureView(probe)},
         ]});
         let storage=|binding|wgpu::BindGroupLayoutEntry{binding,visibility:wgpu::ShaderStages::VERTEX_FRAGMENT,
             ty:wgpu::BindingType::Buffer{ty:wgpu::BufferBindingType::Storage{read_only:true},has_dynamic_offset:false,min_binding_size:None},count:None};
@@ -204,7 +212,7 @@ impl Rain {
         last.as_ref().filter(|(name, _)| name == location).map(|(_, water)| water.clone())
     }
 
-    pub fn record(&self,device:&wgpu::Device,queue:&wgpu::Queue,encoder:&mut wgpu::CommandEncoder,map:&GpuMap,frame:Frame,output:&wgpu::TextureView)->RenderResult<()> {
+    pub fn record(&self,device:&wgpu::Device,queue:&wgpu::Queue,encoder:&mut wgpu::CommandEncoder,map:&GpuMap,frame:Frame,output:&wgpu::TextureView,probe_active:bool)->RenderResult<()> {
         let mut frame=frame;
         let mut timing=RainTiming::start();
         let(clock,rain_delta)=self.presentation.lock().map_err(|_|"rain presentation clock lock")?.sample(frame.clock);
@@ -250,9 +258,16 @@ impl Rain {
         let coverage=if intensity>0.75 {0.395+(0.699-0.395)*((intensity-0.75_f32)/0.25).powi(2)*(3.-2.*(intensity-0.75)/0.25)}else{0.395*(intensity/0.75).powf(0.85)};
         // Basin lookup/optical thickness now runs once at native resolution.
         let clip=CameraRelativeClip::new(&frame.clip,frame.camera).clip_from_camera;
-        let mut values=Vec::from(clip);values.extend(frame.camera);values.push(1.);values.extend([self.frame_size[0] as f32,self.frame_size[1] as f32,0.,0.]);
+        let mut values=Vec::from(clip);values.extend(frame.camera);values.push(if probe_active {1.} else {0.});
+        let graphics = skate2_core::ui::graphics::active();
+        let daylight = crate::weather::hour().map_or(1., |hour| {
+            let elevation = ((hour - 12.) * std::f32::consts::TAU / 24.).cos();
+            ((elevation + 0.15) / 0.45).clamp(0., 1.)
+        });
+        values.extend([self.frame_size[0] as f32,self.frame_size[1] as f32,
+            f32::from(graphics.wet_reflections()),daylight]);
         values.extend([if after {0.}else{intensity},wet,coverage.min(0.699),frame.clock.rem_euclid(4096.)]);
-        values.extend([0.412,if after {0.}else{1.},if retained.is_some(){1.}else{0.},if surface.cube.is_some(){1.}else{0.}]);
+        values.extend([if graphics.reflection_size()[0]>0 {1.} else {0.},if after {0.}else{1.},if retained.is_some(){1.}else{0.},if surface.cube.is_some(){1.}else{0.}]);
         values.extend(frame.fog);values.extend([0.,0.,1.,if crate::weather::hour().is_some(){1.}else{0.}]);
         // Supplied rain's wind, volume and streak look; presets scale density/opacity.
         values.extend([1.45,-0.58,40.,23.2]);values.extend([18.,0.56,0.032,0.28*intensity.sqrt()]);

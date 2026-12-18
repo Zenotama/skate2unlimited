@@ -26,9 +26,44 @@ and atlas coordinates stay in sync.
 | Dithering | On | Subtle screen-stable noise before SDR quantization and in the FP16 HDR scene |
 | Ambient Occlusion | GTAO Medium | Off, GTAO Low, GTAO Medium or GTAO High |
 | Contact Shadows | Medium | Off, Low, Medium or High |
+| Screen Reflections | 720p | Off, 360p, 720p or 1080p |
+| Local Probes | 256 | Off, 128, 256 or 512 pixels per cube face |
+| Wet Reflections | Medium | Off, Low, Medium or High |
 
-Older eight- and nine-value settings files keep their choices. New controls
+Older eight-, nine- and thirteen-value settings files keep their choices. New controls
 use the defaults above. X resets the whole page. Restart after adjusting.
+
+### Reflections in Vanilla and Dynamic
+
+Screen Reflections controls the main outdoor camera's previous-frame
+RGBA16F texture. The fixed grids use normalized image coordinates, including
+on ultrawide monitors. The 640×360, 1280×720 and 1920×1080 modes cost about
+1.8, 7.0 and 15.8 MiB. The trace takes up to 13, 19 or 25 steps, then 3,
+4 or 5 refinements. Larger grids gather four extra colour taps when
+reducing the scene, rejecting taps across a depth break. Reprojection
+uses the previous camera and rejects large moves, sudden turns, bad depth
+matches and screen edges. Mode changes, map transitions, time jumps and
+MSAA changes invalidate history. The screen pass records no HUD.
+
+Local Probes controls a six-face FP16 capture of nearby resident geometry
+and traffic. One face updates per frame, with a full refresh at startup
+or after a discontinuity. At 256 and 512 pixels, a second range estimate
+corrects local parallax when the samples agree. Vanilla uses the map light
+direction and blends towards its original environment. Dynamic retains
+the moving sun, sky, moon and lamps. Probe materials approximate the
+main view. An offscreen moving object may lag by several frames. A 512
+cube uses about 12 MiB plus a 1 MiB depth target. Each disabled source
+keeps a one-texel binding and skips its capture.
+
+Wet Reflections adds a thin film outside standing water, using supported
+ground heights, reconstructed slope and world-space texture variation.
+It also controls reflection tracing in puddles. Low, Medium and High
+test up to 8, 12 and 16 points along each reflected ray in the current
+pre-weather view. Screen Reflections Off skips these rays too. Missing
+hits fall back to the local probe, environment and sky. Wet Reflections
+Off retains existing pools, refraction, ripples and sky response. The
+film cannot cover missing rain terrain. It fades at 38 metres. Neither
+the hydrology simulation nor skating physics uses the graphics settings.
 
 ### Ground lighting in Vanilla and Dynamic
 
@@ -108,6 +143,34 @@ When MSAA is active, environment shaders interpolate surface attributes
 inside the covered portion of the triangle. The lens uses nearest covered
 depth for occlusion, fog and focus. Cinematic character masking averages
 stencil coverage across the samples.
+
+### Reflection validation
+
+A focused GPU test substituted a red wall at four metres for the history
+fetches. All three trace budgets found the wall in both modes, rejected
+a four-metre camera jump and fell back with the one-texel Off binding.
+Focused settings checks covered eight-, nine- and thirteen-field migration,
+cycling, invalid values and persistence. The environment, rain and depth
+resolve shaders passed Naga checks, including single and multisample depth.
+
+Matched 245-tick Vulkan Waterfront rain runs on an RTX 3060 used 3840×2160
+HDR, 4x MSAA, 720p history and 256 probes. With only Wet Reflections
+changed from Off to Medium, median GPU post/overlay time across the last
+three windows increased from 4.08 to 5.85 ms in Vanilla noon and from
+4.69 to 6.40 ms in Dynamic at 23:00. These numbers include other effects
+in the same stage and vary by view and GPU clock. Dry tests covered all
+three history sizes and cube resolutions, separate sources and both off.
+The Off trace logged no cube draws. The legacy settings file selected
+720p, 256 and Medium without changing the nine earlier graphics choices
+or the four material and shadow controls.
+
+The controller reached Wet Reflections on row 16, changed it to High
+and the next launch loaded High. Additional checks covered live MSAA
+switching, ultrawide SDR at 125% scale, PostFX disabled, a 2x MSAA
+Kickflip with finite 4K HDR output, and two Mini-Mega round trips through
+S1_BAM using Skate 3 physics. Both lighting modes loaded and released
+the map. The Dynamic trip included rain. These tests did not cover
+stereo, PiP, every district, the full workspace suite or Clippy.
 
 ### MSAA depth reuse validation
 
@@ -287,7 +350,7 @@ shaders defer the RGB part of PS_Fog_Bloom_Tone until after transparent
 layers, additive lights, particles, MSAA resolve and weather composition.
 Fog and exposure still use material inputs. The native coverage and bloom
 alpha equations remain independent of the RGB curve. Reflection history
-reads resolved light before weather, with feedback limited to 4 per channel.
+reads resolved light before weather, with feedback limited to 12 per channel.
 
 The shared scene resolve applies the original piecewise Vanilla response
 or the Dynamic peak-based shoulder. This now includes the skater in the

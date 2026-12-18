@@ -1,4 +1,4 @@
-//! Dynamic-only local reflection probe. Share the resident map's geometry
+//! Outdoor local reflection probe. Share the resident map's geometry
 //! and diffuse bindings. No scene, mesh or texture cache survives a swap here.
 use super::{
     ClipVolume, Containment, GpuMap, INSTANCE_ATTRIBUTES, INSTANCE_STRIDE, MESH_ATTRIBUTES,
@@ -6,7 +6,6 @@ use super::{
 
 use super::super::{GpuObject, character, dynamic_object as dynamic, lamp_shadows, light_grid};
 const BINS: usize = 256 * 16 + light_grid::GRID_BYTES;
-const SIZE: u32 = 256;
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
@@ -64,12 +63,13 @@ impl Probe {
         dynamic_layout: &wgpu::BindGroupLayout,
         street: &wgpu::TextureView,
     ) -> Self {
+        let size = skate2_core::ui::graphics::active().probe_size().max(1);
         let target = |format, layers| {
             device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("City reflection target"),
                 size: wgpu::Extent3d {
-                    width: SIZE,
-                    height: SIZE,
+                    width: size,
+                    height: size,
                     depth_or_array_layers: layers,
                 },
                 mip_level_count: 1,
@@ -271,6 +271,7 @@ impl Probe {
 
     pub(crate) fn upload_lamps(&self, queue: &wgpu::Queue, globals: &[u8]) {
         queue.write_buffer(&self.camera, 96, &globals[480..480 + BINS]);
+        queue.write_buffer(&self.camera, 96 + BINS as u64, &globals[256..272]);
     }
 
     pub(crate) fn reset(&mut self) {
@@ -282,7 +283,7 @@ impl Probe {
         encoder: &mut wgpu::CommandEncoder,
         queue: &wgpu::Queue,
         map: &GpuMap,
-        hour: f32,
+        hour: Option<f32>,
         objects: &[GpuObject],
         traffic: &[dynamic::DynamicObjectDraw],
     ) {
@@ -300,14 +301,20 @@ impl Probe {
         let first = self.next;
         let count = if reset { 6 } else { 1 };
         self.next = (first + count) % 6;
-        let (s, c) = ((hour - 12.) * std::f32::consts::TAU / 24.).sin_cos();
+        let sun = if let Some(h) = hour {
+            let (s, c) = ((h - 12.) * std::f32::consts::TAU / 24.).sin_cos();
+            [-s, 0.9 * c, -0.43589 * c, h + 1.]
+        } else {
+            let [x, y, z, _] = map.contact_direction();
+            [x, y, z, 0.]
+        };
         for face in first..first + count {
             let clip = face_clip(face, eye);
             let volume = ClipVolume::new(&clip);
             let data: Vec<_> = clip
                 .into_iter()
                 .chain(eye)
-                .chain([1., -s, 0.9 * c, -0.43589 * c, hour + 1.])
+                .chain([1.]).chain(sun)
                 .flat_map(f32::to_ne_bytes)
                 .collect();
             if reset {

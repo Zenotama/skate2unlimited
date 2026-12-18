@@ -1503,14 +1503,23 @@ impl GpuRenderer {
             .as_mut()
             .map_or_else(Default::default, |profile| profile.begin(&self.device));
         let mut lamps = light_grid::LampPlan::default();
+        // Only the main, single-eye world view owns reflection history.
+        let reflection_map = map_view.filter(|map| map.outdoors() && matches!(pip, PipPass::None)
+            && eye.is_none() && scene.final_blit.is_some());
+        let probes = skate2_core::ui::graphics::active().probe_size() != 0;
+        let hour = crate::weather::hour();
         if let Some(map) = map_view {
             // The only per-frame map upload: every map draw shares these globals. Skate During
             // Turn Wait's corner, which no PostFX follows, takes PostFX Off's exposure.
             let unexposed = !settings.postfx || matches!(pip, PipPass::Draw(_));
-            let globals=map.globals_with_lamps(unexposed.then_some(1.), eye, &mut lamps,
+            let mut globals=map.globals_with_lamps(unexposed.then_some(1.), eye, &mut lamps,
                 matches!(pip, PipPass::None).then_some(&mut self.fixtures));
+            // The fourth lane of camera_axes[2] is padding. Gate both reflection
+            // sources per view without changing Vanilla's lighting uniforms.
+            let main_view = if reflection_map.is_some() { 1_f32 } else { 0_f32 };
+            globals[460..464].copy_from_slice(&main_view.to_ne_bytes());
             self.queue.write_buffer(&self.camera, 0, &globals);
-            if map.outdoors() && crate::weather::hour().is_some() {
+            if reflection_map.is_some() && probes {
                 self.reflections.probe.upload_lamps(&self.queue, &globals);
             }
         } else {
@@ -1522,10 +1531,8 @@ impl GpuRenderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("diagnostic frame"),
             });
-        if let Some(map) = map_view {
-            let hour = crate::weather::hour().filter(|_|map.outdoors() && crate::weather::visible());
-            self.reflections.prepare(&mut encoder, map.lighting_location(), hour);
-
+        if !matches!(pip, PipPass::Draw(_)) {
+            self.reflections.prepare(&mut encoder, reflection_map.map(|map| map.lighting_location()), hour);
         }
         // `RenderModeScene` 0x82857b40 renders both cascades before the scene.
         let (shadows, camera) = map_view.map_or_else(
@@ -1572,7 +1579,7 @@ impl GpuRenderer {
         );
         if let Some(map) = map_view {
             self.shadows.record_street(&self.queue, &mut encoder, &lamps, map, &scene.objects, dynamic_objects);
-            if map.outdoors() && crate::weather::visible() && let Some(hour)=crate::weather::hour() {
+            if reflection_map.is_some() && probes {
                 self.reflections.probe.capture(&mut encoder,&self.queue,map,hour,&scene.objects,dynamic_objects);
             }
         }
@@ -1821,12 +1828,9 @@ impl GpuRenderer {
         let dynamic = map_view.is_some_and(|map| map.outdoors())
             && crate::weather::visible() && crate::weather::hour().is_some();
         // No temporal feedback between stereo eyes, menu previews or split screens.
-        if matches!(pip, PipPass::None) && eye.is_none() && dynamic
-            && scene.final_blit.is_some() {
+        if reflection_map.is_some() {
             self.reflections.record(&self.device, &mut encoder, scene_view,
                 &self.depth_sample, &self.camera);
-        } else {
-            encoder.clear_buffer(&self.reflections.camera, 0, None);
         }
         if let Some((parameters,_))=&scene.final_blit {
             // The two FP16 targets trade roles. With PostFX, render into the
@@ -1849,7 +1853,8 @@ impl GpuRenderer {
             // Composite weather into the same radiance target used by the
             // map workers. Apply the shared curve only after all layers mix.
             if let Some(map)=map_view && let Some(frame)=map.weather_frame(eye) {
-                pass.record_weather(&self.device,&self.queue,&mut encoder,map,frame,!postfx)?;
+                pass.record_weather(&self.device,&self.queue,&mut encoder,map,frame,!postfx,
+                    &self.reflections.probe.view,reflection_map.is_some() && probes)?;
             } else {
                 pass.release_weather();
             }

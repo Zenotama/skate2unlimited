@@ -22,11 +22,12 @@ fn project(p:vec3<f32>,uv:vec2<f32>)->Vertex {
 fn shade(input:Vertex,albedo:vec3<f32>)->vec4<f32> {
     let g=cross(dpdy(input.offset),dpdx(input.offset));
     let n=g*inverseSqrt(max(dot(g,g),1.e-16))*select(1.,-1.,dot(g,input.offset)>0.);
-    let day=smoothstep(-.12,.24,globals.solar.y);
+    let day=select(1.,smoothstep(-.12,.24,globals.solar.y),globals.solar.w>0.);
     let direct=max(0.,dot(n,globals.solar.xyz));
     let indirect=mix(vec3<f32>(.05,.075,.138),vec3<f32>(.32,.36,.435),day);
     let lit=indirect*(.86+.28*n.y)+vec3<f32>(1.,.89,.75)*direct*day;
     let world=input.offset+globals.view_position.xyz;
-    let local=artificial_light(world,n,albedo);
+    var local=vec3<f32>(0.);
+    if globals.solar.w>0. {local=artificial_light(world,n,albedo);}
     return vec4<f32>(albedo*lit+local,clamp(length(input.offset)/145.,.004,1.));
 }

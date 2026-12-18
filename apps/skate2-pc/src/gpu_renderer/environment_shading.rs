@@ -2383,13 +2383,13 @@ fn reflection_hit(uv:vec2<f32>, center:vec4<f32>, polish:f32)->vec3<f32> {
     let size=vec2<f32>(textureDimensions(reflection_scene));
     let texel=uv*size-.5;
     let f=fract(texel);
-    let spread=mix(2.,1.,polish);
+    let spread=mix(max(2.,size.y/240.),1.,polish);
     var sum=center.rgb*.20;
     var total=.20;
     for(var j=0u;j<4u;j++){
         let offset=vec2<f32>(f32(j&1u),f32(j>>1u));
         let q=vec2<i32>(floor(texel+(offset-f)*spread+.5));
-        let c=textureLoad(reflection_scene,q,0);
+        let c=textureLoad(reflection_scene,clamp(q,vec2(0),vec2<i32>(size)-1),0);
         let falloff=abs(c.a-center.a)/(.06+center.a*.012);
         let weight=mix(1.-f,f,offset);
         let w=weight.x*weight.y*(1.-smoothstep(.25,1.,falloff));
@@ -2403,7 +2403,7 @@ fn reflection_hit(uv:vec2<f32>, center:vec4<f32>, polish:f32)->vec3<f32> {
 // Approximate local parallax with the range stored in the capture alpha.
 // Reject disocclusions and surfaces behind the receiver before screen tracing.
 fn capture_reflection(fallback:vec3<f32>,world:vec3<f32>,ray:vec3<f32>)->vec3<f32>{
-    if !dynamic_enabled() {return fallback;}
+    if globals.camera_axes[2].w<.5 || globals.view_position.w==31104. || textureDimensions(city_cube).x<=1u {return fallback;}
     let eye=world-globals.view_position.xyz;
     let seed=textureSampleLevel(city_cube,cloud_sampler,ray,0.);
     if seed.a<=.004 {return fallback;}
@@ -2419,11 +2419,22 @@ fn capture_reflection(fallback:vec3<f32>,world:vec3<f32>,ray:vec3<f32>)->vec3<f3
     let miss=length(v-ray*fwd)/max(fwd,1.);
     let coverage=smoothstep(.004,.018,hit.a)*(1.-smoothstep(.67,1.,hit.a))
         *smoothstep(.23,1.,fwd)*(1.-smoothstep(.055,.42,miss));
-    return mix(fallback,hit.rgb,.88*coverage);
+    // Correct range again on larger probes, rejecting jumps across silhouettes.
+    var colour=hit.rgb;
+    if textureDimensions(city_cube).x>=256u && coverage>.01 {
+        let refined=eye+ray*fwd;
+        let axis=refined*inverseSqrt(max(1.e-8,dot(refined,refined)));
+        let corrected=textureSampleLevel(city_cube,cloud_sampler,axis,0.);
+        let change=abs(corrected.a-hit.a)/max(.01,hit.a);
+        let better=1.-smoothstep(.06,.25,change);
+        colour=mix(colour,corrected.rgb,better*smoothstep(.005,.10,miss));
+    }
+    return mix(fallback,colour,select(.65,.88,dynamic_enabled())*coverage);
 }
 fn live_reflection(base:vec3<f32>,world:vec3<f32>,ray:vec3<f32>,polish:f32)->vec3<f32> {
     let probe=capture_reflection(base,world,ray);
-    if !dynamic_enabled() || polish<.06 {return probe;}
+    let rows=textureDimensions(reflection_scene).y;
+    if globals.camera_axes[2].w<.5 || globals.view_position.w==31104. || rows<=1u || polish<.06 {return probe;}
     let dist=distance(world,globals.view_position.xyz);
     let jump=distance(last_camera.eye.xyz,globals.view_position.xyz);
     if dist>78. || jump>=3. {return probe;}
@@ -2438,10 +2449,13 @@ fn live_reflection(base:vec3<f32>,world:vec3<f32>,ray:vec3<f32>,polish:f32)->vec
     let size=vec2<f32>(textureDimensions(reflection_scene));
     let gloss=clamp(polish,0.,1.);
     var travel=.14+.008*dist;
+    let quality=select(select(0,1,rows>=720u),2,rows>=1080u);
+    // Spend the extra taps on smaller gaps along the same world-space ray.
+    let growth=array<f32,3>(1.32,1.19,1.12)[quality];
     var step_size=travel;
     var clear=false;
     var previous=0.;
-    for (var i=0;i<13;i++){
+    for (var i=0;i<13+6*quality;i++){
         let p=start+delta*travel;
         if p.w<=.08 {break;}
         let uv=vec2<f32>(.5)+p.xy/p.w*vec2<f32>(.5,-.5);
@@ -2456,7 +2470,7 @@ fn live_reflection(base:vec3<f32>,world:vec3<f32>,ray:vec3<f32>,polish:f32)->vec
             var right=travel;
             var hit=sample;
             var hit_uv=uv;
-            for(var k=0;k<3;k++){
+            for(var k=0;k<3+quality;k++){
                 let mid=.5*(left+right);
                 let clip=start+delta*mid;
                 let coord=vec2<f32>(.5)+clip.xy/clip.w*vec2<f32>(.5,-.5);
@@ -2480,7 +2494,7 @@ fn live_reflection(base:vec3<f32>,world:vec3<f32>,ray:vec3<f32>,polish:f32)->vec
         clear=sample.a>.1 && gap< -.045;
         previous=travel;
         travel+=step_size;
-        step_size*=1.32;
+        step_size*=growth;
     }
     return probe;
 }

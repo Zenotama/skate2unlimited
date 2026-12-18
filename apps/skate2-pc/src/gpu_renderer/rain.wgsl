@@ -1,4 +1,4 @@
-// Underground standing water; other materials retain their dry response.
+// Standing water and rain film share the solved world-space surface grid.
 // One depth-projected screen overlay. Geometry is queried only for admission and shelter.
 struct Weather {
     clip:mat4x4<f32>, camera:vec4<f32>, light:vec4<f32>,
@@ -17,6 +17,7 @@ struct WaterDomain { grid:vec4<f32>, state:vec4<f32> }
 @group(0) @binding(7) var<uniform> water_domain:WaterDomain;
 struct Wake {position:vec4<f32>,shape:vec4<f32>}
 @group(0) @binding(8) var<storage,read> wakes:array<Wake>;
+@group(0) @binding(9) var city_probe:texture_cube<f32>;
 @group(1) @binding(0) var environment:texture_cube<f32>;
 @group(1) @binding(1) var reflection_sampler:sampler;
 @group(1) @binding(2) var<storage,read> distributions:array<f32>;
@@ -175,7 +176,7 @@ fn depth_scale(point:vec3<f32>,depth:f32)->f32 {
     return (origin.z-depth*origin.w)/denominator;
 }
 
-// Rain uses the static native environment cube only. No live scene/player rays.
+// Preserve mixed character and sky coverage at MSAA edges.
 struct Pixel {depth:f32,sky:f32,character:f32}
 fn pixel_state(pixel:vec2<i32>)->Pixel {
     var z=0.;var sky=0.;var mask=0.;
@@ -303,6 +304,106 @@ fn character_at(pixel:vec2<i32>)->f32 {
     for(var i=0u;i<WEATHER_SAMPLESu;i++){mask=max(mask,f32(textureLoad(native_stencil,at,i32(i)).x)/255.);}
     return mask;
 }
+// Weather.light.z is the wet preset. The fourth lane is solar visibility.
+// Native daytime captures cannot light a road after sunset.
+fn wet_sky(dir:vec3<f32>)->vec3<f32> {
+    return storm_sky(dir)*mix(vec3(.10,.15,.26),vec3(1.),weather.light.w);
+}
+fn wet_fallback(p:vec3<f32>,dir:vec3<f32>,sky:vec3<f32>)->vec3<f32> {
+    var base=sky;
+    if weather.look.w>.5 && weather.light.w>.01 {
+        let cube=textureSampleLevel(environment,reflection_sampler,dir*vec3(-1.,-1.,1.),min(1.2,f32(textureNumLevels(environment)-1u))).rgb;
+        base=mix(sky,storm_tone(rain_swatch(cube)),weather.light.w*(1.-smoothstep(.1,.65,dir.y)));
+    }
+    if weather.camera.w<.5 || weather.light.z<.5 {return base;}
+    let range=145.*textureSampleLevel(city_probe,reflection_sampler,dir,0.).a;
+    let along=dot(p,dir);
+    let radius2=range*range-dot(p,p)+along*along;
+    if range<.6 || radius2<=0. {return base;}
+    let t=sqrt(radius2)-along;
+    if t<=.25 {return base;}
+    let axis=normalize(p+dir*t);
+    let hit=textureSampleLevel(city_probe,reflection_sampler,axis,0.);
+    let v=axis*(145.*hit.a)-p;
+    let d=dot(v,dir);
+    let error=length(v-dir*d)/max(1.,d);
+    let weight=smoothstep(.25,1.,d)*(1.-smoothstep(.055,.32,error))
+        *smoothstep(.004,.02,hit.a)*(1.-smoothstep(.65,1.,hit.a));
+    return mix(base,storm_tone(hit.rgb),.78*weight);
+}
+// Trace current, pre-weather radiance. Refine the first free-to-solid
+// crossing, then reject discontinuities, skaters and submerged geometry.
+fn wet_trace(p:vec3<f32>,dir:vec3<f32>,base:vec3<f32>,smoothness:f32)->vec3<f32> {
+    let quality=i32(weather.light.z);
+    let range=1.-smoothstep(22.,39.,length(p));
+    if quality<=0 || weather.look.x<.5 || range<=0. || dir.y<=.005 {return base;}
+    let full=vec2<f32>(textureDimensions(scene_depth));
+    let start=weather.clip*vec4(p,1.);
+    let delta=weather.clip*vec4(dir,0.);
+    let steps=4+4*quality;
+    var previous=0.;
+    var clear=false;
+    for(var j=1;j<=steps;j++){
+        let f=f32(j)/f32(steps);
+        let t=.07+(6.+4.*f32(quality))*f*f;
+        let hit=start+delta*t;
+        if hit.w<=.01 {break;}
+        let uv=hit.xy/hit.w*vec2(.5,-.5)+.5;
+        if any(uv<vec2(.004)) || any(uv>=vec2(.996)) {break;}
+        let z=puddle_depth(vec2<i32>(uv*full));
+        if clear && z<.999999 && hit.z>=hit.w*z {
+            var lo=previous;
+            var hi=t;
+            var hit_uv=uv;
+            var depth=z;
+            for(var k=0;k<quality+1;k++){
+                let mid=(lo+hi)*.5;
+                let clip=start+delta*mid;
+                let tc=clip.xy/clip.w*vec2(.5,-.5)+.5;
+                let d=puddle_depth(vec2<i32>(tc*full));
+                if d<.999999 && clip.z>=clip.w*d {hi=mid;hit_uv=tc;depth=d;}
+                else {lo=mid;}
+            }
+            let scene=unproject(hit_uv*full,depth);
+            let error=distance(p+dir*hi,scene);
+            let tolerance=min(.65,.065+.012*hi+hi-lo);
+            if error>=tolerance || scene.y<p.y+.025 || character_at(vec2<i32>(hit_uv*full))>.001 {return base;}
+            let edge=min(hit_uv,1.-hit_uv);
+            let fade=range*smoothstep(.008,.09,min(edge.x,edge.y))*(1.-smoothstep(.25,1.,error/tolerance));
+            let radiance=textureSampleLevel(scene_colour,reflection_sampler,hit_uv,0.).rgb;
+            return mix(base,storm_tone(min(radiance,vec3(10.))),.78*fade*smoothness);
+        }
+        clear=hit.z<hit.w*z;
+        previous=t;
+    }
+    return base;
+}
+// Outside a pool, a thin film follows the visible ground normal. Require
+// support from real terrain cells, so vehicles and walls stay dry.
+fn wet_film(p:vec3<f32>,normal:vec3<f32>,colour:vec3<f32>)->vec3<f32> {
+    if weather.light.z<.5 || water_domain.state.x<.5 || normal.y<.72 || length(p)>38. {return colour;}
+    let world=p+weather.camera.xyz;
+    let grid=water_domain.grid;
+    let q=(world.xz-grid.xy)/grid.z;
+    if any(q<vec2(0.)) || any(q>=vec2(grid.w-1.)) {return colour;}
+    let cell=vec2<u32>(round(q));
+    let ground=water_cells[cell.y*u32(grid.w)+cell.x].terrain;
+    if ground.w<.5 {return colour;}
+    let offset=(vec2<f32>(cell)-q)*grid.z;
+    let mismatch=abs((world.y-ground.x)*normal.y-dot(normal.xz,offset));
+    let fade=(1.-smoothstep(.025,.085,mismatch))*(1.-smoothstep(20.,38.,length(p)));
+    let patches=value_noise_gradient(world.xz*.83);
+    let amount=weather.state.y*fade*smoothstep(.72,.95,normal.y)*(.48+.52*patches.x);
+    if amount<.01 {return colour;}
+    let ray=normalize(p);
+    let n=normalize(normal+vec3(patches.y,0.,patches.z)*.017);
+    let dir=reflect(ray,n);
+    let sky=mix(vec3(.017,.026,.053),vec3(.18,.217,.26),weather.light.w);
+    let base=wet_fallback(p,dir,sky);
+    let reflection=wet_trace(p,dir,base,.68);
+    let grazing=pow(1.-saturate(-dot(n,ray)),4.);
+    return mix(colour*(1.-amount*.13),reflection,amount*(.045+.48*grazing));
+}
 // A resolved water surface has a measurable entry/exit thickness. The
 // bottom stays visible in the shallows and receives increasing absorption below it.
 fn standing_water(pixel:vec2<f32>,state:Pixel)->vec4<f32> {
@@ -356,33 +457,11 @@ fn standing_water(pixel:vec2<f32>,state:Pixel)->vec4<f32> {
     // Stable mean surface; small waves perturb normals/refraction without toggling floor coverage.
     let normal=normalize(vec3<f32>(-gradient.x+impacts.x*.45,1.,-gradient.y+impacts.y*.45));
     let view=normalize(weather.camera.xyz-point);let reflected=reflect(-view,normal);
-    let sky_reflection=storm_sky(reflected);var reflection=sky_reflection;
-    if weather.look.w>.5 {
-        let cube=textureSampleLevel(environment,reflection_sampler,reflected*vec3<f32>(-1.,-1.,1.),min(1.2,f32(textureNumLevels(environment)-1u))).rgb;
-        reflection=mix(storm_tone(rain_swatch(cube)),reflection,smoothstep(.10,.65,reflected.y));
-    }
+    let sky_reflection=wet_sky(reflected);
+    var reflection=wet_fallback(point-weather.camera.xyz,reflected,sky_reflection);
     let raw_fresnel=.0204+.9796*pow(1.-clamp(dot(normal,view),0.,1.),5.);
-    // Rough shallow water retains more of the bottom at grazing angles.
-    // Use actual nearby geometry where the reflected ray intersects visible
-    // depth. Reject the character, underwater samples and viewport borders.
-    if !submerged && reflected.y>0. && length(point-weather.camera.xyz)<35. {
-        for(var j=1;j<=9;j++){
-            let test=point-weather.camera.xyz+reflected*(.12*f32(j*j));
-            let hit=weather.clip*vec4<f32>(test,1.);
-            if hit.w<=.01 {break;}
-            let tc=hit.xy/hit.w*vec2<f32>(.5,-.5)+.5;
-            if any(tc<vec2<f32>(.01))||any(tc>vec2<f32>(.99)){break;}
-            let screen=tc*full;
-            let coord=vec2<i32>(screen);
-            let depth_z=puddle_depth(coord);
-            let scene=unproject(screen,depth_z);
-            let gap=length(test)-length(scene);
-            if gap>=0. && gap<.18*f32(j) && scene.y+weather.camera.y>point.y+.04 && character_at(coord)<.001 {
-                let fade=smoothstep(.015,.13,min(min(tc.x,1.-tc.x),min(tc.y,1.-tc.y)));
-                reflection=mix(reflection,storm_tone(textureSampleLevel(scene_colour,reflection_sampler,tc,0.).rgb),.67*fade);
-                break;
-            }
-        }
+    if !submerged && reflected.y>0. {
+        reflection=wet_trace(point-weather.camera.xyz,reflected,reflection,1.);
     }
     let reflection_cap=mix(.28,.55,smoothstep(.015,.30,depth));
     let fresnel=select(min(raw_fresnel,reflection_cap),.02,submerged);
@@ -486,6 +565,9 @@ fn rainbow_colour(band:f32)->vec3<f32> {
     let uv=v.clip.xy/vec2<f32>(textureDimensions(scene_depth));let pixel=vec2<i32>(v.clip.xy);
     let original=textureSampleLevel(scene_colour,reflection_sampler,uv,0.);
     let state=pixel_state(pixel);let mask=state.character;let z=state.depth;var colour=storm_tone(original.rgb);
+    let relative=unproject(v.clip.xy,min(.99999,z));
+    let face=cross(dpdy(relative),dpdx(relative));
+    let normal=face*inverseSqrt(max(1.e-18,dot(face,face)))*select(1.,-1.,dot(face,relative)>0.);
     let sky=state.sky>.9999;
     if weather.colour.w>1.5 {
         let delta=unproject(v.clip.xy,min(.99998,z));
@@ -498,9 +580,11 @@ fn rainbow_colour(band:f32)->vec3<f32> {
         colour=storm_sky(normalize(unproject(v.clip.xy,.99999)));
         if weather.fog_k1.w>.5 {colour=mix(original.rgb,colour,.32+.46*weather.state.x);}
     } else if z<.9999999 {
-        let coat=standing_water(v.clip.xy,state);colour=colour*coat.a+coat.rgb;
+        let coat=standing_water(v.clip.xy,state);
+        if mask<.001 && coat.a>.001 {colour=wet_film(relative,normal,colour);}
+        colour=colour*coat.a+coat.rgb;
         if mask>.001 {colour=submerged_character(v.clip.xy,state,colour);}
-        let distance=length(unproject(v.clip.xy,z));
+        let distance=length(relative);
         colour=mix(colour,rain_swatch(vec3<f32>(.14,.16,.18)),smoothstep(28.,150.,distance)*weather.state.x*weather.state.x*.18);
     }
     if sky && weather.colour.w>.5 {colour=after_rain_sky(normalize(unproject(v.clip.xy,.99999)),original.rgb);}

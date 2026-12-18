@@ -88,6 +88,50 @@ fn dynamic_highlights_keep_hue_and_reflections_follow_the_sky() {
 }
 
 #[test]
+fn screen_reflections_follow_both_lighting_modes_and_reject_camera_cuts() {
+    // Substitute a uniform red wall at four metres and an empty local cube.
+    // Keep the production projection, marching, refinement and confidence.
+    let common = COMMON
+        .replace("@group(0) @binding(0) var<uniform> globals: Globals;", "var<private> globals: Globals;")
+        .replace("@group(0) @binding(11) var<uniform> last_camera:LastCamera;", "var<private> last_camera:LastCamera;")
+        .replace("textureDimensions(reflection_scene)", "extent")
+        .replace("textureLoad(reflection_scene,", "wall(")
+        .replace("textureSampleLevel(city_cube,cloud_sampler,ray,0.)", "vec4<f32>(0.)")
+        .replace("textureSampleLevel(city_cube,cloud_sampler,dir,0.)", "vec4<f32>(0.)")
+        .replace("textureSampleLevel(city_cube,cloud_sampler,axis,0.)", "vec4<f32>(0.)")
+        .replace("textureDimensions(city_cube)", "vec2<u32>(1u)");
+    let values = compute_material(&format!("{common}{}", r"
+var<private> extent:vec2<u32>;
+fn wall(pixel:vec2<i32>,level:i32)->vec4<f32> {return vec4(1.,0.,0.,4.);}
+@group(0) @binding(1) var<storage,read_write> results:array<f32,8>;
+fn trace()->f32 {
+    return live_reflection(vec3(0.),vec3(0.,0.,2.),vec3(0.,0.,1.),1.).r;
+}
+@compute @workgroup_size(1) fn probe(){
+    globals.camera_axes[2].w=1.;
+    globals.clip_from_camera[2].w=1.;
+    last_camera.clip=globals.clip_from_camera;
+    for(var i=1u;i<=3u;i++){
+        extent=vec2(640u,360u)*i;
+        globals.solar.w=0.;
+        results[i-1u]=trace();
+        globals.solar.w=13.;
+        results[i+2u]=trace();
+    }
+    last_camera.eye.x=4.;
+    results[6]=trace();
+    last_camera.eye.x=0.;
+    extent=vec2(1u);
+    results[7]=trace();
+}
+"));
+    if values.is_empty() {return;}
+    assert!(values[..6].iter().all(|&x| x>0.35 && x<=0.721), "{values:?}");
+    assert_eq!(values[..3], values[3..6]);
+    assert_eq!(values[6..], [0.,0.]);
+}
+
+#[test]
 fn city_lamps_reach_ground_and_objects_but_not_behind_the_car() {
     // Use the production light function with a private, controlled frame.
     let actual=compute_material(&format!("{}{}",include_str!("local_lights.wgsl"),r"

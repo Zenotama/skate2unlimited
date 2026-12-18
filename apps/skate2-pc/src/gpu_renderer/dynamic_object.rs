@@ -1105,7 +1105,7 @@ fn dynamic_object_specular(
     reflect_vector = vec3<f32>(-reflect_vector.xy, reflect_vector.z);
     let environment = textureSample(i_environment, cube_sampler, reflect_vector).rgb;
     let ray = -reflect(view_dir,normal);
-    let reflected = capture_reflection(outdoor_reflection(environment,ray),world,ray) * (luminosity + (1.0 - luminosity) * reflection_luminosity)
+    let reflected = live_reflection(outdoor_reflection(environment,ray),world,ray,clamp(masks.b,0.,1.)) * (luminosity + (1.0 - luminosity) * reflection_luminosity)
         * masks.b * 1.5;
     let power = 10.0 + masks.g * 290.0;
     let calculated = phong_specular(normal, view_dir, light, power) * vec3<f32>(18.0, 15.0, 10.5)

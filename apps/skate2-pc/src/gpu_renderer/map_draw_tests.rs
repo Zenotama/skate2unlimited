@@ -730,6 +730,8 @@ fn ported_effects_validate_and_draw_on_an_available_adapter() {
         IDENTITY,
         [0.0, 0.0, -1.0],
         FrameEnvironment {
+            lighting: None,
+            world_light_mode: 0,
             frontend: false,
             exposure: Some(1.0),
             fog_k1: [0.004, -0.2, 1.4, 0.0],
@@ -749,7 +751,15 @@ fn ported_effects_validate_and_draw_on_an_available_adapter() {
     );
     let clouds = crate::gpu_renderer::cloud_volume::Volume::new(&device, &queue);
     let [_, street] = crate::gpu_renderer::lamp_shadows::views(&device);
-    let (camera, camera_binding) = pipelines.create_camera(&device, &clouds, &street, &crate::gpu_renderer::reflection_history::History::new(&device, false));
+    let history = crate::gpu_renderer::reflection_history::History::new(
+        &device,
+        false,
+        &builder.texture_layout,
+        &crate::gpu_renderer::character::row_layout(&device),
+        &crate::gpu_renderer::dynamic_object::object_layout(&device),
+        &street,
+    );
+    let (camera, camera_binding) = pipelines.create_camera(&device, &clouds, &street, &history);
     queue.write_buffer(&camera, 0, &map.globals_bytes());
     let target = |format| {
         device

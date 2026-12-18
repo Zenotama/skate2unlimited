@@ -31,7 +31,8 @@ impl Weather {
             inputs: [scene.clone(), depth.clone(), stencil.clone()], multisampled,
         }
     }
-    pub fn record(&self,device:&wgpu::Device,queue:&wgpu::Queue,encoder:&mut wgpu::CommandEncoder,map:&GpuMap,frame:Frame)->RenderResult<()> {
+    pub fn record(&self,device:&wgpu::Device,queue:&wgpu::Queue,encoder:&mut wgpu::CommandEncoder,map:&GpuMap,frame:Frame,
+        probe:&wgpu::TextureView,probe_active:bool)->RenderResult<()> {
         let [scene, depth, stencil] = &self.inputs;
         let format = self.texture.format();
         if frame.mode == Mode::Snow {
@@ -42,8 +43,8 @@ impl Weather {
             return renderer.record(queue, encoder, map, frame, &self.output, water);
         }
         let renderer = self.rain.get_or_init(|| {
-            super::rain::Rain::new(device, format, self.texture.width(), self.texture.height(), scene, depth, stencil, self.multisampled)
+            super::rain::Rain::new(device, format, self.texture.width(), self.texture.height(), scene, depth, stencil, self.multisampled, probe)
         });
-        renderer.record(device,queue,encoder,map,frame,&self.output)
+        renderer.record(device,queue,encoder,map,frame,&self.output,probe_active)
     }
 }
