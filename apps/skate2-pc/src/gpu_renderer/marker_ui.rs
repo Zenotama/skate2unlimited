@@ -109,8 +109,10 @@ impl Pipeline {
                             dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
                             operation: wgpu::BlendOperation::Add,
                         },
+                        // Screen UI covers the HDR highlight signal by its opacity.
+                        // World markers keep the native pre-PostFX alpha math.
                         alpha: wgpu::BlendComponent {
-                            src_factor: wgpu::BlendFactor::SrcAlpha,
+                            src_factor: if world { wgpu::BlendFactor::SrcAlpha } else { wgpu::BlendFactor::One },
                             dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
                             operation: wgpu::BlendOperation::Add,
                         },

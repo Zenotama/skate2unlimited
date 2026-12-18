@@ -406,6 +406,7 @@ impl FinalPass {
         paused: bool,
         projection: [f32; 4],
         sun_screen: [f32; 4],
+        hdr: bool,
     ) -> RenderResult<()> {
         let noise = self.noise.frame(boundary, white_noise, paused)?;
         let uv_transform = if parameters.widescreen {
@@ -420,11 +421,13 @@ impl FinalPass {
         self.adaptation.record(encoder,queue,hour);
         let grade = crate::render_postfx_math::colour_matrix(1.+0.05*daylight, 0.25,
             1.+0.13*daylight, [0.;3], [1.+0.025*daylight,1.,1.-0.025*daylight]);
+        let mut fade = noise.map_or([1.0, 0.0, 0.0, 0.0], |n| n.fade);
+        fade[3] = if hdr { 1.0 } else { 0.0 };
         let values = [
             parameters.warp,
             parameters.vignette,
             noise.map_or([0.0; 4], |n| n.scroll),
-            noise.map_or([1.0, 0.0, 0.0, 0.0], |n| n.fade),
+            fade,
             noise.map_or([0.0; 4], |n| n.dot1),
             noise.map_or([0.0; 4], |n| n.dot2),
             uv_transform,

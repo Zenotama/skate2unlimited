@@ -245,11 +245,21 @@ pub fn run_with_options(
     {
         builder = builder.with_inner_size(winit::dpi::LogicalSize::new(width, height));
     }
-    // SKATE2_DIAGNOSTIC_BACKGROUND_WINDOW: a scripted run's window opens inactive, left of
+    // SKATE2_DIAGNOSTIC_BACKGROUND_WINDOW: a scripted run's window opens inactive, outside
     // every monitor, so it draws and captures without covering the desktop.
     if std::env::var_os("SKATE2_DIAGNOSTIC_BACKGROUND_WINDOW").is_some() {
         let left = event_loop.available_monitors().map(|monitor| monitor.position().x).min().unwrap_or(0);
-        builder = builder.with_position(winit::dpi::PhysicalPosition::new(left - 4000, 0)).with_active(false);
+        let mut position = winit::dpi::PhysicalPosition::new(left - 4000, 0);
+        // Exercise primary-display presentation offscreen on multi-monitor hosts.
+        if std::env::var("SKATE2_DIAGNOSTIC_BACKGROUND_WINDOW").as_deref() == Ok("primary")
+            && let Some(monitor) = event_loop.primary_monitor()
+        {
+            position.x = monitor.position().x;
+            position.y = event_loop.available_monitors()
+                .map(|m| m.position().y.saturating_add(i32::try_from(m.size().height).unwrap_or_default()))
+                .max().unwrap_or(0).saturating_add(4000);
+        }
+        builder = builder.with_position(position).with_active(false);
     }
     let window = Arc::new(builder.build(&event_loop)?);
     let mut renderer = pollster::block_on(GpuRenderer::new(Arc::clone(&window)))?;

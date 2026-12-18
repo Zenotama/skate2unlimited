@@ -177,10 +177,10 @@ fn sun_shafts(uv:vec2<f32>)->vec3<f32>{
     let gain=sun.w*smoothstep(.0,.10,sun.z)*(1.-smoothstep(.05,.84,r));
     return hue*(.13*gain*amount*f*(1.-.86*f));
 }
-fn scene_colour(uv:vec2<f32>,step:vec2<f32>)->vec3<f32>{
+fn scene_colour(uv:vec2<f32>,step:vec2<f32>)->vec4<f32>{
     let base=resolve_colour(uv,step);
     let clock=parameters.display_adjustment.w;
-    if clock<=0. {return base;}
+    if clock<=0. {return vec4<f32>(base, 1.);}
     let protection=smoothstep(.36,.81,max(base.r,max(base.g,base.b)));
     let gain=mix(adapted.x,1.,protection);
     let coord=warp_uv(uv);
@@ -203,7 +203,11 @@ fn scene_colour(uv:vec2<f32>,step:vec2<f32>)->vec3<f32>{
     let peak=max(col.r,max(col.g,col.b));
     let over=max(0.,peak-.74);
     let mapped=min(.74,peak)+over/(1.+over/.26);
-    return col*(mapped/max(.00001,peak));
+    // Retain intensity before the SDR shoulder in the composite's unused
+    // alpha. Only the Dynamic scRGB presentation pass consumes this signal.
+    let excess = max(peak - .76, 0.);
+    let energy = excess * excess / (.36 + excess * excess);
+    return vec4<f32>(col*(mapped/max(.00001,peak)), 1. - parameters.fade.w * energy);
 }
 fn quarter_pixel(uv: vec2<f32>) -> vec2<f32> {
     return vec2<f32>(dpdx(uv.x), dpdy(uv.y)) * 0.25;
@@ -217,9 +221,8 @@ fn vignette_colour(uv: vec2<f32>, x: f32) -> vec4<f32> {
 }
 @fragment fn fs_standard(input: VertexOutput) -> @location(0) vec4<f32> {
     let x = fma(input.uv.x, 1.7777777910232544, -0.8888888955116272);
-    // The scene alpha is an internal PostFX signal. The display image is opaque.
-    let colour = scene_colour(input.uv, quarter_pixel(input.uv)) * vignette_colour(input.uv, x).rgb;
-    return vec4<f32>(colour, 1.0);
+    let scene_pixel = scene_colour(input.uv, quarter_pixel(input.uv));
+    return vec4<f32>(scene_pixel.rgb * vignette_colour(input.uv, x).rgb, scene_pixel.a);
 }
 @fragment fn fs_noise(input: VertexOutput) -> @location(0) vec4<f32> {
     let first_uv = input.uv * vec2<f32>(10.0, 5.625) + parameters.scroll.xy;
@@ -231,9 +234,10 @@ fn vignette_colour(uv: vec2<f32>, x: f32) -> vec4<f32> {
     let b = dot(second.yxwz, parameters.dot2.yxwz);
     let b_again = dot(second.yxzw, parameters.dot2.yxzw);
     let snow = clamp(((b + a) - 2.0) + b_again + a, 0.0, 1.0);
-    let base = scene_colour(input.uv, quarter_pixel(input.uv)) * parameters.fade.x;
+    let scene_pixel = scene_colour(input.uv, quarter_pixel(input.uv));
+    let base = scene_pixel.rgb * parameters.fade.x;
     // Noise slots4/11 use separate MUL/ADD; standard slot3 uses MAD.
     let x = input.uv.x * 1.7777777910232544 - 0.8888888955116272;
     let colour = fma(base, vignette_colour(input.uv, x).rgb, vec3<f32>(snow * parameters.fade.y));
-    return vec4<f32>(colour, 1.0);
+    return vec4<f32>(colour, mix(1., scene_pixel.a, clamp(parameters.fade.x, 0., 1.)));
 }

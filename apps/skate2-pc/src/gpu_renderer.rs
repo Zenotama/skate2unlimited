@@ -43,6 +43,7 @@ pub(crate) mod marker_ui;
 pub(crate) mod final_pass;
 mod postfx;
 mod gpu_profile;
+mod hdr;
 mod main_target;
 mod cloud_volume;
 mod lamp_shadows;
@@ -409,6 +410,7 @@ pub struct GpuRenderer {
     /// `PostFX`'s main render target, which the video screens sample (`main_target.rs`).
     main_target: main_target::MainTarget,
     surface: wgpu::Surface<'static>,
+    hdr: hdr::Output,
     device: Arc<wgpu::Device>,
     queue: Arc<wgpu::Queue>,
     config: wgpu::SurfaceConfiguration,
@@ -693,7 +695,8 @@ impl GpuRenderer {
             view_formats: Vec::new(),
             desired_maximum_frame_latency: 2,
         };
-        surface.configure(&device, &config);
+        let mut hdr = hdr::Output::new(&caps);
+        hdr.configure(&surface, &device, &config);
         // Presentation-only enhancement: MSAA, up to 4x where both the surface and depth formats
         // support it on this device. Display Settings' Anti-Aliasing picks the count from the
         // first frame (`set_sample_count`); SKATE2_NO_MSAA keeps 1x.
@@ -817,6 +820,7 @@ impl GpuRenderer {
             scale_requested: 100,
             cutscene_postfx: Default::default(),
             surface,
+            hdr,
             device,
             queue,
             config,
@@ -865,12 +869,12 @@ impl GpuRenderer {
             if let Some(capture)=&mut self.media_capture {
                 capture.window_size=(width,height);
                 let mut config=self.config.clone();config.width=width;config.height=height;
-                self.surface.configure(&self.device,&config);
+                self.hdr.configure(&self.surface, &self.device, &config);
                 return;
             }
             self.config.width = width;
             self.config.height = height;
-            self.surface.configure(&self.device, &self.config);
+            self.hdr.configure(&self.surface, &self.device, &self.config);
             self.rebuild_scene_targets();
         }
     }
@@ -1166,6 +1170,18 @@ impl GpuRenderer {
         self.device.poll(wgpu::PollType::wait_indefinitely())?;
         receiver.recv()??;
         let mapped = buffer.slice(..).get_mapped_range()?;
+        if self.hdr.pass.is_some() && std::env::var_os("SKATE2_TRACE_HDR").is_some() {
+            let mut peak = 0;
+            let mut highlights = 0;
+            for line in mapped.chunks_exact(stride as usize) {
+                for pixel in line[..row as usize].chunks_exact(4) {
+                    let energy = 255 - pixel[3];
+                    peak = peak.max(energy);
+                    highlights += u64::from(energy > 0);
+                }
+            }
+            eprintln!("Dynamic HDR capture: {highlights} highlight pixels, maximum energy {peak}/255");
+        }
         let bgra = matches!(self.config.format, wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb);
         let mut rgba = Vec::with_capacity((row * self.config.height) as usize);
         for source in mapped.chunks_exact(stride as usize).take(self.config.height as usize) {
@@ -1230,15 +1246,19 @@ impl GpuRenderer {
             if let Some(character) = &object.character { character.apply_display_exposure(&self.character_uploads, settings.postfx); }
         }
         let mode = present_mode(&self.present_modes, self.vsync());
-        if mode != self.config.present_mode {
+        let dynamic = scene.final_blit.is_some() && !settings.postfx
+            && map_view.is_some_and(|m| m.outdoors()) && crate::weather::hour().is_some();
+        let display_changed = self.hdr.update(&self.window, dynamic);
+        if display_changed || mode != self.config.present_mode {
             self.config.present_mode = mode;
             let mut config=self.config.clone();
             if let Some(capture)=&self.media_capture {(config.width,config.height)=capture.window_size;}
-            self.surface.configure(&self.device, &config);
+            self.hdr.configure(&self.surface, &self.device, &config);
         }
         let frame = acquire(&self.surface).map_err(|unavailable| self.surface_unavailable(unavailable))?;
         let record_start = Instant::now();
-        let render_texture=self.media_capture.as_ref().map_or_else(||frame.texture.clone(),|c|c.texture.clone());
+        let composite = self.hdr.pass.as_ref().map_or(&frame.texture, |pass| &pass.texture).clone();
+        let render_texture = self.media_capture.as_ref().map_or(&composite, |c| &c.texture).clone();
         let view=render_texture.create_view(&Default::default());
         let stereo=scene.stereoscopy && settings.postfx && scene.postfx.is_some() && scene.final_blit.is_some() && map_view.is_some();
         let eyes=if stereo {
@@ -1366,7 +1386,10 @@ impl GpuRenderer {
             self.pip_targets = pip_targets;
         }
         if let Some(capture)=&self.media_capture {
-            self.queue.submit(Some(capture.preview(&self.device,&self.queue,&frame.texture.create_view(&Default::default()))));
+            self.queue.submit(Some(capture.preview(&self.device,&self.queue,&composite.create_view(&Default::default()))));
+        }
+        if let Some(pass) = &self.hdr.pass {
+            self.queue.submit(Some(pass.draw(&self.device, &frame.texture)));
         }
         let record_duration=record_start.elapsed();
         let submit_start=Instant::now();
@@ -1793,7 +1816,7 @@ impl GpuRenderer {
                 if projection[0] > 0. { parameters.brightness /= final_pass::UNGRADED_LIFT; }
                 projection
             } else { [0.;4] };
-            self.final_pass.as_mut().expect("initialized final pass").record(&self.queue,&mut encoder,view,&parameters,scene.out_of_boundary_amount,0.0,false,projection,sun_screen)?;
+            self.final_pass.as_mut().expect("initialized final pass").record(&self.queue,&mut encoder,view,&parameters,scene.out_of_boundary_amount,0.0,false,projection,sun_screen,self.hdr.pass.is_some())?;
             // Without PostFX its bloom to white has no pass to lower the bloom threshold in:
             // the NIS fades show as a white cover of the same value over the scene.
             if !settings.postfx && let Some(white) = &scene.nis_white {
