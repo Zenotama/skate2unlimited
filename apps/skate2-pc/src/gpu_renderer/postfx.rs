@@ -199,7 +199,7 @@ impl PostFx {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D3,
-            format: wgpu::TextureFormat::Rgba8Unorm,
+            format: wgpu::TextureFormat::Rgba16Float,
             usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         });
@@ -433,7 +433,7 @@ impl PostFx {
             current_texels: None,
             target_texels: None,
             cube_blend: 1.,
-            cube_pixels: vec![0; 32 * 32 * 32 * 4],
+            cube_pixels: vec![0; 32 * 32 * 32 * 8],
             uploaded_cube: None,
             exposure_time: 0.,
             online_exposure: None,
@@ -503,8 +503,8 @@ impl PostFx {
         }
         let a = std::sync::Arc::clone(self.target_texels.as_ref().ok_or("PostFX target cube absent")?);
         let b = std::sync::Arc::clone(self.current_texels.as_ref().ok_or("PostFX current cube absent")?);
-        // VMXBlend2 uses vcuxwfp8, multiply+fmadd, then vcfpuxws8
-        // (truncate). Preserve byte quantization before trilinear sampling.
+        // Unlimited retains the VMXBlend2 timing, but crossfades and
+        // filters decoded light instead of truncating to byte values.
         let t = (self.cube_blend + dt / 6.).min(1.);
         // A redraw of the same presentation update (dt 0) blends to the same
         // texels already uploaded.
@@ -512,20 +512,22 @@ impl PostFx {
             return Ok(());
         }
         self.uploaded_cube = Some((self.current_cube, self.target_cube, t));
-        for (i, out) in self.cube_pixels.iter_mut().enumerate() {
-            *out = if i % 4 == 3 {
-                255
+        for (i, out) in self.cube_pixels.chunks_exact_mut(2).enumerate() {
+            let linear = if i % 4 == 3 {
+                1.
             } else {
-                ((b[i] as f32 / 256.).mul_add(1. - t, a[i] as f32 / 256. * t) * 256.)
-                    .clamp(0., 255.) as u8
+                let from = f32::from(b[i]) / 255.;
+                let to = f32::from(a[i]) / 255.;
+                (from * from).mul_add(1. - t, to * to * t)
             };
+            out.copy_from_slice(&half::f16::from_f32(linear).to_le_bytes());
         }
         queue.write_texture(
             self.cube.as_image_copy(),
             &self.cube_pixels,
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
-                bytes_per_row: Some(128),
+                bytes_per_row: Some(256),
                 rows_per_image: Some(32),
             },
             self.cube.size(),

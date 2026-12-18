@@ -61,8 +61,6 @@ fn fs_imposter(v: Varyings) -> @location(0) vec4<f32> {
     let colorized = diffuse.z * v.blue.xyz + diffuse.x * v.red.xyz;
     let colour = (1.0 - diffuse.w) * colorized + diffuse.w * diffuse.xyz;
     let x = colour * v.fog.w + v.fog.xyz;
-    let low = clamp(vec3<f32>(1.0) - x, vec3<f32>(0.0), vec3<f32>(1.0));
-    let mapped = (max(x * 0.25 + vec3<f32>(0.75), vec3<f32>(1.0)) - low * low) * 0.5;
-    return vec4<f32>(abs(mapped), alpha);
+    return vec4<f32>(max(x, vec3<f32>(0.)), alpha);
 }
 

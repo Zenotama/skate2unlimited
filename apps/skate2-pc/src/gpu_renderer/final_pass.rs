@@ -359,17 +359,17 @@ impl FinalPass {
         &self.main_source
     }
 
-    /// PC weather over the scene (the PostFX scene with PostFX on), before the native bloom,
+    /// PC weather over the radiance buffer before the shared tone curve, bloom,
     /// cinematic flashes and colour grading.
     pub(super) fn record_weather(&mut self,device:&wgpu::Device,queue:&wgpu::Queue,
-        encoder:&mut wgpu::CommandEncoder,map:&super::GpuMap,frame:super::weather::Frame,postfx:bool)->RenderResult<()> {
-        let texture=if postfx {self.postfx.scene_texture()} else {&self.scene_texture};
-        let view=if postfx {self.postfx.scene_view()} else {&self.scene};
+        encoder:&mut wgpu::CommandEncoder,map:&super::GpuMap,frame:super::weather::Frame,use_fx_buffer:bool)->RenderResult<()> {
+        let texture=if use_fx_buffer {self.postfx.scene_texture()} else {&self.scene_texture};
+        let view=if use_fx_buffer {self.postfx.scene_view()} else {&self.scene};
         let format=texture.format();
-        if !self.weather.as_ref().is_some_and(|(_,made,made_postfx)| *made==format && *made_postfx==postfx) {
+        if !self.weather.as_ref().is_some_and(|(_,made,made_fx_buffer)| *made==format && *made_fx_buffer==use_fx_buffer) {
             let (width,height)=self.weather_size;
             let effect=super::weather::Weather::new(device,format,width,height,view,&self.weather_depth,&self.weather_stencil,self.multisampled);
-            self.weather=Some((effect,format,postfx));
+            self.weather=Some((effect,format,use_fx_buffer));
         }
         let (effect,_,_)=self.weather.as_ref().expect("weather pass made");
         effect.record(device,queue,encoder,map,frame)?;

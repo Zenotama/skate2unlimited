@@ -13,6 +13,7 @@ skate2-net = { path = "../../crates/skate2-net" }
 skate2-update = { path = "../../crates/skate2-update" }
 cpal = "=0.18.2"
 wgpu = "=30.0.1"
+half = "=2.7.1"
 winit = "=0.29.15"
 pollster = "=0.3.0"
 image = { version = "=0.25.10", default-features = false, features = ["default-formats"] }

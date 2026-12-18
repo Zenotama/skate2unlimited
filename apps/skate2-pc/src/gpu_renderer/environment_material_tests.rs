@@ -28,6 +28,25 @@ fn final_program_fresnel_and_specular_execute_on_gpu() {
 }
 
 #[test]
+fn palette_round_trips_across_both_material_shoulders() {
+    let values = compute_material(&format!("{}{}", include_str!("scene_tone.wgsl"), r"
+@group(0) @binding(1) var<storage,read_write> result: array<vec4<f32>,2>;
+@compute @workgroup_size(1) fn probe() {
+    let v=vec3<f32>(.025,.5,1.25);
+    let d=vec3<f32>(.2,.5,2.);
+    result[0]=vec4<f32>(scene_tone(scene_from_palette(v,false),false),
+        scene_tone(scene_from_palette(vec3<f32>(.84),true),true).x);
+    result[1]=vec4<f32>(scene_tone(scene_from_palette(d,true),true),
+        scene_tone(scene_from_palette(vec3<f32>(5.),true),true).x);
+}
+"));
+    if values.is_empty() { return; }
+    for (y, expected) in values.iter().zip([0.025, 0.5, 1.25, 0.84, 0.2, 0.5, 2., 3.5]) {
+        assert!((y - expected).abs() < 0.00001, "{values:?}");
+    }
+}
+
+#[test]
 fn dynamic_highlights_keep_hue_and_reflections_follow_the_sky() {
     let common = COMMON.replace("@group(0) @binding(0) var<uniform> globals: Globals;",
         "var<private> globals: Globals;");
@@ -39,7 +58,7 @@ fn dynamic_highlights_keep_hue_and_reflections_follow_the_sky() {
     let native=outdoor_reflection(cube,ray);
     globals.solar=vec4<f32>(0.,.9,-.43589,13.);
     let day=outdoor_reflection(cube,ray);
-    result[0]=tonemap(vec4<f32>(4.,2.,1.,1.));
+    result[0]=vec4<f32>(scene_tone(vec3<f32>(4.,2.,1.),dynamic_enabled()),1.);
     globals.solar=vec4<f32>(0.,-.9,.43589,1.);
     let night=outdoor_reflection(cube,ray);
     result[1]=vec4<f32>(native.x,day.b,night.b,night.r);

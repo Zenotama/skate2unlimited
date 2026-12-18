@@ -102,14 +102,12 @@ fn surface_colour(input:Output,hair:bool,hair_ropa:bool)->vec4<f32>{
     if CHARACTER_LIGHT_VIEW==1u {return vec4<f32>(select(csm_shadow(world),1.,hair),world_shadow_value(world),clamp(dot(n,light),0.,1.),object.color.a);}
     let lit=colour.xyz*(key_diffuse+ambient+rim_diffuse)+spec+artificial_light(world.xyz,n,colour.xyz);
     let x=(lit*(stamp.material[0].y*input.fog.a)+input.fog.xyz)*stamp.attributes[2].z;
-    let low=clamp(vec3<f32>(1.)-x,vec3<f32>(0.),vec3<f32>(1.));
-    let mapped=(max(x*.25+vec3<f32>(.75),vec3<f32>(1.))-low*low)*.5;
     var alpha=object.color.a;
     if hair {alpha*=textureSample(surface_alpha,surface_alpha_sampler,input.uv.zw).r;}
     if stamp.custom[20].w==12. && input.uv.x < -14. {
         return vec4<f32>(max(vec3<f32>(.005)*input.fog.a+input.fog.xyz,vec3<f32>(0.)),object.color.a);
     }
-    return vec4<f32>(abs(mapped),alpha);
+    return vec4<f32>(max(x,vec3<f32>(0.)),alpha);
 }
 @fragment fn fs_surface(input:Output)->@location(0) vec4<f32>{
     let colour=surface_colour(input,false,false);if fractured(input) || gauge_opening(input.bind_position){discard;}return colour;

@@ -158,7 +158,7 @@ impl Snow {
             bind_group_layouts: &[Some(&bindings_layout)],
             immediate_size: 0,
         });
-        let code = include_str!("snow.wgsl")
+        let code = concat!(include_str!("scene_tone.wgsl"), include_str!("snow.wgsl"))
             .replace(
                 "DEPTH_TYPE",
                 if multisampled {

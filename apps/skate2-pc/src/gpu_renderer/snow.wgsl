@@ -89,6 +89,9 @@ fn pond_at(xz: vec2<f32>) -> vec3<f32> {
     return vec3<f32>(levels / max(0.001, coverage), coverage);
 }
 
+// Palette values are authored in display space. Depth, coverage and
+// opacity remain scalar weights for linear-light mixing.
+fn snow_swatch(c:vec3<f32>)->vec3<f32> {return c*c;}
 fn frozen_pond(world: vec3<f32>, relative: vec3<f32>, base: vec3<f32>) -> vec4<f32> {
     let water = pond_at(world.xz);
     if water.z < 0.32 || world.y > water.x + 0.005 || world.y < water.y - 0.27 {
@@ -104,7 +107,7 @@ fn frozen_pond(world: vec3<f32>, relative: vec3<f32>, base: vec3<f32>) -> vec4<f
     }
     let grain = hash(lattice(vec2<i32>(floor(surface.xz * 19.0))));
     let frost = 0.51 + 0.11 * sin(surface.x * 5.0 + surface.z * 7.0) + 0.08 * grain;
-    let ice = mix(base, vec3<f32>(0.38, 0.57, 0.70), frost);
+    let ice = mix(base, snow_swatch(vec3<f32>(0.38, 0.57, 0.70)), frost);
     let shore = smoothstep(0.33, 0.80, min(water.z, neighbour.z));
     return vec4<f32>(ice, shore);
 }
@@ -160,8 +163,8 @@ fn winter_sky(direction: vec3<f32>, native: vec3<f32>) -> vec3<f32> {
     let elevation = max(direction.y, 0.0);
     let clouds_uv = direction.xz * 6.0 / (elevation + 0.45) + vec2<f32>(snow.time.x * 0.015, 0.0);
     let clouds = 0.72 * cloud_noise(clouds_uv) + 0.28 * cloud_noise(clouds_uv * 2.8);
-    let ceiling = mix(vec3<f32>(0.43, 0.48, 0.55), vec3<f32>(0.69, 0.72, 0.76), clouds);
-    let deck = mix(vec3<f32>(0.68, 0.72, 0.76), ceiling, smoothstep(0.0, 0.52, elevation));
+    let ceiling = mix(snow_swatch(vec3<f32>(0.43, 0.48, 0.55)), snow_swatch(vec3<f32>(0.69, 0.72, 0.76)), clouds);
+    let deck = mix(snow_swatch(vec3<f32>(0.68, 0.72, 0.76)), ceiling, smoothstep(0.0, 0.52, elevation));
     return mix(deck, native, mix(.09,.47,snow.time.z));
 }
 
@@ -202,13 +205,13 @@ fn winter_sky(direction: vec3<f32>, native: vec3<f32>) -> vec3<f32> {
     if column.y <= world.y + 0.35 {
         let cooled = mix(original.rgb, vec3<f32>(brightness), 0.24) * vec3<f32>(0.93, 0.99, 1.09);
         let haze = smoothstep(40.0, 200.0, length(relative)) * 0.16;
-        base = mix(cooled, vec3<f32>(0.62, 0.67, 0.73), haze);
+        base = mix(cooled, snow_swatch(vec3<f32>(0.62, 0.67, 0.73)), haze);
     }
     // Retain wall texture under frost. Snow collects on shelves first.
     if column.y<=world.y+.35 && upward<.69 {
         let crystals=cloud_noise(world.xz*9.7+vec2<f32>(world.y));
         let frost=smoothstep(.40,.97,crystals)*snow.time.y*smoothstep(.04,.55,upward);
-        base=mix(base,vec3<f32>(.70,.79,.86)*(.52+brightness*.55),frost*.39);
+        base=mix(base,snow_swatch(vec3<f32>(.70,.79,.86))*(.52+brightness*.55),frost*.39);
     }
     if upward < 0.38 {
         return vec4<f32>(base, original.a);
@@ -227,11 +230,16 @@ fn winter_sky(direction: vec3<f32>, native: vec3<f32>) -> vec3<f32> {
         rut = compaction(world);
     }
     let ripples = cloud_noise(world.xz * 4.0 + vec2<f32>(drift * 1.8));
-    let snow_light = clamp(0.49 + sqrt(max(0.0, brightness)) * 0.49 + (grain - 0.5) * 0.035
+    // The original powder ramp was tuned against post-curve display
+    // brightness. Evaluate only its scalar control there, then lift the
+    // resulting swatch back to radiance before mixing tracks and coverage.
+    let dynamic = snow.time.z > .5;
+    let reference = sqrt(scene_tone(original.rgb, dynamic));
+    let shade = dot(reference, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let snow_light = clamp(0.49 + sqrt(shade) * 0.49 + (grain - 0.5) * 0.035
         + (ripples - 0.5) * accumulated * 0.085 - rut.y * 0.21, 0., 1.0);
-    // Preserve moving shadows on the snow through the final exposure pass.
-    let powder_light = mix(snow_light, .22 + .42 * snow_light + .12 * clamp(brightness,0.,1.), snow.time.z);
-    let powder = vec3<f32>(0.91, 0.96, 1.0) * powder_light;
+    let powder_light = mix(snow_light, .22 + .42 * snow_light + .12 * saturate(shade), snow.time.z);
+    let powder = scene_from_palette(snow_swatch(vec3<f32>(0.91, 0.96, 1.0) * powder_light), dynamic);
     let packed = mix(powder * vec3<f32>(0.67, 0.76, 0.87), base * vec3<f32>(0.85, 0.91, 1.05), 0.44);
     let colour = mix(base, mix(powder, packed, rut.x), blanket);
     return vec4<f32>(colour, original.a);
@@ -277,5 +285,5 @@ struct Flake {
         discard;
     }
     let shape = 1.0 - smoothstep(0.12, 1.0, length(input.uv));
-    return vec4<f32>(0.86, 0.92, 1.0, shape * input.opacity);
+    return vec4<f32>(snow_swatch(vec3<f32>(0.86, 0.92, 1.0)), shape * input.opacity);
 }

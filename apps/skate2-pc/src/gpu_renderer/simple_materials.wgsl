@@ -42,8 +42,7 @@
     let colour=diffuse*diffuse*(select(max(lighting,vec3<f32>(globals.view_dot_light.z)),lighting,dynamic_enabled())
         +artificial_light(input.world,input.geometric_normal,vec3<f32>(1.)))*input.material.y;
     // Final pc31..37: no fog addition and no high-range linear tone branch.
-    let inverse=clamp(vec3<f32>(1.)-colour*globals.envattributes2.x,vec3<f32>(0.),vec3<f32>(1.));
-    return vec4<f32>((vec3<f32>(1.)-inverse*inverse)*0.5,0.);
+    return vec4<f32>(saturate(colour*globals.envattributes2.x),0.);
 }
 
 // tree_defaultVS.vpo: world-space position; abs(LM.xy), no instance transform.

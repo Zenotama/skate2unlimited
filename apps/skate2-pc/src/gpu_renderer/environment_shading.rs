@@ -1932,7 +1932,7 @@ fn effect_pipeline(
 }
 
 /// Globals, global resources and the shared helper functions.
-pub(super) const COMMON: &str = concat!(include_str!("local_lights.wgsl"),include_str!("cloud_volume.wgsl"),r"
+pub(super) const COMMON: &str = concat!(include_str!("scene_tone.wgsl"),include_str!("local_lights.wgsl"),include_str!("cloud_volume.wgsl"),r"
 const SHADOW_RECEIVER_VIEW:u32=0u;
 fn shadow_receiver_view(shadow:f32,n_dot_l:f32)->vec4<f32>{
     // Red identifies precisely the native nDotL<=0 bypass inside shadow.
@@ -2228,30 +2228,13 @@ fn compute_fog_factor(position: vec3<f32>) -> vec4<f32> {
     return globals.fog_colour * f1 + vec4<f32>(0.0, 0.0, 0.0, 1.0);
 }
 
-// postfx_functions.fxh:51 tonemap.
-fn tonemap(x: vec4<f32>) -> vec4<f32> {
-    if dynamic_enabled() {
-        // Preserve the existing response up to the glare knee. Above it,
-        // relax compression smoothly for FP16 highlights. The asymptote
-        // bounds glare and all colour channels share a single gain.
-        let c=max(x.rgb,vec3<f32>(0.));
-        let peak=max(c.x,max(c.y,c.z));
-        let excess=max(peak-4.,0.);
-        let knee=min(peak,4.)+excess/(1.+.125*excess);
-        let compressed=c/(1.+.88*knee+.25*(peak-knee));
-        let low=clamp(1.-x.a,0.,1.);
-        return vec4<f32>(compressed,(max(x.a*.25+.75,1.)-low*low)*.5);
-    }
-    var ret = clamp(vec4<f32>(1.0) - x, vec4<f32>(0.0), vec4<f32>(1.0));
-    ret = ret * ret;
-    ret = max(x * 0.25 + 0.75, vec4<f32>(1.0)) - ret;
-    return ret * 0.5;
-}
-
-// postfx_functions.fxh:77 PS_Fog_Bloom_Tone. Only bloom alpha needs sqrt here.
+// PS_Fog_Bloom_Tone (postfx_functions.fxh:77). Preserve the compiled
+// bloom channel, but send uncompressed RGB into the scene blend.
 fn fog_bloom_tone(final_colour: vec4<f32>, fog: vec4<f32>, exposure: f32) -> vec4<f32> {
-    let tone = tonemap((final_colour * fog.a + fog) * exposure);
-    return vec4<f32>(max(tone.rgb, vec3<f32>(0.)), sqrt(max(tone.a, 0.)));
+    let x = (final_colour * fog.a + fog) * exposure;
+    let low = clamp(1. - x.a, 0., 1.);
+    let alpha = sqrt((max(x.a * .25 + .75, 1.) - low * low) * .5);
+    return vec4<f32>(max(x.rgb, vec3<f32>(0.)), alpha);
 }
 
 // common_shadows.fxh:14 CSM_Shadow as the shipped programs compiled it
@@ -2649,7 +2632,7 @@ fn skate1_surface_output(colour: vec4<f32>, world_xz: vec2<f32>) -> vec4<f32> {
     let brightness = clamp(dot(display, vec3<f32>(0.3, 0.6, 0.1)) / 8.0, 0.0, 1.0);
     // The host gameplay grade applies 1.41 before the district colour cube.
     let tone = min(display, vec3<f32>(1.0)) / 1.41;
-    return vec4<f32>(tone * tone, brightness);
+    return vec4<f32>(scene_from_palette(tone * tone, dynamic_enabled()), brightness);
 }
 
 ";
@@ -3280,7 +3263,7 @@ const SKY_PS: &str = r"
         let colour = diffuse * brightness;
         let tone = min(colour, vec3<f32>(1.0)) / 1.41;
         let sky_display = clock_sky(input.v_pos,tone);
-        return vec4<f32>(sky_display * sky_display, clamp(dot(colour, input.params0.yzw), 0.0, 1.0));
+        return vec4<f32>(scene_from_palette(sky_display * sky_display, dynamic_enabled()), clamp(dot(colour, input.params0.yzw), 0.0, 1.0));
     }
     let sky_detail = textureSample(i_detail, sky_sampler, input.uv).rgb;
     var sky_gradient = textureSample(i_diffuse, sky_sampler, input.uv).rgb;
@@ -3297,9 +3280,11 @@ const SKY_PS: &str = r"
     // PC weather: clouds take the solar disc before bloom spreads its light.
     if globals.animation_time.w > 0.0 { sun = vec4<f32>(sun.rgb * (1.0 - globals.animation_time.w), sun.a); }
     let out_colour = vec4<f32>(skycolour + select(sun.rgb / clamp(sun.a + 0.01, 0.0, 1.0),vec3<f32>(0.),globals.solar.w>0.), 1.0);
-    let tone = sqrt(tonemap(out_colour * input.params0.y * globals.envattributes2.x));
-    let sky_display = clock_sky(input.v_pos,tone.rgb);
-    return vec4<f32>(sky_display * sky_display, 1.0);
+    if !dynamic_enabled() {
+        return vec4<f32>(out_colour.rgb * input.params0.y * globals.envattributes2.x, 1.);
+    }
+    let sky_display = clock_sky(input.v_pos,vec3<f32>(0.));
+    return vec4<f32>(scene_from_palette(sky_display * sky_display, true), 1.);
 }
 ";
 
@@ -3321,9 +3306,11 @@ const S3_SKY_PS: &str = r"
     // PC port: under Skate 2's PostFX the disc keeps Skate 3's on-screen brightness.
     if globals.animation_time.z > 0.0 { sun = vec4<f32>(sun.rgb * globals.animation_time.z, sun.a); }
     let out_colour = vec4<f32>(skycolour + select(sun.rgb / clamp(sun.a + 0.01, 0.0, 1.0),vec3<f32>(0.),globals.solar.w>0.), 1.0);
-    let tone = sqrt(tonemap(out_colour * input.params0.y * globals.envattributes2.x));
-    let sky_display = clock_sky(input.v_pos,tone.rgb);
-    return vec4<f32>(sky_display * sky_display, 1.0);
+    if !dynamic_enabled() {
+        return vec4<f32>(out_colour.rgb * input.params0.y * globals.envattributes2.x, 1.);
+    }
+    let sky_display = clock_sky(input.v_pos,vec3<f32>(0.));
+    return vec4<f32>(scene_from_palette(sky_display * sky_display, true), 1.);
 }
 ";
 
@@ -3799,8 +3786,7 @@ fn s3_unlit_colour(input: PsIn) -> vec4<f32> {
 // environmentdiffuse_defaultPS: the short tone curve 0.5 (1 - sat(1 - x)^2); alpha never written.
 @fragment fn diffusePS(input: PsIn) -> @location(0) vec4<f32> {
     let fogged = s3_unlit_colour(input).rgb;
-    let shoulder = clamp(vec3<f32>(1.0) - fogged * globals.envattributes2.x, vec3<f32>(0.0), vec3<f32>(1.0));
-    return vec4<f32>(vec3<f32>(0.5) - 0.5 * shoulder * shoulder, 0.0);
+    return vec4<f32>(saturate(fogged * globals.envattributes2.x), 0.);
 }
 
 // alphatestdefaultenvironment_defaultPS: the full tone curve and the diffuse alpha, which the
@@ -3810,13 +3796,13 @@ fn s3_unlit_colour(input: PsIn) -> vec4<f32> {
     if (colour.a < 30.0 * 0.0039215689) {
         discard;
     }
-    return vec4<f32>(tonemap(vec4<f32>(colour.rgb * globals.envattributes2.x, 1.0)).rgb, colour.a);
+    return vec4<f32>(max(colour.rgb * globals.envattributes2.x, vec3<f32>(0.)), colour.a);
 }
 
 // transparentdefaultenvironment_defaultPS: the same program, blended by its alpha.
 @fragment fn transparentPS(input: PsIn) -> @location(0) vec4<f32> {
     let colour = s3_unlit_colour(input);
-    return vec4<f32>(tonemap(vec4<f32>(colour.rgb * globals.envattributes2.x, 1.0)).rgb, colour.a);
+    return vec4<f32>(max(colour.rgb * globals.envattributes2.x, vec3<f32>(0.)), colour.a);
 }
 ";
 

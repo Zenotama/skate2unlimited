@@ -115,8 +115,7 @@ const CHARACTER_LIGHT_VIEW:u32=0u;
 }
 fn cas_tone(lit:vec3<f32>,fog:vec4<f32>)->vec3<f32>{
  let x=(lit*fog.a+fog.xyz)*stamp.attributes[2].z;
- let low=clamp(vec3<f32>(1.)-x,vec3<f32>(0.),vec3<f32>(1.));
- return abs((max(x*.25+vec3<f32>(.75),vec3<f32>(1.))-low*low)*.5);
+ return max(x,vec3<f32>(0.));
 }
 // Soft edges measured in bind-space metres. Fade subpixel threads at
 // distance so the fine ribbing doesn't shimmer while skating.

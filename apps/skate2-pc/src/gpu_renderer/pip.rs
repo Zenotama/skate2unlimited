@@ -136,24 +136,25 @@ impl Targets {
     }
 }
 
-const SHADER: &str = r"
+const SHADER: &str = concat!(include_str!("scene_tone.wgsl"), r"
 @group(0) @binding(0) var image: texture_2d<f32>;
 @group(0) @binding(1) var image_sampler: sampler;
 // The image's x, y, width and height in the window, in pixels.
 @group(0) @binding(2) var<uniform> rect: vec4<f32>;
-@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
+struct Vertex { @builtin(position) pos: vec4<f32>, @location(0) @interpolate(flat) dynamic: u32 }
+@vertex fn vs(@builtin(vertex_index) i: u32, @builtin(instance_index) mode:u32) -> Vertex {
     var positions = array<vec2<f32>, 3>(vec2<f32>(-1.0, -1.0), vec2<f32>(3.0, -1.0), vec2<f32>(-1.0, 3.0));
-    return vec4<f32>(positions[i], 0.0, 1.0);
+    return Vertex(vec4<f32>(positions[i], 0.0, 1.0),mode);
 }
-@fragment fn fs(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
-    let uv = (p.xy - rect.xy) / rect.zw;
+@fragment fn fs(v: Vertex) -> @location(0) vec4<f32> {
+    let uv = (v.pos.xy - rect.xy) / rect.zw;
     if any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0)) {
         return vec4<f32>(0.02, 0.02, 0.02, 1.0);
     }
     let light = textureSampleLevel(image, image_sampler, uv, 0.0).rgb;
-    return vec4<f32>(sqrt(max(light, vec3<f32>(0.0))), 1.0);
+    return vec4<f32>(sqrt(scene_tone(light, v.dynamic != 0u)), 1.0);
 }
-";
+");
 
 /// The pass that copies the corner's image into the window, with its frame.
 pub(super) struct Composite {
@@ -333,6 +334,7 @@ impl Composite {
         view: &wgpu::TextureView,
         targets: &Targets,
         layout: Layout,
+        dynamic: bool,
     ) {
         let rect: Vec<u8> = layout
             .image
@@ -361,7 +363,8 @@ impl Composite {
         pass.set_scissor_rect(x, y, width, height);
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &targets.binding, &[]);
-        pass.draw(0..3, 0..1);
+        let mode = u32::from(dynamic);
+        pass.draw(0..3, mode..mode + 1);
     }
 }
 

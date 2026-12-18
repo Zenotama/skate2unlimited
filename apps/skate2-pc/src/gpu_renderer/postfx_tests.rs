@@ -68,17 +68,17 @@ fn gpu_native_cube_channels_and_bloom_composition() {
     for (cinematic, red, white_fade, bloom, expected) in [
         (false, 0.2, 0., [1., 0., 0., 0., 0.], [72i32, 144, 216]),
         (true, 0.2, 0., [1., 0., 0., 0., 0.], [72, 144, 216]),
-        // Uniform input: preserve the SDR result within LUT byte error
-        // when the scene, bloom and grade use floating-point attachments.
-        // Before GLARE, fine + medium adds about [3,27,66] to [72,144,216].
-        // Normal PC glare scales by 0.65. A full white fade keeps all of it.
-        (false, 0.2, 0., [0.02, 0., 0., 0.5, 0.25], [74, 162, 255]),
-        (true, 0.2, 0., [0.02, 0., 0., 0.5, 0.25], [74, 162, 255]),
-        (false, 0.2, 1., [0.02, 0., 0., 0.5, 0.25], [75, 171, 255]),
-        (true, 0.2, 1., [0.02, 0., 0., 0.5, 0.25], [75, 171, 255]),
+        // Neutral LUT: sqrt(1.41^2 * light + glare * (fine + medium)
+        // * max(light - .02, 0) / .98). Full fade uses glare 1 instead of .65.
+        (false, 0.2, 0., [0.02, 0., 0., 0.5, 0.25], [76, 159, 240]),
+        (true, 0.2, 0., [0.02, 0., 0., 0.5, 0.25], [76, 159, 240]),
+        (false, 0.2, 1., [0.02, 0., 0., 0.5, 0.25], [79, 166, 252]),
+        (true, 0.2, 1., [0.02, 0., 0., 0.5, 0.25], [79, 166, 252]),
         // Red exceeds the LUT domain. The SDR output stays saturated,
         // while the graded light buffer carries the excess separately.
-        (false, 1.25, 0., [1., 0., 0., 0., 0.], [255, 144, 216]),
+        (false, 1.25, 0., [1., 0., 0., 0., 0.], [255, 228, 216]),
+        // Uniform HDR source exercises extraction, reduction, blur and add.
+        (false, 3.5, 0., [0., 0., 0., 0.5, 0.25], [255, 254, 241]),
     ] {
         let frame = Frame {
             bloom,
@@ -107,16 +107,16 @@ fn gpu_native_cube_channels_and_bloom_composition() {
         {
             let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 multiview_mask: None,
-                label: Some("known gamma-space scene"),
+                label: Some("known linear-light scene"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     depth_slice: None,
                     view: post.scene_view(),
                     resolve_target: None,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: red,
-                            g: if red > 1. { 0.401 } else { 0.4 },
-                            b: 0.6,
+                            r: if red > 1. { red } else { red * red },
+                            g: if red > 1. { 0.401 } else { 0.4 * 0.4 },
+                            b: 0.6 * 0.6,
                             a: 1.,
                         }),
                         store: wgpu::StoreOp::Store,
@@ -148,7 +148,12 @@ fn gpu_native_cube_channels_and_bloom_composition() {
             },
             capture.texture.size(),
         );
-        for (offset, src) in [(0, &post.scene.texture), (8, &output.texture)] {
+        for (offset, src) in [
+            (0, &post.scene.texture),
+            (8, &output.texture),
+            (16, &post.targets[0].texture),
+            (24, &post.targets[7].texture),
+        ] {
             encoder.copy_texture_to_buffer(
                 src.as_image_copy(),
                 wgpu::TexelCopyBufferInfo {
@@ -173,7 +178,17 @@ fn gpu_native_cube_channels_and_bloom_composition() {
         if red > 1. {
             // 0.401 is between adjacent byte values. Allow half-float rounding.
             assert!((0x366a..=0x366b).contains(&half(2)));
-            assert_eq!(half(0), 0x3d00); // red 1.25
+            if red > 3. {
+                assert_eq!(half(16), 0x4300); // 3.5 after extraction
+                let combined = half::f16::from_bits(half(24)).to_f32();
+                // The truncated Gaussian loses a little energy on both axes.
+                let axis: f32 = math::blur_samples(32).iter().map(|tap| tap[2]).sum();
+                let predicted = 3.5 * 0.75 * 0.65 * axis * axis;
+                assert!((combined - predicted).abs() < 0.005, "{combined} vs {predicted}");
+                assert!(half(22) <= 0x3c00); // normalized meter alpha
+            } else {
+                assert_eq!(half(0), 0x3d00); // red 1.25
+            }
             assert!((0x3e00..=0x4000).contains(&half(14))); // excess above 1.5
         } else if !cinematic && bloom[0] > 0.99 {
             assert_eq!(half(14), 0x3c00); // no excess
@@ -222,5 +237,16 @@ fn gpu_native_cube_channels_and_bloom_composition() {
     }
     assert!((post.cube_blend - 1. / 360.).abs() < 1e-7);
     assert_ne!(post.exposure, 1.);
+
+    // Blend black to white. A halfway step must store linear 0.5 (roughly
+    // 180 on the native display scale), instead of a byte-truncated 127/255.
+    assets.cubes.insert(2, vec![0; 32*32*32*4].into());
+    assets.cubes.insert(3, vec![255; 32*32*32*4].into());
+    post.update_cube(&queue, &assets, 1, 6., &frame, false).unwrap();
+    post.update_cube(&queue, &assets, 2, 6., &frame, false).unwrap();
+    post.update_cube(&queue, &assets, 3, 3., &frame, false).unwrap();
+    let midpoint = half::f16::from_le_bytes([post.cube_pixels[0], post.cube_pixels[1]]);
+    assert_eq!(midpoint.to_f32(), 0.5);
+    assert_eq!(&post.cube_pixels[6..8], &half::f16::ONE.to_le_bytes());
     assert!(pollster::block_on(error_scope.pop()).is_none());
 }

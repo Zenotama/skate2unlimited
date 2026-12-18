@@ -48,8 +48,8 @@ The main world and character draws, particles, in-world markers, light glows,
 weather, MSAA colour and resolve, and the inputs and outputs of grading now
 use RGBA16Float. This also covers the cinematic and stereo intermediate and
 the corner camera. Pipeline sample counts are checked against the scene and
-depth formats. Startup and other frames without final-blit assets use a plain
-copy shader to convert to the display composite. Flat UI, movies, screenshots
+depth formats. Startup and other frames without final-blit assets resolve directly
+to the display composite. Flat UI, movies, screenshots
 and the in-world video feed still have byte targets.
 
 Dynamic keeps the existing material response through a linear peak of 4.
@@ -78,38 +78,85 @@ the output to the selected peak and writes opaque linear scRGB. Windows maps 1.0
 The preview runs through the same display pass. Screenshot and media readback
 retain the existing opaque SDR image.
 
-### Linear scene compositing in Unlimited
+## Linear material, weather and grade path in Unlimited
 
-Vanilla and Dynamic now share a linear RGB scene target on SDR and HDR.
-The original material effects typically finish with a square root after
-lighting, fog and their own tone curve. The PC renderer delays that RGB
-operation until after transparency, additive lights, particles and MSAA
-resolve. Inputs authored as display colours, such as the sky tint and
-particle textures, enter the scene using the matching square. Coverage,
-bloom alpha and other data channels retain their own transfer functions.
+This PC enhancement applies on SDR and HDR. The world and character
+shaders defer the RGB part of PS_Fog_Bloom_Tone until after transparent
+layers, additive lights, particles, MSAA resolve and weather composition.
+Fog and exposure still use material inputs. The native coverage and bloom
+alpha equations remain independent of the RGB curve. Reflection history
+reads resolved light before weather, with feedback limited to 4 per channel.
 
-The reflection history reads the resolved scene before encoding. Its taps
-are averaged in linear light, with a per-channel limit of 4 on feedback.
-The Skate 1 path mixes fog in linear light and adds glass lighting terms
-separately. The corner camera encodes after filtering its own scene.
+The shared scene resolve applies the original piecewise Vanilla response
+or the Dynamic peak-based shoulder. This now includes the skater in the
+same curve as the environment. Display-authored skies and imported graded
+surfaces use an inverse response to preserve their intended palette.
+The Dynamic inverse stops at 3.5 to stay below the asymptote of 4. The
+weather shaders mix rain, water reflections, fog, snow and ice into the
+exposed scene. Authored swatches use the gamma-2 decode, while the cloud
+panoramas already have sRGB texture views. Weather selection is unchanged.
 
-One fullscreen pass restores gamma-2 for weather, native grading and lens
-processing. The scene and grade buffers swap roles depending on whether
-PostFX is active, so there is no additional full-size allocation. Startup
-without grading writes directly to the SDR composite. The HUD still uses
-its original blending and HDR calibration stays at the display boundary.
+With PostFX, the resolved scene remains linear through bloom extraction,
+reduction, blur, depth-of-field filtering, addition and the near/far grade
+matrices. The native scene gain is squared. Bloom RGB has a safety bound
+of 16 at extraction, reduction and combine. Meter alpha stays normalized.
+The optional city lens keeps its authored luminance convention for exposure.
+The 32-cubed LUT retains its original gamma-2 input coordinates and channel
+order. Its RGB texels are squared before the six-second transition and
+uploaded in FP16, so trilinear interpolation operates on light. The extra
+LUT storage is 128 KiB each on CPU and GPU.
 
-This is linear blending of material outputs. The original tone curves
-still run per surface before blending. Source textures, baked lighting,
-the colour cube, selected bloom clamps and SDR video encoding retain
-their native conventions. Clipping in the original assets remains.
+The last grade step encodes for the existing lens, adaptation and video
+consumers. With PostFX disabled, the scene resolve performs this encoding
+itself. The corner camera applies the curve after filtering. The existing
+FP16 targets exchange roles, with no additional fullscreen pass or
+full-resolution target compared to the previous scene build. UI blending,
+the final lens effects and SDR media output retain display conventions.
+This cannot recover information clipped in the original assets.
 
 At 3840x2160, replacing a full-size RGBA8 target costs about 31.6 MiB per
 sample before driver compression and alignment. Three single-sample scene
 targets plus 4x MSAA therefore add roughly 221 MiB at 100% render scale.
 Higher render scales multiply that cost by the square of the scale.
 
-## Linear compositing validation
+### Validation of the combined path
+
+- Nineteen focused tests passed. The blend probe at 1x reads 0.375
+  linear red after blending half-transparent red over blue and applying
+  the Vanilla curve. Applying that curve first would have given 0.25.
+  Tests also exercise partial sample coverage at 4x, both shoulders,
+  palette inversion, reflections, streetlights, shadows and HDR calibration.
+- GPU readback preserved 3.5 red through bloom extraction and about 1.69
+  after two Gaussian axes, medium and fine weights and 0.65 glare. The
+  meter stayed normalized. Both cinematic and normal grades matched the
+  neutral LUT calculation. A black-to-white cube transition stored 0.5
+  linear light halfway through. The optional extracted cube was unavailable.
+- Naga checked 21 environment variants plus single and multisample rain,
+  snow, PostFX and final lens shaders, the corner camera and the crowd.
+- The initial Windows build completed sixteen runs with companion archives
+  and scratch saves on RTX 3060 Vulkan. This included 4K HDR Vanilla and
+  Dynamic, no PostFX, custom calibration, a live 1x/2x/4x/1x switch, a
+  190-nit menu save and reload, HDR disabled, and a 3440x1440 SDR monitor
+  with normal and 125% render scales. The scratch skater used fallback hair.
+- Compared with the prior scene release, the clear-weather SDR capture
+  differences averaged 0.12% for Vanilla, 0.15% for Dynamic night and 0.28%
+  for Dynamic using the custom 200/700 profile. Separate runs include HUD
+  variation. Diagnostic rain rendered brighter clouds and coastal fog
+  obscured more distant geometry. Snow was too dark in that first build.
+  The corrected shader evaluates its original powder ramp using display
+  brightness and converts the result back to scene light before coverage.
+- The corrected release passed eight additional 215-tick runs. 4K scRGB
+  covered snow in each lighting mode, Dynamic rain, Vanilla noon, Dynamic
+  night and rain without PostFX. The ultrawide ran Dynamic and 125% Vanilla
+  in SDR. Dynamic snow's mean absolute RGB difference vs the prior release
+  dropped from 9.00% to 1.66%. Vanilla snow differed by 2.63%. The clear
+  noon and night captures each differed by about 0.10%. Weather overrides
+  were restricted to the test processes.
+- Physical display luminance, imported districts, live stereo, turn-wait
+  PiP and video exports remain unverified. The full workspace and Clippy
+  suites were not run.
+
+## Previous linear compositing validation (before deferred tone mapping)
 
 - The GPU regression blends half-transparent red over blue at 1x and
   covers two of four samples at 4x. Red and blue read back as 180/180

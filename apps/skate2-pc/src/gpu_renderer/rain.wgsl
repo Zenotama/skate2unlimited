@@ -197,9 +197,13 @@ fn clear_sky_neighbour(pixel:vec2<i32>,fallback:vec3<f32>)->vec3<f32> {
     for(var i=0u;i<8u;i++) {let at=clamp(pixel+offsets[i],vec2<i32>(0),size-1);if sky_coverage(at)>.9999 {return textureLoad(scene_colour,at,0).rgb;}}
     return fallback;
 }
+// Composition precedes the scene curve. Panorama textures use hardware
+// sRGB decoding. Only decode authored swatches and the native cubemap.
+fn rain_swatch(c:vec3<f32>)->vec3<f32> {return c*c;}
 fn storm_tone(colour:vec3<f32>)->vec3<f32> {
     let amount=select(clamp(weather.state.x,0.,1.),.15,weather.colour.w>.5);let grey=dot(colour,vec3<f32>(.2126,.7152,.0722));
-    return mix(colour,vec3<f32>(grey)*vec3<f32>(.79,.84,.92),amount*.50)*(1.-amount*.10-max(0.,amount-.30)*.19);
+    let gain=1.-amount*.10-max(0.,amount-.30)*.19;
+    return mix(colour,grey*rain_swatch(vec3<f32>(.79,.84,.92)),amount*.50)*gain*gain;
 }
 // Photographed CC0 cloud billows retain real light/shape detail. Two distinct
 // panoramas and a thin drifting low layer avoid a flat repeated noise sheet.
@@ -231,7 +235,7 @@ fn storm_sky(direction:vec3<f32>)->vec3<f32> {
     let scud=value_noise_gradient(dome-wind*4.6).x;
     let wisps=smoothstep(.58,.82,scud)*storm*.26;
     photo=mix(photo,photo*.48,wisps);
-    let haze=vec3<f32>(.19,.215,.245)*mix(1.22,.78,storm);
+    let haze=rain_swatch(vec3<f32>(.19,.215,.245))*mix(1.22,.78,storm);
     photo=mix(haze,photo,smoothstep(0.,.24,up));
     // Distant cloud illumination uses the existing isolated lightning clock.
     let flash=weather.lightning.x*storm;
@@ -355,7 +359,7 @@ fn standing_water(pixel:vec2<f32>,state:Pixel)->vec4<f32> {
     let sky_reflection=storm_sky(reflected);var reflection=sky_reflection;
     if weather.look.w>.5 {
         let cube=textureSampleLevel(environment,reflection_sampler,reflected*vec3<f32>(-1.,-1.,1.),min(1.2,f32(textureNumLevels(environment)-1u))).rgb;
-        reflection=mix(storm_tone(cube),reflection,smoothstep(.10,.65,reflected.y));
+        reflection=mix(storm_tone(rain_swatch(cube)),reflection,smoothstep(.10,.65,reflected.y));
     }
     let raw_fresnel=.0204+.9796*pow(1.-clamp(dot(normal,view),0.,1.),5.);
     // Rough shallow water retains more of the bottom at grazing angles.
@@ -416,7 +420,7 @@ fn standing_water(pixel:vec2<f32>,state:Pixel)->vec4<f32> {
     reflection=mix(reflection_fallback,reflection,smoothstep(.008,.09,reflection_luma));
     // Beer-Lambert-style optical thickness, not an opaque puddle-colour decal.
     let transmission=exp(-thickness*vec3<f32>(.10,.095,.09));
-    let scatter=vec3<f32>(.09,.09,.09)*(1.-transmission);
+    let scatter=rain_swatch(vec3<f32>(.09,.09,.09))*(1.-transmission);
     let underwater=floor_colour*mix(vec3<f32>(1.),vec3<f32>(.94,.94,.94),shore)*transmission+scatter;
     let ripple_response=clamp(impacts.z,-1.5,1.5);
     let colour=mix(underwater*(1.+ripple_response*mix(.06,.10,close)),reflection,clamp(fresnel,.02,.78))
@@ -459,7 +463,7 @@ fn after_rain_sky(direction:vec3<f32>,clear:vec3<f32>)->vec3<f32> {
     let angle=acos(clamp(dot(direction,centre),-1.,1.));
     let band=(angle-.705)/.055;
     let fade=smoothstep(.025,.16,direction.y)*(1.-smoothstep(.70,.90,direction.y));
-    let bow=rainbow_colour(band);
+    let bow=rain_swatch(rainbow_colour(band));
     let edge=smoothstep(-.14,.06,band)*(1.-smoothstep(.94,1.14,band));
     // The bow tints the sky more than it lights it: each colour less a share of its own
     // brightness, so yellow and green stay colours over a pale sky.
@@ -488,7 +492,7 @@ fn rainbow_colour(band:f32)->vec3<f32> {
         let fog_tint=mix(vec3<f32>(.47,.52,.58),vec3<f32>(.66,.69,.72),smoothstep(-.05,.55,normalize(delta).y));
         let density=exp(-max(0.,delta.y)*.025)*.020;
         let veil=select(1.-exp(-max(0.,length(delta)-2.)*density),1.,sky);
-        return vec4<f32>(mix(original.rgb,fog_tint,veil),original.a);
+        return vec4<f32>(mix(original.rgb,rain_swatch(fog_tint),veil),original.a);
     }
     if sky {
         colour=storm_sky(normalize(unproject(v.clip.xy,.99999)));
@@ -497,7 +501,7 @@ fn rainbow_colour(band:f32)->vec3<f32> {
         let coat=standing_water(v.clip.xy,state);colour=colour*coat.a+coat.rgb;
         if mask>.001 {colour=submerged_character(v.clip.xy,state,colour);}
         let distance=length(unproject(v.clip.xy,z));
-        colour=mix(colour,vec3<f32>(.14,.16,.18),smoothstep(28.,150.,distance)*weather.state.x*weather.state.x*.18);
+        colour=mix(colour,rain_swatch(vec3<f32>(.14,.16,.18)),smoothstep(28.,150.,distance)*weather.state.x*weather.state.x*.18);
     }
     if sky && weather.colour.w>.5 {colour=after_rain_sky(normalize(unproject(v.clip.xy,.99999)),original.rgb);}
     if state.sky>0. && !sky {
@@ -544,11 +548,11 @@ struct Drop { @builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>,@l
         let p=vec2<f32>(v.uv.x-2.,v.uv.y)*2.-1.;
         let width=1.-smoothstep(.35,1.+du,abs(p.x));
         let tip=1.-smoothstep(.55,1.+dv,abs(p.y));
-        return vec4<f32>(v.tint,v.alpha*width*tip);
+        return vec4<f32>(rain_swatch(v.tint),v.alpha*width*tip);
     }
     let edge=abs(v.uv.x*2.-1.);
     let across=1.-smoothstep(.15,1.+du,edge);
     let taper=pow(max(0.,sin(3.14159265359*v.uv.y)),1.4);
     let bead=.80+.20*sin(v.uv.y*18.);
-    return vec4<f32>(v.tint,v.alpha*across*taper*bead);
+    return vec4<f32>(rain_swatch(v.tint),v.alpha*across*taper*bead);
 }

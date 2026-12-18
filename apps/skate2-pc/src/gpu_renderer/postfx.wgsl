@@ -19,9 +19,14 @@ struct Vertex { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f3
     return Vertex(vec4(x*2.-1.,1.-y*2.,0.,1.),vec2(x,y));
 }
 fn sample_at(uv: vec2<f32>) -> vec4<f32> { return textureSampleLevel(source,linear_clamp,uv,0.); }
-@fragment fn inspect(v: Vertex) -> @location(0) vec4<f32> { return vec4(sample_at(v.uv).rgb,1.); }
+@fragment fn inspect(v: Vertex) -> @location(0) vec4<f32> { return vec4(sqrt(max(sample_at(v.uv).rgb,vec3(0.))),1.); }
 fn matrix(value: vec4<f32>) -> vec3<f32> {
     return vec3(dot(p.v[10],value),dot(p.v[11],value),dot(p.v[12],value));
+}
+// The CPU meter remains normalized. RGB can exceed diffuse white in
+// the FP16 bloom chain. Bound extreme flashes before the weighted taps.
+fn bloom_light(value: vec4<f32>) -> vec4<f32> {
+    return clamp(value, vec4(0.), vec4(16.,16.,16.,1.));
 }
 fn skate1_bloom_sample(uv: vec2<f32>) -> vec4<f32> {
     let colour = sample_at(uv);
@@ -29,7 +34,7 @@ fn skate1_bloom_sample(uv: vec2<f32>) -> vec4<f32> {
     let pixel = clamp(vec2<i32>(uv * vec2<f32>(dims)), vec2<i32>(0), dims - vec2<i32>(1));
     // The stock skater writes coverage rather than brightness to alpha.
     let skater = textureLoad(stencil, pixel, 0).x == 255u;
-    let brightness = clamp(dot(colour.rgb, vec3<f32>(0.3, 0.6, 0.1)) / 8.0, 0.0, 1.0);
+    let brightness = clamp(dot(sqrt(max(colour.rgb,vec3(0.))), vec3<f32>(0.3, 0.6, 0.1)) / 8.0, 0.0, 1.0);
     return vec4<f32>(colour.rgb, select(colour.a, brightness, skater));
 }
 
@@ -44,23 +49,22 @@ fn skate1_bloom_sample(uv: vec2<f32>) -> vec4<f32> {
         let average = sum * 0.25;
         let threshold = p.v[25].x;
         let bloom = clamp((average.a - threshold) / (1.0000001 - threshold), 0.0, 1.0);
-        let luminance = dot(sum.rgb, vec3<f32>(0.0375, 0.0625, 0.025));
-        return clamp(vec4<f32>(average.rgb * bloom, (sum.a * 0.5 + 1.0) * luminance),
-            vec4<f32>(0.0), vec4<f32>(1.0));
+        let luminance = dot(4.*sqrt(max(average.rgb,vec3(0.))), vec3<f32>(0.0375, 0.0625, 0.025));
+        return bloom_light(vec4<f32>(average.rgb * bloom, (sum.a * 0.5 + 1.0) * luminance));
     }
     let a=sample_at(uv+vec2(-d.x,-d.y)).rgb;
     let b=sample_at(uv+vec2(d.x,-d.y)).rgb;
     let c=sample_at(uv+vec2(-d.x,d.y)).rgb;
     let e=sample_at(uv+d).rgb;
-    let avg=(e*e+c*c+b*b+a*a)*0.25;
+    let avg=(e+c+b+a)*0.25;
     let alpha=clamp(dot(clamp(avg,vec3(0.),vec3(1.)),vec3(0.3,0.4,0.3)),0.,1.);
-    let colour=clamp((avg-p.v[9].w)*p.v[9].z,vec3(0.),vec3(1.))+p.v[9].x;
-    return vec4(clamp(matrix(vec4(colour,1.)),vec3(0.),vec3(1.)),alpha);
+    let colour=max((avg-p.v[9].w)*p.v[9].z,vec3(0.))+p.v[9].x;
+    return bloom_light(vec4(matrix(vec4(colour,1.)),alpha));
 }
 @fragment fn downsample(v: Vertex) -> @location(0) vec4<f32> {
     let d=p.v[24].xy;
-    return clamp((sample_at(v.uv-d)+sample_at(v.uv+vec2(d.x,-d.y))+
-        sample_at(v.uv+vec2(-d.x,d.y))+sample_at(v.uv+d))*0.25,vec4(0.),vec4(1.));
+    return bloom_light((sample_at(v.uv-d)+sample_at(v.uv+vec2(d.x,-d.y))+
+        sample_at(v.uv+vec2(-d.x,d.y))+sample_at(v.uv+d))*0.25);
 }
 fn blur(uv:vec2<f32>,direction:vec2<f32>) -> vec4<f32> {
     var value=sample_at(uv+direction*p.v[7].x)*p.v[7].z;
@@ -79,7 +83,7 @@ fn blur(uv:vec2<f32>,direction:vec2<f32>) -> vec4<f32> {
     if p.v[25].w != 0.0 {
         let fine = blur(v.uv, vec2(0.0, 1.0));
         let broad = textureSampleLevel(low, linear_clamp, v.uv, 0.0);
-        return clamp(fine * p.v[25].x + broad * p.v[25].y, vec4(0.0), vec4(1.0));
+        return bloom_light(fine * p.v[25].x + broad * p.v[25].y);
     }
     let radial=p.v[14].w;
     let quad_uv=v.uv+p.v[24].zw;
@@ -90,7 +94,7 @@ fn blur(uv:vec2<f32>,direction:vec2<f32>) -> vec4<f32> {
     let b=textureSampleLevel(low,linear_clamp,quad_uv,0.).rgb;
     let edge=max(abs(quad_uv*2.-1.)-0.6,vec2(0.));
     let alpha=1.-clamp(length(edge)*5.-1.,0.,1.);
-    return vec4(clamp(a*((1.+radial)*p.v[13].x)+b*p.v[13].y,vec3(0.),vec3(1.)),alpha);
+    return bloom_light(vec4(a*((1.+radial)*p.v[13].x)+b*p.v[13].y,alpha));
 }
 @fragment fn bloom_copy(v:Vertex) -> @location(0) vec4<f32> {
     // Preserve the untransformed base sample from native 82130038 slots8/33,
@@ -154,19 +158,31 @@ fn skate1_vignette(uv: vec2<f32>, grade: vec4<f32>) -> vec4<f32> {
         let grunge_uv = (skate1_lens_uv(uv) - vec2(0.5)) * cover + vec2(0.5);
         grunge = textureSampleLevel(city_grunge, linear_clamp, grunge_uv, 0.0).rgb;
     }
-    return vec4(grade.rgb * (vec3(1.0) - clamp(edge * grunge, vec3(0.0), vec3(1.0))), grade.a);
+    let falloff = vec3(1.) - saturate(edge * grunge);
+    return vec4(grade.rgb * falloff * falloff, grade.a);
 }
 
-@fragment fn grade(v:Vertex) -> @location(0) vec4<f32> {
-    let lens_uv=skate1_lens_uv(v.uv);
-    let bloom=textureSampleLevel(low,linear_clamp,lens_uv,0.).rgb;
-    let value=matrix(vec4(skate1_lens(lens_uv)*p.v[15].x+bloom,1.)) * skate1_radial_vignette(v.uv);
+// The LUT lattice is addressed in native gamma-2 coordinates, but its
+// texels and interpolation are linear. The final lens expects gamma-2.
+fn display_rgb(light:vec3<f32>) -> vec3<f32> {
+    return sqrt(max(light,vec3(0.)));
+}
+fn lookup_grade(linear:vec3<f32>) -> vec4<f32> {
+    let value=display_rgb(linear);
     let uv=vec3(value.g*0.96875+0.015625,-value.r*0.96875+0.984375,value.b*0.96875+0.015625);
-    let graded = skate1_vignette(v.uv, textureSampleLevel(cube,linear_clamp,uv,0.));
-    // The LUT stops at 1. Keep the excess in the graded target's unused
-    // alpha, preserving the original RGB for SDR capture and video screens.
-    let peak = max(value.r, max(value.g, value.b));
-    return vec4(graded.rgb, 1. + smoothstep(1., 2., peak));
+    return textureSampleLevel(cube,linear_clamp,uv,0.);
+}
+fn lit_scene(light:vec3<f32>, gain:f32, uv:vec2<f32>) -> vec4<f32> {
+    let bloom=textureSampleLevel(low,linear_clamp,uv,0.).rgb;
+    return vec4(light*(gain*gain)+bloom,1.);
+}
+@fragment fn grade(v:Vertex) -> @location(0) vec4<f32> {
+    let uv=skate1_lens_uv(v.uv);
+    let radial=skate1_radial_vignette(v.uv);
+    let value=matrix(lit_scene(skate1_lens(uv),p.v[15].x,uv)) * (radial*radial);
+    let graded=skate1_vignette(v.uv,lookup_grade(value));
+    let peak = sqrt(max(0., max(value.r, max(value.g, value.b))));
+    return vec4(display_rgb(graded.rgb), 1. + smoothstep(1., 2., peak));
 }
 // ICE ApplyVisualFX82847610 (visualFX_PS8212e570) writes the near/far colour
 // transform into an A8R8G8B8 intermediate before ApplyUber828334d8 samples
@@ -176,8 +192,7 @@ fn skate1_vignette(uv: vec2<f32>, grade: vec4<f32>) -> vec4<f32> {
 // the characters take the grade too. The blur amount it leaves in alpha
 // feeds the unported DOF.
 @fragment fn visual(v:Vertex) -> @location(0) vec4<f32> {
-    let bloom=textureSampleLevel(low,linear_clamp,v.uv,0.).rgb;
-    let colour=vec4(sample_at(v.uv).rgb*1.41412354+bloom,1.);
+    let colour=lit_scene(sample_at(v.uv).rgb,1.41412354,v.uv);
     let d=textureLoad(depth,vec2<i32>(v.position.xy),0);
     let z=p.v[31].x/(d-p.v[31].y);
     let w=clamp(z*p.v[30].xy+p.v[30].zw,vec2(0.),vec2(1.));
@@ -195,26 +210,23 @@ fn skate1_vignette(uv: vec2<f32>, grade: vec4<f32>) -> vec4<f32> {
 @fragment fn cinematic_grade(v:Vertex) -> @location(0) vec4<f32> {
     let screen_uv=vec2(v.uv.x,fract(v.uv.y+p.v[26].x));
     let value=sample_at(screen_uv);
-    let uv=vec3(value.g*0.96875+0.015625,-value.r*0.96875+0.984375,value.b*0.96875+0.015625);
-    var graded=textureSampleLevel(cube,linear_clamp,uv,0.);
+    var graded=lookup_grade(value.rgb);
     // uberPostFX_PS 8212dc28 slots 11..18: xray.Texture modulation,
     // then the stencil byte restores the pre-cube character colour.
     let xray=textureSampleLevel(overlay,linear_clamp,screen_uv,0.);
     let size=textureDimensions(stencil);
     let pixel=clamp(vec2<i32>(screen_uv*vec2<f32>(size)),vec2(0),vec2<i32>(size)-1);
     let s=f32(textureLoad(stencil,pixel,0).x)/255.;
-    graded*=vec4(1.)+p.v[32].x*(2.*xray-vec4(1.));
+    let modulation=vec4(1.)+p.v[32].x*(2.*xray-vec4(1.));
+    graded*=vec4(modulation.rgb*modulation.rgb,modulation.a);
     graded+=(value-graded)*(s*p.v[32].x)*(1.-p.v[32].z);
-    return graded*p.v[25];
+    return vec4(display_rgb(graded.rgb),graded.a)*p.v[25];
 }
 
 // Original stereo_uberPostFX_PS8212e1a8: right scene *1.41 + bloom,
 // near matrix, cube (G,-R,B); replace red with main2's left VisualFX red.
 @fragment fn stereo_grade(v:Vertex) -> @location(0) vec4<f32> {
-    let bloom=textureSampleLevel(low,linear_clamp,v.uv,0.).rgb;
-    let value=matrix(vec4(sample_at(v.uv).rgb*1.41+bloom,1.));
-    let uv=vec3(value.g*0.96875+0.015625,-value.r*0.96875+0.984375,value.b*0.96875+0.015625);
-    let right=textureSampleLevel(cube,linear_clamp,uv,0.);
+    let right=lookup_grade(matrix(lit_scene(sample_at(v.uv).rgb,1.41,v.uv)));
     let left=textureSampleLevel(left_eye,linear_clamp,v.uv,0.);
-    return vec4(left.r,right.gba);
+    return vec4(display_rgb(vec3(left.r,right.gb)),right.a);
 }

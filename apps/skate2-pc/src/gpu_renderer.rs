@@ -1769,9 +1769,10 @@ impl GpuRenderer {
         if let Some(profile) = &self.gpu_profile {
             profile.stamp(&mut encoder, 3);
         }
+        let dynamic = map_view.is_some_and(|map| map.outdoors())
+            && crate::weather::visible() && crate::weather::hour().is_some();
         // No temporal feedback between stereo eyes, menu previews or split screens.
-        if matches!(pip, PipPass::None) && eye.is_none() && map_view.is_some_and(|m| m.outdoors())
-            && crate::weather::visible() && crate::weather::hour().is_some()
+        if matches!(pip, PipPass::None) && eye.is_none() && dynamic
             && scene.final_blit.is_some() {
             self.reflections.record(&self.device, &mut encoder, scene_view,
                 &self.depth_sample, &self.camera);
@@ -1783,15 +1784,17 @@ impl GpuRenderer {
             // eventual grade output first, then encode into the grade input.
             // Without it, reverse that direction for the final lens pass.
             let postfx = settings.postfx && scene.postfx.is_some();
-            let destination = self.final_pass.as_ref().expect("initialized final pass").scene_view(postfx);
-            self.scene_encode.record(&self.device, &mut encoder, scene_view, destination, false);
-            // PC weather composes over the scene before the native bloom and grading.
+            let pass = self.final_pass.as_mut().expect("initialized final pass");
+            // Composite weather into the same radiance target used by the
+            // map workers. Apply the shared curve only after all layers mix.
             if let Some(map)=map_view && let Some(frame)=map.weather_frame(eye) {
-                self.final_pass.as_mut().expect("initialized final pass").record_weather(&self.device,&self.queue,&mut encoder,map,frame,postfx)?;
+                pass.record_weather(&self.device,&self.queue,&mut encoder,map,frame,!postfx)?;
+            } else {
+                pass.release_weather();
             }
-            if crate::weather::current() == crate::weather::Mode::Vanilla {
-                self.final_pass.as_mut().expect("initialized final pass").release_weather();
-            }
+            let output = if postfx {linear_scene::Output::PostFx} else {linear_scene::Output::Ungraded};
+            self.scene_encode.record(&self.device, &mut encoder, pass.scene_view(!postfx),
+                pass.scene_view(postfx), output, dynamic);
             if let Some((assets,frame))=scene.postfx.as_ref().filter(|_| settings.postfx) {
                 self.final_pass.as_mut().expect("initialized final pass").record_postfx(&self.device,&self.queue,&mut encoder,assets,frame,scene.deck_ao.as_ref(),eye,self.lighting_preview.get())?;
             } else if let (Some((assets,frame)),Some(deck_ao),None)=(scene.postfx.as_ref(),scene.deck_ao.as_ref(),eye) {
@@ -1848,7 +1851,7 @@ impl GpuRenderer {
             }
             }
         } else {
-            self.scene_encode.record(&self.device, &mut encoder, scene_view, view, true);
+            self.scene_encode.record(&self.device, &mut encoder, scene_view, view, linear_scene::Output::Startup, dynamic);
         }
         if !eye.is_some_and(|e|e.field==0) {
         if let Some((buffer, stride, true)) = capture {
@@ -1905,7 +1908,7 @@ impl GpuRenderer {
         // notices stay under it) and under the front end's fade. The game shows none while a menu
         // is up.
         if let PipPass::Show(targets, layout) = pip {
-            self.pip_composite.draw(&self.queue, &mut encoder, view, targets, layout);
+            self.pip_composite.draw(&self.queue, &mut encoder, view, targets, layout, dynamic);
         }
         // FrontEndManager::RenderBackground82630dc0 covers the scene and APT.
         if let Some(fade) = &scene.frontend_fade { self.marker_ui.draw(&mut encoder, view, fade); }
@@ -2406,7 +2409,7 @@ const SCENE_CLEAR: wgpu::Color = wgpu::Color {
 };
 
 /// Map workers and the main draw must select the same FP16 attachment.
-/// The linear source must be distinct from the subsequent gamma-2 destination.
+/// The radiance source must be distinct from the material tone destination.
 fn scene_color<'a>(
     final_pass: Option<&'a final_pass::FinalPass>,
     scene: &GpuScene,
