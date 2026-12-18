@@ -190,8 +190,8 @@ pub(crate) fn fov(clip_from_world: &[f32; 16], right: [f32; 3], up: [f32; 3]) ->
 }
 
 pub(super) struct DeckAo {
-    /// Into the scene's format, then into the visual FX pass's 8-bit target.
-    pipelines: [(wgpu::TextureFormat, wgpu::RenderPipeline); 2],
+    /// The scene and cinematic intermediate now share one format.
+    pipeline: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
     uniform: wgpu::Buffer,
     corners: wgpu::Buffer,
@@ -205,7 +205,7 @@ pub(super) struct DeckAo {
 
 impl DeckAo {
     /// `multisampled`: the scene's depth and stencil are multisampled; every sample is shaded.
-    pub(super) fn new(device: &wgpu::Device, formats: [wgpu::TextureFormat; 2], depth: &wgpu::TextureView, stencil: &wgpu::TextureView, multisampled: bool) -> Self {
+    pub(super) fn new(device: &wgpu::Device, format: wgpu::TextureFormat, depth: &wgpu::TextureView, stencil: &wgpu::TextureView, multisampled: bool) -> Self {
         use wgpu::util::DeviceExt;
         let texture = |binding: u32, sample_type: wgpu::TextureSampleType| wgpu::BindGroupLayoutEntry {
             binding,
@@ -243,7 +243,7 @@ impl DeckAo {
         };
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("deckao_PS"), source: wgpu::ShaderSource::Wgsl(source) });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("RenderAOBoxes"), bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
-        let pipeline = |format: wgpu::TextureFormat| {
+        let pipeline = {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 cache: None,
                 label: Some("RenderAOBoxes"),
@@ -280,7 +280,7 @@ impl DeckAo {
         let corners: Vec<u8> = CORNERS.iter().flatten().flat_map(|lane| lane.to_ne_bytes()).collect();
         let triangles: Vec<u8> = TRIANGLES.iter().flat_map(|index| index.to_ne_bytes()).collect();
         Self {
-            pipelines: formats.map(|format| (format, pipeline(format))),
+            pipeline,
             layout,
             uniform: device.create_buffer(&wgpu::BufferDescriptor { label: Some("RenderAOBoxes"), size: SLOT * BOXES as u64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }),
             corners: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("AABBVertex"), contents: &corners, usage: wgpu::BufferUsages::VERTEX }),
@@ -311,13 +311,11 @@ impl DeckAo {
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::TextureView,
-        format: wgpu::TextureFormat,
         frame: &DeckAoFrame,
         params: [f32; 4],
         bloom: f32,
         dof: [f32; 2],
     ) {
-        let Some((_, pipeline)) = self.pipelines.iter().find(|(candidate, _)| *candidate == format) else { return };
         if frame.boxes.is_empty() {
             return;
         }
@@ -360,7 +358,7 @@ impl DeckAo {
             timestamp_writes: None,
             multiview_mask: None,
         });
-        pass.set_pipeline(pipeline);
+        pass.set_pipeline(&self.pipeline);
         pass.set_vertex_buffer(0, self.corners.slice(..));
         pass.set_index_buffer(self.triangles.slice(..), wgpu::IndexFormat::Uint16);
         for slot in 0..boxes.len() {

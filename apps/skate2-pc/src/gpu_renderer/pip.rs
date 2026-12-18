@@ -247,7 +247,7 @@ impl Composite {
             layout,
             sampler,
             rect,
-            format,
+            format: super::SCENE_FORMAT,
         }
     }
 

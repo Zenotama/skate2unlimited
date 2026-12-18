@@ -29,12 +29,17 @@ fn gpu_native_cube_channels_and_bloom_composition() {
         format: wgpu::TextureFormat::Stencil8, usage: wgpu::TextureUsages::TEXTURE_BINDING, view_formats: &[],
     }).create_view(&Default::default());
     let overlay = Target::new(&device,64,32,wgpu::TextureFormat::Rgba8Unorm);
-    let mut post = PostFx::new(&device, wgpu::TextureFormat::Rgba8Unorm, 64, 32, &depth, &stencil, &overlay.view, false);
+    let format = super::super::SCENE_FORMAT;
+    let mut post = PostFx::new(&device, format, 64, 32, &depth, &stencil, &overlay.view, false);
     if let Some(error) = pollster::block_on(error_scope.pop()) {
         panic!("{error}");
     }
     let mut error_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-    let output = Target::new(&device, 64, 32, wgpu::TextureFormat::Rgba8Unorm);
+    let output = Target::new(&device, 64, 32, format);
+    let capture = Target::new(&device, 64, 32, wgpu::TextureFormat::Rgba8Unorm);
+    let blit = wgpu::util::TextureBlitter::new(&device, capture.texture.format());
+    assert_eq!(post.targets[4].texture.format(), wgpu::TextureFormat::Rgba8Unorm);
+    assert_eq!(post.targets[8].texture.format(), wgpu::TextureFormat::Rgba16Float);
     let mut neutral = Vec::new();
     for z in 0..32 {
         for y in 0..32 {
@@ -60,15 +65,20 @@ fn gpu_native_cube_channels_and_bloom_composition() {
         watermark_position: [0.;2],
         deck_ao: [0.; 4],
     };
-    for (cinematic, bloom, expected) in [
-        (false, [1., 0., 0., 0., 0.], [72i32, 144, 216]),
-        (true, [1., 0., 0., 0., 0.], [72, 144, 216]),
-        // Uniform input: extraction rounds to [5,36,88]; medium blur
-        // gives [2,18,44], fine + medium gives [3,27,66]. The original
-        // 1.41 composition then gives ~[75,171,255] before LUT byte error.
-        // Positive bloom must brighten red/green and saturate blue only.
-        (false, [0.02, 0., 0., 0.5, 0.25], [75, 171, 255]),
-        (true, [0.02, 0., 0., 0.5, 0.25], [75, 171, 255]),
+    for (cinematic, red, white_fade, bloom, expected) in [
+        (false, 0.2, 0., [1., 0., 0., 0., 0.], [72i32, 144, 216]),
+        (true, 0.2, 0., [1., 0., 0., 0., 0.], [72, 144, 216]),
+        // Uniform input: preserve the SDR result within LUT byte error
+        // when the scene, bloom and grade use floating-point attachments.
+        // Before GLARE, fine + medium adds about [3,27,66] to [72,144,216].
+        // Normal PC glare scales by 0.65. A full white fade keeps all of it.
+        (false, 0.2, 0., [0.02, 0., 0., 0.5, 0.25], [74, 162, 255]),
+        (true, 0.2, 0., [0.02, 0., 0., 0.5, 0.25], [74, 162, 255]),
+        (false, 0.2, 1., [0.02, 0., 0., 0.5, 0.25], [75, 171, 255]),
+        (true, 0.2, 1., [0.02, 0., 0., 0.5, 0.25], [75, 171, 255]),
+        // Red exceeds the LUT domain. The SDR output stays saturated,
+        // while the graded light buffer carries the excess separately.
+        (false, 1.25, 0., [1., 0., 0., 0., 0.], [255, 144, 216]),
     ] {
         let frame = Frame {
             bloom,
@@ -91,7 +101,7 @@ fn gpu_native_cube_channels_and_bloom_composition() {
             }),
             fe_online_menu: false,
             luminance_scale: 1.0, city: None, lighting: None,
-            white_fade: 0.0,
+            white_fade,
         };
         let mut encoder = device.create_command_encoder(&Default::default());
         {
@@ -104,8 +114,8 @@ fn gpu_native_cube_channels_and_bloom_composition() {
                     resolve_target: None,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: 0.2,
-                            g: 0.4,
+                            r: red,
+                            g: if red > 1. { 0.401 } else { 0.4 },
                             b: 0.6,
                             a: 1.,
                         }),
@@ -117,16 +127,17 @@ fn gpu_native_cube_channels_and_bloom_composition() {
                 occlusion_query_set: None,
             });
         }
-        post.record(&device, &queue, &mut encoder, &output.view, wgpu::TextureFormat::Rgba8Unorm, &assets, &frame, None, None, false)
+        post.record(&device, &queue, &mut encoder, &output.view, &assets, &frame, None, None, false)
             .unwrap();
         let read = device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
-            size: 256 * 32,
+            size: 256 * 33,
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
+        blit.copy(&device, &mut encoder, &output.view, &capture.view);
         encoder.copy_texture_to_buffer(
-            output.texture.as_image_copy(),
+            capture.texture.as_image_copy(),
             wgpu::TexelCopyBufferInfo {
                 buffer: &read,
                 layout: wgpu::TexelCopyBufferLayout {
@@ -135,8 +146,18 @@ fn gpu_native_cube_channels_and_bloom_composition() {
                     rows_per_image: Some(32),
                 },
             },
-            output.texture.size(),
+            capture.texture.size(),
         );
+        for (offset, src) in [(0, &post.scene.texture), (8, &output.texture)] {
+            encoder.copy_texture_to_buffer(
+                src.as_image_copy(),
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &read,
+                    layout: wgpu::TexelCopyBufferLayout { offset: 256 * 32 + offset, ..Default::default() },
+                },
+                wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+            );
+        }
         queue.submit(Some(encoder.finish()));
         post.after_submit();
         read.slice(..)
@@ -147,7 +168,17 @@ fn gpu_native_cube_channels_and_bloom_composition() {
         }
         error_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let pixels = read.slice(..).get_mapped_range().unwrap();
-        for pixel in pixels.chunks_exact(4) {
+        let (sdr, fp16) = pixels.split_at(256 * 32);
+        let half = |i: usize| u16::from_le_bytes([fp16[i], fp16[i + 1]]);
+        if red > 1. {
+            // 0.401 is between adjacent byte values. Allow half-float rounding.
+            assert!((0x366a..=0x366b).contains(&half(2)));
+            assert_eq!(half(0), 0x3d00); // red 1.25
+            assert!((0x3e00..=0x4000).contains(&half(14))); // excess above 1.5
+        } else if !cinematic && bloom[0] > 0.99 {
+            assert_eq!(half(14), 0x3c00); // no excess
+        }
+        for pixel in sdr.chunks_exact(4) {
             for (actual, expected) in pixel[..3].iter().zip(expected) {
                 assert!(
                     (*actual as i32 - expected).abs() <= 2,
@@ -179,7 +210,7 @@ fn gpu_native_cube_channels_and_bloom_composition() {
     let mut first = None;
     for _ in 0..4 {
         let mut encoder = device.create_command_encoder(&Default::default());
-        post.record(&device, &queue, &mut encoder, &output.view, wgpu::TextureFormat::Rgba8Unorm, &assets, &frame, None, None, false).unwrap();
+        post.record(&device, &queue, &mut encoder, &output.view, &assets, &frame, None, None, false).unwrap();
         queue.submit(Some(encoder.finish()));
         post.after_submit();
         device.poll(wgpu::PollType::wait_indefinitely()).unwrap();

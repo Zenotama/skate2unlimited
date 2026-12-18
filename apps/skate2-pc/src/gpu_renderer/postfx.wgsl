@@ -94,7 +94,7 @@ fn blur(uv:vec2<f32>,direction:vec2<f32>) -> vec4<f32> {
 }
 @fragment fn bloom_copy(v:Vertex) -> @location(0) vec4<f32> {
     // Preserve the untransformed base sample from native 82130038 slots8/33,
-    // including its sampling phase and UNORM intermediate. Removing only the
+    // including its sampling phase. Removing only the
     // reflection contribution keeps the normal sign/light bloom path intact.
     // PC port: the glow's scale (`GLARE` in postfx.rs).
     let base=sample_at(v.uv+p.v[24].zw);
@@ -162,7 +162,11 @@ fn skate1_vignette(uv: vec2<f32>, grade: vec4<f32>) -> vec4<f32> {
     let bloom=textureSampleLevel(low,linear_clamp,lens_uv,0.).rgb;
     let value=matrix(vec4(skate1_lens(lens_uv)*p.v[15].x+bloom,1.)) * skate1_radial_vignette(v.uv);
     let uv=vec3(value.g*0.96875+0.015625,-value.r*0.96875+0.984375,value.b*0.96875+0.015625);
-    return skate1_vignette(v.uv, textureSampleLevel(cube,linear_clamp,uv,0.));
+    let graded = skate1_vignette(v.uv, textureSampleLevel(cube,linear_clamp,uv,0.));
+    // The LUT stops at 1. Keep the excess in the graded target's unused
+    // alpha, preserving the original RGB for SDR capture and video screens.
+    let peak = max(value.r, max(value.g, value.b));
+    return vec4(graded.rgb, 1. + smoothstep(1., 2., peak));
 }
 // ICE ApplyVisualFX82847610 (visualFX_PS8212e570) writes the near/far colour
 // transform into an A8R8G8B8 intermediate before ApplyUber828334d8 samples

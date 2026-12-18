@@ -179,12 +179,12 @@ impl PostFx {
         .into_iter()
         .enumerate()
         .map(|(index, (w, h))| {
-            // The CPU meter reads target 4 as bytes. Target 8 is also bound
-            // by the cinematic AO pass. Keep their native format contracts.
-            let precision = if matches!(index, 4 | 8) {
-                wgpu::TextureFormat::Rgba8Unorm
-            } else {
-                wgpu::TextureFormat::Rgba16Float
+            // Only the 32x16 CPU exposure readback needs packed bytes.
+            // Cinematic and stereo share the scene format and deck AO pipeline.
+            let precision = match index {
+                4 => wgpu::TextureFormat::Rgba8Unorm,
+                8 => format,
+                _ => wgpu::TextureFormat::Rgba16Float,
             };
             Target::new(device, w, h, precision)
         })
@@ -385,8 +385,6 @@ impl PostFx {
                     targets: &[Some(wgpu::ColorTargetState {
                         format: if let Some(&index) = destinations.get(stages.len()) {
                             targets[index].texture.format()
-                        } else if name == "visual" {
-                            targets[8].texture.format()
                         } else {
                             format
                         },
@@ -415,7 +413,7 @@ impl PostFx {
             state: Arc::new(AtomicU8::new(0)),
             frame: 0,
         });
-        let deck_ao = super::deck_ao::DeckAo::new(device, [format, wgpu::TextureFormat::Rgba8Unorm], depth, stencil, multisampled);
+        let deck_ao = super::deck_ao::DeckAo::new(device, format, depth, stencil, multisampled);
         Self {
             deck_ao,
             scene,
@@ -550,7 +548,6 @@ impl PostFx {
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         output: &wgpu::TextureView,
-        format: wgpu::TextureFormat,
         assets: &Assets,
         frame: &Frame,
         deck_ao: &super::deck_ao::DeckAoFrame,
@@ -558,7 +555,7 @@ impl PostFx {
         let Some([near_plane, far_plane]) = frame.camera_planes else { return };
         let depth = far_plane - near_plane;
         let dof = [-(far_plane * near_plane / depth), far_plane / depth];
-        self.deck_ao.record(device, queue, encoder, output, format, deck_ao, assets.deck_ao, 0.0, dof);
+        self.deck_ao.record(device, queue, encoder, output, deck_ao, assets.deck_ao, 0.0, dof);
     }
 
     #[expect(clippy::too_many_arguments, reason = "the frame's PostFX inputs")]
@@ -568,7 +565,6 @@ impl PostFx {
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         output: &wgpu::TextureView,
-        format: wgpu::TextureFormat,
         assets: &Assets,
         frame: &Frame,
         deck_ao: Option<&super::deck_ao::DeckAoFrame>,
@@ -849,14 +845,14 @@ impl PostFx {
             if eye.field==0 {
                 self.stages[11].record(queue,encoder,&self.targets[8].view,&c);
                 if let Some(boxes) = boxes {
-                    self.deck_ao.record(device, queue, encoder, &self.targets[8].view, wgpu::TextureFormat::Rgba8Unorm, boxes, assets.deck_ao, bloom, dof);
+                    self.deck_ao.record(device, queue, encoder, &self.targets[8].view, boxes, assets.deck_ao, bloom, dof);
                 }
             }
             else {
                 c[15][0]=1.41;
                 self.stages[15].record(queue,encoder,output,&c);
                 if let Some(boxes) = boxes {
-                    self.deck_ao.record(device, queue, encoder, output, format, boxes, assets.deck_ao, bloom, dof);
+                    self.deck_ao.record(device, queue, encoder, output, boxes, assets.deck_ao, bloom, dof);
                 }
             }
         } else if frame.cinematic {
@@ -865,13 +861,13 @@ impl PostFx {
             }
             self.stages[11].record(queue, encoder, &self.targets[8].view, &c);
             if let Some(boxes) = boxes {
-                self.deck_ao.record(device, queue, encoder, &self.targets[8].view, wgpu::TextureFormat::Rgba8Unorm, boxes, assets.deck_ao, bloom, dof);
+                self.deck_ao.record(device, queue, encoder, &self.targets[8].view, boxes, assets.deck_ao, bloom, dof);
             }
             self.stages[12].record(queue, encoder, output, &c);
         } else {
             self.stages[10].record(queue, encoder, output, &c);
             if let Some(boxes) = boxes {
-                self.deck_ao.record(device, queue, encoder, output, format, boxes, assets.deck_ao, bloom, dof);
+                self.deck_ao.record(device, queue, encoder, output, boxes, assets.deck_ao, bloom, dof);
             }
         }
         if self.diagnostic_view != 0 && !eye.is_some_and(|e|e.field==0) {

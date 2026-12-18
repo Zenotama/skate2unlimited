@@ -153,7 +153,7 @@ impl FinalPass {
         }
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("original final-blit constants"),
-            size: 13 * 16,
+            size: 14 * 16,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -286,6 +286,9 @@ impl FinalPass {
             texture.size(),
         );
         let noise_texture = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        // The pipeline above writes the capture surface. Its inputs and all
+        // passes feeding them share the floating-point world format.
+        let format = super::SCENE_FORMAT;
         let scene_texture = scene_target(device, format, width, height);
         let scene = scene_texture.create_view(&wgpu::TextureViewDescriptor::default());
         let main_source = main_target.source(device, &scene, width, height);
@@ -383,13 +386,13 @@ impl FinalPass {
         encoder:&mut wgpu::CommandEncoder,assets:&crate::render_postfx::Assets,frame:&crate::render_postfx::Frame,
         deck_ao:Option<&super::deck_ao::DeckAoFrame>,eye:Option<&super::stereoscopy::Eye>,
         lighting_preview:bool)->RenderResult<()> {
-        self.postfx.record(device,queue,encoder,&self.scene,self.format,assets,frame,deck_ao,eye,lighting_preview)
+        self.postfx.record(device,queue,encoder,&self.scene,assets,frame,deck_ao,eye,lighting_preview)
     }
 
     /// `RenderAOBoxes` on the scene a frame drew without PostFX.
     pub(super) fn record_deck_ao(&mut self,device:&wgpu::Device,queue:&wgpu::Queue,encoder:&mut wgpu::CommandEncoder,
         assets:&crate::render_postfx::Assets,frame:&crate::render_postfx::Frame,deck_ao:&super::deck_ao::DeckAoFrame) {
-        self.postfx.record_deck_ao(device,queue,encoder,&self.scene,self.format,assets,frame,deck_ao);
+        self.postfx.record_deck_ao(device,queue,encoder,&self.scene,assets,frame,deck_ao);
     }
 
     /// One call for each submitted scene frame; phase/RNG advance only when
@@ -410,6 +413,7 @@ impl FinalPass {
         projection: [f32; 4],
         sun_screen: [f32; 4],
         hdr: bool,
+        graded: bool,
         light: Option<&wgpu::TextureView>,
     ) -> RenderResult<()> {
         let noise = self.noise.frame(boundary, white_noise, paused)?;
@@ -437,6 +441,7 @@ impl FinalPass {
             uv_transform,
             [parameters.brightness, if parameters.supersample { 1.0 } else { 0.0 }, rain_desaturation(), hour.map_or(0.,|h|1.+h)],
             projection, grade[0], grade[1], grade[2], sun_screen,
+            [f32::from(hdr && graded), 0., 0., 0.],
         ];
         let bytes: Vec<u8> = values
             .into_iter()
@@ -474,7 +479,7 @@ impl FinalPass {
     }
 }
 
-fn scene_target(
+pub(super) fn scene_target(
     device: &wgpu::Device,
     format: wgpu::TextureFormat,
     width: u32,

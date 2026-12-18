@@ -102,7 +102,7 @@ impl Pipeline {
                 module: &shader,
                 entry_point: if world { Some("fs_world") } else { Some("fs") },
                 targets: &[Some(wgpu::ColorTargetState {
-                    format,
+                    format: if world { super::SCENE_FORMAT } else { format },
                     blend: Some(wgpu::BlendState {
                         color: wgpu::BlendComponent {
                             src_factor: wgpu::BlendFactor::SrcAlpha,

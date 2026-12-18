@@ -2231,11 +2231,14 @@ fn compute_fog_factor(position: vec3<f32>) -> vec4<f32> {
 // postfx_functions.fxh:51 tonemap.
 fn tonemap(x: vec4<f32>) -> vec4<f32> {
     if dynamic_enabled() {
-        // Preserve HDR ratios through the material pass before the UNORM
-        // scene target. The fourth lane carries native alpha, never radiance.
+        // Preserve the existing response up to the glare knee. Above it,
+        // relax compression smoothly for FP16 highlights. The asymptote
+        // bounds glare and all colour channels share a single gain.
         let c=max(x.rgb,vec3<f32>(0.));
         let peak=max(c.x,max(c.y,c.z));
-        let compressed=c/(1.+.88*peak);
+        let excess=max(peak-4.,0.);
+        let knee=min(peak,4.)+excess/(1.+.125*excess);
+        let compressed=c/(1.+.88*knee+.25*(peak-knee));
         let low=clamp(1.-x.a,0.,1.);
         return vec4<f32>(compressed,(max(x.a*.25+.75,1.)-low*low)*.5);
     }

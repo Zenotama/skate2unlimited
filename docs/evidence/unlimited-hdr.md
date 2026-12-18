@@ -44,12 +44,29 @@ Optional environment controls, set before launching the game
 
 ## Signal path
 
+The main world and character draws, particles, in-world markers, light glows,
+weather, MSAA colour and resolve, and the inputs and outputs of grading now
+use RGBA16Float. This also covers the cinematic and stereo intermediate and
+the corner camera. Pipeline sample counts are checked against the scene and
+depth formats. Startup and other frames without final-blit assets use a plain
+copy shader to convert to the display composite. Flat UI, movies, screenshots
+and the in-world video feed still have byte targets.
+
+Dynamic keeps the existing material response through a linear peak of 4.
+Above that, compression eases gradually to retain more separation between
+strong highlights. The same multiplier applies to all three channels.
+The normal Vanilla grade retains the pre-LUT peak as a smooth 1 to 2
+signal in FP16 alpha. The HDR resolve filters it with the scene colour and
+uses it only on bright graded pixels. The ungraded path ignores material
+alpha. This keeps the authored RGB cube and its SDR output independent of
+the highlight signal.
+
 The final lighting pass writes scene RGB and highlight energy to a separate
 FP16 attachment at display resolution. Dynamic keeps the intensity before its
 SDR shoulder. Vanilla uses a smooth highlight curve over its own baked and
 graded scene. Bloom extraction, fine/medium reduction, blur and combine now
-use FP16 in both SDR and HDR. The 32×16 CPU exposure readback and cinematic
-AO target remain byte-compatible.
+use FP16 in both SDR and HDR. Only the 32x16 CPU exposure readback target
+in the bloom chain keeps its packed RGBA8 layout.
 
 The SDR composite keeps ordinary RGB and uses alpha for HUD coverage. The
 display shader restores the higher precision scene in uncovered pixels,
@@ -61,9 +78,40 @@ the output to the selected peak and writes opaque linear scRGB. Windows maps 1.0
 The preview runs through the same display pass. Screenshot and media readback
 retain the existing opaque SDR image.
 
-Earlier rendering stages retain their native precision and gamut. Highlights
-already clipped there cannot be recovered. No panel calibration or HDR video
-encoding is implied.
+The source textures, baked lighting and authored colour cube keep their
+original encoding. Material tone curves, gamma-space blending and selected
+bloom clamps remain. The change cannot recover clipped original assets and
+does not implement a fully scene-linear renderer or HDR video encoding.
+
+At 3840x2160, replacing a full-size RGBA8 target costs about 31.6 MiB per
+sample before driver compression and alignment. Three single-sample scene
+targets plus 4x MSAA therefore add roughly 221 MiB at 100% render scale.
+Higher render scales multiply that cost by the square of the scale.
+
+## FP16 scene validation
+
+- Focused GPU tests checked that the scene retains 1.25 and 0.401 before
+  grading, and that pre-LUT energy survives a saturated red channel. The
+  SDR copy still clamps at white. Normal and cinematic grades passed with
+  the PC glare multiplier (0.65) and the full fade multiplier (1.0). The
+  prior test assumed full glare during normal play, and failed identically
+  on the previous release. The revised test covers both cases.
+- Deck AO, exposure math, cube layout, calibration bounds, HDR readback and
+  Naga validation of both depth variants passed. The optional original
+  neutral-cube file test was skipped. The full workspace suite was not run.
+- RTX 3060 Vulkan with scratch saves and companion mods. The 4K HDR path
+  completed Vanilla with and without PostFX, Dynamic day and night, a
+  custom calibration, a forced single-sample launch, and a live 1x to 2x
+  to 4x to 1x MSAA sequence. HDR off on the TV, Dynamic on a 3440x1440 SDR
+  display and Vanilla there at 125% scale retained BGRA8 presentation.
+  The calibration menu saved 190 nits and the next Dynamic launch loaded it.
+  All eleven runs completed. The scratch skater fell back to default hair
+  with this subset of mods on both the prior and current builds.
+- Against the prior calibration release, normalized mean absolute RGB
+  differences in the SDR captures were 0.18% for Vanilla, 0.16% without
+  PostFX, 0.14% for Dynamic night and 0.30% for Dynamic on the ultrawide.
+  These separate runs include animation and HUD differences. The captures
+  precede HDR output and cannot measure TV luminance.
 
 ## Calibration and precision validation
 

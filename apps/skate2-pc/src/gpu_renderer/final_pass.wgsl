@@ -12,6 +12,7 @@ struct Parameters {
     projection: vec4<f32>,
     grade: array<vec4<f32>,3>,
     sun_screen: vec4<f32>,
+    graded_hdr: vec4<f32>,
 }
 @group(0) @binding(0) var<uniform> parameters: Parameters;
 @group(0) @binding(1) var scene: texture_2d<f32>;
@@ -46,7 +47,7 @@ fn warp_uv(uv: vec2<f32>) -> vec2<f32> {
     let factor = fma(weighted, radius2, parameters.warp.y);
     return fma(centered, vec2<f32>(factor), vec2<f32>(0.5));
 }
-fn warped_scene(uv: vec2<f32>) -> vec3<f32> {
+fn warped_scene(uv: vec2<f32>) -> vec4<f32> {
     let sample_uv = warp_uv(uv);
     let colour = textureSample(scene, clamp_sampler, sample_uv);
     // PC brightness lift for world/sky only. The original warp,
@@ -59,11 +60,13 @@ fn warped_scene(uv: vec2<f32>) -> vec3<f32> {
         rgb = mix(rgb, vec3<f32>(luminance), rain * 0.5);
         rgb *= 1.0 - rain * 0.1;
     }
-    return rgb;
+    // Raw scene alpha is a material mask. Only the graded HDR path can
+    // carry highlights past the LUT. Filter them with the same taps as RGB.
+    return vec4<f32>(rgb, saturate(colour.a - 1.) * parameters.graded_hdr.x);
 }
 // PC Resolution Scale above 100%: four warped samples a quarter of a target pixel from its
 // centre (`step`), a box over the larger scene: at 200% exactly the target pixel's 2x2 texels.
-fn resolve_colour(uv: vec2<f32>, step: vec2<f32>) -> vec3<f32> {
+fn resolve_colour(uv: vec2<f32>, step: vec2<f32>) -> vec4<f32> {
     if parameters.display_adjustment.y > 0.5 {
         return 0.25 * (warped_scene(uv - step) + warped_scene(uv + vec2<f32>(step.x, -step.y))
             + warped_scene(uv + vec2<f32>(-step.x, step.y)) + warped_scene(uv + step));
@@ -78,7 +81,7 @@ fn resolve_colour(uv: vec2<f32>, step: vec2<f32>) -> vec3<f32> {
     let c=warped_scene(uv-dy);
     let d=warped_scene(uv+dy);
     let luma=vec3<f32>(.2126,.7152,.0722);
-    let slope=abs(vec2<f32>(dot(a-b,luma),dot(c-d,luma)));
+    let slope=abs(vec2<f32>(dot(a.rgb-b.rgb,luma),dot(c.rgb-d.rgb,luma)));
     let contrast=max(slope.x,slope.y);
     let diagonal=min(slope.x,slope.y)/max(.001,contrast);
     let weight=smoothstep(.085,.34,contrast)*(.07+.31*diagonal);
@@ -178,13 +181,15 @@ fn sun_shafts(uv:vec2<f32>)->vec3<f32>{
     return hue*(.13*gain*amount*f*(1.-.86*f));
 }
 fn scene_colour(uv:vec2<f32>,step:vec2<f32>)->vec4<f32>{
-    let base=resolve_colour(uv,step);
+    let resolved=resolve_colour(uv,step);
+    let base=resolved.rgb;
     let clock=parameters.display_adjustment.w;
     if clock<=0. {
         // Keep Vanilla's baked colour, PostFX and LUT. Expand the bright end
         // of its own image, independent of the Dynamic sky and exposure meter.
         let peak = max(base.r, max(base.g,base.b));
-        let energy = smoothstep(.74, 1.16, peak);
+        let shoulder = smoothstep(.74, 1.16, peak);
+        let energy = mix(shoulder, 1., resolved.a * smoothstep(.74, 1., peak));
         return vec4<f32>(base, 1. - parameters.fade.w * energy);
     }
     let protection=smoothstep(.36,.81,max(base.r,max(base.g,base.b)));
@@ -209,8 +214,7 @@ fn scene_colour(uv:vec2<f32>,step:vec2<f32>)->vec4<f32>{
     let peak=max(col.r,max(col.g,col.b));
     let over=max(0.,peak-.74);
     let mapped=min(.74,peak)+over/(1.+over/.26);
-    // Retain intensity before the SDR shoulder in the composite's unused
-    // alpha. Only the Dynamic scRGB presentation pass consumes this signal.
+    // Retain intensity before the SDR shoulder for scRGB presentation.
     let excess = max(peak - .76, 0.);
     let energy = excess * excess / (.36 + excess * excess);
     return vec4<f32>(col*(mapped/max(.00001,peak)), 1. - parameters.fade.w * energy);

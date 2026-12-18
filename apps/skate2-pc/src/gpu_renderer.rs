@@ -408,6 +408,9 @@ pub struct GpuRenderer {
     crowd: crowd::Pipelines,
     movie: std::cell::RefCell<movie::MoviePipeline>,
     final_pass: Option<final_pass::FinalPass>,
+    // Startup scenes can draw before the original final-blit assets exist.
+    startup_scene: Option<wgpu::TextureView>,
+    ungraded_blit: wgpu::util::TextureBlitter,
     /// `PostFX`'s main render target, which the video screens sample (`main_target.rs`).
     main_target: main_target::MainTarget,
     surface: wgpu::Surface<'static>,
@@ -417,7 +420,7 @@ pub struct GpuRenderer {
     config: wgpu::SurfaceConfiguration,
     /// Presentation antialiasing samples shared by every main-pass pipeline.
     sample_count: u32,
-    /// The sample counts of 1, 2 and 4 that both the surface and depth formats support on this
+    /// The sample counts of 1, 2 and 4 that both the scene and depth formats support on this
     /// device, among which Display Settings' Anti-Aliasing picks.
     supported_samples: Vec<u32>,
     /// `SKATE2_NO_MSAA`: one sample, whatever Display Settings says.
@@ -699,7 +702,7 @@ impl GpuRenderer {
         };
         let mut hdr = hdr::Output::new(&caps);
         hdr.configure(&surface, &device, &config);
-        // Presentation-only enhancement: MSAA, up to 4x where both the surface and depth formats
+        // Presentation-only enhancement: MSAA, up to 4x where both the scene and depth formats
         // support it on this device. Display Settings' Anti-Aliasing picks the count from the
         // first frame (`set_sample_count`); SKATE2_NO_MSAA keeps 1x.
         let no_msaa = std::env::var_os("SKATE2_NO_MSAA").is_some();
@@ -712,7 +715,7 @@ impl GpuRenderer {
         };
         let supported_samples: Vec<u32> = [1, 2, 4]
             .into_iter()
-            .filter(|&samples| samples == 1 || (supported(format, samples) && supported(DEPTH_FORMAT, samples)))
+            .filter(|&samples| samples == 1 || (supported(SCENE_FORMAT, samples) && supported(DEPTH_FORMAT, samples)))
             .collect();
         let sample_count = if no_msaa { 1 } else { supported_samples.last().copied().unwrap_or(1) };
         skate2_core::ui::options::set_supported_msaa(&supported_samples);
@@ -737,6 +740,8 @@ impl GpuRenderer {
             label: Some("diagnostic solid/diffuse; not original material lighting"),
             source: wgpu::ShaderSource::Wgsl(SHADER.into()),
         });
+        let format = SCENE_FORMAT;
+        eprintln!("Scene colour {format:?}, composite {:?}", config.format);
         let pipeline = create_pipeline(
             &device,
             &shader,
@@ -788,14 +793,14 @@ impl GpuRenderer {
             shadows.world_map(),
             shadows.world_rows(),
         ));
-        let fps = fps::Fps::new(&device, format);
-        let pip_composite = pip::Composite::new(&device, format);
-        let marker_ui = marker_ui::Pipeline::new(&device, &queue, format, sample_count);
+        let fps = fps::Fps::new(&device, config.format);
+        let pip_composite = pip::Composite::new(&device, config.format);
+        let marker_ui = marker_ui::Pipeline::new(&device, &queue, config.format, sample_count);
         let visual_indicators = visual_indicator::Pipelines::new(&device, format, sample_count);
         let particles = particles::Pipelines::new(&device, format, sample_count);
         let crowd = crowd::Pipelines::new(&device, format, sample_count, &object_layout, &texture_layout);
-        let movie = std::cell::RefCell::new(movie::MoviePipeline::new(&device, format));
-        let main_target = main_target::MainTarget::new(&device, format);
+        let movie = std::cell::RefCell::new(movie::MoviePipeline::new(&device, config.format));
+        let main_target = main_target::MainTarget::new(&device, config.format);
         let gpu_profile = gpu_profile::GpuProfile::new(&device, &queue);
         Ok(Self {
             character_uploads: frame_uploads::FrameUploads::new(&device),
@@ -812,6 +817,8 @@ impl GpuRenderer {
             crowd,
             movie,
             final_pass: None,
+            startup_scene: None,
+            ungraded_blit: wgpu::util::TextureBlitter::new(&device, config.format),
             main_target,
             stereo_objects_active: false,
             pip_composite,
@@ -923,7 +930,7 @@ impl GpuRenderer {
             self.reflections.set_msaa(&self.device, samples > 1);
         }
         self.sample_count = samples;
-        let format = self.config.format;
+        let format = SCENE_FORMAT;
         let shader = self.device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("diagnostic solid/diffuse; not original material lighting"),
             source: wgpu::ShaderSource::Wgsl(SHADER.into()),
@@ -951,7 +958,7 @@ impl GpuRenderer {
             self.shadows.world_map(),
             self.shadows.world_rows(),
         ));
-        self.marker_ui = marker_ui::Pipeline::new(&self.device, &self.queue, format, samples);
+        self.marker_ui = marker_ui::Pipeline::new(&self.device, &self.queue, self.config.format, samples);
         self.visual_indicators = visual_indicator::Pipelines::new(&self.device, format, samples);
         self.particles = particles::Pipelines::new(&self.device, format, samples);
         self.crowd = crowd::Pipelines::new(&self.device, format, samples, &self.object_layout, &self.texture_layout);
@@ -987,6 +994,7 @@ impl GpuRenderer {
     }
 
     fn build_scene_targets(&mut self) {
+        self.startup_scene = None;
         let (width, height) = self.scene_size(self.resolution_scale);
         let config = wgpu::SurfaceConfiguration { width, height, ..self.config.clone() };
         (self.depth, self.depth_sample, self.stencil_sample) = depth_view(&self.device, &config, self.sample_count);
@@ -1232,9 +1240,14 @@ impl GpuRenderer {
         if let Some((_,vignette))=&scene.final_blit {
             if self.final_pass.is_none() {
                 let (width, height) = self.scene_size(self.resolution_scale);
+                self.startup_scene = None;
                 self.final_pass=Some(final_pass::FinalPass::new(&self.device,&self.queue,self.config.format,width,height,vignette,
                     &self.depth_sample,&self.stencil_sample,scene.postfx_overlay.as_ref().ok_or("PostFX x-ray texture absent")?,self.sample_count>1,&self.main_target)?);
             }
+        }
+        if self.final_pass.is_none() && self.startup_scene.is_none() {
+            let scene = final_pass::scene_target(&self.device, SCENE_FORMAT, self.config.width, self.config.height);
+            self.startup_scene = Some(scene.create_view(&Default::default()));
         }
         let acquire_start = Instant::now();
         let settings = self.effective_display_settings();
@@ -1279,7 +1292,7 @@ impl GpuRenderer {
         let pip_eye = match (pip_layout, scene.pip.as_ref(), map_view) {
             (Some(layout), Some(pip), Some(map)) => {
                 let size = layout.image_size();
-                if !self.pip_targets.as_ref().is_some_and(|targets| targets.fit(size, self.sample_count, self.config.format)) {
+                if !self.pip_targets.as_ref().is_some_and(|targets| targets.fit(size, self.sample_count, SCENE_FORMAT)) {
                     self.pip_targets = Some(self.pip_composite.targets(&self.device, size, self.sample_count));
                 }
                 Some(pip::eye(map.view_clip(None), pip)?)
@@ -1311,7 +1324,7 @@ impl GpuRenderer {
                         self.final_pass.as_ref(),
                         scene,
                         settings,
-                        &view,
+                        self.startup_scene.as_ref(),
                     ))
                     .clone(),
                 self.depth.clone(),
@@ -1535,9 +1548,8 @@ impl GpuRenderer {
         let before = encoder.finish();
         let mut finish = finish_start.elapsed();
         let scene_start = Instant::now();
-        let scene_view = scene_color(self.final_pass.as_ref(), scene, settings, view);
-        // With MSAA the samples resolve into the swapchain image and are
-        // then discarded; the overlay and capture read the resolved image.
+        let scene_view = scene_color(self.final_pass.as_ref(), scene, settings, self.startup_scene.as_ref());
+        // MSAA resolves into the FP16 scene before grading or conversion.
         // Skate During Turn Wait's corner draws into its own targets alike.
         let (target, resolve, scene_depth_view) = match pip {
             PipPass::Draw(targets) => (
@@ -1821,13 +1833,15 @@ impl GpuRenderer {
                 projection
             } else { [0.;4] };
             self.final_pass.as_mut().expect("initialized final pass").record(&self.queue,&mut encoder,view,&parameters,scene.out_of_boundary_amount,0.0,false,projection,sun_screen,
-                self.hdr.pass.is_some(),self.hdr.pass.as_ref().filter(|_| self.media_capture.is_none()).map(|pass| &pass.light))?;
+                self.hdr.pass.is_some(),settings.postfx && scene.postfx.is_some(),self.hdr.pass.as_ref().filter(|_| self.media_capture.is_none()).map(|pass| &pass.light))?;
             // Without PostFX its bloom to white has no pass to lower the bloom threshold in:
             // the NIS fades show as a white cover of the same value over the scene.
             if !settings.postfx && let Some(white) = &scene.nis_white {
                 self.marker_ui.draw(&mut encoder, view, white);
             }
             }
+        } else {
+            self.ungraded_blit.copy(&self.device, &mut encoder, scene_view, view);
         }
         if !eye.is_some_and(|e|e.field==0) {
         if let Some((buffer, stride, true)) = capture {
@@ -2330,6 +2344,9 @@ fn create_pipeline(
     })
 }
 
+/// Unlimited: independent of the capture/HUD format and the desktop colour space.
+const SCENE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+
 // XBox2GraphicsMan.Init8282c3d8 selects PIXELFORMAT_D24S8. Stencil must be
 // present and writable for the original DMO ghost technique's second pass.
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth24PlusStencil8;
@@ -2384,20 +2401,17 @@ const SCENE_CLEAR: wgpu::Color = wgpu::Color {
     a: 1.0,
 };
 
-/// The view the scene draws into: the final pass's scene texture, which its blit then
-/// reads, or else the swapchain image.
+/// Map workers and the main draw must select the same FP16 attachment.
+/// Reuse the graded target for raw frames once the final pass is loaded.
 fn scene_color<'a>(
     final_pass: Option<&'a final_pass::FinalPass>,
     scene: &GpuScene,
     settings: skate2_core::ui::options::PcDisplaySettings,
-    view: &'a wgpu::TextureView,
+    startup: Option<&'a wgpu::TextureView>,
 ) -> &'a wgpu::TextureView {
-    if scene.final_blit.is_some() {
-        final_pass
-            .expect("initialized final pass")
-            .scene_view(settings.postfx && scene.postfx.is_some())
-    } else {
-        view
+    match final_pass {
+        Some(pass) => pass.scene_view(scene.final_blit.is_some() && settings.postfx && scene.postfx.is_some()),
+        None => startup.expect("initialized startup scene"),
     }
 }
 
@@ -2686,7 +2700,7 @@ fn msaa_view(
             device,
             config,
             sample_count,
-            config.format,
+            SCENE_FORMAT,
             "multisampled color",
         )
     })
