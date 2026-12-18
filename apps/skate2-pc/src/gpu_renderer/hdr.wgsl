@@ -1,21 +1,55 @@
-// Linear scRGB swapchain. Windows maps 1.0 to 80 nits.
-// Composite RGB is the ordinary display image. One minus alpha carries
-// the scene's highlight energy after HUD coverage and fades.
+// Windows linear scRGB uses 80 nits per unit. Composite RGB remains the SDR
+// capture image. In the full-size path alpha holds coverage from subsequent UI.
 @group(0) @binding(0) var image: texture_2d<f32>;
-@group(0) @binding(1) var<uniform> levels: vec4<f32>;
+struct Controls {
+    levels: vec4<f32>, // paper white, peak nits, highlight gain, shadow lift
+    flags: vec4<f32>,  // calibration chart, full-size light buffer
+}
+@group(0) @binding(1) var<uniform> controls: Controls;
+@group(0) @binding(2) var lighting: texture_2d<f32>;
 
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
     let uv = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
     return vec4<f32>(uv * 2. - 1., 0., 1.);
 }
 
+fn detail(peak: f32) -> f32 {
+    return 1. + controls.levels.w * (1. - smoothstep(.005, .16, peak));
+}
+
 @fragment fn fs(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
-    let pixel = textureLoad(image, vec2<i32>(p.xy), 0);
-    let c = pixel.rgb;
+    let at = vec2<i32>(p.xy);
+    let levels = controls.levels;
+    if controls.flags.x > .5 {
+        // Black surround, near-black steps, diffuse white and peak clipping steps.
+        let q = (p.xy / vec2<f32>(textureDimensions(image)) - vec2(.64,.41)) / vec2(.27,.18);
+        if all(q > vec2(0.)) && all(q < vec2(1.)) {
+            var nits = 0.;
+            if q.x > .04 && q.x < .96 {
+                let t = floor((q.x-.04)/.92 * 6.) / 5.;
+                if q.y > .07 && q.y < .33 { nits = t*t*2. * detail(t*t*2./levels.x); }
+                if q.y > .37 && q.y < .63 { nits = levels.x; }
+                if q.y > .67 && q.y < .93 { nits = mix(levels.x,levels.y,.65+.35*t); }
+            }
+            return vec4<f32>(vec3<f32>(nits/80.),1.);
+        }
+    }
+    let pixel = textureLoad(image, at, 0);
+    var c = pixel.rgb;
+    let coverage = select(1. - pixel.a, 0., controls.flags.z > .5);
+    var energy = coverage;
+    if controls.flags.y > .5 {
+        let scene = textureLoad(lighting, at, 0);
+        // Restore the sub-byte residue in the uncovered part of the pixel.
+        // HUD draws use ordinary gamma-space source-over blending.
+        let rgb = saturate(scene.rgb);
+        c = select(saturate(c + (rgb - round(rgb * 255.) / 255.) * coverage), rgb, pixel.a == 0.);
+        energy = scene.a * coverage;
+    }
     let linear = select(pow((c + .055) / 1.055, vec3<f32>(2.4)), c / 12.92, c <= vec3<f32>(.04045));
     let peak = max(linear.r, max(linear.g, linear.b));
-    // Preserve hue and roll off with the vignette. Never relight faded blacks.
-    let boost = (1. - pixel.a) * smoothstep(.12, .79, peak);
-    let nits = linear * (levels.x + (levels.y - levels.x) * boost / max(.001, peak));
+    let boost = saturate(energy * levels.z) * smoothstep(.12, .79, peak);
+    let diffuse = levels.x * mix(1.,detail(peak),coverage);
+    let nits = linear * (diffuse + (levels.y - levels.x) * boost / max(.001, peak));
     return vec4<f32>(min(nits, vec3<f32>(levels.y)) / 80., 1.);
 }

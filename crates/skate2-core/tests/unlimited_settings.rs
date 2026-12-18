@@ -19,7 +19,8 @@ fn unlimited_pages_return_to_their_parent() {
                 s.page = Page::Unlimited;
                 assert_eq!(s.title(), "Unlimited Settings");
                 assert_eq!(s.rows().contains(&Row::CityMapSettings), city_map_installed);
-                assert_eq!(s.rows().last(), Some(&Row::WeatherSettings));
+                assert!(s.rows().contains(&Row::WeatherSettings));
+                assert_eq!(s.rows().last(), Some(&Row::GoreSettings));
                 assert_eq!(s.rows().first(), Some(&Row::ThemeSettings));
                 s.page = Page::Video;
                 assert!(!s.rows().contains(&Row::WeatherSettings));
@@ -45,8 +46,20 @@ fn unlimited_pages_return_to_their_parent() {
         c.update(select, &mut p);
         assert_eq!(c.snapshot().page, Page::Unlimited);
         c.update(up, &mut p);
+        c.update(up, &mut p);
         c.update(select, &mut p);
         assert_eq!(c.snapshot().page, Page::Weather);
+        c.update(up, &mut p);
+        c.update(select, &mut p);
+        assert_eq!(c.snapshot().page, Page::Hdr);
+        assert_eq!(c.snapshot().title(), "HDR Calibration");
+        assert_eq!(c.snapshot().rows().len(), 5);
+        c.update(back, &mut p);
+        assert_eq!(c.snapshot().page, Page::Weather);
+        assert_eq!(
+            c.snapshot().rows()[c.snapshot().selected],
+            Row::HdrCalibration
+        );
         c.update(back, &mut p);
         assert_eq!(c.snapshot().page, Page::Unlimited);
         c.update(back, &mut p);

@@ -238,7 +238,7 @@ impl SettingsMovie {
         let was_knob = previous.page == state.page && on_knob(previous);
         let on_postfx_row = |snapshot: &Snapshot| {
             snapshot.page == Page::Weather
-                && snapshot.rows().get(snapshot.selected) == Some(&Row::PostFxMenu)
+                && matches!(snapshot.rows().get(snapshot.selected), Some(Row::PostFxMenu | Row::HdrCalibration))
         };
         if previous.page != state.page || knob != was_knob
             || on_postfx_row(&state) != on_postfx_row(previous)
@@ -249,7 +249,7 @@ impl SettingsMovie {
                 letterbox.set_title(&title)?;
             }
             // GetButtonHelpTextA 0x82644128 names A only over `option` rows.
-            let help: &[(&str, &str)] = if matches!(state.page, Page::Lighting(_)) {
+            let help: &[(&str, &str)] = if matches!(state.page, Page::Lighting(_) | Page::Hdr) {
                 &[("B", "ID_COMMON_BACK"), ("X", "#Reset Page")]
             } else if on_postfx_row(&state) || (state.page != Page::Display
                 && rows.first().is_some_and(|row| row.kind == "option"))
@@ -457,6 +457,8 @@ fn options_row(assets: &Assets, state: &Snapshot, row: Row) -> RenderResult<Edit
         (state.clock.start(), 0)
     } else if row == Row::DayCycle {
         (state.clock.label().to_owned(), 0)
+    } else if let Row::Hdr(control) = row {
+        (state.hdr.label(control, state.detected_peak), 0)
     } else if let Row::Gore(setting) = row {
         (state.gore.label(setting).to_owned(),0)
     } else if let Row::Theme(setting) = row {

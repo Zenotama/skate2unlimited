@@ -177,7 +177,17 @@ impl PostFx {
             (width, height),
         ]
         .into_iter()
-        .map(|(w, h)| Target::new(device, w, h, wgpu::TextureFormat::Rgba8Unorm))
+        .enumerate()
+        .map(|(index, (w, h))| {
+            // The CPU meter reads target 4 as bytes. Target 8 is also bound
+            // by the cinematic AO pass. Keep their native format contracts.
+            let precision = if matches!(index, 4 | 8) {
+                wgpu::TextureFormat::Rgba8Unorm
+            } else {
+                wgpu::TextureFormat::Rgba16Float
+            };
+            Target::new(device, w, h, precision)
+        })
         .collect::<Vec<_>>();
         let cube = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("original32x32x32 colour cube"),
@@ -298,6 +308,8 @@ impl PostFx {
             }),
         });
         let mut stages = Vec::new();
+        // Destination of each stage, in the same order as record() below.
+        let destinations = [0_usize, 2, 4, 1, 3, 5, 2, 4, 6, 7];
         for (name, a, b) in [
             ("extract", &scene.view, &scene.view),
             ("downsample", &targets[0].view, &scene.view),
@@ -371,10 +383,12 @@ impl PostFx {
                     module: &shader,
                     entry_point: Some(name),
                     targets: &[Some(wgpu::ColorTargetState {
-                        format: if name == "grade" || name == "cinematic_grade" || name == "stereo_grade" || name == "inspect" {
-                            format
+                        format: if let Some(&index) = destinations.get(stages.len()) {
+                            targets[index].texture.format()
+                        } else if name == "visual" {
+                            targets[8].texture.format()
                         } else {
-                            wgpu::TextureFormat::Rgba8Unorm
+                            format
                         },
                         blend: None,
                         write_mask: wgpu::ColorWrites::ALL,

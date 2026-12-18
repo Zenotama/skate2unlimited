@@ -180,7 +180,13 @@ fn sun_shafts(uv:vec2<f32>)->vec3<f32>{
 fn scene_colour(uv:vec2<f32>,step:vec2<f32>)->vec4<f32>{
     let base=resolve_colour(uv,step);
     let clock=parameters.display_adjustment.w;
-    if clock<=0. {return vec4<f32>(base, 1.);}
+    if clock<=0. {
+        // Keep Vanilla's baked colour, PostFX and LUT. Expand the bright end
+        // of its own image, independent of the Dynamic sky and exposure meter.
+        let peak = max(base.r, max(base.g,base.b));
+        let energy = smoothstep(.74, 1.16, peak);
+        return vec4<f32>(base, 1. - parameters.fade.w * energy);
+    }
     let protection=smoothstep(.36,.81,max(base.r,max(base.g,base.b)));
     let gain=mix(adapted.x,1.,protection);
     let coord=warp_uv(uv);
@@ -219,12 +225,12 @@ fn vignette_colour(uv: vec2<f32>, x: f32) -> vec4<f32> {
     let colour = textureSample(vignette, clamp_sampler, vec2<f32>(u, parameters.vignette.y));
     return clamp(colour + vec4<f32>(parameters.vignette.w), vec4<f32>(0.0), vec4<f32>(1.0));
 }
-@fragment fn fs_standard(input: VertexOutput) -> @location(0) vec4<f32> {
+fn standard_colour(input: VertexOutput) -> vec4<f32> {
     let x = fma(input.uv.x, 1.7777777910232544, -0.8888888955116272);
     let scene_pixel = scene_colour(input.uv, quarter_pixel(input.uv));
     return vec4<f32>(scene_pixel.rgb * vignette_colour(input.uv, x).rgb, scene_pixel.a);
 }
-@fragment fn fs_noise(input: VertexOutput) -> @location(0) vec4<f32> {
+fn noise_colour(input: VertexOutput) -> vec4<f32> {
     let first_uv = input.uv * vec2<f32>(10.0, 5.625) + parameters.scroll.xy;
     let second_uv = fma(input.uv, vec2<f32>(11.0, 6.625), parameters.scroll.zw);
     let first = textureSample(noise, repeat_sampler, first_uv);
@@ -240,4 +246,26 @@ fn vignette_colour(uv: vec2<f32>, x: f32) -> vec4<f32> {
     let x = input.uv.x * 1.7777777910232544 - 0.8888888955116272;
     let colour = fma(base, vignette_colour(input.uv, x).rgb, vec3<f32>(snow * parameters.fade.y));
     return vec4<f32>(colour, mix(1., scene_pixel.a, clamp(parameters.fade.x, 0., 1.)));
+}
+
+struct HdrPixel {
+    @location(0) composite: vec4<f32>,
+    @location(1) light: vec4<f32>,
+}
+fn split_light(pixel: vec4<f32>) -> HdrPixel {
+    // Start HUD coverage at zero. Keep the scene and highlight intensity
+    // independent of the SDR capture surface and the overlaid UI.
+    return HdrPixel(vec4<f32>(pixel.rgb,0.), vec4<f32>(pixel.rgb,1.-pixel.a));
+}
+@fragment fn fs_standard(input: VertexOutput) -> @location(0) vec4<f32> {
+    return standard_colour(input);
+}
+@fragment fn fs_noise(input: VertexOutput) -> @location(0) vec4<f32> {
+    return noise_colour(input);
+}
+@fragment fn fs_hdr(input: VertexOutput) -> HdrPixel {
+    return split_light(standard_colour(input));
+}
+@fragment fn fs_hdr_noise(input: VertexOutput) -> HdrPixel {
+    return split_light(noise_colour(input));
 }

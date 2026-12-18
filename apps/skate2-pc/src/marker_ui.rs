@@ -896,7 +896,9 @@ impl MarkerUi {
             flatten_projected(&self.assets,&self.subtitle.root,IDENTITY,Colour::default(),renderer.dimensions(),&mut overlay,true,None)?;
         }
         // SkateLighting hides the running dimmer movie while showing the live preview.
-        if !self.settings.state.page.lighting_preview() {
+        if self.settings.state.page == skate2_core::ui::options::Page::Hdr {
+            overlay.push(calibration_panel(renderer.dimensions()));
+        } else if !self.settings.state.page.lighting_preview() {
             flatten_projected(&self.assets,&self.dimmer.clip,IDENTITY,Colour::default(),renderer.dimensions(),&mut overlay,true,None)?;
         }
         for clip in [&self.settings.root,&self.dlc.root] {
@@ -2327,8 +2329,10 @@ impl MarkerUi {
         }
         // gDimmer: mainmisc.swf's _level8, which AptRenderingIntegration::Render2D (0x82631a98)
         // draws first, under the 3D levels and main.swf's screens.
-        flatten_projected(&self.assets, &self.dimmer.clip, IDENTITY, Colour::default(),
-            renderer.dimensions(), &mut batches, true, None)?;
+        if self.settings.state.page != skate2_core::ui::options::Page::Hdr {
+            flatten_projected(&self.assets, &self.dimmer.clip, IDENTITY, Colour::default(),
+                renderer.dimensions(), &mut batches, true, None)?;
+        }
         // main.swf's gSubtitle: a _level0 ScreenLayer clip, under the loaded
         // levels the HUD and the screens use.
         flatten(&self.assets, &self.subtitle.root, IDENTITY, Colour::default(), renderer.dimensions(), &mut batches)?;
@@ -2459,6 +2463,9 @@ impl MarkerUi {
                     REPORTED.get_or_init(|| eprintln!("Beta Skate Profile: {error}"));
                 }
             }
+        }
+        if self.settings.state.page == skate2_core::ui::options::Page::Hdr {
+            batches.push(calibration_panel(renderer.dimensions()));
         }
         let mut screens = vec![(Screen::Options, Some(&self.settings.root)), (Screen::MusicPlayer, Some(&self.music_player.root)),
             (Screen::SkateProfile, projected_profile.as_ref().or(self.skate_profile.root.as_ref()))];
@@ -2884,6 +2891,16 @@ fn vertex(m: Matrix, p: [f32; 2], uv: [f32; 2], colour: [f32; 4], size: (u32, u3
         c[0], c[1], c[2], c[3], uv[0], uv[1], colour[0], colour[1], colour[2], colour[3],
     ]
 }
+// Shade only the selectors. Keep the scene visible at actual output levels.
+fn calibration_panel(size: (u32, u32)) -> Batch {
+    Batch {
+        texture: None,
+        wrapped: false,
+        vertices: quad(IDENTITY, [441., 182., 799., 510.], [0., 0., 1., 1.],
+            [0.012, 0.016, 0.022, 0.86], size, true),
+    }
+}
+
 fn quad(
     m: Matrix,
     bounds: [f32; 4],

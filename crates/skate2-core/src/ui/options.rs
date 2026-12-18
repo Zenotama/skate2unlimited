@@ -68,6 +68,7 @@ pub enum Page {
     Options,
     Unlimited,
     Gore,
+    Hdr,
     Audio,
     Video,
     Theme,
@@ -94,7 +95,7 @@ pub enum Page {
 
 impl Page {
     pub const fn lighting_preview(self) -> bool {
-        matches!(self, Self::PostFx | Self::Lighting(_))
+        matches!(self, Self::PostFx | Self::Lighting(_) | Self::Hdr)
     }
 }
 
@@ -115,6 +116,8 @@ pub enum Row {
     AudioSettings,
     VideoSettings,
     UnlimitedSettings,
+    HdrCalibration,
+    Hdr(super::hdr::Control),
     GoreSettings,
     Gore(crate::gore::Setting),
     ThemeSettings,
@@ -219,7 +222,7 @@ impl Row {
             Self::MusicPlayer | Self::AudioSettings | Self::VideoSettings | Self::ControlSettings | Self::DisplaySettings
             | Self::OnlineSettings | Self::StickSettings | Self::LeftStick | Self::RightStick | Self::ResetSticks
             | Self::PhysicsSettings | Self::WeatherSettings | Self::PollingDelay
-            | Self::PostFxMenu | Self::LightingPage(_) | Self::UnlimitedSettings | Self::GoreSettings | Self::ThemeSettings | Self::CityMapSettings => "option",
+            | Self::HdrCalibration | Self::PostFxMenu | Self::LightingPage(_) | Self::UnlimitedSettings | Self::GoreSettings | Self::ThemeSettings | Self::CityMapSettings => "option",
             Self::SfxVolume | Self::DialogueVolume | Self::MusicVolume | Self::RainVolume => "slider",
             Self::StickDeadzone | Self::StickAntiDeadzone | Self::TriggerThreshold | Self::InputDelay
             | Self::FieldOfView | Self::Brightness => "morph",
@@ -228,7 +231,7 @@ impl Row {
             | Self::MiniMap | Self::Hud | Self::OffboardYAxis | Self::Vibration | Self::ShowLobbyChat
             | Self::ShowGhostPlayers | Self::SkateDuringTurnWait | Self::StickMultiplier | Self::PhysicsMode | Self::Difficulty
             | Self::DayCycle | Self::Timescale | Self::ClockHour | Self::Weather | Self::SnowCover | Self::PuddlePhysics | Self::OnlineSpeed | Self::ShuvBounce | Self::PollingRate
-            | Self::BackgroundInput | Self::BetaMenuAudio | Self::BetaWorldAudio | Self::Lighting(_) | Self::Theme(_) | Self::Gore(_) | Self::CityMap(_) => "selector",
+            | Self::BackgroundInput | Self::BetaMenuAudio | Self::BetaWorldAudio | Self::Hdr(_) | Self::Lighting(_) | Self::Theme(_) | Self::Gore(_) | Self::CityMap(_) => "selector",
         }
     }
     /// `gGameOptionsItems`' title id; the PC rows carry literal text.
@@ -239,6 +242,8 @@ impl Row {
             Self::AudioSettings => "ID_GAMESETTINGS_AUDIO_SETTINGS",
             Self::VideoSettings => "Gameplay Settings",
             Self::UnlimitedSettings => "Unlimited Settings",
+            Self::HdrCalibration => "HDR Calibration",
+            Self::Hdr(control) => control.title(),
             Self::GoreSettings => "Gore Settings",
             Self::Gore(s) => s.title(),
             Self::ThemeSettings => "Theme Settings",
@@ -345,10 +350,10 @@ const IN_GAME_LINKED: &[Row] = &[
 const PHYSICS_SKATE2: &[Row] = &[Row::PhysicsMode];
 const PHYSICS_SKATE3: &[Row] = &[Row::PhysicsMode, Row::Difficulty, Row::ShuvBounce];
 // Dynamic owns the sky and the grade. PostFX remains visible as Off.
-const VANILLA_LIGHTING: &[Row] = &[Row::DayCycle, Row::Weather, Row::PostFx];
-const VANILLA_WITH_PRESETS: &[Row] = &[Row::DayCycle, Row::Weather, Row::PostFxMenu];
-const DYNAMIC_LIGHTING: &[Row] = &[Row::DayCycle, Row::Timescale, Row::ClockHour, Row::Weather, Row::PostFx];
-const LOCAL_LIGHTING: &[Row] = &[Row::DayCycle, Row::Timescale, Row::Weather, Row::PostFx];
+const VANILLA_LIGHTING: &[Row] = &[Row::DayCycle, Row::Weather, Row::PostFx, Row::HdrCalibration];
+const VANILLA_WITH_PRESETS: &[Row] = &[Row::DayCycle, Row::Weather, Row::PostFxMenu, Row::HdrCalibration];
+const DYNAMIC_LIGHTING: &[Row] = &[Row::DayCycle, Row::Timescale, Row::ClockHour, Row::Weather, Row::PostFx, Row::HdrCalibration];
+const LOCAL_LIGHTING: &[Row] = &[Row::DayCycle, Row::Timescale, Row::Weather, Row::PostFx, Row::HdrCalibration];
 
 const AUDIO: &[Row] = &[Row::SfxVolume, Row::DialogueVolume, Row::MusicVolume];
 const BETA_AUDIO: &[Row] = &[
@@ -476,6 +481,8 @@ pub struct Snapshot {
     pub skate3_linked: bool,
     pub beta_audio: Option<[bool; 2]>,
     pub lighting: Option<crate::skate_lighting::Preferences>,
+    pub hdr: super::hdr::Settings,
+    pub detected_peak: u16,
     pub gore: crate::gore::Preferences,
     pub hud_theme: crate::hud_theme::Preferences,
     pub clock: super::world_clock::Settings,
@@ -487,6 +494,11 @@ impl Snapshot {
     pub fn rows(&self) -> &'static [Row] {
         match self.page {
             Page::Hidden => &[],
+            Page::Hdr => {
+                use super::hdr::Control;
+                &[Row::Hdr(Control::Output), Row::Hdr(Control::White), Row::Hdr(Control::Peak),
+                  Row::Hdr(Control::Highlights), Row::Hdr(Control::Shadows)]
+            }
             Page::Gore => {
                 static ROWS:std::sync::LazyLock<[Row;15]>=std::sync::LazyLock::new(||crate::gore::ALL.map(Row::Gore));
                 &*ROWS
@@ -557,6 +569,7 @@ impl Snapshot {
             Page::RightStick => "Right Stick",
             Page::PollingDelay => "Polling & Delay",
             Page::Physics => "Physics Settings",
+            Page::Hdr => "HDR Calibration",
             Page::Gore => "Gore Settings",
             Page::Unlimited => "Unlimited Settings",
             Page::Weather => "Lighting Settings",
@@ -758,7 +771,11 @@ impl Controller {
     }
     #[must_use]
     pub fn snapshot(&self) -> Snapshot {
-        self.state
+        let mut snapshot = self.state;
+        if snapshot.page == Page::Hdr {
+            snapshot.detected_peak = super::hdr::detected_peak();
+        }
+        snapshot
     }
     #[must_use]
     pub fn visible(&self) -> bool {
@@ -799,6 +816,7 @@ impl Controller {
         self.state.video = video;
         self.state.skate3_linked = crate::skate3::is_linked();
         self.state.lighting = crate::skate_lighting::available().then(crate::skate_lighting::current);
+        self.state.hdr = super::hdr::current();
         self.state.gore = crate::gore::current();
         self.state.hud_theme = crate::hud_theme::current();
         self.state.clock = super::world_clock::current();
@@ -889,7 +907,11 @@ impl Controller {
                     let rows = Snapshot { page: Page::Unlimited, ..self.state }.rows();
                     (Page::Unlimited, rows.iter().position(|&entry| entry == row).unwrap_or(0))
                 }
-                Page::PostFx => (Page::Weather, VANILLA_WITH_PRESETS.len()-1),
+                Page::Hdr | Page::PostFx => {
+                    let row = if self.state.page == Page::Hdr { Row::HdrCalibration } else { Row::PostFxMenu };
+                    let rows = Snapshot { page: Page::Weather, ..self.state }.rows();
+                    (Page::Weather, rows.iter().position(|&r| r == row).unwrap_or(0))
+                }
                 Page::Lighting(section) => (Page::PostFx, crate::skate_lighting::Section::ALL.iter().position(|&page| page == section).unwrap_or(0)),
                 Page::Unlimited | Page::Physics => {
                     let row = if self.state.page == Page::Unlimited { Row::UnlimitedSettings } else { Row::PhysicsSettings };
@@ -939,6 +961,7 @@ impl Controller {
                     self.state.page = Page::Audio;
                 }
                 Row::UnlimitedSettings => self.state.page = Page::Unlimited,
+                Row::HdrCalibration => self.state.page = Page::Hdr,
                 Row::GoreSettings => self.state.page = Page::Gore,
                 Row::ThemeSettings => self.state.page = Page::Theme,
                 Row::CityMapSettings => {
@@ -971,6 +994,18 @@ impl Controller {
                         self.sounds.push(if input.left { "FE_SOUND_CORE_NAV_LEFT" } else { "FE_SOUND_CORE_NAV_RIGHT" });
                     }
                     Err(error) => eprintln!("Clock settings failed {error}"),
+                }
+            }
+            return Action::None;
+        }
+        if let Row::Hdr(control) = row {
+            if input.misc || input.left != input.right || input.select {
+                match super::hdr::adjust(control, !input.left, input.misc) {
+                    Ok(value) => {
+                        self.state.hdr = value;
+                        self.sounds.push(if input.left { "FE_SOUND_CORE_NAV_LEFT" } else { "FE_SOUND_CORE_NAV_RIGHT" });
+                    }
+                    Err(error) => eprintln!("Cannot save HDR calibration: {error}"),
                 }
             }
             return Action::None;

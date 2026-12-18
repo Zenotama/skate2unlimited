@@ -388,6 +388,7 @@ pub struct GpuRenderer {
     refresh: Option<(Instant, Duration)>,
     display_settings: std::cell::Cell<skate2_core::ui::options::PcDisplaySettings>,
     lighting_preview: std::cell::Cell<bool>,
+    hdr_preview: std::cell::Cell<bool>,
     /// The Resolution Scale (percent) the scene's depth, colour and PostFX targets are built
     /// at: 100 while a frame has no final blit to bring a scaled scene to the window, or when
     /// the GPU could not allocate `scale_requested`.
@@ -481,8 +482,9 @@ impl GpuRenderer {
     pub(crate) fn set_display_settings(&self, settings: skate2_core::ui::options::PcDisplaySettings) {
         self.display_settings.set(settings);
     }
-    pub(crate) fn set_lighting_preview(&self, active: bool) {
-        self.lighting_preview.set(active);
+    pub(crate) fn set_lighting_preview(&self, page: skate2_core::ui::options::Page) {
+        self.hdr_preview.set(page == skate2_core::ui::options::Page::Hdr);
+        self.lighting_preview.set(page.lighting_preview());
     }
     /// A cutscene's post-fx is active (`mICEPostfxActive`, `Scene::Init` to `Scene::Purge`).
     /// Both ends fall under the NIS fades, so turning PostFX on for it does not show.
@@ -816,6 +818,7 @@ impl GpuRenderer {
             pip_targets: None,
             display_settings: Default::default(),
             lighting_preview: Default::default(),
+            hdr_preview: Default::default(),
             resolution_scale: 100,
             scale_requested: 100,
             cutscene_postfx: Default::default(),
@@ -1180,7 +1183,7 @@ impl GpuRenderer {
                     highlights += u64::from(energy > 0);
                 }
             }
-            eprintln!("Dynamic HDR capture: {highlights} highlight pixels, maximum energy {peak}/255");
+            eprintln!("HDR capture: {highlights} uncovered pixels, maximum uncovered fraction {peak}/255");
         }
         let bgra = matches!(self.config.format, wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb);
         let mut rgba = Vec::with_capacity((row * self.config.height) as usize);
@@ -1246,9 +1249,8 @@ impl GpuRenderer {
             if let Some(character) = &object.character { character.apply_display_exposure(&self.character_uploads, settings.postfx); }
         }
         let mode = present_mode(&self.present_modes, self.vsync());
-        let dynamic = scene.final_blit.is_some() && !settings.postfx
-            && map_view.is_some_and(|m| m.outdoors()) && crate::weather::hour().is_some();
-        let display_changed = self.hdr.update(&self.window, dynamic);
+        let eligible = scene.final_blit.is_some() && map_view.is_some() || self.hdr_preview.get();
+        let display_changed = self.hdr.update(&self.window, eligible);
         if display_changed || mode != self.config.present_mode {
             self.config.present_mode = mode;
             let mut config=self.config.clone();
@@ -1389,6 +1391,8 @@ impl GpuRenderer {
             self.queue.submit(Some(capture.preview(&self.device,&self.queue,&composite.create_view(&Default::default()))));
         }
         if let Some(pass) = &self.hdr.pass {
+            pass.calibrate(&self.queue, self.hdr_preview.get(),
+                scene.final_blit.is_some() && self.media_capture.is_none(), scene.final_blit.is_some());
             self.queue.submit(Some(pass.draw(&self.device, &frame.texture)));
         }
         let record_duration=record_start.elapsed();
@@ -1816,7 +1820,8 @@ impl GpuRenderer {
                 if projection[0] > 0. { parameters.brightness /= final_pass::UNGRADED_LIFT; }
                 projection
             } else { [0.;4] };
-            self.final_pass.as_mut().expect("initialized final pass").record(&self.queue,&mut encoder,view,&parameters,scene.out_of_boundary_amount,0.0,false,projection,sun_screen,self.hdr.pass.is_some())?;
+            self.final_pass.as_mut().expect("initialized final pass").record(&self.queue,&mut encoder,view,&parameters,scene.out_of_boundary_amount,0.0,false,projection,sun_screen,
+                self.hdr.pass.is_some(),self.hdr.pass.as_ref().filter(|_| self.media_capture.is_none()).map(|pass| &pass.light))?;
             // Without PostFX its bloom to white has no pass to lower the bloom threshold in:
             // the NIS fades show as a white cover of the same value over the scene.
             if !settings.postfx && let Some(white) = &scene.nis_white {

@@ -2472,7 +2472,7 @@ impl LiveSkatingClient {
                         }).unwrap_or(0);
                     }
                 }
-                // SKATE2_DIAGNOSTIC_OPTIONS_PAGE=physics|weather|display|display_left|control|control_delay:
+                // SKATE2_DIAGNOSTIC_OPTIONS_PAGE=hdr|physics|weather|display|display_left|control|control_delay:
                 // after the presses that open Options, the rows by name down to Physics Settings, Gameplay
                 // Settings' Weather Settings, Display Settings' Brightness or Control Settings' Trigger
                 // Threshold (Polling & Delay); there one right on the first row (the Trigger Threshold's knob),
@@ -2489,7 +2489,10 @@ impl LiveSkatingClient {
                     let display = target.starts_with("display");
                     let control = target.starts_with("control");
                     let delay = target == "control_delay";
-                    let wanted = if physics {
+                    let hdr = target == "hdr";
+                    let wanted = if hdr {
+                        Row::UnlimitedSettings
+                    } else if physics {
                         Row::PhysicsSettings
                     } else if display {
                         Row::DisplaySettings
@@ -2501,6 +2504,22 @@ impl LiveSkatingClient {
                     let left = target == "display_left";
                     let end = if left { *skate2_core::ui::options::BRIGHTNESSES.start() } else { *skate2_core::ui::options::BRIGHTNESSES.end() };
                     sample.buttons = match options.page {
+                        Page::Hidden if hdr && self.options_page_adjusted
+                            && self.session.main_menu_frame()?.is_some_and(|frame| frame.menu_visible && frame.selected != 0) => 0x0002,
+                        Page::Options if hdr && row != Some(wanted) => 0x0001,
+                        Page::Unlimited if hdr && row == Some(Row::WeatherSettings) => 0x1000,
+                        Page::Unlimited if hdr => 0x0002,
+                        Page::Weather if hdr && row == Some(Row::HdrCalibration) => 0x1000,
+                        Page::Weather if hdr => 0x0001,
+                        Page::Hdr if hdr && options.selected == 0 => 0x0002,
+                        Page::Hdr if hdr && !self.options_page_adjusted => {
+                            self.options_page_adjusted = true;
+                            0x0008
+                        }
+                        Page::Hdr if hdr => {
+                            eprintln!("HDR menu: {:?}, detected {}", options.hdr, options.detected_peak);
+                            if tick >= 1050 { 0x0010 } else { 0 }
+                        }
                         Page::Options if display && options.values.brightness == end => 0x2000,
                         Page::Options if row == Some(wanted) => 0x1000,
                         Page::Options => 0x0002,
@@ -3857,7 +3876,7 @@ impl LiveSkatingClient {
         let options_menu = self.session.options_snapshot();
         renderer.set_display_settings(diagnostic_display(options_menu.values, self.completed_frames));
         renderer.set_cutscene_postfx(self.session.cutscene_postfx_active());
-        renderer.set_lighting_preview(options_menu.page.lighting_preview());
+        renderer.set_lighting_preview(options_menu.page);
         view.set_options_menu(options_menu)?;
         // PC port: the pads' next samples take the stick settings as the Stick Settings rows have
         // them, whose pages show the playing controller's sticks as its pad reports them.

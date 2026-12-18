@@ -83,6 +83,8 @@ pub(super) struct FinalPass {
     postfx: super::postfx::PostFx,
     standard: wgpu::RenderPipeline,
     noisy: wgpu::RenderPipeline,
+    hdr_standard: wgpu::RenderPipeline,
+    hdr_noisy: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
     uniform: wgpu::Buffer,
     binding: wgpu::BindGroup,
@@ -218,7 +220,8 @@ impl FinalPass {
             source: wgpu::ShaderSource::Wgsl(include_str!("final_pass.wgsl")
                 .replace("texture_depth_2d", if multisampled {"texture_depth_multisampled_2d"} else {"texture_depth_2d"}).into()),
         });
-        let pipeline = |entry_point| {
+        let pipeline = |entry_point, precise: bool| {
+            let targets = [Some(format.into()), Some(wgpu::TextureFormat::Rgba16Float.into())];
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 cache: None,
                 label: Some(entry_point),
@@ -233,11 +236,7 @@ impl FinalPass {
                     compilation_options: Default::default(),
                     module: &shader,
                     entry_point: Some(entry_point),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format,
-                        blend: None,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
+                    targets: if precise { &targets } else { &targets[..1] },
                 }),
                 primitive: wgpu::PrimitiveState::default(),
                 depth_stencil: None,
@@ -245,8 +244,10 @@ impl FinalPass {
                 multiview_mask: None,
             })
         };
-        let standard = pipeline("fs_standard");
-        let noisy = pipeline("fs_noise");
+        let standard = pipeline("fs_standard", false);
+        let hdr_standard = pipeline("fs_hdr", true);
+        let noisy = pipeline("fs_noise", false);
+        let hdr_noisy = pipeline("fs_hdr_noise", true);
         let sampler = |mode| {
             device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some("original final-blit linear sampler"),
@@ -301,6 +302,8 @@ impl FinalPass {
             postfx: super::postfx::PostFx::new(device,format,width,height,depth,stencil,&overlay.view,multisampled),
             standard,
             noisy,
+            hdr_standard,
+            hdr_noisy,
             layout,
             uniform,
             binding,
@@ -407,6 +410,7 @@ impl FinalPass {
         projection: [f32; 4],
         sun_screen: [f32; 4],
         hdr: bool,
+        light: Option<&wgpu::TextureView>,
     ) -> RenderResult<()> {
         let noise = self.noise.frame(boundary, white_noise, paused)?;
         let uv_transform = if parameters.widescreen {
@@ -440,26 +444,29 @@ impl FinalPass {
             .flat_map(f32::to_ne_bytes)
             .collect();
         queue.write_buffer(&self.uniform, 0, &bytes);
+        let colour = wgpu::RenderPassColorAttachment {
+            depth_slice: None,
+            view: target,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                store: wgpu::StoreOp::Store,
+            },
+        };
+        let attachments = [Some(colour.clone()), light.map(|view| wgpu::RenderPassColorAttachment {view, ..colour})];
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             multiview_mask: None,
             label: Some("Blit_ToDeviceRT"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                depth_slice: None,
-                view: target,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
+            color_attachments: if light.is_some() { &attachments } else { &attachments[..1] },
             depth_stencil_attachment: None,
             occlusion_query_set: None,
             timestamp_writes: None,
         });
-        pass.set_pipeline(if noise.is_some() {
-            &self.noisy
-        } else {
-            &self.standard
+        pass.set_pipeline(match (light.is_some(), noise.is_some()) {
+            (true, true) => &self.hdr_noisy,
+            (true, false) => &self.hdr_standard,
+            (false, true) => &self.noisy,
+            (false, false) => &self.standard,
         });
         pass.set_bind_group(0, &self.binding, &[]);
         pass.draw(0..3, 0..1);

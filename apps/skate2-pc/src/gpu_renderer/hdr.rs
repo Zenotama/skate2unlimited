@@ -1,5 +1,6 @@
-//! Dynamic's presentation pass. Keep the native gamma-space render targets,
+//! HDR presentation for both lighting modes. Keep the native gamma-space render targets,
 //! capture bytes and UI colours independent of the monitor's swapchain.
+use skate2_core::ui::hdr as calibration;
 use std::time::{Duration, Instant};
 use wgpu::util::DeviceExt;
 use winit::window::Window;
@@ -110,12 +111,12 @@ impl Output {
 
     // Never query the Windows display graph on the render thread. Drop old
     // receivers on a move so a delayed result cannot enable the wrong screen.
-    pub(super) fn update(&mut self, window: &Window, dynamic: bool) -> bool {
+    pub(super) fn update(&mut self, window: &Window, eligible: bool) -> bool {
         if !self.supported {
             return false;
         }
         let previous = self.levels;
-        let monitor = dynamic
+        let monitor = (eligible && calibration::current().enabled)
             .then(|| window.current_monitor())
             .flatten()
             .map(|m| m.size().into());
@@ -133,7 +134,7 @@ impl Output {
                     if previous != levels
                         || std::env::var_os("SKATE2_DIAGNOSTIC_BACKGROUND_WINDOW").is_some()
                     {
-                        eprintln!("Dynamic display {monitor:?}, HDR levels {levels:?}");
+                        eprintln!("Windows display {monitor:?}, HDR levels {levels:?}");
                     }
                 }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
@@ -161,6 +162,9 @@ impl Output {
                 self.pending = Some(rx);
             }
         }
+        if previous != self.levels {
+            calibration::report_peak(self.levels.map_or(0, |levels| levels.peak.round() as u16));
+        }
         previous != self.levels
     }
 
@@ -187,6 +191,10 @@ impl Output {
 
 pub(super) struct Pass {
     pub(super) texture: wgpu::Texture,
+    pub(super) light: wgpu::TextureView,
+    buffer: wgpu::Buffer,
+    detected: Levels,
+    applied: std::cell::Cell<Option<[f32; 8]>>,
     pipeline: wgpu::RenderPipeline,
     binding: wgpu::BindGroup,
 }
@@ -194,7 +202,7 @@ pub(super) struct Pass {
 impl Pass {
     fn new(device: &wgpu::Device, config: &wgpu::SurfaceConfiguration, levels: Levels) -> Self {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("Dynamic HDR composite"),
+            label: Some("HDR composite"),
             size: wgpu::Extent3d {
                 width: config.width,
                 height: config.height,
@@ -209,12 +217,25 @@ impl Pass {
                 | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
+        let light = device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("Scene colour and HDR energy before HUD"),
+                size: texture.size(),
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: FORMAT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+            .create_view(&Default::default());
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("scRGB presentation"),
             source: wgpu::ShaderSource::Wgsl(include_str!("hdr.wgsl").into()),
         });
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("Dynamic HDR"),
+            label: Some("HDR presentation"),
             layout: None,
             cache: None,
             vertex: wgpu::VertexState {
@@ -238,13 +259,13 @@ impl Pass {
             multisample: Default::default(),
             multiview_mask: None,
         });
-        let data = [levels.white, levels.peak, 0., 0.]
+        let data = [levels.white, levels.peak, 1., 0., 0., 0., 0., 0.]
             .map(f32::to_ne_bytes)
             .concat();
         let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Paper white and peak nits"),
             contents: &data,
-            usage: wgpu::BufferUsages::UNIFORM,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
         let binding = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("HDR input"),
@@ -260,14 +281,55 @@ impl Pass {
                     binding: 1,
                     resource: buffer.as_entire_binding(),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&light),
+                },
             ],
         });
         Self {
             texture,
+            light,
+            buffer,
+            detected: levels,
+            applied: std::cell::Cell::new(None),
             pipeline,
             binding,
         }
     }
+    pub(super) fn calibrate(&self, queue: &wgpu::Queue, preview: bool, precise: bool, scene: bool) {
+        let settings = calibration::current();
+        let peak = if settings.peak == 0 {
+            self.detected.peak
+        } else {
+            f32::from(settings.peak)
+        };
+        let white = if settings.white == 180 {
+            self.detected.white
+        } else {
+            f32::from(settings.white)
+        };
+        let values = [
+            white.min(peak),
+            peak,
+            f32::from(settings.highlights) / 100.,
+            f32::from(settings.shadows) * 0.05,
+            f32::from(preview),
+            f32::from(precise),
+            f32::from(!scene),
+            0.,
+        ];
+        if self.applied.replace(Some(values)) == Some(values) {
+            return;
+        }
+        if std::env::var_os("SKATE2_TRACE_HDR").is_some() {
+            eprintln!(
+                "HDR calibration [white, peak, highlights, shadows, chart, FP16, UI only, reserved] {values:?}"
+            );
+        }
+        queue.write_buffer(&self.buffer, 0, &values.map(f32::to_ne_bytes).concat());
+    }
+
     pub(super) fn draw(
         &self,
         device: &wgpu::Device,
