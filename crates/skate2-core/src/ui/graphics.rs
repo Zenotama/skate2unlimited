@@ -20,11 +20,14 @@ pub enum Control {
     Dither,
     Occlusion,
     Contacts,
+    ScreenReflections,
+    LocalProbes,
+    WetReflections,
 }
 use Control::*;
-pub const ALL: [Control; 13] = [
+pub const ALL: [Control; 16] = [
     Sun, Street, Distance, Textures, Filtering, Mips, Composite, Capture, Hud,
-    Materials, Dither, Occlusion, Contacts,
+    Materials, Dither, Occlusion, Contacts, ScreenReflections, LocalProbes, WetReflections,
 ];
 impl Control {
     pub const fn title(self) -> &'static str {
@@ -42,6 +45,9 @@ impl Control {
             Dither => "Dithering",
             Occlusion => "Ambient Occlusion",
             Contacts => "Contact Shadows",
+            ScreenReflections => "Screen Reflections",
+            LocalProbes => "Local Probes",
+            WetReflections => "Wet Reflections",
         }
     }
     fn choices(self) -> &'static [&'static str] {
@@ -56,7 +62,9 @@ impl Control {
             Hud => &["Original", "Translucent"],
             Textures | Materials | Dither => &["Off", "On"],
             Occlusion => &["Off", "GTAO Low", "GTAO Medium", "GTAO High"],
-            Contacts => &["Off", "Low", "Medium", "High"],
+            Contacts | WetReflections => &["Off", "Low", "Medium", "High"],
+            ScreenReflections => &["Off", "360p", "720p", "1080p"],
+            LocalProbes => &["Off", "128", "256", "512"],
         }
     }
 }
@@ -65,7 +73,7 @@ impl Control {
 pub struct Settings([u8; ALL.len()]);
 impl Default for Settings {
     fn default() -> Self {
-        Self([1, 0, 1, 1, 3, 1, 1, 0, 0, 1, 1, 2, 2])
+        Self([1, 0, 1, 1, 3, 1, 1, 0, 0, 1, 1, 2, 2, 2, 2, 2])
     }
 }
 impl Settings {
@@ -108,6 +116,16 @@ impl Settings {
     pub fn occlusion(self) -> u8 {
         self.0[Occlusion as usize]
     }
+    pub fn reflection_size(self) -> [u32; 2] {
+        let quality = u32::from(self.0[ScreenReflections as usize]);
+        [640 * quality, 360 * quality]
+    }
+    pub fn probe_size(self) -> u32 {
+        [0, 128, 256, 512][usize::from(self.0[LocalProbes as usize])]
+    }
+    pub fn wet_reflections(self) -> u8 {
+        self.0[WetReflections as usize]
+    }
     pub fn contacts(self) -> u8 {
         self.0[Contacts as usize]
     }
@@ -121,7 +139,7 @@ impl Settings {
         let mut s = Self::default();
         for c in ALL {
             let Some(value) = fields.next() else {
-                return matches!(c, Hud | Materials).then_some(s);
+                return matches!(c, Hud | Materials | ScreenReflections).then_some(s);
             };
             let i = value.parse::<u8>().ok()?;
             if usize::from(i) >= c.choices().len() {
@@ -199,6 +217,12 @@ fn quality_ranges_and_persistence() {
     assert!(migrated.translucent_hud() && migrated.materials() && migrated.dither());
     assert_eq!((migrated.sun(), migrated.occlusion(), migrated.contacts()), (2048, 2, 2));
     assert!(Settings::decode("1 0 1 1 3 1 1 0 1 1 1 4 0").is_none());
+    let old = Settings::decode("1 0 1 1 3 1 1 0 1 0 0 3 1").unwrap();
+    assert_eq!((old.occlusion(), old.contacts()), (3, 1));
+    assert_eq!(old.reflection_size(), [1280, 720]);
+    assert_eq!((old.probe_size(), old.wet_reflections()), (256, 2));
+    assert!(Settings::decode("1 0 1 1 3 1 1 0 1 0 0 3 1 1").is_none());
+    assert!(Settings::decode("1 0 1 1 3 1 1 0 1 0 0 3 1 1 1 4").is_none());
     for invalid in ["", "4 1 1 1 1 1 1 1", "0 3 0 0 0 0 0 0", "0 0 0 0 0 0 2 0"] {
         assert!(Settings::decode(invalid).is_none());
     }
