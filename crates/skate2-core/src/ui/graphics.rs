@@ -16,10 +16,15 @@ pub enum Control {
     Composite,
     Capture,
     Hud,
+    Materials,
+    Dither,
+    Occlusion,
+    Contacts,
 }
 use Control::*;
-pub const ALL: [Control; 9] = [
+pub const ALL: [Control; 13] = [
     Sun, Street, Distance, Textures, Filtering, Mips, Composite, Capture, Hud,
+    Materials, Dither, Occlusion, Contacts,
 ];
 impl Control {
     pub const fn title(self) -> &'static str {
@@ -33,6 +38,10 @@ impl Control {
             Composite => "HDR Composite",
             Capture => "HDR Screenshots",
             Hud => "HDR HUD Blend",
+            Materials => "Linear Materials",
+            Dither => "Dithering",
+            Occlusion => "Ambient Occlusion",
+            Contacts => "Contact Shadows",
         }
     }
     fn choices(self) -> &'static [&'static str] {
@@ -45,16 +54,18 @@ impl Control {
             Composite => &["Standard", "FP16"],
             Capture => &["Off", "PFM"],
             Hud => &["Original", "Translucent"],
-            Textures => &["Off", "On"],
+            Textures | Materials | Dither => &["Off", "On"],
+            Occlusion => &["Off", "GTAO Low", "GTAO Medium", "GTAO High"],
+            Contacts => &["Off", "Low", "Medium", "High"],
         }
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Settings([u8; 9]);
+pub struct Settings([u8; ALL.len()]);
 impl Default for Settings {
     fn default() -> Self {
-        Self([1, 0, 1, 1, 3, 1, 1, 0, 0])
+        Self([1, 0, 1, 1, 3, 1, 1, 0, 0, 1, 1, 2, 2])
     }
 }
 impl Settings {
@@ -88,6 +99,18 @@ impl Settings {
     pub fn translucent_hud(self) -> bool {
         self.0[Hud as usize] != 0
     }
+    pub fn materials(self) -> bool {
+        self.0[Materials as usize] != 0
+    }
+    pub fn dither(self) -> bool {
+        self.0[Dither as usize] != 0
+    }
+    pub fn occlusion(self) -> u8 {
+        self.0[Occlusion as usize]
+    }
+    pub fn contacts(self) -> u8 {
+        self.0[Contacts as usize]
+    }
     fn step(&mut self, c: Control, right: bool) {
         let v = &mut self.0[c as usize];
         let n = c.choices().len() as u8;
@@ -98,7 +121,7 @@ impl Settings {
         let mut s = Self::default();
         for c in ALL {
             let Some(value) = fields.next() else {
-                return (c == Hud).then_some(s);
+                return matches!(c, Hud | Materials).then_some(s);
             };
             let i = value.parse::<u8>().ok()?;
             if usize::from(i) >= c.choices().len() {
@@ -172,6 +195,10 @@ fn quality_ranges_and_persistence() {
             .unwrap()
             .translucent_hud()
     );
+    let migrated = Settings::decode("2 1 1 1 3 1 1 0 1").unwrap();
+    assert!(migrated.translucent_hud() && migrated.materials() && migrated.dither());
+    assert_eq!((migrated.sun(), migrated.occlusion(), migrated.contacts()), (2048, 2, 2));
+    assert!(Settings::decode("1 0 1 1 3 1 1 0 1 1 1 4 0").is_none());
     for invalid in ["", "4 1 1 1 1 1 1 1", "0 3 0 0 0 0 0 0", "0 0 0 0 0 0 2 0"] {
         assert!(Settings::decode(invalid).is_none());
     }
