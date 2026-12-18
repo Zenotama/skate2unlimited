@@ -43,13 +43,13 @@ pub(super) const SHADER:&str=r"
     result.uv=vec4<f32>(uv,alpha_uv);return result;
 }
 fn surface_colour(input:Output,hair:bool,hair_ropa:bool)->vec4<f32>{
-    let sample=colour_sample(diffuse,diffuse_sampler,grip_uv(input.uv.xy,input.bind_position));
-    var colour=sample*sample;
+    let sample=albedo_sample(diffuse,diffuse_sampler,grip_uv(input.uv.xy,input.bind_position));
+    var colour=vec4(sample.rgb,sample.a*sample.a);
     // PC port: Edit Griptape's colour over a deck's top face, as `cas_colour` lays it.
     if stamp.custom[2].w>0. && all(input.uv.xy>=stamp.custom[3].xy) && all(input.uv.xy<=stamp.custom[3].zw) {
         colour=vec4<f32>(min(colour.xyz,vec3<f32>(stamp.custom[2].w))*stamp.custom[2].xyz,colour.a);
     }
-    colour=vec4<f32>(board_finish(face_finish(iris_finish(colour.xyz,input.uv.xy,input.bind_position.x),input.bind_position),input.uv.xy,sample.xyz,input.bind_position,surface_alpha,surface_alpha_sampler),colour.a);
+    colour=vec4<f32>(board_finish(face_finish(iris_finish(colour.xyz,input.uv.xy,input.bind_position.x),input.bind_position),input.uv.xy,sqrt(sample.xyz),input.bind_position,surface_alpha,surface_alpha_sampler),colour.a);
     if !hair || stamp.injuries[50].w>0. {
         colour=vec4<f32>(wound_colour(colour.rgb,input.bind_position).xyz,colour.a);
     }

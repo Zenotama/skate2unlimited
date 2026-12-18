@@ -41,6 +41,7 @@ mod fps;
 mod frame_uploads;
 pub(crate) mod marker_ui;
 pub(crate) mod final_pass;
+mod ground;
 mod postfx;
 mod gpu_profile;
 mod hdr;
@@ -1833,6 +1834,18 @@ impl GpuRenderer {
             // Without it, reverse that direction for the final lens pass.
             let postfx = settings.postfx && scene.postfx.is_some();
             let pass = self.final_pass.as_mut().expect("initialized final pass");
+            if let Some(map) = map_view
+                && let Some(ground) = &pass.ground {
+                let clip = CameraRelativeClip::new(&map.view_clip(eye), map.camera()).clip_from_camera;
+                let strength = if map.outdoors() {
+                    let sun = if dynamic { crate::weather::hour().map_or(1., |h|
+                        0.23 + 0.77 * ((h - 12.) * std::f32::consts::TAU / 24.).cos().clamp(0., 1.))
+                    } else { 1. };
+                    sun * (1. - 0.8 * crate::weather::cloud_cover().clamp(0., 1.))
+                } else { 0. };
+                ground.record(&self.device, &mut encoder, pass.scene_view(!postfx), clip,
+                    map.contact_direction(), strength);
+            }
             // Composite weather into the same radiance target used by the
             // map workers. Apply the shared curve only after all layers mix.
             if let Some(map)=map_view && let Some(frame)=map.weather_frame(eye) {
@@ -1890,7 +1903,7 @@ impl GpuRenderer {
                 projection
             } else { [0.;4] };
             self.final_pass.as_mut().expect("initialized final pass").record(&self.queue,&mut encoder,view,&parameters,scene.out_of_boundary_amount,0.0,false,projection,sun_screen,
-                self.hdr.pass.is_some(),settings.postfx && scene.postfx.is_some(),self.hdr.pass.as_ref().filter(|_| self.media_capture.is_none()).map(|pass| &pass.light))?;
+                self.hdr.pass.is_some(),settings.postfx && scene.postfx.is_some(),float_hud,self.hdr.pass.as_ref().filter(|_| self.media_capture.is_none()).map(|pass| &pass.light))?;
             if let Some(view) = &overlay {
                 let _clear = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("Clear HDR UI coverage"),
@@ -3265,7 +3278,7 @@ impl GpuResourceBuilder {
         // Keep display-authored skies, effects, masks and packed data native.
         use EnvironmentEffect::*;
         let surface = !matches!(effect, Sky | S3Sky | TrafficLightOne | TrafficLightTwo
-            | Glare | GodraySpotlight | Water | Ocean | FlowingWater);
+            | GodraySpotlight);
         let views = textures.iter().zip(channels).map(|(texture, &channel)| {
             if surface && matches!(channel, "diffuse" | "diffuse2" | "decal") {
                 texture.colour_view(&self.device, &self.queue, &self.colour_mips)

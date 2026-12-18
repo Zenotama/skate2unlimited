@@ -1,8 +1,8 @@
 // Shipped vehicle.fx / vehicle_glass.fx / vehiclelight.fx. Shared vertex skin,
 // world/CSM shadows and fog/postfx are supplied by dynamic_object/environment.
 fn vehicle_lighting(input: PsIn, glass: bool) -> vec4<f32> {
-    let sampled = textureSample(i_diffuse,wrap_sampler,input.uv);
-    var diffuse = sampled*sampled;
+    let sampled = albedo_sample(i_diffuse,wrap_sampler,input.uv);
+    var diffuse = vec4(sampled.rgb,sampled.a*sampled.a);
     var specular = diffuse.a;
     diffuse.a = 1.0;
     if glass {
@@ -17,7 +17,7 @@ fn vehicle_lighting(input: PsIn, glass: bool) -> vec4<f32> {
     let view_dir = normalize(-input.relative);
     let reflected = reflect(view_dir,normal);
     let cube = textureSample(i_environment,cube_sampler,vec3<f32>(-reflected.xy,reflected.z));
-    let reflection_colour = live_reflection(outdoor_reflection(cube.rgb*cube.rgb,-reflected),
+    let reflection_colour = live_reflection(outdoor_reflection(albedo_texel(cube).rgb,-reflected),
         input.relative+globals.view_position.xyz,-reflected,select(specular*.55,.86,glass));
     let world = vec4<f32>(input.relative+globals.view_position.xyz,1.0);
     // Compiled vehicle_defaultPS pc47 and glass pc40 use g_charattributes[0].z
@@ -57,8 +57,8 @@ fn vehicle_lighting(input: PsIn, glass: bool) -> vec4<f32> {
     return vehicle_lighting(input,true);
 }
 @fragment fn vehicleLightPS(input: PsIn) -> @location(0) vec4<f32> {
-    let sampled = textureSample(i_diffuse,wrap_sampler,input.uv);
-    let diffuse = sampled*sampled;
+    let sampled = albedo_sample(i_diffuse,wrap_sampler,input.uv);
+    let diffuse = vec4(sampled.rgb,sampled.a*sampled.a);
     let colour = vec4<f32>(diffuse.rgb*material.m_params[1].xyz,diffuse.a)*material.m_params[0].x;
     return fog_bloom_tone(colour+vec4<f32>(darkness()*diffuse.rgb*3.4,0.),input.fog,globals.envattributes2.x);
 }

@@ -179,10 +179,9 @@ impl PostFx {
         .into_iter()
         .enumerate()
         .map(|(index, (w, h))| {
-            // Only the 32x16 CPU exposure readback needs packed bytes.
+            // A row of 32 RGBA16F exposure samples is exactly 256 bytes.
             // Cinematic and stereo share the scene format and deck AO pipeline.
             let precision = match index {
-                4 => wgpu::TextureFormat::Rgba8Unorm,
                 8 => format,
                 _ => wgpu::TextureFormat::Rgba16Float,
             };

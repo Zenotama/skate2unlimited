@@ -2144,6 +2144,13 @@ fn blood_surface(base:vec3<f32>, pos:vec3<f32>) -> vec3<f32> {
     return mix(base,stain,mask*.95);
 }
 
+// Seasonal classification uses the authored palette. Keep ordinary
+// surfaces in light and convert only when seasonal recolouring is active.
+fn seasonal_light(albedo:vec4<f32>,vegetation:f32,uv:vec2<f32>)->vec4<f32>{
+    if globals.animation_time.y>=0. || vegetation<.5 {return albedo;}
+    let winter=winter_diffuse(vec4(sqrt(albedo.rgb),albedo.a),vegetation,uv);
+    return vec4(winter.rgb*winter.rgb,winter.a);
+}
 fn winter_diffuse(diffuse: vec4<f32>, vegetation: f32, uv: vec2<f32>) -> vec4<f32> {
     if globals.animation_time.y >= 0.0 || vegetation < 0.5 {
         return diffuse;
@@ -2541,12 +2548,51 @@ fn city_light(world:vec3<f32>,normal:vec3<f32>,actor_visibility:f32)->vec4<f32>{
     return vec4<f32>(ambient+hue*direct*(.73+.17*day),direct*.67);
 }
 
+// Each packed channel carries a different bake. Select it before
+// squaring individual taps, including when the selector uses alpha.
+fn bake_level(tex:texture_2d<f32>,uv:vec2<f32>,selector:vec4<f32>,level:i32)->f32{
+    let size=vec2<i32>(textureDimensions(tex,level));
+    let at=uv*vec2<f32>(size)-.5;
+    let p=vec2<i32>(floor(at));
+    let f=fract(at);
+    let taps=vec4(
+        dot(textureLoad(tex,clamp(p,vec2(0),size-1),level),selector),
+        dot(textureLoad(tex,clamp(p+vec2(1,0),vec2(0),size-1),level),selector),
+        dot(textureLoad(tex,clamp(p+vec2(0,1),vec2(0),size-1),level),selector),
+        dot(textureLoad(tex,clamp(p+vec2(1,1),vec2(0),size-1),level),selector));
+    let light=taps*taps;
+    return mix(mix(light.x,light.y,f.x),mix(light.z,light.w,f.x),f.y);
+}
+fn baked_rgb(tex:texture_2d<f32>,uv:vec2<f32>)->vec3<f32>{
+    let size=vec2<i32>(textureDimensions(tex));
+    let at=uv*vec2<f32>(size)-.5;
+    let p=vec2<i32>(floor(at));
+    let f=fract(at);
+    let a=textureLoad(tex,clamp(p,vec2(0),size-1),0).rgb;
+    let b=textureLoad(tex,clamp(p+vec2(1,0),vec2(0),size-1),0).rgb;
+    let c=textureLoad(tex,clamp(p+vec2(0,1),vec2(0),size-1),0).rgb;
+    let d=textureLoad(tex,clamp(p+vec2(1,1),vec2(0),size-1),0).rgb;
+    return mix(mix(a*a,b*b,f.x),mix(c*c,d*d,f.x),f.y);
+}
+fn bake_sample(tex:texture_2d<f32>,s:sampler,uv:vec2<f32>,selector:vec4<f32>)->f32{
+    if !LINEAR_MATERIALS {
+        let v=dot(textureSample(tex,s,uv),selector);
+        return v*v;
+    }
+    let coords=uv*vec2<f32>(textureDimensions(tex));
+    let footprint=max(length(dpdx(coords)),length(dpdy(coords)));
+    if dynamic_enabled() {return 0.;}
+    let lod=clamp(log2(max(1.,footprint)),0.,f32(textureNumLevels(tex)-1u));
+    let a=bake_level(tex,uv,selector,i32(lod));
+    if fract(lod)<.001 {return a;}
+    return mix(a,bake_level(tex,uv,selector,i32(lod)+1),fract(lod));
+}
+
 // environment_lighting.fxh:96 GetShadowedLightMap with
 // GetLightmapValue_SingleTap (dot with the channel selector, then squared).
 fn shadowed_lightmap(
-    lightmap_sample: vec4<f32>,
+    lm_val: f32,
     chromaticity: vec4<f32>,
-    lightmap_dot: vec4<f32>,
     multiplier: vec4<f32>,
     shadow_value: vec4<f32>,
     shadow_ramp: f32,
@@ -2557,8 +2603,7 @@ fn shadowed_lightmap(
     if dynamic_enabled() {
         return city_light(world,normal,shadow_inv_lerp);
     }
-    let gamma = dot(lightmap_sample, lightmap_dot);
-    let lm_val = gamma * gamma;
+    let gamma = sqrt(max(0.,lm_val));
     let mode = globals.view_position.w;
     if mode == 31104. { return vec4<f32>(1.,1.,1.,0.); }
     if mode == 31101. {
@@ -2701,13 +2746,12 @@ struct PsIn {
 }
 
 fn default_lit(input: PsIn) -> vec4<f32> {
-    var diffuse = colour_sample(i_diffuse, wrap_sampler, input.uv.xy);
-    diffuse = vec4<f32>(sqrt(blood_surface(diffuse.rgb*diffuse.rgb,input.world)),diffuse.a);
+    var diffuse = albedo_sample(i_diffuse, wrap_sampler, input.uv.xy);
+    diffuse = vec4<f32>(blood_surface(diffuse.rgb,input.world),diffuse.a);
     if input.lightmap_channel.w < -1.5 {
         diffuse.a = textureSample(i_chromaticity, wrap_sampler, input.uv.xy).a;
     }
-    diffuse = winter_diffuse(diffuse, input.winter_vegetation, input.uv.xy);
-    diffuse = vec4<f32>(diffuse.rgb * diffuse.rgb, diffuse.a);
+    diffuse=seasonal_light(diffuse,input.winter_vegetation,input.uv.xy);
     let shadow_inv_lerp = csm_shadow_map(vec4<f32>(input.world, 1.0), vec3<f32>(-0.005, 10.0, 25.0));
     if SHADOW_RECEIVER_VIEW!=0u {return shadow_receiver_view(shadow_inv_lerp,1.);}
     // Default geometry has no normal attribute. Derive it from the visible triangle.
@@ -2740,9 +2784,8 @@ fn default_lit(input: PsIn) -> vec4<f32> {
         return vec4<f32>(diffuse.rgb * bake * bake, diffuse.a);
     }
     let lightmap = shadowed_lightmap(
-        textureSample(i_lightmap, clamp_sampler, input.uv.zw),
+        bake_sample(i_lightmap, clamp_sampler, input.uv.zw, input.lightmap_channel),
         textureSample(i_chromaticity, clamp_sampler, input.uv.zw),
-        input.lightmap_channel,
         vec4<f32>(4.5, 4.5, 4.5, 1.5),
         vec4<f32>(0.07, 0.09, 0.1, 0.04),
         50.0,
@@ -2960,12 +3003,12 @@ fn skate1_glass(input: PsIn, diffuse: vec3<f32>, decal_mask: f32) -> vec4<f32> {
     let specular = vec3<f32>(1.0, 0.8823529, 0.5641024) * clamp(bake, vec3<f32>(0.0), vec3<f32>(1.0)) * (2.0 * mask * highlight);
     let tangent_sun = normalize(vec3<f32>(167.0, 167.0, 1.0));
     let bump = clamp((bake.x - 0.3) * 1.72, 0.0, 1.0) * 1.41 * dot(tangent_sun, tangent_normal);
-    let colour = diffuse * select(max(rough_bake + vec3<f32>(bump), vec3<f32>(0.0)), bake, simple || dynamic_enabled());
+    let illumination = select(max(rough_bake + vec3<f32>(bump), vec3<f32>(0.0)), bake, simple || dynamic_enabled());
     // Combine the display-authored terms with linear probe and window light
     // before exposure, avoiding cross terms from squaring the sum.
     let pitch = vec2<f32>(select(input.material.z,-input.material.z-1.,simple),input.material.w);
     let room = window_light(input.world,normal,input.uv.xy,pitch,mask*decal_mask);
-    let combined = colour * colour + reflection + specular * specular + room;
+    let combined = diffuse * illumination * illumination + reflection + specular * specular + room;
     var tone = skate1_surface_output(vec4<f32>(combined, 0.0), input.world.xz);
     tone.a = clamp(tone.a + 0.3 * highlight * mask, 0.0, 1.0);
     return tone;
@@ -2990,9 +3033,8 @@ fn environment_tone(input: PsIn, albedo: vec3<f32>) -> vec4<f32> {
     let shadow_inv_lerp = select(1.0, csm, n_dot_l > 0.0);
     if SHADOW_RECEIVER_VIEW!=0u {return shadow_receiver_view(csm,n_dot_l);}
     let lightmap = shadowed_lightmap(
-        textureSample(i_lightmap, clamp_sampler, input.uv.zw),
+        bake_sample(i_lightmap, clamp_sampler, input.uv.zw, input.lightmap_channel),
         textureSample(i_chromaticity, clamp_sampler, input.uv.zw),
-        input.lightmap_channel,
         vec4<f32>(4.5, 4.5, 4.5, 1.5),
         vec4<f32>(0.07, 0.09, 0.1, 0.04),
         50.0,
@@ -3016,9 +3058,9 @@ fn environment_tone(input: PsIn, albedo: vec3<f32>) -> vec4<f32> {
 
 // baseenvironment.fx:61 defaultPS; GetDiffuseTextureValue squares rgb only.
 @fragment fn defaultPS(input: PsIn) -> @location(0) vec4<f32> {
-    let diffuse = colour_sample(i_diffuse, wrap_sampler, input.uv.xy);
+    let diffuse = albedo_sample(i_diffuse, wrap_sampler, input.uv.xy);
     if input.lightmap_channel.w == -3.0 { return skate1_glass(input, diffuse.rgb, 1.0); }
-    let tone = environment_tone(input, diffuse.rgb * diffuse.rgb);
+    let tone = environment_tone(input, diffuse.rgb);
     return vec4<f32>(tone.rgb, 1.0);
 }
 ";
@@ -3057,9 +3099,9 @@ const DECAL_ENVIRONMENT: &str = r"
 // (rgb squared, alpha kept), :37 ApplyDecal lerp(base, decal.rgb, decal.a)
 // before ApplyOverlay; the final alpha is overwritten with 0.
 @fragment fn decalPS(input: PsIn) -> @location(0) vec4<f32> {
-    let diffuse = colour_sample(i_diffuse, wrap_sampler, input.uv.xy);
-    let decal = colour_sample(i_decal, clamp_sampler, input.decal);
-    let surface = mix(diffuse.rgb * diffuse.rgb, decal.rgb * decal.rgb, vec3<f32>(decal.a));
+    let diffuse = albedo_sample(i_diffuse, wrap_sampler, input.uv.xy);
+    let decal = albedo_sample(i_decal, clamp_sampler, input.decal);
+    let surface = mix(diffuse.rgb, decal.rgb, vec3<f32>(decal.a));
     if input.lightmap_channel.w == -3.0 {
         return skate1_glass(input, mix(diffuse.rgb, decal.rgb, decal.a), 1.0 - decal.a);
     }
@@ -3121,9 +3163,8 @@ struct PsIn {
 // alpha is that outcolor.a. The pass alpha test (GREATEREQUAL 16) runs on it
 // after every texture fetch.
 @fragment fn defaultPS(input: PsIn) -> @location(0) vec4<f32> {
-    var diffuse = colour_sample(i_diffuse, wrap_sampler, input.uv.xy);
-    diffuse = vec4<f32>(sqrt(blood_surface(diffuse.rgb*diffuse.rgb,input.world)),diffuse.a);
-    diffuse = vec4<f32>(diffuse.rgb * diffuse.rgb, diffuse.a);
+    var diffuse = albedo_sample(i_diffuse, wrap_sampler, input.uv.xy);
+    diffuse = vec4<f32>(blood_surface(diffuse.rgb,input.world),diffuse.a);
     let masks = textureSample(i_specular, wrap_sampler, input.uv.xy).xyz;
     let view_dir = normalize(globals.view_position.xyz - input.world);
     let normal = input.normal;
@@ -3131,9 +3172,8 @@ struct PsIn {
     let csm = csm_shadow_map(vec4<f32>(input.world, 1.0), vec3<f32>(-0.005, 10.0, 25.0));
     let shadow_inv_lerp = select(1.0, csm, n_dot_l > 0.0);
     let lightmap = shadowed_lightmap(
-        textureSample(i_lightmap, clamp_sampler, input.uv.zw),
+        bake_sample(i_lightmap, clamp_sampler, input.uv.zw, input.lightmap_channel),
         textureSample(i_chromaticity, clamp_sampler, input.uv.zw),
-        input.lightmap_channel,
         vec4<f32>(4.5, 4.5, 4.5, 1.5),
         vec4<f32>(0.07, 0.09, 0.1, 0.04),
         50.0,
@@ -3353,9 +3393,8 @@ const DECAL_ZBIAS: &str = r"
 // half4(specTerm, 0) and returncolour.a is cDiffuse.a, which the pass alpha
 // test (GREATEREQUAL 16) rejects on after every texture fetch.
 @fragment fn defaultPS(input: PsIn) -> @location(0) vec4<f32> {
-    var diffuse = colour_sample(i_diffuse, wrap_sampler, input.uv.xy);
-    diffuse = vec4<f32>(sqrt(blood_surface(diffuse.rgb*diffuse.rgb,input.world)),diffuse.a);
-    diffuse = vec4<f32>(diffuse.rgb * diffuse.rgb, diffuse.a);
+    var diffuse = albedo_sample(i_diffuse, wrap_sampler, input.uv.xy);
+    diffuse = vec4<f32>(blood_surface(diffuse.rgb,input.world),diffuse.a);
     let masks = textureSample(i_specular, wrap_sampler, input.uv.xy).xyz;
     let normal = 2.0 * textureSample(i_normal, wrap_sampler, input.uv.xy).xyz - 1.0;
     // half3x3(tangent, binormal, normal) has those as rows.
@@ -3365,9 +3404,8 @@ const DECAL_ZBIAS: &str = r"
     let csm = csm_shadow_map(vec4<f32>(input.world, 1.0), vec3<f32>(-0.005, 10.0, 25.0));
     let shadow_inv_lerp = select(1.0, csm, n_dot_l > 0.0);
     let lightmap = shadowed_lightmap(
-        textureSample(i_lightmap, clamp_sampler, input.uv.zw),
+        bake_sample(i_lightmap, clamp_sampler, input.uv.zw, input.lightmap_channel),
         textureSample(i_chromaticity, clamp_sampler, input.uv.zw),
-        input.lightmap_channel,
         vec4<f32>(4.5, 4.5, 4.5, 1.5),
         vec4<f32>(0.07, 0.09, 0.1, 0.04),
         50.0,
@@ -3426,6 +3464,9 @@ const S3_UNLIT_BINDINGS: &str = r"
 /// fog (`S3Lighting`) and their fog, tone and square root with m_params.y.
 const S3_LIGHTMAP: &str = r"
 fn s3_lightmap(uv: vec2<f32>) -> vec3<f32> {
+    if LINEAR_MATERIALS {
+        return baked_rgb(i_lightmap,uv);
+    }
     let half_texel = 0.5 / vec2<f32>(textureDimensions(i_lightmap));
     let taps = textureSample(i_lightmap, clamp_sampler, uv + half_texel).rgb
         + textureSample(i_lightmap, clamp_sampler, uv + vec2<f32>(-half_texel.x, half_texel.y)).rgb
@@ -3500,8 +3541,8 @@ fn s3_lit(input: PsIn, albedo: vec3<f32>) -> vec4<f32> {
 /// `defaultenvironment_defaultPS`: diffuse squared; the alpha lane is never written.
 const S3_DEFAULT_PS: &str = r"
 @fragment fn defaultPS(input: PsIn) -> @location(0) vec4<f32> {
-    let diffuse = colour_sample(i_diffuse, wrap_sampler, input.uv.xy).rgb;
-    return vec4<f32>(s3_lit(input, diffuse * diffuse).rgb, 0.0);
+    let diffuse = albedo_sample(i_diffuse, wrap_sampler, input.uv.xy).rgb;
+    return vec4<f32>(s3_lit(input, diffuse).rgb, 0.0);
 }
 ";
 
@@ -3539,9 +3580,9 @@ const S3_DECAL_VS: &str = r"
 /// `S3_LIT`. The two programs are byte-identical; the tileable effect wraps its decal.
 const S3_DECAL: &str = r"
 @fragment fn decalPS(input: PsIn) -> @location(0) vec4<f32> {
-    let diffuse = colour_sample(i_diffuse, wrap_sampler, input.uv.xy).rgb;
-    let decal = colour_sample(i_decal, decal_sampler, input.decal);
-    let albedo = mix(diffuse * diffuse, decal.rgb * decal.rgb, vec3<f32>(decal.a));
+    let diffuse = albedo_sample(i_diffuse, wrap_sampler, input.uv.xy).rgb;
+    let decal = albedo_sample(i_decal, decal_sampler, input.decal);
+    let albedo = mix(diffuse, decal.rgb, vec3<f32>(decal.a));
     return vec4<f32>(s3_lit(input, albedo).rgb, 0.0);
 }
 ";
@@ -3612,8 +3653,8 @@ fn s3_base(input: PsIn, albedo: vec3<f32>, overlay_weight: f32) -> vec4<f32> {
 
 const S3_BASE_PS: &str = r"
 @fragment fn defaultPS(input: PsIn) -> @location(0) vec4<f32> {
-    let diffuse = colour_sample(i_diffuse, wrap_sampler, input.uv.xy).rgb;
-    return vec4<f32>(s3_base(input, diffuse * diffuse, 1.0).rgb, 1.0);
+    let diffuse = albedo_sample(i_diffuse, wrap_sampler, input.uv.xy).rgb;
+    return vec4<f32>(s3_base(input, diffuse, 1.0).rgb, 1.0);
 }
 ";
 
@@ -3622,9 +3663,9 @@ const S3_BASE_PS: &str = r"
 /// selector lane carries `embeddedDecal`, which no Skate 3 program reads as a selector).
 const S3_BASE_DECAL_PS: &str = r"
 @fragment fn decalPS(input: PsIn) -> @location(0) vec4<f32> {
-    let diffuse = colour_sample(i_diffuse, wrap_sampler, input.uv.xy).rgb;
-    let decal = colour_sample(i_decal, decal_sampler, input.decal);
-    let albedo = mix(diffuse * diffuse, decal.rgb * decal.rgb, vec3<f32>(decal.a));
+    let diffuse = albedo_sample(i_diffuse, wrap_sampler, input.uv.xy).rgb;
+    let decal = albedo_sample(i_decal, decal_sampler, input.decal);
+    let albedo = mix(diffuse, decal.rgb, vec3<f32>(decal.a));
     let overlay_weight = max(1.0 - decal.a, input.lightmap_channel.x);
     return vec4<f32>(s3_base(input, albedo, overlay_weight).rgb, 0.0);
 }
@@ -3682,8 +3723,8 @@ fn s3_reflection(world:vec3<f32>, normal: vec3<f32>, view_dir: vec3<f32>, lit_gr
 /// constant 1.
 const S3_BASE_REFLECTIVE_PS: &str = r"
 @fragment fn defaultPS(input: PsIn) -> @location(0) vec4<f32> {
-    let diffuse = colour_sample(i_diffuse, wrap_sampler, input.uv.xy).rgb;
-    let lighting = s3_base_lighting(input, diffuse * diffuse, 1.0);
+    let diffuse = albedo_sample(i_diffuse, wrap_sampler, input.uv.xy).rgb;
+    let lighting = s3_base_lighting(input, diffuse, 1.0);
     let reflection = s3_reflection(input.world, lighting.world_normal, lighting.view_dir, lighting.lit.g, lighting.specular.z);
     return vec4<f32>(s3_tone(input, lighting.colour + reflection).rgb, 1.0);
 }
@@ -3693,8 +3734,8 @@ const S3_BASE_REFLECTIVE_PS: &str = r"
 /// `S3_REFLECTION` (pc 44-65, 66-81); alpha the constant 1 as above (pc 88).
 const S3_REFLECTIVE_SIMPLE_PS: &str = r"
 @fragment fn defaultPS(input: PsIn) -> @location(0) vec4<f32> {
-    let diffuse = colour_sample(i_diffuse, wrap_sampler, input.uv.xy).rgb;
-    let lighting = s3_lighting(input, diffuse * diffuse);
+    let diffuse = albedo_sample(i_diffuse, wrap_sampler, input.uv.xy).rgb;
+    let lighting = s3_lighting(input, diffuse);
     let reflection = s3_reflection(input.world, lighting.world_normal, lighting.view_dir, lighting.lit.g, lighting.specular.z);
     return vec4<f32>(s3_tone(input, lighting.colour + reflection).rgb, 1.0);
 }
@@ -3734,7 +3775,7 @@ struct PsIn {
 }
 
 @fragment fn defaultPS(input: PsIn) -> @location(0) vec4<f32> {
-    let diffuse = colour_sample(i_diffuse, wrap_sampler, input.uv.xy);
+    let diffuse = albedo_sample(i_diffuse, wrap_sampler, input.uv.xy);
     let specular = textureSample(i_specular, wrap_sampler, input.uv.xy).xyz;
     let lit = s3_shadowed_lightmap(input.world, input.uv.zw);
     let view_dir = normalize(globals.view_position.xyz - input.world);
@@ -3742,7 +3783,7 @@ struct PsIn {
     let reflection = s3_reflection(input.world, normal, view_dir, lit.g, specular.z);
     let reflected = reflect(select(vec3<f32>(-0.14, 0.5, 0.9),globals.light_direction.xyz,dynamic_enabled()), normal);
     let highlight = pow(clamp(dot(view_dir, -reflected), 0.0, 1.0), 10.0 + specular.y * 290.0);
-    let colour = diffuse.rgb * diffuse.rgb * lit * diffuse.a + reflection
+    let colour = diffuse.rgb * lit * diffuse.a + reflection
         + highlight * vec3<f32>(2.1, 1.8, 1.5) * lit.g * specular.x;
     let alpha = diffuse.a * diffuse.a;
     if (alpha < 16.0 * 0.0039215689) {
@@ -3798,8 +3839,8 @@ fn s3_unlit_vs(position: vec3<f32>, uv: vec2<f32>, lightmap_uv: vec2<f32>, m_par
 }
 
 fn s3_unlit_colour(input: PsIn) -> vec4<f32> {
-    let diffuse = winter_diffuse(colour_sample(i_diffuse, wrap_sampler, input.uv.xy), input.winter_vegetation, input.uv.xy);
-    let colour = blood_surface(diffuse.rgb * diffuse.rgb,input.world) * s3_shadowed_lightmap(input.world, input.uv.zw);
+    let diffuse = seasonal_light(albedo_sample(i_diffuse, wrap_sampler, input.uv.xy), input.winter_vegetation, input.uv.xy);
+    let colour = blood_surface(diffuse.rgb,input.world) * s3_shadowed_lightmap(input.world, input.uv.zw);
     return vec4<f32>(colour * input.material.y * input.fog.a + input.fog.rgb, diffuse.a);
 }
 
@@ -3837,7 +3878,9 @@ fn s3_foliage(world:vec3<f32>, lightmap_uv: vec2<f32>, minimum: f32, albedo: vec
         discard;
     }
     let lightmap = textureSample(i_lightmap, clamp_sampler, lightmap_uv).rgb;
-    var light = max(lightmap * lightmap, vec3<f32>(minimum)) * globals.view_dot_light.x;
+    var baked = lightmap * lightmap;
+    if LINEAR_MATERIALS {baked=baked_rgb(i_lightmap,lightmap_uv);}
+    var light = max(baked, vec3<f32>(minimum)) * globals.view_dot_light.x;
     let mode = globals.view_position.w;
     if mode == 31101. { light = vec3<f32>(0.22) + 0.78 * lightmap; }
     if mode == 31102. { light = max(4.5 * lightmap * lightmap,vec3<f32>(minimum)) * globals.view_dot_light.x; }
@@ -3890,8 +3933,8 @@ struct PsIn {
 
 // tree_defaultPS: the squared diffuse times m_params[0].y, lit no lower than g_ViewDotLight.y.
 @fragment fn treePS(input: PsIn) -> @location(0) vec4<f32> {
-    let diffuse = winter_diffuse(colour_sample(i_diffuse, wrap_sampler, input.uv.xy), input.winter_vegetation, input.uv.xy);
-    let albedo = diffuse.rgb * diffuse.rgb * input.material.y;
+    let diffuse = seasonal_light(albedo_sample(i_diffuse, wrap_sampler, input.uv.xy), input.winter_vegetation, input.uv.xy);
+    let albedo = diffuse.rgb * input.material.y;
     return s3_foliage(input.world,input.uv.zw, globals.view_dot_light.y, albedo, diffuse.a, input.fog);
 }
 
@@ -3921,8 +3964,8 @@ struct PsIn {
 
 // vertexanimate_defaultPS: no lighting floor and no m_params.
 @fragment fn vertexAnimatePS(input: PsIn) -> @location(0) vec4<f32> {
-    let diffuse = winter_diffuse(colour_sample(i_diffuse, wrap_sampler, input.uv.xy), input.winter_vegetation, input.uv.xy);
-    return s3_foliage(input.world,input.uv.zw, 0.0, diffuse.rgb * diffuse.rgb, diffuse.a, input.fog);
+    let diffuse = seasonal_light(albedo_sample(i_diffuse, wrap_sampler, input.uv.xy), input.winter_vegetation, input.uv.xy);
+    return s3_foliage(input.world,input.uv.zw, 0.0, diffuse.rgb, diffuse.a, input.fog);
 }
 ";
 
@@ -3973,9 +4016,9 @@ struct PsIn {
 
 // treeanimate_defaultPS: the squared diffuse times the squared i_noise, without m_params.
 @fragment fn treeAnimatePS(input: PsIn) -> @location(0) vec4<f32> {
-    let diffuse = winter_diffuse(colour_sample(i_diffuse, wrap_sampler, input.uv.xy), input.winter_vegetation, input.uv.xy);
+    let diffuse = seasonal_light(albedo_sample(i_diffuse, wrap_sampler, input.uv.xy), input.winter_vegetation, input.uv.xy);
     let noise = textureSample(i_noise, noise_sampler, input.noise_uv).rgb;
-    let albedo = diffuse.rgb * diffuse.rgb * noise * noise;
+    let albedo = diffuse.rgb * noise * noise;
     return s3_foliage(input.world,input.uv.zw, globals.view_dot_light.y, albedo, diffuse.a, input.fog);
 }
 ";
@@ -4029,8 +4072,8 @@ struct PsIn {
             discard;
         }
     }
-    let diffuse = colour_sample(i_diffuse, pass_reset_sampler, input.uv);
-    var out_colour = vec4<f32>(diffuse.rgb * diffuse.rgb, diffuse.a);
+    let diffuse = albedo_sample(i_diffuse, pass_reset_sampler, input.uv);
+    var out_colour = vec4<f32>(diffuse.rgb, diffuse.a);
     if dynamic_enabled(){out_colour*=vec4<f32>(local_irradiance(input.world,face_normal(input.world)),1.);}
     if city {
         return skate1_surface_output(out_colour, input.world_xz);

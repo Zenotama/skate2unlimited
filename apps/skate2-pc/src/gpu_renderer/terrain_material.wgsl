@@ -29,8 +29,8 @@
 
 fn terrain_tone(input: PsIn, has_decal: bool) -> vec4<f32> {
     let uv2=input.uv.xy*input.data_constants.w;
-    let diffuse0=colour_sample(i_diffuse,wrap_sampler,input.uv.xy).rgb;
-    let diffuse1=colour_sample(i_diffuse2,wrap_sampler,uv2).rgb;
+    let diffuse0=albedo_sample(i_diffuse,wrap_sampler,input.uv.xy).rgb;
+    let diffuse1=albedo_sample(i_diffuse2,wrap_sampler,uv2).rgb;
     let normal0=textureSample(i_normal,wrap_sampler,input.uv.xy).rgb*2.0-vec3<f32>(1.);
     let normal1=textureSample(i_normal2,wrap_sampler,uv2).rgb*2.0-vec3<f32>(1.);
     let mask0=textureSample(i_specular,wrap_sampler,input.uv.xy).rgb;
@@ -43,10 +43,10 @@ fn terrain_tone(input: PsIn, has_decal: bool) -> vec4<f32> {
     let normal=mix(normal0,normal1,normal_blend);
     let world_normal=normalize(normal.x*input.tangent+normal.y*input.binormal+normal.z*input.normal);
     let surface_blend=1.0-abs(pow(abs(world_normal.y),input.material1.z)-input.material1.w);
-    var diffuse=2.0*mix(diffuse0*diffuse0,diffuse1*diffuse1,surface_blend)*overlay;
+    var diffuse=2.0*mix(diffuse0,diffuse1,surface_blend)*overlay;
     if has_decal {
-        let decal=colour_sample(i_last,clamp_sampler,input.decal);
-        diffuse=mix(diffuse,decal.rgb*decal.rgb,decal.a);
+        let decal=albedo_sample(i_last,clamp_sampler,input.decal);
+        diffuse=mix(diffuse,decal.rgb,decal.a);
     }
     diffuse=blood_surface(diffuse,input.world);
     let masks=mix(mask0,mask1,surface_blend);
@@ -54,8 +54,8 @@ fn terrain_tone(input: PsIn, has_decal: bool) -> vec4<f32> {
     let csm=csm_shadow_map(vec4<f32>(input.world,1.),vec3<f32>(-0.005,10.,25.));
     if SHADOW_RECEIVER_VIEW!=0u {return shadow_receiver_view(csm,dot(world_normal,light));}
     let lightmap=shadowed_lightmap(
-        textureSample(i_lightmap,clamp_sampler,input.uv.zw),
-        textureSample(i_chromaticity,clamp_sampler,input.uv.zw),input.lightmap_channel,
+        bake_sample(i_lightmap,clamp_sampler,input.uv.zw, input.lightmap_channel),
+        textureSample(i_chromaticity,clamp_sampler,input.uv.zw),
         vec4<f32>(4.5,4.5,4.5,1.5),vec4<f32>(0.07,0.09,0.1,0.04),50.,
         select(1.,csm,dot(world_normal,light)>0.),input.world,world_normal);
     let tangent_space_light=normalize(vec3<f32>(dot(input.tangent,light),dot(input.binormal,light),dot(input.normal,light)));

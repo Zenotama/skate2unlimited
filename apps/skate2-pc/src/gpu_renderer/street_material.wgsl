@@ -47,9 +47,9 @@ fn traffic_vs(position: vec3<f32>, uv: vec2<f32>, lookup: vec2<f32>, alternate: 
     return output;
 }
 @fragment fn glarePS(input:StreetIn) -> @location(0) vec4<f32> {
-    let diffuse=textureSample(i_diffuse,diffuse_sampler,input.uv);
+    let diffuse=albedo_sample(i_diffuse,diffuse_sampler,input.uv);
     if diffuse.a < 1./255. { discard; }
-    return vec4<f32>(diffuse.rgb*diffuse.rgb*(1.+darkness()*3.2),diffuse.a);
+    return vec4<f32>(diffuse.rgb*(1.+darkness()*3.2),diffuse.a);
 }
 
 struct SpotlightIn {

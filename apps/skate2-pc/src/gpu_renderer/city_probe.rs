@@ -128,11 +128,12 @@ impl Probe {
                 lamp_shadows::binding(1, street),
             ],
         });
-        let common = concat!(
+        let common = crate::gpu_renderer::colour::configure(concat!(
+            include_str!("colour.wgsl"),
             include_str!("city_probe.wgsl"),
             "\n",
             include_str!("local_lights.wgsl")
-        );
+        ));
         let pipeline_for =
             |name: &str,
              source: String,
@@ -179,7 +180,7 @@ impl Probe {
             @group(1) @binding(1) var repeat_sampler:sampler;
             @fragment fn fs(input:Vertex)->@location(0) vec4<f32>{
                 let base=textureSampleBias(diffuse,repeat_sampler,input.uv,.45);
-                return shade(input,base.rgb);
+                return shade(input,select(base.rgb,srgb_light(base.rgb),LINEAR_MATERIALS));
             }";
         let world = r"
             @vertex fn vs(@location(0) xyz:vec3<f32>,@location(1) uv:vec2<f32>,@location(2) x:vec4<f32>,@location(3) y:vec4<f32>,@location(4) z:vec4<f32>,@location(5) p:vec4<f32>)->Vertex{
@@ -210,7 +211,7 @@ impl Probe {
             }
             @fragment fn fs(input:Vertex)->@location(0) vec4<f32>{
                 let c=textureSampleBias(diffuse,wrap_sampler,input.uv,.45);
-                return shade(input,vehicle_paint(c.rgb*c.rgb));
+                return shade(input,vehicle_paint(albedo_texel(c).rgb));
             }";
         let vehicles = pipeline_for(
             "Traffic reflection",

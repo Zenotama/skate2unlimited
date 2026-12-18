@@ -91,7 +91,9 @@ impl Pipelines {
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("lionREC"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("particles.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(super::colour::configure(
+                concat!(include_str!("colour.wgsl"), include_str!("particles.wgsl")),
+            ).into()),
         });
         let eye = super::stereoscopy::Correction::new(device);
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -175,7 +177,7 @@ impl GpuRenderer {
                 label: Some(&texture.name),
                 layout: &self.particles.texture_layout,
                 entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&uploaded.view) },
+                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(uploaded.native_colour()) },
                     wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.particles.sampler) },
                 ],
             });
@@ -243,6 +245,6 @@ impl GpuRenderer {
 mod tests {
     #[test]
     fn the_shader_parses() {
-        wgpu::naga::front::wgsl::parse_str(include_str!("particles.wgsl")).expect("lionREC WGSL");
+        wgpu::naga::front::wgsl::parse_str(concat!(include_str!("colour.wgsl"), include_str!("particles.wgsl"))).expect("lionREC WGSL");
     }
 }

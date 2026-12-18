@@ -103,56 +103,6 @@ fn surface_at(p:vec2<i32>,size:vec2<i32>)->vec3<f32>{
     let xy=((vec2<f32>(pixel)+.5)/vec2<f32>(size)*2.-1.)/proj.xy;
     return vec3<f32>(xy*z,z);
 }
-fn continuous(a:vec3<f32>,b:vec3<f32>)->vec3<f32>{
-    return select(a,b,abs(b.z)<abs(a.z));
-}
-// Short-range ambient occlusion and a small coloured bounce from visible
-// neighbours. Reject depth discontinuities and avoid edge wrap on wide views.
-fn contact_light(uv:vec2<f32>,rgb:vec3<f32>)->vec3<f32>{
-    let size=vec2<i32>(textureDimensions(scene_depth));
-    let p=clamp(vec2<i32>(uv*vec2<f32>(size)),vec2<i32>(0),size-1);
-    let c=surface_at(p,size);
-    if c.z>65. || c.z<.01 {return rgb;}
-    let x=vec2<i32>(1,0);
-    let y=vec2<i32>(0,1);
-    let dx=continuous(surface_at(p+x,size)-c,c-surface_at(p-x,size));
-    let dy=continuous(surface_at(p+y,size)-c,c-surface_at(p-y,size));
-    let normal=cross(dy,dx);
-    let n=normal*inverseSqrt(max(dot(normal,normal),1.e-20));
-    let radius=clamp(.56*abs(parameters.projection.y)*f32(size.y)/c.z,4.,max(4.,.09*f32(size.y)));
-    let footprint=max(length(dx),length(dy));
-    let bias=clamp(footprint*.24,.002,.026);
-    let aspect=abs(parameters.projection.x/parameters.projection.y)*f32(size.x)/f32(size.y);
-    var visibility=0.;
-    var bounce=vec3<f32>(0.);
-    var dir=vec2<f32>(.8,.6);
-    for(var i=0;i<12;i++){
-        let t=(f32(i)+.75)/12.;
-        let q=p+vec2<i32>(round(dir*vec2<f32>(aspect,1.)*(1.+radius*t*t)));
-        dir=vec2<f32>(-.73737*dir.x-.67549*dir.y,.67549*dir.x-.73737*dir.y);
-        if any(q<vec2<i32>(0)) || any(q>=size) {continue;}
-        let v=surface_at(q,size)-c;
-        let d2=dot(v,v);
-        // Reduce silhouette halos from unrelated nearby depth layers.
-        let w=max(0.,(dot(v,n)-bias)*inverseSqrt(max(.00001,d2))-.075)
-            *smoothstep(.0001,.0016,d2)*(1.-smoothstep(.015,.86,d2))*(1.-smoothstep(.26,.78,abs(v.z)));
-        visibility+=w;
-        if w>0. {
-            let neighbour=textureLoad(scene,q,0).rgb;
-            // Use the facing side of each local obstruction as a diffuse
-            // bounce source. Avoid transferring bright sky across silhouettes.
-            let nx=continuous(surface_at(q+x,size)-c-v,c+v-surface_at(q-x,size));
-            let ny=continuous(surface_at(q+y,size)-c-v,c+v-surface_at(q-y,size));
-            let receiver=cross(ny,nx);
-            let facing=clamp(dot(receiver,-v)*inverseSqrt(max(1.e-20,d2*dot(receiver,receiver))),0.,1.);
-            bounce+=w*facing*min(neighbour,vec3<f32>(.62));
-        }
-    }
-    let fade=1.-smoothstep(32.,65.,c.z);
-    let highlights=smoothstep(.36*.36,.86*.86,max(rgb.r,max(rgb.g,rgb.b)));
-    let response=1.-fade*min(.35,visibility*.094)*(1.-.74*highlights)+fade*bounce*.106;
-    return rgb*response*response;
-}
 // PC clear-sky shafts. Integrate distant bright openings along the
 // projected solar ray. Uniform open sky contributes very little. Use the
 // ungraded scene so HUD text and foreground lamps cannot generate rays.
@@ -206,7 +156,7 @@ fn scene_colour(uv:vec2<f32>,step:vec2<f32>)->vec4<f32>{
     let halo=textureSampleLevel(glare,clamp_sampler,coord,0.).rgb;
     // Diffuse point lights into shadow while protecting already bright surfaces.
     let glare_gain=(.105-.085*adapted.z)*(1.-.72*protection);
-    let rgb=contact_light(coord,base)*gain+sun_shafts(coord)+halo*glare_gain;
+    let rgb=base*gain+sun_shafts(coord)+halo*glare_gain;
     let solar=cos((clock-13.)*.26179939);
     let day=smoothstep(-.21,.28,solar);
     let dusk=1.-smoothstep(.02,.43,abs(solar));
@@ -268,28 +218,34 @@ fn noise_colour(input: VertexOutput) -> vec4<f32> {
 
 // Preserve the game's gamma-2 look at the single display boundary. HDR
 // retains the same signal at full precision before UI coverage is applied.
-fn display_pixel(light: vec4<f32>) -> vec4<f32> {
-    return vec4(sqrt(max(light.rgb,vec3(0.))), light.a);
+fn display_pixel(light: vec4<f32>, p:vec2<f32>) -> vec4<f32> {
+    let encoded=sqrt(max(light.rgb,vec3(0.)));
+    // Stable, zero-centred quantisation noise only on the byte output.
+    let noise=fract(52.982*fract(dot(p,vec2(.06711056,.00583715))))-.5;
+    return vec4(encoded+vec3(noise*parameters.graded_hdr.z/255.), light.a);
 }
 struct HdrPixel {
     @location(0) composite: vec4<f32>,
     @location(1) light: vec4<f32>,
 }
-fn split_light(light: vec4<f32>) -> HdrPixel {
-    let pixel = display_pixel(light);
+fn split_light(light: vec4<f32>, p:vec2<f32>) -> HdrPixel {
+    let pixel = display_pixel(light,p);
     // Start HUD coverage at zero. Keep the scene and highlight intensity
     // independent of the SDR capture surface and the overlaid UI.
-    return HdrPixel(vec4<f32>(pixel.rgb,0.), vec4<f32>(pixel.rgb,1.-pixel.a));
+    // The compatibility compositor reconstructs the byte composite;
+    // the separate HUD path consumes the linear lens output directly.
+    let rgb=select(pixel.rgb,light.rgb,parameters.graded_hdr.y>.5);
+    return HdrPixel(vec4<f32>(pixel.rgb,0.), vec4<f32>(rgb,1.-pixel.a));
 }
 @fragment fn fs_standard(input: VertexOutput) -> @location(0) vec4<f32> {
-    return display_pixel(standard_colour(input));
+    return display_pixel(standard_colour(input),input.position.xy);
 }
 @fragment fn fs_noise(input: VertexOutput) -> @location(0) vec4<f32> {
-    return display_pixel(noise_colour(input));
+    return display_pixel(noise_colour(input),input.position.xy);
 }
 @fragment fn fs_hdr(input: VertexOutput) -> HdrPixel {
-    return split_light(standard_colour(input));
+    return split_light(standard_colour(input),input.position.xy);
 }
 @fragment fn fs_hdr_noise(input: VertexOutput) -> HdrPixel {
-    return split_light(noise_colour(input));
+    return split_light(noise_colour(input),input.position.xy);
 }

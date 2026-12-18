@@ -12,7 +12,7 @@
 @group(1) @binding(9) var cube_sampler: sampler;
 
 @fragment fn buildingPS(input: PsIn) -> @location(0) vec4<f32> {
-    let diffuse=colour_sample(i_diffuse,wrap_sampler,input.uv.xy);
+    let diffuse=albedo_sample(i_diffuse,wrap_sampler,input.uv.xy);
     let masks=textureSample(i_specular,wrap_sampler,input.uv.xy).rgb;
     let normal=textureSample(i_normal,wrap_sampler,input.uv.xy).rgb*2.0-vec3<f32>(1.);
     let view=normalize(normalize(globals.view_position.xyz-input.world));
@@ -20,8 +20,7 @@
     let light=globals.light_direction.xyz;
     let csm=csm_shadow_map(vec4<f32>(input.world,1.),vec3<f32>(-0.005,10.,25.));
     let lightmap=shadowed_lightmap(
-        textureSample(i_lightmap,clamp_sampler,input.uv.zw),textureSample(i_chromaticity,clamp_sampler,input.uv.zw),
-        input.lightmap_channel,vec4<f32>(4.5,4.5,4.5,1.5),vec4<f32>(0.07,0.09,0.1,0.04),50.,
+        bake_sample(i_lightmap,clamp_sampler,input.uv.zw, input.lightmap_channel),textureSample(i_chromaticity,clamp_sampler,input.uv.zw),vec4<f32>(4.5,4.5,4.5,1.5),vec4<f32>(0.07,0.09,0.1,0.04),50.,
         select(1.,csm,dot(world_normal,light)>0.),input.world,world_normal);
     let tangent_light_direction=normalize(vec3<f32>(dot(input.tangent,light),dot(input.binormal,light),dot(input.normal,light)));
     let kd=tangent_light(normal,vec3<f32>(0.64,0.64,0.420465),tangent_light_direction);
@@ -29,8 +28,8 @@
     let floor_fraction=fract(input.uv.y*input.data_constants.y);
     let distance=(horizontal_length*floor_fraction*input.data_constants.x)/view.y;
     let strip_uv=(input.world.xz+normalize(view.xz)*distance)*0.3;
-    let strip=colour_sample(i_diffuse2,wrap_sampler,strip_uv).rgb;
-    let colour=blood_surface(diffuse.rgb*diffuse.rgb+strip*strip*(1.0-diffuse.a),input.world);
+    let strip=albedo_sample(i_diffuse2,wrap_sampler,strip_uv).rgb;
+    let colour=blood_surface(diffuse.rgb+strip*(1.0-diffuse.a),input.world);
     let specular=specular_term(input.world,light,world_normal,view,masks,lightmap.a);
     // Only the glazing receives interior light. Prefer the ceiling shader's
     // native floor count when the texture has a continuous curtain wall.

@@ -22,6 +22,38 @@ and atlas coordinates stay in sync.
 | HDR Composite | FP16 | Standard or FP16 when an HDR display is active |
 | HDR Screenshots | Off | Off or PFM alongside normal live screenshots on HDR |
 | HDR HUD Blend | Original | Original for authored opacity, Translucent for linear-light UI blending |
+| Linear Materials | On | Direct linear albedo and decoded baked-light filtering, or the original gamma-2 response |
+| Dithering | On | Subtle screen-stable noise before SDR quantization and in the FP16 HDR scene |
+| Ambient Occlusion | GTAO Medium | Off, GTAO Low, GTAO Medium or GTAO High |
+| Contact Shadows | Medium | Off, Low, Medium or High |
+
+Older eight- and nine-value settings files keep their choices. New controls
+use the defaults above. X resets the whole page. Restart after adjusting.
+
+### Ground lighting in Vanilla and Dynamic
+
+The world camera supplies the projection and directional light used by
+the map, including the rotating sun or moon. After MSAA resolve, before
+weather, tone mapping, bloom and UI, the renderer measures nearby occlusion
+and visibility along that light. Indoor maps keep ambient occlusion with
+no outdoor directional rays. The wardrobe studio and invalid projections
+skip these passes. The old Dynamic-only lens approximation is retired.
+
+GTAO reconstructs a view-space normal from the nearer depth derivatives.
+It scans both sides of each slice and integrates the lost cosine-weighted
+arc relative to the unoccluded surface. Low, Medium and High use 2, 3 and
+5 slices with 3, 4 and 6 samples per side. Contact Shadows traces 5, 9 or
+16 steps up to about 31 cm. Both use the closest covered MSAA sample,
+reject disconnected depth layers and fade between 25 and 55 metres.
+
+A half-width, half-height RG16F texture stores linear depth and light loss
+(about 7.9 MiB at 4K). A depth-weighted 3×3 filter reconstructs coverage
+at scene resolution. Multiplicative blending leaves bloom alpha untouched.
+Both options off skips allocation and both passes. Only visible geometry
+can occlude. Very thin details can disappear at the screen edge or between
+samples. The pass approximates indirect and directional visibility on
+combined colour, so it can also darken emissions or translucent surfaces.
+It has no temporal feedback across cuts, eyes or map changes.
 
 The near cascade retains its footprint. Translation snaps to the configured
 texel grid. Dynamic caster edges tighten near contact and soften with blocker
@@ -32,12 +64,19 @@ maps cost memory and GPU time. A 4096 cascade pair or eight 2048 lamp tiles
 each contain about 33.6 million texels before counting other targets.
 
 Character and environment surface colours use separate views from masks,
-normal maps and lighting data. Filtered RGB returns to the palette used by
-the material equations. Alpha stays linear. Authored mip chains are retained.
+normal maps and lighting data. Linear Materials uses the filtered
+albedo directly for the world, decals, characters, vehicles, particles and
+water. With Linear Textures off, sRGB decoding follows interpolation.
+Packed Skate 2 lightmaps select the channel and square the texels before
+interpolating light, including between mip levels. The Dynamic replacement
+uses its own irradiance. The crowd atlas now retains FP16 RGB and alpha.
+Authored mip chains are retained.
 For eligible surfaces with no mipmaps and longest side 16 through 1024,
 the GPU builds an sRGB chain on demand and caches it with its source.
-Render targets, UI, sky gradients, water and special effect inputs keep
-their existing sampling. Missing mip generation and linear sampling can
+Render targets, UI, sky gradients and data masks keep their sampling.
+Vehicle cubes and particles retain their authored levels. Seasonal colour
+classification, imported palette lookups and authored tint masks keep
+their original domains. Missing mip generation and linear sampling can
 be switched independently.
 
 Advanced Graphics and Gore Settings show a window of up to seven selectors.
@@ -64,6 +103,45 @@ When MSAA is active, environment shaders interpolate surface attributes
 inside the covered portion of the triangle. The lens uses nearest covered
 depth for occlusion, fog and focus. Cinematic character masking averages
 stencil coverage across the samples.
+
+### Linear material and GTAO validation
+
+The GPU step test puts a 10 cm foreground step in front of a uniform
+receiver. Medium GTAO alone retained 0.796 of the light near the edge.
+Directional contact alone retained 0.782 on the shadow side and 1.0
+after reversing the light. A first version shaded flat ground very
+slightly with rounded taps. Rejecting coplanar taps restored 1.0 on
+both open planes, and all sampled alpha values remained 0.25.
+
+Focused checks covered the two HUD modes with 0.5 linear red at 180-nit
+paper white (90 nits), material albedo, mip filtering, FP16 exposure below
+a byte step, grading and bloom, lighting and graphics settings migration.
+Naga checked the environment, character, particle, reflection, weather,
+lens, HDR and depth variants. The extracted neutral LUT fixture remained
+unavailable. The entire workspace test suite and Clippy were not run.
+
+The Waterfront at 3840×2160, Vulkan RTX 3060 and 4x MSAA was used for
+short matched runs with the effects disabled and enabled. Median GPU
+times for the last three sampled post/overlay windows in milliseconds
+were as follows. These windows include other effects and the capture
+frame. They are indicative of cost at this view only.
+
+| Lighting | Off | Low | Medium | High |
+| --- | ---: | ---: | ---: | ---: |
+| Vanilla noon | 0.96 | 3.14 | 4.44 | 8.88 |
+| Dynamic 23:00 | 1.51 | unmeasured | 5.49 | unmeasured |
+
+All values in the 4K HDR PFM captures were finite. With 180-nit white
+and a reported peak of 774.869 nits, Vanilla noon reached 774.375 and
+Dynamic night reached 500.3125 nits before TV processing. The prior
+Waterfront canopy crop still had zero bright specks at 4x.
+Additional runs covered Vanilla rain with the compatibility compositor,
+3440×1440 SDR at 125% render scale, and a 2x MSAA Dynamic Kickflip with
+Translucent HUD. The controller reached Contact Shadows at row 13 and
+High persisted on restart. Both lighting modes also ran with PostFX
+disabled. A Dynamic run changed
+MSAA from 1x to 2x to 4x and back to 1x. The scratch skater used fallback
+hair. Imported districts, stereo and PiP were not visually checked.
 
 ### Advanced Graphics validation
 
@@ -151,14 +229,15 @@ The final lighting pass writes scene RGB and highlight energy to a separate
 FP16 attachment at display resolution. Dynamic keeps the intensity before its
 SDR shoulder. Vanilla uses a smooth highlight curve over its own baked and
 graded scene. Bloom extraction, fine/medium reduction, blur and combine now
-use FP16 in both SDR and HDR. Only the 32x16 CPU exposure readback target
-in the bloom chain keeps its packed RGBA8 layout.
+use FP16 in both SDR and HDR. The 32×16 exposure target now reads FP16
+alpha within the same 256-byte row pitch. Nonfinite samples reject the
+reading. Exposure weights, adaptation rate and normalized range stay fixed.
 
 The SDR composite keeps ordinary RGB and uses alpha for HUD coverage. The
 display shader restores the higher precision scene in uncovered pixels,
 attenuates it under translucent UI and preserves opaque text. A differently
-sized media export uses the original packed preview signal. The final pass
-decodes display colours, adjusts shadow contrast, scales RGB together, limits
+sized media export uses the original packed preview signal. The display pass
+decodes any compatibility input, adjusts shadow contrast, scales RGB together, limits
 the output to the selected peak and writes opaque linear scRGB. Windows maps 1.0 to 80 nits per
 [Microsoft's HDR guidance](https://learn.microsoft.com/en-us/windows/win32/direct3darticles/high-dynamic-range).
 The preview runs through the same display pass. Screenshot and media readback
@@ -199,11 +278,15 @@ RGB to the lens. Without PostFX the resolve sends the same signal directly.
 The warp, edge filter and four-tap supersampling average light. Contrast
 detection and highlight roll-off retain perceptual thresholds. Vignetting,
 rain desaturation, brightness, fades and noise operate on light. Dynamic
-meters linear luminance and applies its exposure, glare, contact light, sun
+meters linear luminance and applies its exposure, glare, sun
 shafts and daylight grade before the final transfer. Vanilla retains its
 baked lighting. Neither path applies lens effects to the screen HUD.
 
-The lens uses the original gamma-2 transfer at output. Startup frames with
+On the FP16 HDR gameplay path, the lens now passes linear RGB directly to
+the display shader. Only the SDR copy and compatibility path take the
+gamma-2 transfer. The HDR shoulder still uses retained highlight energy.
+Dithering uses the same screen position each frame and runs before the HUD.
+Calibration patches and black levels remain independent of the noise. Startup frames with
 no lens pass, the in-world video feed and the corner camera each encode at
 their own output boundary. The flat UI still samples and tints native artwork
 in its authored space. With linear HUD blending the fragment decodes this colour to linear sRGB and

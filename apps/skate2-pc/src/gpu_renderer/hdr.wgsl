@@ -1,6 +1,7 @@
 // Windows linear scRGB uses 80 nits per unit. Composite RGB remains the SDR
 // capture image. In the full-size path alpha holds coverage from subsequent UI.
 @group(0) @binding(0) var image: texture_2d<f32>;
+const DITHER: f32 = 0.;
 struct Controls {
     levels: vec4<f32>, // paper white, peak nits, highlight gain, shadow lift
     flags: vec4<f32>,  // calibration chart, full-size light buffer
@@ -48,13 +49,16 @@ fn detail(peak: f32) -> f32 {
         // anchored at paper white, independent of the scene shoulder.
         let scene = textureLoad(lighting, at, 0);
         let hud = textureLoad(overlay, at, 0);
-        let light = decode(max(scene.rgb,vec3(0.)));
+        let light = max(scene.rgb,vec3(0.));
         let peak = max(light.r,max(light.g,light.b));
         let hue = light / max(.00001,peak);
         let energy = saturate(scene.a*levels.z)*smoothstep(.12,.79,peak);
         let diffuse = min(1.,peak)*levels.x*detail(peak);
         let nits = min(levels.y,diffuse+(levels.y-levels.x)*energy);
-        let behind = hue*nits;
+        // Sub-code-value relative dither ahead of Windows HDR quantisation.
+        // Keep blacks, paper-white UI and the calibration chart deterministic.
+        let noise=fract(52.982*fract(dot(p.xy,vec2(.06711056,.00583715))))-.5;
+        let behind = hue*min(levels.y,nits*(1.+noise*0.003*DITHER*(1.-smoothstep(.97,1.,nits/levels.y))));
         let uncovered = 1.-saturate(hud.a);
         var result = behind*uncovered+hud.rgb*levels.x;
         if controls.flags.w > 1.5 && hud.a > 0. {

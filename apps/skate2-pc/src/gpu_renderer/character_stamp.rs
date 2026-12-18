@@ -1014,8 +1014,8 @@ struct PlainOutput { @builtin(position) @invariant position:vec4<f32>,
         palette.living_world[3]*amount+vec4<f32>(0.,0.,0.,1.));
 }
 fn plain_colour(input:PlainOutput)->vec4<f32>{
-    let sampled=colour_sample(diffuse,diffuse_sampler,input.uv).xyz;
-    var colour=sampled*sampled;
+    let sampled=albedo_sample(diffuse,diffuse_sampler,input.uv).xyz;
+    var colour=sampled;
     if colour.y<.001225 {colour=colour.x*palette.living_world[0].xyz+colour.z*palette.living_world[1].xyz;}
     let parameters=palette.living_world[4];
     let world=vec4<f32>(input.relative+stamp.camera_lod.xyz,1.);
@@ -1044,8 +1044,8 @@ fn irradiance(n:vec3<f32>)->vec3<f32>{
     return max(value,vec3<f32>(.036,.040,.042));
 }
 fn stamp_colour(input:Output)->vec4<f32>{
-    let sample=colour_sample(diffuse,diffuse_sampler,input.uv.xy);
-    var colour=sample.xyz*sample.xyz;
+    let sample=albedo_sample(diffuse,diffuse_sampler,input.uv.xy);
+    var colour=sample.xyz;
     if colour.y<.001225 {colour=colour.x*palette.living_world[0].xyz+colour.z*palette.living_world[1].xyz;}
     let normal=textureSample(normal_map,normal_sampler,input.uv.xy).xyz*2.-vec3<f32>(1.);
     let n=normalize(normal.x*input.tangent+normal.y*input.binormal+normal.z*input.normal);
@@ -1076,8 +1076,8 @@ fn stamp_colour(input:Output)->vec4<f32>{
 // Final livingworld_stamp_crowdPS: the default lighting with only the CSM self-shadow, no
 // colorize, LOD blend, gain, fog or tone; alpha marks a texel's colorize green as 0, else 1.
 fn stamp_crowd_colour(input:Output)->vec4<f32>{
-    let sample=colour_sample(diffuse,diffuse_sampler,input.uv.xy);
-    let colour=sample.xyz*sample.xyz;
+    let sample=albedo_sample(diffuse,diffuse_sampler,input.uv.xy);
+    let colour=sample.xyz;
     let normal=textureSample(normal_map,normal_sampler,input.uv.xy).xyz*2.-vec3<f32>(1.);
     let n=normalize(normal.x*input.tangent+normal.y*input.binormal+normal.z*input.normal);
     let view=normalize(-input.relative);let light=stamp.light.xyz;

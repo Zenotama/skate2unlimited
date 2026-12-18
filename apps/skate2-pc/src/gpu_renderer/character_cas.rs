@@ -235,7 +235,7 @@ fn cas_colour(input:Output)->vec4<f32>{
  let tattoo_scale=select(vec2<f32>(.25,.5),vec2<f32>(0.),tattoo_index>7.);
  let tattoo_offset=vec2<f32>(.25*f32(i32(floor(tattoo_index))%4),select(0.,.5,tattoo_index>3.));
  let tattoo_sample=textureSample(cas_decal,normal_sampler,uv*tattoo_scale+tattoo_offset);
- var sample=colour_sample(diffuse,diffuse_sampler,grip_uv(input.uv.xy,input.bind_position));
+ var sample=albedo_sample(diffuse,diffuse_sampler,grip_uv(input.uv.xy,input.bind_position));
  // Limit anisotropy across the inseam when the thighs separate. Use
  // a small neighbouring patch of the same atlas, anchored in garment
  // coordinates, keeping the fly, pockets and buckle on their native UVs.
@@ -247,8 +247,8 @@ fn cas_colour(input:Output)->vec4<f32>{
    let bridge=(1.-smoothstep(.035,.115,abs(p.x)))*smoothstep(.45,.54,p.y)
        *(1.-smoothstep(seam.z-.225,seam.z-.123,p.y))*smoothstep(.01,.105,-seam.x);
    let patch_uv=input.uv.xy+vec2<f32>(p.x*.43,p.x*.11);
-   let fabric_patch=textureSampleBias(diffuse,normal_sampler,patch_uv,.35);
-   let soft=textureSampleBias(diffuse,normal_sampler,input.uv.xy,1.6);
+   let fabric_patch=albedo_texel(textureSampleBias(diffuse,normal_sampler,patch_uv,.35));
+   let soft=albedo_texel(textureSampleBias(diffuse,normal_sampler,input.uv.xy,1.6));
    sample=vec4<f32>(mix(sample.rgb,mix(soft.rgb,fabric_patch.rgb,.62),bridge*strain),sample.a);
  }
  if seam.w==1. && input.uv.w>3.5 {
@@ -257,8 +257,9 @@ fn cas_colour(input:Output)->vec4<f32>{
     let t=(p.y-hem)/width;
     let rim=smoothstep(.0,.13,t)*(1.-smoothstep(.91,1.02,t));
     let seam_line=1.-smoothstep(.014,.05,abs(t-.86));
-    let lining=mix(sample.rgb,vec3<f32>(.67,.68,.69),.24);
-    sample=vec4<f32>(lining*(.76+.24*rim-.15*seam_line),sample.a);
+    let lining=mix(sample.rgb,vec3<f32>(.4489,.4624,.4761),.24);
+    let gain=.76+.24*rim-.15*seam_line;
+    sample=vec4<f32>(lining*gain*gain,sample.a);
  }
  let concealed=concealed_layer(p);
  if replace_underwear {
@@ -295,12 +296,12 @@ fn cas_colour(input:Output)->vec4<f32>{
      fabric=vec3<f32>(thread*grain);
    }
    fabric=boxer_tailoring(fabric,p,band_u,input.uv.y*.281,cloth_style,fabric_px);
-   sample=vec4<f32>(fabric,.08);
+   sample=vec4<f32>(fabric*fabric,.08);
  }
  let normal_detail=select(1.,0.,replace_underwear);
  // PC port: custom[4].z, when set, stands for a diffuse with no specular mask in its alpha
  // (a linked Skate 3 data folder's skin, `cas_custom`).
- var colour=vec4<f32>(sample.xyz*sample.xyz,1.);
+ var colour=vec4<f32>(sample.xyz,1.);
  var diffuse_spec_mask=select(sample.a*sample.a,stamp.custom[4].z,stamp.custom[4].z>0.);
  // The retail Skate 3 head stores the mask separately and uses the base UVs.
  let face_spec_mask=dirt_sample.r;
@@ -363,9 +364,9 @@ fn cas_colour(input:Output)->vec4<f32>{
  // to a mean of one there, times the colour's tint. The fourth lane is the most of the diffuse
  // squared that counts, so a bright mark in the griptape takes the colour and does not shine.
  if (mode==0. || mode==3.) && stamp.custom[2].w>0. && all(input.uv.xy>=stamp.custom[3].xy) && all(input.uv.xy<=stamp.custom[3].zw) {
-   colour=vec4<f32>(min(sample.xyz*sample.xyz,vec3<f32>(stamp.custom[2].w))*stamp.custom[2].xyz,1.);
+   colour=vec4<f32>(min(sample.xyz,vec3<f32>(stamp.custom[2].w))*stamp.custom[2].xyz,1.);
  }
- colour=vec4<f32>(board_finish(face_finish(iris_finish(colour.xyz,input.uv.xy,input.bind_position.x),input.bind_position),input.uv.xy,sample.xyz,input.bind_position,surface_alpha,surface_alpha_sampler),colour.a);
+ colour=vec4<f32>(board_finish(face_finish(iris_finish(colour.xyz,input.uv.xy,input.bind_position.x),input.bind_position),input.uv.xy,sqrt(sample.xyz),input.bind_position,surface_alpha,surface_alpha_sampler),colour.a);
  if uv.x>0. && uv.y>0. && !belt && !cloth {
    if mode==0. || (mode==3. && uv.x<1. && uv.y<1.) {
      let decal=decal_sample;colour=colour*(1.-decal.a)+decal*decal.a;

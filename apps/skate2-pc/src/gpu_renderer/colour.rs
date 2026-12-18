@@ -101,6 +101,11 @@ impl Filter {
 pub(super) const SAMPLE: &str = include_str!("colour.wgsl");
 
 pub(super) fn configure(source: &str) -> String {
+    let source = if skate2_core::ui::graphics::active().materials() {
+        source.to_owned()
+    } else {
+        source.replace("const LINEAR_MATERIALS:bool=true;", "const LINEAR_MATERIALS:bool=false;")
+    };
     source.replace(
         "const LINEAR_DIFFUSE:bool=true;",
         if skate2_core::ui::graphics::active().linear() {
@@ -112,6 +117,22 @@ pub(super) fn configure(source: &str) -> String {
 }
 
 impl GpuTexture {
+    // Dynamic objects and effects keep their authored mip chains. Cube
+    // faces must stay a cube, never a generated 2D array view.
+    pub(super) fn native_colour(&self) -> &TextureView {
+        if !skate2_core::ui::graphics::active().linear() {
+            return &self.view;
+        }
+        self.colour.get_or_init(|| {
+            let texture = self.view.texture();
+            texture.create_view(&TextureViewDescriptor {
+                format: Some(texture.format().add_srgb_suffix()),
+                dimension: self.cube.then_some(wgpu::TextureViewDimension::Cube),
+                ..Default::default()
+            })
+        })
+    }
+
     pub(super) fn colour_view(
         &self,
         device: &Device,

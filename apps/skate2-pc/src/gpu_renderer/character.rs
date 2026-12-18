@@ -877,28 +877,28 @@ fn skin_position(position: vec3<f32>, stored_weights: vec4<u32>,
     return output;
 }
 @fragment fn fs_main(@location(0) @interpolate(perspective, centroid) uv: vec4<f32>) -> @location(0) vec4<f32> {
-    let sampled = colour_sample(diffuse, diffuse_sampler, uv.xy);
-    // Deliberately opaque unlit diffuse inspection on the gamma-2 surface.
-    return vec4<f32>(sampled.rgb * sampled.rgb, 1.0);
+    let sampled = albedo_sample(diffuse, diffuse_sampler, uv.xy);
+    // Deliberately opaque unlit diffuse inspection in scene light.
+    return vec4<f32>(sampled.rgb, 1.0);
 }
 // ghost pass 1: the default pixel program writes outcolor.a = i_params[0].x
 // (defaultcharacter.fx:72, defaultcharacter_ropa.fx:84), carried in the
 // Object colour alpha; ALPHATESTENABLE GREATEREQUAL ALPHAREF 1 rejects first.
 @fragment fn fs_ghost(@location(0) @interpolate(perspective, centroid) uv: vec4<f32>) -> @location(0) vec4<f32> {
-    let sampled = colour_sample(diffuse, diffuse_sampler, uv.xy);
+    let sampled = albedo_sample(diffuse, diffuse_sampler, uv.xy);
     let alpha = object.color.a;
     if (alpha < 0.0039215689) {
         discard;
     }
-    return vec4<f32>(sampled.rgb * sampled.rgb, alpha);
+    return vec4<f32>(sampled.rgb, alpha);
 }
 // defaulthair.fx defaultPS coverage around the diagnostic colour:
 // `vDiffuse.a = tex2D(i_alpha, In.UV.zw)` keeps the fetch's first lane and
 // `outcolor.a = vDiffuse.a * i_params[0].x` (the Object colour alpha).
 @fragment fn fs_hair(@location(0) @interpolate(perspective, centroid) uv: vec4<f32>) -> @location(0) vec4<f32> {
-    let sampled = colour_sample(diffuse, diffuse_sampler, uv.xy);
+    let sampled = albedo_sample(diffuse, diffuse_sampler, uv.xy);
     let coverage = textureSample(hair_alpha, hair_alpha_sampler, uv.zw).r;
-    return vec4<f32>(sampled.rgb * sampled.rgb, coverage * object.color.a);
+    return vec4<f32>(sampled.rgb, coverage * object.color.a);
 }
 ";
 

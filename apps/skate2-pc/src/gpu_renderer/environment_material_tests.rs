@@ -1,5 +1,21 @@
 use super::COMMON;
 
+#[test]
+fn linear_materials_keep_filtered_light_and_coverage() {
+    let common = COMMON.replace("@group(0) @binding(0) var<uniform> globals: Globals;",
+        "var<private> globals: Globals;");
+    let values = compute_material(&format!("{common}{}", r"
+@group(0) @binding(1) var<storage,read_write> result: array<vec4<f32>,2>;
+@compute @workgroup_size(1) fn probe() {
+    result[0]=albedo_texel(vec4(.5,.25,.125,.4));
+    result[1]=vec4(srgb_light(vec3(.5,0.,1.)),1.);
+}
+"));
+    for (v, expected) in values.iter().zip([0.5, 0.25, 0.125, 0.4, 0.214041, 0., 1., 1.]) {
+        assert!((v - expected).abs() < 0.0001);
+    }
+}
+
 /// Execute the production helper against the final programs' multiply-chain
 /// Fresnel values, including a negative dot that the previous WRAP lookup
 /// could fold back toward the facing end of its table.

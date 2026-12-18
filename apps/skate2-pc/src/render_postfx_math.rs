@@ -74,7 +74,7 @@ pub(crate) fn blur_samples(size: u32) -> [[f32; 4]; 9] {
 /// Tonemap82828f68: alpha from the delayed32x16 bloom surface, with the
 /// original spatial weights. This is intentionally not an arithmetic mean.
 pub(crate) fn luminance(rgba: &[u8], stride: usize) -> Option<f32> {
-    if rgba.len() < stride * 15 + 128 {
+    if rgba.len() < stride * 15 + 256 {
         return None;
     }
     let mut sum = 0.0f32;
@@ -83,7 +83,12 @@ pub(crate) fn luminance(rgba: &[u8], stride: usize) -> Option<f32> {
         let mut x = 0.0f32;
         for column in 0..32 {
             let weight = x * y;
-            let value = rgba[row * stride + column * 4 + 3] as f32 * f32::from_bits(0x3b808081);
+            let offset = row * stride + column * 8 + 6;
+            let value = half::f16::from_le_bytes([rgba[offset], rgba[offset + 1]]).to_f32();
+            if !value.is_finite() {
+                return None;
+            }
+            let value = value.clamp(0., 1.);
             sum += value * (weight * weight);
             x += 1.0 / 16.0;
         }
@@ -231,12 +236,18 @@ mod tests {
         let mut bytes = vec![0u8; 256 * 16];
         for y in 0..16 {
             for x in 0..32 {
-                bytes[y * 256 + x * 4 + 3] = 255;
+                let offset = y * 256 + x * 8 + 6;
+                bytes[offset..offset + 2].copy_from_slice(&half::f16::ONE.to_le_bytes());
             }
         }
         // sum(x^2)*sum(y^2)/512 for x=0..31/16,y=0..15/8.
         let expected = (10416.0 / 256.0) * (1240.0 / 64.0) / 512.0;
         assert!((luminance(&bytes, 256).unwrap() - expected).abs() < 1e-6);
+        assert!(luminance(&bytes[..4095], 256).is_none());
+        for pixel in bytes.chunks_exact_mut(8) {
+            pixel[6..].copy_from_slice(&half::f16::from_f32(0.0009765625).to_le_bytes());
+        }
+        assert!((luminance(&bytes, 256).unwrap() - expected / 1024.).abs() < 1e-7);
         assert_eq!(adapt(1., 0., [0.25, 0.1, 2., 0.15]), 1.0375);
         assert_eq!(adapt(2., 0., [0.25, 0.1, 2., 0.15]), 2.);
     }

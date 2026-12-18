@@ -298,5 +298,24 @@ fn scrgb_separates_scene_highlights_from_white_ui() {
         let authored = read()[0];
         assert!((authored[0] - 38.53).abs() < 0.2, "{authored:?}");
         assert!((authored[2] - (38.53 + (775. - 180.) * 0.5)).abs() < 0.4, "{authored:?}");
+
+        // A half-intensity linear scene with no UI should measure half paper
+        // white. Decoding a second time would reduce this to about 38.5 nits.
+        let mut encoder = device.create_command_encoder(&Default::default());
+        {
+            let _clear = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                color_attachments: &[
+                    attachment(&pass.light, wgpu::Color { r: 0.5, g: 0., b: 0., a: 0. }),
+                    attachment(overlay, wgpu::Color::TRANSPARENT),
+                ],
+                ..Default::default()
+            });
+        }
+        queue.submit([encoder.finish()]);
+        for mode in [1., 2.] {
+            set_levels([180., 775., 1., 0., 0., 1., 0., mode]);
+            let linear = read()[0];
+            assert!((linear[0] - 90.).abs() < 0.3, "{linear:?}");
+        }
     }
 }

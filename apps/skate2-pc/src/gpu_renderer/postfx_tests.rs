@@ -38,7 +38,7 @@ fn gpu_native_cube_channels_and_bloom_composition() {
     let output = Target::new(&device, 64, 32, format);
     let capture = Target::new(&device, 64, 32, wgpu::TextureFormat::Rgba8Unorm);
     let blit = wgpu::util::TextureBlitter::new(&device, capture.texture.format());
-    assert_eq!(post.targets[4].texture.format(), wgpu::TextureFormat::Rgba8Unorm);
+    assert_eq!(post.targets[4].texture.format(), wgpu::TextureFormat::Rgba16Float);
     assert_eq!(post.targets[8].texture.format(), wgpu::TextureFormat::Rgba16Float);
     let mut neutral = Vec::new();
     for z in 0..32 {

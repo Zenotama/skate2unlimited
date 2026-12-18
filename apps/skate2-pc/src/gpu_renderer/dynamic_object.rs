@@ -458,8 +458,8 @@ impl DynamicObjectPipelines {
             label: Some("dynamicobject.fx / alphatestdynamicobject.fx (shipped programs)"),
             source: wgpu::ShaderSource::Wgsl(
                 format!(
-                    "{COMMON}{}{DYNAMIC_OBJECT}\nconst vehicle_diagnostic: u32 = {}u;\n{}{}",
-                    object_source(3),
+                    "{}{}{DYNAMIC_OBJECT}\nconst vehicle_diagnostic: u32 = {}u;\n{}{}",
+                    super::colour::configure(COMMON), object_source(3),
                     std::env::var("SKATE2_VEHICLE_SHADE_DIAGNOSTIC")
                         .ok()
                         .and_then(|v| v.parse::<u32>().ok())
@@ -609,7 +609,11 @@ impl DynamicObjectPipelines {
             .zip(0_u32..)
             .map(|(texture, binding)| wgpu::BindGroupEntry {
                 binding,
-                resource: wgpu::BindingResource::TextureView(&texture.view),
+                resource: wgpu::BindingResource::TextureView(if binding == 0 || binding == 4 {
+                    texture.native_colour()
+                } else {
+                    &texture.view
+                }),
             })
             .collect();
         entries.push(wgpu::BindGroupEntry {
@@ -1112,7 +1116,7 @@ fn dynamic_object_specular(
 // dynamicobject.fx defaultPS (and alphatestdynamicobject.fx, whose program
 // has the same math) through PS_Fog_Bloom_Tone; alpha is the diffuse alpha.
 fn dynamic_object_lit(input: PsIn) -> vec4<f32> {
-    let diffuse = textureSample(i_diffuse, wrap_sampler, input.uv);
+    let diffuse = albedo_sample(i_diffuse, wrap_sampler, input.uv);
     let masks = textureSample(i_specular, wrap_sampler, input.uv).xyz;
     let detail = 2.0 * textureSample(i_detail, wrap_sampler, input.uv * material.detail_normal_uv_scale.x).xyz - 1.0;
     let tangent_normal = 2.0 * textureSample(i_normal, wrap_sampler, input.uv).xyz - 1.0;
@@ -1144,7 +1148,7 @@ fn dynamic_object_lit(input: PsIn) -> vec4<f32> {
         diff_term=city_light(world.xyz,world_normal,csm_self_shadow(world,material.m_params[1].xyz)).rgb;
     }
     let spec_term = dynamic_object_specular(world.xyz, light, world_normal, view_dir, masks, shadow);
-    let out_colour = vec4<f32>(diff_term * (diffuse.rgb * diffuse.rgb) + spec_term + artificial_light(world.xyz,world_normal,diffuse.rgb*diffuse.rgb), 1.0);
+    let out_colour = vec4<f32>(diff_term * diffuse.rgb + spec_term + artificial_light(world.xyz,world_normal,diffuse.rgb), 1.0);
     let tone = fog_bloom_tone(out_colour * material.m_params[0].y, input.fog, globals.envattributes2.x);
     return vec4<f32>(tone.rgb, diffuse.a);
 }

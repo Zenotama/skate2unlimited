@@ -79,6 +79,7 @@ impl FisheyeParameters {
 mod eye_adaptation;
 
 pub(super) struct FinalPass {
+    pub(super) ground: Option<super::ground::Ground>,
     adaptation: eye_adaptation::Adaptation,
     postfx: super::postfx::PostFx,
     standard: wgpu::RenderPipeline,
@@ -302,6 +303,7 @@ impl FinalPass {
             [&clamp, &repeat], depth, &adaptation.state, &adaptation.glow,
         );
         Ok(Self {
+            ground: super::ground::Ground::new(device, depth, width, height, multisampled),
             adaptation,
             postfx: super::postfx::PostFx::new(device,format,width,height,depth,stencil,&overlay.view,multisampled),
             standard,
@@ -339,6 +341,7 @@ impl FinalPass {
         self.weather = None;
         self.weather_depth = depth.clone();
         self.weather_stencil = stencil.clone();
+        self.ground = super::ground::Ground::new(device, depth, width, height, self.multisampled);
         self.weather_size = (width, height);
         self.main_source = main_target.source(device, &self.scene, width, height);
         self.adaptation=eye_adaptation::Adaptation::new(device,&self.scene,width,height);
@@ -415,6 +418,7 @@ impl FinalPass {
         sun_screen: [f32; 4],
         hdr: bool,
         graded: bool,
+        float_hud: bool,
         light: Option<&wgpu::TextureView>,
     ) -> RenderResult<()> {
         let noise = self.noise.frame(boundary, white_noise, paused)?;
@@ -442,7 +446,8 @@ impl FinalPass {
             uv_transform,
             [parameters.brightness, if parameters.supersample { 1.0 } else { 0.0 }, rain_desaturation(), hour.map_or(0.,|h|1.+h)],
             projection, grade[0], grade[1], grade[2], sun_screen,
-            [f32::from(hdr && graded), 0., 0., 0.],
+            [f32::from(hdr && graded), f32::from(float_hud),
+                f32::from(skate2_core::ui::graphics::active().dither()), 0.],
         ];
         let bytes: Vec<u8> = values
             .into_iter()

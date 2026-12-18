@@ -1211,6 +1211,10 @@ impl GpuMap {
         self.frame.lighting
     }
 
+    pub(super) fn contact_direction(&self) -> [f32; 4] {
+        self.frame.light_direction
+    }
+
     pub(super) fn weather_frame(&self, eye: Option<&super::stereoscopy::Eye>) -> Option<super::weather::Frame> {
         if !self.outdoors() { return None; }
         let mode = crate::weather::current();

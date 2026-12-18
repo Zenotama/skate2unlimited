@@ -15,7 +15,7 @@ use super::{CameraRelativeClip, DEPTH_FORMAT, GpuObject, GpuRenderer, multisampl
 use wgpu::util::DeviceExt;
 
 /// `m_main2Rt`'s colour: the scene's 8-bit target.
-const ATLAS_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+const ATLAS_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const MASK_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
 /// Right, up, forward and origin rows, the two texture rows, red and blue.
 const INSTANCE_STRIDE: u64 = 8 * 16;

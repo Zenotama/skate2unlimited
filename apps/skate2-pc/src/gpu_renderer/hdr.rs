@@ -251,7 +251,14 @@ impl Pass {
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("scRGB presentation"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("hdr.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(include_str!("hdr.wgsl").replace(
+                "const DITHER: f32 = 0.;",
+                if skate2_core::ui::graphics::active().dither() {
+                    "const DITHER: f32 = 1.;"
+                } else {
+                    "const DITHER: f32 = 0.;"
+                },
+            ).into()),
         });
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("HDR presentation"),

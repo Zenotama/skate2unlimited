@@ -29,9 +29,9 @@ fn vs(@location(0) position: vec3<f32>, @location(1) color: vec4<f32>, @location
 // ALPHATESTENABLE with ALPHAREF 1 and GREATEREQUAL: an alpha below 1/255 draws nothing.
 @fragment
 fn fs(v: Varyings) -> @location(0) vec4<f32> {
-    let colour = textureSample(particle_texture, particle_sampler, v.uv) * v.color;
+    let colour = albedo_sample(particle_texture, particle_sampler, v.uv) * vec4(v.color.rgb*v.color.rgb,v.color.a);
     if colour.a < 1.0 / 255.0 {
         discard;
     }
-    return vec4<f32>(colour.rgb * colour.rgb, colour.a);
+    return colour;
 }

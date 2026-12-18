@@ -103,21 +103,21 @@ fn pca_normal(uv: vec2<f32>, amount: f32) -> vec3<f32> {
 
 // __SURFACE_BEGIN__
 fn water_lit(input: WaterIn, normal: vec3<f32>, lm_offset: vec2<f32>, diffuse_uv: vec2<f32>) -> vec4<f32> {
-    let diffuse=textureSample(i_diffuse,wrap_sampler,diffuse_uv).rgb;
+    let diffuse=albedo_sample(i_diffuse,wrap_sampler,diffuse_uv).rgb;
     let masks=clamp(textureSample(i_specular,wrap_sampler,diffuse_uv).rgb-vec3<f32>(input.params3.y),vec3<f32>(0.),vec3<f32>(1.));
     let view=normalize(globals.view_position.xyz-input.world);
     let light=globals.light_direction.xyz;
     let csm=csm_shadow_map(vec4<f32>(input.world,1.),vec3<f32>(-0.005,10.,25.));
     let lm_uv=input.uv.zw+0.01*lm_offset;
-    let lm=shadowed_lightmap(textureSample(i_lightmap,clamp_sampler,lm_uv),
-        textureSample(i_chromaticity,clamp_sampler,lm_uv),input.lightmap_channel,
+    let lm=shadowed_lightmap(bake_sample(i_lightmap,clamp_sampler,lm_uv, input.lightmap_channel),
+        textureSample(i_chromaticity,clamp_sampler,lm_uv),
         vec4<f32>(4.5,4.5,4.5,1.5),vec4<f32>(0.07,0.09,0.1,0.04),50.,select(1.,csm,dot(normal,light)>0.),input.world,normal);
     let reflection_luminosity=0.3*clamp(4.*(masks.b-1.5),0.,1.);
     let reflected=masks.b*water_reflection(input.world,normal,view)*mix(lm.a,1.,reflection_luminosity)*1.5*district_mirror_scale();
     let calculated=masks.r*phong_specular(normal,view,light,input.params3.z)
         *vec3<f32>(18.,15.,10.5)*clamp(lm.a-0.1,0.,1.)*district_mirror_scale();
     let kd=tangent_light(normal,vec3<f32>(0.64,0.64,0.420465),light);
-    let tone=fog_bloom_tone(vec4<f32>(lm.rgb*kd*diffuse*diffuse+calculated+reflected+artificial_light(input.world,normal,diffuse*diffuse),1.)*input.params0.y,input.fog,globals.envattributes2.x);
+    let tone=fog_bloom_tone(vec4<f32>(lm.rgb*kd*diffuse+calculated+reflected+artificial_light(input.world,normal,diffuse),1.)*input.params0.y,input.fog,globals.envattributes2.x);
     return vec4<f32>(tone.rgb,1.);
 }
 // __SURFACE_END__
@@ -158,8 +158,7 @@ fn water_lit(input: WaterIn, normal: vec3<f32>, lm_offset: vec2<f32>, diffuse_uv
     }
     let view=normalize(globals.view_position.xyz-input.world);
     let lm_uv=input.uv.zw+0.01*normal.xz;
-    let gamma=dot(textureSample(i_lightmap,clamp_sampler,lm_uv),input.lightmap_channel);
-    let lm=gamma*gamma;
+    let lm=bake_sample(i_lightmap,clamp_sampler,lm_uv,input.lightmap_channel);
     var colour=lm*textureSample(i_chromaticity,clamp_sampler,lm_uv).rgb*4.5;
     if dynamic_enabled(){colour=local_irradiance(input.world,normal);}
     var reflected=water_reflection(input.world,normal,view)*colour;
