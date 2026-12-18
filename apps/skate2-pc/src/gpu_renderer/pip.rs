@@ -150,7 +150,8 @@ const SHADER: &str = r"
     if any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0)) {
         return vec4<f32>(0.02, 0.02, 0.02, 1.0);
     }
-    return vec4<f32>(textureSampleLevel(image, image_sampler, uv, 0.0).rgb, 1.0);
+    let light = textureSampleLevel(image, image_sampler, uv, 0.0).rgb;
+    return vec4<f32>(sqrt(max(light, vec3<f32>(0.0))), 1.0);
 }
 ";
 

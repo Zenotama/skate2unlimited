@@ -482,7 +482,7 @@ impl MapPipelines {
             DiagnosticFragment::Textured => (&self.shader, &self.textured_layout, "fs_textured"),
             DiagnosticFragment::DiffuseAlpha(reference) => {
                 let source = format!(
-                    "{SHADER}\n@fragment fn fs_alpha(input: VertexOutput) -> @location(0) vec4<f32> {{\nlet diffuse = textureSample(diffuse_texture, diffuse_sampler, input.uv);\nif (diffuse.a < {} * 0.0039215689) {{ discard; }}\nreturn vec4<f32>(diffuse.rgb, diffuse.a) * input.color;\n}}",
+                    "{SHADER}\n@fragment fn fs_alpha(input: VertexOutput) -> @location(0) vec4<f32> {{\nlet diffuse = textureSample(diffuse_texture, diffuse_sampler, input.uv);\nif (diffuse.a < {} * 0.0039215689) {{ discard; }}\nlet c = diffuse * input.color; return vec4<f32>(c.rgb * c.rgb, c.a);\n}}",
                     f32::from(reference)
                 );
                 alpha_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -1774,12 +1774,11 @@ struct VertexOutput {
     output.color = color;
     return output;
 }
-@fragment fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> { return input.color; }
+@fragment fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> { return vec4<f32>(input.color.rgb * input.color.rgb, input.color.a); }
 @fragment fn fs_textured(input: VertexOutput) -> @location(0) vec4<f32> {
     let diffuse = textureSample(diffuse_texture, diffuse_sampler, input.uv);
-    // Diagnostic display on the gamma-2 (non-sRGB) surface the original
-    // effects write: raw diffuse, no lighting or tone map.
-    return diffuse * input.color;
+    let colour = diffuse * input.color;
+    return vec4<f32>(colour.rgb * colour.rgb, colour.a);
 }
 ";
 

@@ -9,7 +9,7 @@ struct Out { @builtin(position) clip: vec4<f32>, @location(0) uv: vec2<f32>, @lo
 @fragment fn fs_world(v:Out)->@location(0) vec4<f32> {
     let c=textureSample(image,image_sampler,v.uv)*v.colour;
     if (c.a*255.0<0.5) { discard; }
-    return c;
+    return vec4<f32>(c.rgb * c.rgb, c.a);
 }
 
 @group(1) @binding(0) var<uniform> eye_clip:mat4x4<f32>;

@@ -107,9 +107,9 @@ fn surface_colour(input:Output,hair:bool,hair_ropa:bool)->vec4<f32>{
     var alpha=object.color.a;
     if hair {alpha*=textureSample(surface_alpha,surface_alpha_sampler,input.uv.zw).r;}
     if stamp.custom[20].w==12. && input.uv.x < -14. {
-        return vec4<f32>(sqrt(max(vec3<f32>(.005)*input.fog.a+input.fog.xyz,vec3<f32>(0.))),object.color.a);
+        return vec4<f32>(max(vec3<f32>(.005)*input.fog.a+input.fog.xyz,vec3<f32>(0.)),object.color.a);
     }
-    return vec4<f32>(sqrt(abs(mapped)),alpha);
+    return vec4<f32>(abs(mapped),alpha);
 }
 @fragment fn fs_surface(input:Output)->@location(0) vec4<f32>{
     let colour=surface_colour(input,false,false);if fractured(input) || gauge_opening(input.bind_position){discard;}return colour;

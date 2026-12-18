@@ -32,7 +32,7 @@ struct Vertex {
     let extent=select(1.22,.67,car)+.007*dist;
     let tint=select(vec3<f32>(1.,.708,.385),vec3<f32>(1.,.944,.79),car);
     let power=select(gain,0.,lamp.w==2.);
-    return Vertex(centre+vec4<f32>(uv*f*extent,0.,0.),uv,tint*(night*power));
+    return Vertex(centre+vec4<f32>(uv*f*extent,0.,0.),uv,tint*tint*(night*power));
 }
 @fragment fn fs(v:Vertex)->@location(0) vec4<f32>{
     let r2=dot(v.uv,v.uv);

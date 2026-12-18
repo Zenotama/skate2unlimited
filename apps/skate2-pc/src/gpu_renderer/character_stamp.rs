@@ -1025,7 +1025,7 @@ fn plain_colour(input:PlainOutput)->vec4<f32>{
     let x=((colour*gain+artificial_light(world.xyz,normal,colour))*input.fog.a+input.fog.xyz)*parameters.y;
     let low=clamp(vec3<f32>(1.)-x,vec3<f32>(0.),vec3<f32>(1.));
     let mapped=(max(x*.25+vec3<f32>(.75),vec3<f32>(1.))-low*low)*.5;
-    return vec4<f32>(sqrt(abs(mapped)),object.color.a);
+    return vec4<f32>(abs(mapped),object.color.a);
 }
 @fragment fn fs_plain(input:PlainOutput)->@location(0) vec4<f32>{return plain_colour(input);}
 @fragment fn fs_plain_ghost(input:PlainOutput)->@location(0) vec4<f32>{
@@ -1069,7 +1069,7 @@ fn stamp_colour(input:Output)->vec4<f32>{
     let x=(blended*(stamp.material[0].y*input.fog.a)+input.fog.xyz)*stamp.attributes[2].z;
     let low=clamp(vec3<f32>(1.)-x,vec3<f32>(0.),vec3<f32>(1.));
     let mapped=(max(x*.25+vec3<f32>(.75),vec3<f32>(1.))-low*low)*.5;
-    return vec4<f32>(sqrt(mapped),object.color.a);
+    return vec4<f32>(max(mapped,vec3<f32>(0.)),object.color.a);
 }
 @fragment fn fs_stamp(input:Output)->@location(0) vec4<f32>{return stamp_colour(input);}
 @fragment fn fs_stamp_ghost(input:Output)->@location(0) vec4<f32>{

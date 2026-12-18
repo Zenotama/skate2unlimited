@@ -33,5 +33,5 @@ fn fs(v: Varyings) -> @location(0) vec4<f32> {
     if colour.a < 1.0 / 255.0 {
         discard;
     }
-    return colour;
+    return vec4<f32>(colour.rgb * colour.rgb, colour.a);
 }

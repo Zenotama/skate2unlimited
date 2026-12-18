@@ -116,7 +116,7 @@ const CHARACTER_LIGHT_VIEW:u32=0u;
 fn cas_tone(lit:vec3<f32>,fog:vec4<f32>)->vec3<f32>{
  let x=(lit*fog.a+fog.xyz)*stamp.attributes[2].z;
  let low=clamp(vec3<f32>(1.)-x,vec3<f32>(0.),vec3<f32>(1.));
- return sqrt(abs((max(x*.25+vec3<f32>(.75),vec3<f32>(1.))-low*low)*.5));
+ return abs((max(x*.25+vec3<f32>(.75),vec3<f32>(1.))-low*low)*.5);
 }
 // Soft edges measured in bind-space metres. Fade subpixel threads at
 // distance so the fine ribbing doesn't shimmer while skating.
@@ -471,8 +471,8 @@ fn cas_colour(input:Output)->vec4<f32>{
  let rim_spec=pow(clamp(dot(view,reflect(-rim,n)),0.,1.),stamp.material[3].w);
  let spec=clamp((key_spec*stamp.material[2].xyz*key_fresnel+rim_spec*stamp.material[3].xyz*rim_fresnel)*spec_mask,vec3<f32>(0.),vec3<f32>(1.));
  if CHARACTER_LIGHT_VIEW==1u {return vec4<f32>(self_shadow,world_shadow,clamp(dot(n,light),0.,1.),object.color.a);}
- if CHARACTER_LIGHT_VIEW==2u {return vec4<f32>(sqrt(clamp(key_diffuse*.25,vec3<f32>(0.),vec3<f32>(1.))),object.color.a);}
- if CHARACTER_LIGHT_VIEW==3u {return vec4<f32>(sqrt(clamp(ambient+rim_diffuse,vec3<f32>(0.),vec3<f32>(1.))),object.color.a);}
+ if CHARACTER_LIGHT_VIEW==2u {return vec4<f32>(clamp(key_diffuse*.25,vec3<f32>(0.),vec3<f32>(1.)),object.color.a);}
+ if CHARACTER_LIGHT_VIEW==3u {return vec4<f32>(clamp(ambient+rim_diffuse,vec3<f32>(0.),vec3<f32>(1.)),object.color.a);}
  let weave=select(0.,.08*pow(facing,3.)*max(0.,dot(n,light))*shadow,mode==0. && !belt);
  let lit=colour.xyz*(key_diffuse+ambient+rim_diffuse+vec3<f32>(weave))+spec+artificial_light(world.xyz,n,colour.xyz);
  return vec4<f32>(cas_tone(lit*stamp.material[0].y,input.fog),object.color.a);

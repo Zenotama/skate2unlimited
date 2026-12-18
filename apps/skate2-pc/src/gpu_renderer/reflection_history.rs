@@ -87,7 +87,7 @@ impl History {
     let b=clip[3].z-a*clip[3].w;
     let distance=select(0.,clamp(b/min(-.000001,z-a),0.,512.),z<.999999 && b<0.);
     let c=textureLoad(scene,vec2<i32>(uv*vec2<f32>(textureDimensions(scene))),0).rgb;
-    textureStore(history,vec2<i32>(id.xy),vec4<f32>(clamp(c,vec3<f32>(0.),vec3<f32>(1.)),distance));
+    textureStore(history,vec2<i32>(id.xy),vec4<f32>(clamp(c,vec3<f32>(0.),vec3<f32>(4.)),distance));
 }".replace("RESOLVE_DEPTH", if multisampled {
             "for(var i=1u;i<textureNumSamples(depth);i++){z=min(z,textureLoad(depth,p,i32(i)));}"
         } else {""}).replace("DEPTH_TYPE", if multisampled {"texture_depth_multisampled_2d"} else {"texture_depth_2d"});

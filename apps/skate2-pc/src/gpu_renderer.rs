@@ -48,6 +48,7 @@ mod main_target;
 mod cloud_volume;
 mod lamp_shadows;
 mod light_grid;
+mod linear_scene;
 mod map_draw;
 mod reflection_history;
 pub(crate) mod window_panes;
@@ -410,7 +411,7 @@ pub struct GpuRenderer {
     final_pass: Option<final_pass::FinalPass>,
     // Startup scenes can draw before the original final-blit assets exist.
     startup_scene: Option<wgpu::TextureView>,
-    ungraded_blit: wgpu::util::TextureBlitter,
+    scene_encode: linear_scene::Encode,
     /// `PostFX`'s main render target, which the video screens sample (`main_target.rs`).
     main_target: main_target::MainTarget,
     surface: wgpu::Surface<'static>,
@@ -818,7 +819,7 @@ impl GpuRenderer {
             movie,
             final_pass: None,
             startup_scene: None,
-            ungraded_blit: wgpu::util::TextureBlitter::new(&device, config.format),
+            scene_encode: linear_scene::Encode::new(&device, config.format),
             main_target,
             stereo_objects_active: false,
             pip_composite,
@@ -1589,7 +1590,7 @@ impl GpuRenderer {
                         load: if cleared {
                             wgpu::LoadOp::Load
                         } else {
-                            wgpu::LoadOp::Clear(if scene.studio { wgpu::Color { r: 0.105, g: 0.132, b: 0.161, a: 1. } } else { SCENE_CLEAR })
+                            wgpu::LoadOp::Clear(if scene.studio { wgpu::Color { r: 0.105 * 0.105, g: 0.132 * 0.132, b: 0.161 * 0.161, a: 1. } } else { SCENE_CLEAR })
                         },
                         store,
                     },
@@ -1771,16 +1772,22 @@ impl GpuRenderer {
         // No temporal feedback between stereo eyes, menu previews or split screens.
         if matches!(pip, PipPass::None) && eye.is_none() && map_view.is_some_and(|m| m.outdoors())
             && crate::weather::visible() && crate::weather::hour().is_some()
-            && scene.final_blit.is_some() && let Some(final_pass) = &self.final_pass {
-            self.reflections.record(&self.device, &mut encoder, final_pass.scene_view(settings.postfx && scene.postfx.is_some()),
+            && scene.final_blit.is_some() {
+            self.reflections.record(&self.device, &mut encoder, scene_view,
                 &self.depth_sample, &self.camera);
         } else {
             encoder.clear_buffer(&self.reflections.camera, 0, None);
         }
         if let Some((parameters,_))=&scene.final_blit {
+            // The two FP16 targets trade roles. With PostFX, render into the
+            // eventual grade output first, then encode into the grade input.
+            // Without it, reverse that direction for the final lens pass.
+            let postfx = settings.postfx && scene.postfx.is_some();
+            let destination = self.final_pass.as_ref().expect("initialized final pass").scene_view(postfx);
+            self.scene_encode.record(&self.device, &mut encoder, scene_view, destination, false);
             // PC weather composes over the scene before the native bloom and grading.
             if let Some(map)=map_view && let Some(frame)=map.weather_frame(eye) {
-                self.final_pass.as_mut().expect("initialized final pass").record_weather(&self.device,&self.queue,&mut encoder,map,frame,settings.postfx)?;
+                self.final_pass.as_mut().expect("initialized final pass").record_weather(&self.device,&self.queue,&mut encoder,map,frame,postfx)?;
             }
             if crate::weather::current() == crate::weather::Mode::Vanilla {
                 self.final_pass.as_mut().expect("initialized final pass").release_weather();
@@ -1841,7 +1848,7 @@ impl GpuRenderer {
             }
             }
         } else {
-            self.ungraded_blit.copy(&self.device, &mut encoder, scene_view, view);
+            self.scene_encode.record(&self.device, &mut encoder, scene_view, view, true);
         }
         if !eye.is_some_and(|e|e.field==0) {
         if let Some((buffer, stride, true)) = capture {
@@ -2390,19 +2397,16 @@ enum SceneDraw<'a> {
     Dynamic(&'a DynamicObjectDraw, usize),
 }
 
-/// Binds one object's groups and buffers and issues its original draws; the
-/// caller has already selected the pass pipeline.
-/// The former linear clear on the sRGB surface, now in the gamma-2 output space
-/// (sqrt of 0.025/0.035/0.05).
+/// Scene draws and MSAA resolve use linear RGB. Coverage stays independent.
 const SCENE_CLEAR: wgpu::Color = wgpu::Color {
-    r: 0.158_113_883,
-    g: 0.187_082_869,
-    b: 0.223_606_798,
+    r: 0.025,
+    g: 0.035,
+    b: 0.05,
     a: 1.0,
 };
 
 /// Map workers and the main draw must select the same FP16 attachment.
-/// Reuse the graded target for raw frames once the final pass is loaded.
+/// The linear source must be distinct from the subsequent gamma-2 destination.
 fn scene_color<'a>(
     final_pass: Option<&'a final_pass::FinalPass>,
     scene: &GpuScene,
@@ -2410,7 +2414,7 @@ fn scene_color<'a>(
     startup: Option<&'a wgpu::TextureView>,
 ) -> &'a wgpu::TextureView {
     match final_pass {
-        Some(pass) => pass.scene_view(scene.final_blit.is_some() && settings.postfx && scene.postfx.is_some()),
+        Some(pass) => pass.scene_view(!(scene.final_blit.is_some() && settings.postfx && scene.postfx.is_some())),
         None => startup.expect("initialized startup scene"),
     }
 }
@@ -2743,12 +2747,11 @@ struct VertexOutput { @builtin(position) position: vec4<f32>, @location(0) uv: v
     output.uv = uv;
     return output;
 }
-@fragment fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> { return object.color; }
+@fragment fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> { return vec4<f32>(object.color.rgb * object.color.rgb, object.color.a); }
 @fragment fn fs_textured(input: VertexOutput) -> @location(0) vec4<f32> {
     let diffuse = textureSample(diffuse_texture, diffuse_sampler, input.uv);
-    // Diagnostic display on the gamma-2 (non-sRGB) surface the original
-    // effects write: raw diffuse, no lighting or tone map.
-    return diffuse * object.color;
+    let colour = diffuse * object.color;
+    return vec4<f32>(colour.rgb * colour.rgb, colour.a);
 }
 ";
 

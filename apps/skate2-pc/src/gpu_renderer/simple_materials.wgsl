@@ -43,7 +43,7 @@
         +artificial_light(input.world,input.geometric_normal,vec3<f32>(1.)))*input.material.y;
     // Final pc31..37: no fog addition and no high-range linear tone branch.
     let inverse=clamp(vec3<f32>(1.)-colour*globals.envattributes2.x,vec3<f32>(0.),vec3<f32>(1.));
-    return vec4<f32>(sqrt((vec3<f32>(1.)-inverse*inverse)*0.5),0.);
+    return vec4<f32>((vec3<f32>(1.)-inverse*inverse)*0.5,0.);
 }
 
 // tree_defaultVS.vpo: world-space position; abs(LM.xy), no instance transform.
@@ -200,7 +200,7 @@ fn incandescent_colour(input: PsIn) -> vec4<f32> {
         let alpha = select(diffuse.a, textureSample(i_chromaticity, wrap_sampler, input.uv.xy).a,
             input.lightmap_channel.w < -1.5);
         if alpha < 1.0 / 255.0 { discard; }
-        return vec4<f32>(diffuse.rgb * alpha, 0.0);
+        return vec4<f32>(diffuse.rgb * diffuse.rgb * alpha, 0.0);
     }
 
     let colour=incandescent_colour(input);

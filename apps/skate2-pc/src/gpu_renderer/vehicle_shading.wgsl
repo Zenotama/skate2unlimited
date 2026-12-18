@@ -39,9 +39,9 @@ fn vehicle_lighting(input: PsIn, glass: bool) -> vec4<f32> {
         ambient=city_light(world.xyz,normal,self_shadow).rgb;
         key=0.;
     }
-    if vehicle_diagnostic == 1u { return vec4<f32>(sqrt(max(diffuse.rgb,vec3<f32>(0.0))),1.0); }
+    if vehicle_diagnostic == 1u { return vec4<f32>(max(diffuse.rgb,vec3<f32>(0.0)),1.0); }
     if vehicle_diagnostic == 2u { return vec4<f32>(csm_self_shadow(world,vec3<f32>(material.detail_normal_uv_scale.x,0.0,material.detail_normal_uv_scale.z)),world_shadow_value(world),max(0.0,dot(normal,light)),1.0); }
-    if vehicle_diagnostic == 3u { return vec4<f32>(sqrt(ambient),1.0); }
+    if vehicle_diagnostic == 3u { return vec4<f32>(ambient,1.0); }
     let colour = diffuse * (key*vec4<f32>(material.m_params[1].xyz,1.0))
         + vec4<f32>(ambient,1.0)*diffuse + vec4<f32>(final_spec+lamp_material(world.xyz,normal,diffuse.rgb,vec2<f32>(specular,.76)),0.0);
     let tone = fog_bloom_tone(colour*material.m_params[0].y,input.fog,globals.envattributes2.x);

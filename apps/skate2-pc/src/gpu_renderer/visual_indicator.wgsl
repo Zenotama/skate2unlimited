@@ -56,13 +56,13 @@ fn vs(@location(0) source: vec3<f32>) -> Varyings {
 @fragment
 fn fs_default(v: Varyings) -> @location(0) vec4<f32> {
     let colour = textureSample(diffuse, diffuse_sampler, v.uv.xy);
-    let inverse = 1.0 / colour.a;
-    return vec4<f32>(colour.rgb * v.intensity.x * inverse * v.uv.z, inverse);
+    let inverse = 1.0 / max(colour.a, 1.0 / 255.0);
+    return vec4<f32>(colour.rgb * colour.rgb * v.intensity.x * inverse * v.uv.z, inverse);
 }
 
 // spline_darkenPS: colour times intensity.y; alpha times intensity.y, faded.
 @fragment
 fn fs_darken(v: Varyings) -> @location(0) vec4<f32> {
     let colour = textureSample(diffuse, diffuse_sampler, v.uv.xy);
-    return vec4<f32>(colour.rgb * v.intensity.y, colour.a * v.intensity.y * v.uv.z);
+    return vec4<f32>(colour.rgb * colour.rgb * v.intensity.y, colour.a * v.intensity.y * v.uv.z);
 }

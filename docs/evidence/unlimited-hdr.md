@@ -78,15 +78,59 @@ the output to the selected peak and writes opaque linear scRGB. Windows maps 1.0
 The preview runs through the same display pass. Screenshot and media readback
 retain the existing opaque SDR image.
 
-The source textures, baked lighting and authored colour cube keep their
-original encoding. Material tone curves, gamma-space blending and selected
-bloom clamps remain. The change cannot recover clipped original assets and
-does not implement a fully scene-linear renderer or HDR video encoding.
+### Linear scene compositing in Unlimited
+
+Vanilla and Dynamic now share a linear RGB scene target on SDR and HDR.
+The original material effects typically finish with a square root after
+lighting, fog and their own tone curve. The PC renderer delays that RGB
+operation until after transparency, additive lights, particles and MSAA
+resolve. Inputs authored as display colours, such as the sky tint and
+particle textures, enter the scene using the matching square. Coverage,
+bloom alpha and other data channels retain their own transfer functions.
+
+The reflection history reads the resolved scene before encoding. Its taps
+are averaged in linear light, with a per-channel limit of 4 on feedback.
+The Skate 1 path mixes fog in linear light and adds glass lighting terms
+separately. The corner camera encodes after filtering its own scene.
+
+One fullscreen pass restores gamma-2 for weather, native grading and lens
+processing. The scene and grade buffers swap roles depending on whether
+PostFX is active, so there is no additional full-size allocation. Startup
+without grading writes directly to the SDR composite. The HUD still uses
+its original blending and HDR calibration stays at the display boundary.
+
+This is linear blending of material outputs. The original tone curves
+still run per surface before blending. Source textures, baked lighting,
+the colour cube, selected bloom clamps and SDR video encoding retain
+their native conventions. Clipping in the original assets remains.
 
 At 3840x2160, replacing a full-size RGBA8 target costs about 31.6 MiB per
 sample before driver compression and alignment. Three single-sample scene
 targets plus 4x MSAA therefore add roughly 221 MiB at 100% render scale.
 Higher render scales multiply that cost by the square of the scale.
+
+## Linear compositing validation
+
+- The GPU regression blends half-transparent red over blue at 1x and
+  covers two of four samples at 4x. Red and blue read back as 180/180
+  and 128/221 (one code value tolerance). The FP16 target retains green
+  at 1.5, with alpha 0.5 at 1x and 0.25 at 4x.
+- Nine focused tests passed across scene composition, PostFX, deck AO,
+  calibration and scRGB. Naga checked 21 composed environment variants
+  and five standalone world effects. The optional extracted neutral LUT
+  test and full workspace suite were skipped.
+- Eleven RTX 3060 Vulkan runs used scratch saves and companion mods.
+  Vanilla with and without PostFX and Dynamic day and night selected
+  3840x2160 scRGB. Live MSAA switching, forced 1x, manual calibration,
+  HDR disabled on the TV, Dynamic on 3440x1440 SDR, Vanilla at 125%
+  scale there, and the HDR menu save and reload completed. The scratch
+  character used fallback hair with the test subset of assets.
+- Against the previous FP16 build, mean absolute RGB differences in the
+  SDR capture copies were 0.16% for Vanilla, 0.17% with PostFX off, 0.10%
+  for Dynamic night, 0.23% for Dynamic at 200/700 nits and 0.42% on the
+  ultrawide. Separate runs include HUD and animation variation. These
+  comparisons cannot measure the physical TV or isolate GPU pass cost.
+  Imported districts, PiP and stereo still need in-game comparisons.
 
 ## FP16 scene validation
 
