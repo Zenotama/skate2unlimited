@@ -49,7 +49,12 @@ reject disconnected depth layers and fade between 25 and 55 metres.
 A half-width, half-height RG16F texture stores linear depth and light loss
 (about 7.9 MiB at 4K). A depth-weighted 3×3 filter reconstructs coverage
 at scene resolution. Multiplicative blending leaves bloom alpha untouched.
-Both options off skips allocation and both passes. Only visible geometry
+With 2x or 4x MSAA, one full-resolution R32F target stores the nearest
+visible depth in metres for reuse by the horizon, contact and upsampling
+passes (31.6 MiB at 3840×2160). It is overwritten for each view and
+recreated with the scene targets on resize. Single-sample rendering still
+reads the source depth directly. With both options off the renderer skips
+all of these passes and allocations. Only visible geometry
 can occlude. Very thin details can disappear at the screen edge or between
 samples. The pass approximates indirect and directional visibility on
 combined colour, so it can also darken emissions or translucent surfaces.
@@ -104,10 +109,42 @@ inside the covered portion of the triangle. The lens uses nearest covered
 depth for occlusion, fog and focus. Cinematic character masking averages
 stencil coverage across the samples.
 
+### MSAA depth reuse validation
+
+Matched 305-tick Waterfront runs compared the previous release (b9ca182)
+with a single nearest-depth resolve per view. Values are median GPU
+milliseconds over the last three post/overlay windows on the RTX 3060
+at 3840×2160 HDR with Vulkan. Each preset sets both effects to that level.
+
+| Lighting | MSAA | Quality | Previous | Depth reuse |
+| --- | ---: | --- | ---: | ---: |
+| Vanilla noon | 4x | Low | 3.14 | 1.98 |
+| Vanilla noon | 4x | Medium | 4.44 | 3.07 |
+| Vanilla noon | 4x | High | 8.06 | 3.13 |
+| Dynamic 23:00 | 4x | Medium | 5.34 | 2.99 |
+| Dynamic 23:00 | 4x | High | 10.47 | 3.96 |
+| Dynamic 23:00 | 2x | Medium | 3.30 | 2.93 |
+| Dynamic 23:00 | 1x | Medium | 2.75 | 2.73 |
+
+These short 60 FPS capped runs include other post effects and capture.
+GPU clocks can vary. The timings measure one stage of a frame. In the
+820×570 crop around the board at (1970,1380), normalized mean absolute
+RGB differences stayed below 0.14% across all seven pairs. Independent
+runs include small camera and animation differences.
+
+Additional checks covered live 1x/2x/4x/1x switching, both effects off,
+PostFX off in both modes, 3440×1440 SDR with 125% scale and a 2x HDR
+Kickflip. Two 900-tick Mini-Mega round trips loaded and released S1_BAM
+using Skate 3 physics at 4x HDR in Vanilla and Dynamic. Both used the
+existing paired landing fallback. Captures show the return to Skate 2.
+These checks do not cover stereo, PiP or every imported district.
+
 ### Linear material and GTAO validation
 
 The GPU step test puts a 10 cm foreground step in front of a uniform
-receiver. Medium GTAO alone retained 0.796 of the light near the edge.
+receiver. With only sample 3 of 4 covering the step, the nearest-depth
+resolve matched the single-sample reference for all three measurements.
+Medium GTAO alone retained 0.796 of the light near the edge.
 Directional contact alone retained 0.782 on the shadow side and 1.0
 after reversing the light. A first version shaded flat ground very
 slightly with rounded taps. Rejecting coplanar taps restored 1.0 on

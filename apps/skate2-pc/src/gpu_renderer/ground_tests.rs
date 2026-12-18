@@ -4,25 +4,33 @@ use super::Ground;
 // directional light to the other side without changing the depth image.
 #[test]
 fn horizon_and_light_direction_preserve_open_ground_and_coverage() {
-    use wgpu::TextureUsages as U;
     let instance =
         wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle().with_env());
     let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
         return;
     };
     let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+    let single = depth_step(&device, &queue, 1);
+    let msaa = depth_step(&device, &queue, 4);
+    for (a, b) in single.into_iter().zip(msaa) {
+        assert!((a - b).abs() < 0.001, "1x {a}, 4x {b}");
+    }
+}
+
+fn depth_step(device: &wgpu::Device, queue: &wgpu::Queue, samples: u32) -> [f32; 3] {
+    use wgpu::TextureUsages as U;
     let size = wgpu::Extent3d {
         width: 256,
         height: 128,
         depth_or_array_layers: 1,
     };
-    let make = |format, usage| {
+    let make = |format, usage, sample_count| {
         device.create_texture(&wgpu::TextureDescriptor {
             label: None,
             size,
             dimension: wgpu::TextureDimension::D2,
             mip_level_count: 1,
-            sample_count: 1,
+            sample_count,
             format,
             usage,
             view_formats: &[],
@@ -31,19 +39,21 @@ fn horizon_and_light_direction_preserve_open_ground_and_coverage() {
     let depth = make(
         wgpu::TextureFormat::Depth32Float,
         U::RENDER_ATTACHMENT | U::TEXTURE_BINDING,
+        samples,
     );
     let view = depth.create_view(&Default::default());
     let target = make(
         super::super::SCENE_FORMAT,
         U::COPY_DST | U::COPY_SRC | U::RENDER_ATTACHMENT,
+        1,
     );
     let rgb = target.create_view(&Default::default());
     let mut effect = Ground::with_settings(
-        &device,
+        device,
         &view,
         size.width,
         size.height,
-        false,
+        samples > 1,
         skate2_core::ui::graphics::Settings::default(),
     )
     .unwrap();
@@ -75,7 +85,13 @@ fn horizon_and_light_direction_preserve_open_ground_and_coverage() {
             stencil: Default::default(),
             bias: Default::default(),
         }),
-        multisample: Default::default(),
+        multisample: wgpu::MultisampleState {
+            count: samples,
+            // Only the last sample sees the step. Sample zero and averaged
+            // depth would both give incorrect contact lighting here.
+            mask: 1 << (samples - 1),
+            ..Default::default()
+        },
         primitive: Default::default(),
         multiview_mask: None,
         cache: None,
@@ -122,7 +138,7 @@ fn horizon_and_light_direction_preserve_open_ground_and_coverage() {
             pass.draw(0..3, 0..1);
         }
         effect.record(
-            &device,
+            device,
             &mut encoder,
             &rgb,
             [
@@ -167,4 +183,5 @@ fn horizon_and_light_direction_preserve_open_ground_and_coverage() {
     let away = render([0, 9, 0, 0], -1.);
     eprintln!("GTAO {ao}, directional contact {shadow}, facing away {away}");
     assert!(ao < 0.99 && shadow < 0.99 && away == 1.);
+    [ao, shadow, away]
 }

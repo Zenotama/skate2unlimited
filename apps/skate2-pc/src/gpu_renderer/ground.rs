@@ -3,6 +3,7 @@
 use wgpu::util::DeviceExt;
 
 pub(super) struct Ground {
+    resolve: Option<(wgpu::RenderPipeline, wgpu::TextureView)>,
     evaluate: wgpu::RenderPipeline,
     apply: wgpu::RenderPipeline,
     field: wgpu::TextureView,
@@ -41,24 +42,19 @@ impl Ground {
         if slices == 0 && steps == 0 {
             return None;
         }
+        let source = include_str!("ground.wgsl");
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("GTAO and contact shadows"),
-            source: wgpu::ShaderSource::Wgsl(
-                include_str!("ground.wgsl")
-                    .replace(
-                        "texture_depth_2d",
-                        if ms {
-                            "texture_depth_multisampled_2d"
-                        } else {
-                            "texture_depth_2d"
-                        },
-                    )
-                    .replace(
-                        "1u /*samples*/",
-                        if ms { "textureNumSamples(depth)" } else { "1u" },
-                    )
-                    .into(),
-            ),
+            source: wgpu::ShaderSource::Wgsl(if ms {
+                source
+                    .replace("texture_depth_2d", "texture_depth_multisampled_2d")
+                    .replace("1u /*samples*/", "textureNumSamples(depth)")
+                    .replace("return source_z(p);", "return textureLoad(resolved,p,0).x;")
+                    .replace("textureDimensions(depth)", "textureDimensions(resolved)")
+                    .into()
+            } else {
+                source.into()
+            }),
         });
         let pipeline = |entry: &'static str, target| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -83,13 +79,12 @@ impl Ground {
                 cache: None,
             })
         };
-        let format = wgpu::TextureFormat::Rg16Float;
-        let field = device
-            .create_texture(&wgpu::TextureDescriptor {
-                label: Some("Half-size contact depth and obscurance"),
+        let target = |label, format, divisor| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
                 size: wgpu::Extent3d {
-                    width: width.div_ceil(2),
-                    height: height.div_ceil(2),
+                    width: width.div_ceil(divisor),
+                    height: height.div_ceil(divisor),
                     depth_or_array_layers: 1,
                 },
                 format,
@@ -100,7 +95,18 @@ impl Ground {
                     | wgpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
             })
-            .create_view(&Default::default());
+            .create_view(&Default::default())
+        };
+        // Keep full depth precision for the millimetre-scale contact bias.
+        let resolve = ms.then(|| {
+            let format = wgpu::TextureFormat::R32Float;
+            (
+                pipeline("resolve", format.into()),
+                target("Nearest MSAA depth in metres", format, 1),
+            )
+        });
+        let format = wgpu::TextureFormat::Rg16Float;
+        let field = target("Half-size contact depth and obscurance", format, 2);
         let evaluate = pipeline("evaluate", format.into());
         let apply = pipeline(
             "apply",
@@ -118,6 +124,7 @@ impl Ground {
             },
         );
         Some(Self {
+            resolve,
             evaluate,
             apply,
             field,
@@ -163,33 +170,12 @@ impl Ground {
             contents: &bytes,
             usage: wgpu::BufferUsages::UNIFORM,
         });
-        let entries = [
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: uniform.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: wgpu::BindingResource::TextureView(&self.depth),
-            },
-            wgpu::BindGroupEntry {
-                binding: 2,
-                resource: wgpu::BindingResource::TextureView(&self.field),
-            },
-        ];
-        for (pipeline, view, n, load) in [
-            (
-                &self.evaluate,
-                &self.field,
-                2,
-                wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-            ),
-            (&self.apply, scene, 3, wgpu::LoadOp::Load),
-        ] {
+        let mut draw = |pipeline: &wgpu::RenderPipeline, view: &wgpu::TextureView,
+                        load, entries: &[wgpu::BindGroupEntry<'_>]| {
             let binding = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("Ground lighting"),
                 layout: &pipeline.get_bind_group_layout(0),
-                entries: &entries[..n],
+                entries,
             });
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Ground lighting"),
@@ -210,7 +196,33 @@ impl Ground {
             pass.set_pipeline(pipeline);
             pass.set_bind_group(0, &binding, &[]);
             pass.draw(0..3, 0..1);
+        };
+        let clear = wgpu::LoadOp::Clear(wgpu::Color::BLACK);
+        let mut inputs = [
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: uniform.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(&self.depth),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::TextureView(&self.field),
+            },
+        ];
+        if let Some((resolve, depth)) = &self.resolve {
+            draw(resolve, depth, clear, &inputs[..2]);
+            inputs[1] = wgpu::BindGroupEntry {
+                binding: 3,
+                resource: wgpu::BindingResource::TextureView(depth),
+            };
         }
+        draw(&self.evaluate, &self.field, clear, &inputs[..2]);
+        // Only raw depth needs the projection uniform during upsampling.
+        let apply = if self.resolve.is_some() { &inputs[1..] } else { &inputs[..] };
+        draw(&self.apply, scene, wgpu::LoadOp::Load, apply);
     }
 }
 

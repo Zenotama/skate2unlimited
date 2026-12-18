@@ -6,19 +6,28 @@ struct Camera {
 }
 @group(0) @binding(0) var<uniform> camera: Camera;
 @group(0) @binding(1) var depth: texture_depth_2d;
+@group(0) @binding(3) var resolved: texture_2d<f32>;
 @group(0) @binding(2) var field: texture_2d<f32>;
 
 @vertex fn vs(@builtin(vertex_index) i:u32) -> @builtin(position) vec4<f32> {
     let xy=vec2<f32>(f32(i&1u),f32(i>>1u));
     return vec4(xy*4.-1.,0.,1.);
 }
-fn linear_z(p:vec2<i32>) -> f32 {
+fn source_z(p:vec2<i32>) -> f32 {
     var d=textureLoad(depth,p,0);
     for(var i=1u;i<1u /*samples*/;i++){
         d=min(d,textureLoad(depth,p,i32(i)));
     }
     let proj=camera.projection;
     return select(-proj.w/max(1e-6,proj.z-d),10000.,d>=.999999);
+}
+// The MSAA variant stores the nearest visible surface in metres once.
+// Single-sample draws read depth directly without allocating a copy.
+@fragment fn resolve(@builtin(position) at:vec4<f32>)->@location(0) f32 {
+    return source_z(vec2<i32>(at.xy));
+}
+fn linear_z(p:vec2<i32>)->f32 {
+    return source_z(p);
 }
 fn position(p:vec2<i32>,size:vec2<i32>)->vec3<f32>{
     let xy=((vec2<f32>(p)+.5)/vec2<f32>(size)*2.-1.)/camera.projection.xy;
@@ -68,7 +77,9 @@ fn horizon(p:vec2<i32>,size:vec2<i32>,c:vec3<f32>,v:vec3<f32>,n:vec3<f32>,pixels
             }
             let full=arc(limit,a);
             projected+=length_n*full;
-            obscured+=length_n*max(0.,full-arc(acos(clamp(highest,-1.,1.)),a));
+            if highest>tangent {
+                obscured+=length_n*max(0.,full-arc(acos(clamp(highest,-1.,1.)),a));
+            }
         }
     }
     return saturate(obscured/max(.001,projected));
