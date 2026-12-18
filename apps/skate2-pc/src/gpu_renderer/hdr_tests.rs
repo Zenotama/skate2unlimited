@@ -156,4 +156,115 @@ fn scrgb_separates_scene_highlights_from_white_ui() {
     set_levels([200., 600., 1., 0., 1., 0., 0., 0.]);
     let chart = read();
     assert_eq!(chart[5][0], 200.);
+
+    // Run the actual HUD fragment over saturated blue. The half-covered
+    // scene may boost blue, never the red or midtone green of the overlay.
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: None,
+        source: wgpu::ShaderSource::Wgsl(
+            concat!(
+                include_str!("marker_ui.wgsl"),
+                r"
+            @vertex fn overlay(@builtin(vertex_index) i:u32) -> Out {
+                let xy=vec2(f32((i<<1u)&2u),f32(i&2u));
+                return Out(vec4(xy*2.-1.,0.,1.),vec2(.5),vec4(1.,.5,0.,.5));
+            }
+        "
+            )
+            .into(),
+        ),
+    });
+    let format = config.format.add_srgb_suffix();
+    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: None,
+        layout: None,
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("overlay"),
+            compilation_options: Default::default(),
+            buffers: &[],
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some("fs"),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format,
+                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        primitive: Default::default(),
+        depth_stencil: None,
+        multisample: Default::default(),
+        multiview_mask: None,
+        cache: None,
+    });
+    let view = pass.texture.create_view(&wgpu::TextureViewDescriptor {
+        format: Some(format),
+        ..Default::default()
+    });
+    let mut encoder = device.create_command_encoder(&Default::default());
+    let blue = wgpu::Color {
+        r: 0.,
+        g: 0.,
+        b: 1.,
+        a: 0.,
+    };
+    let attachment = |view, color| {
+        Some(wgpu::RenderPassColorAttachment {
+            view,
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(color),
+                store: wgpu::StoreOp::Store,
+            },
+        })
+    };
+    // First use the light buffer as an opaque white texture for the test draw.
+    {
+        let _clear = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            color_attachments: &[attachment(&pass.light, wgpu::Color::WHITE)],
+            ..Default::default()
+        });
+    }
+    let binding = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: None,
+        layout: &pipeline.get_bind_group_layout(0),
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&pass.light),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::Sampler(
+                    &device.create_sampler(&Default::default()),
+                ),
+            },
+        ],
+    });
+    {
+        let mut hud = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            color_attachments: &[attachment(&view, blue)],
+            ..Default::default()
+        });
+        hud.set_pipeline(&pipeline);
+        hud.set_bind_group(0, &binding, &[]);
+        hud.draw(0..3, 0..1);
+    }
+    {
+        let _scene = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            color_attachments: &[attachment(&pass.light, wgpu::Color { a: 1., ..blue })],
+            ..Default::default()
+        });
+    }
+    queue.submit([encoder.finish()]);
+    set_levels([180., 775., 1., 0., 0., 1., 0., 0.]);
+    let mixed = read()[0];
+    eprintln!("Half covered blue highlight in nits: {mixed:?}");
+    for (actual, expected) in mixed.into_iter().zip([90., 19.26, 387.5, 80.]) {
+        assert!((actual - expected).abs() < 3., "{mixed:?}");
+    }
 }

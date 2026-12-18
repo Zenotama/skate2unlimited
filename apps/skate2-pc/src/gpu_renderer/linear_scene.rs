@@ -1,13 +1,12 @@
-//! Resolve exposed linear light after blending, MSAA and weather. The
-//! graded path keeps linear RGB through bloom and colour transforms.
+//! Resolve exposed linear light after blending, MSAA and weather. Only
+//! startup frames without a lens pass need the display transfer here.
 
 #[cfg(test)]
 #[path = "linear_scene_tests.rs"]
 mod tests;
 
 pub(super) enum Output {
-    PostFx,
-    Ungraded,
+    Lens,
     Startup,
 }
 
@@ -114,7 +113,7 @@ impl Encode {
         pass.set_bind_group(0, &group, &[]);
         // Encode the two per-draw flags in first_instance so recorded eyes
         // and preview frames never share a late-written uniform.
-        let flags = u32::from(dynamic) | (u32::from(matches!(output, Output::PostFx)) << 1);
+        let flags = u32::from(dynamic) | (u32::from(matches!(output, Output::Lens)) << 1);
         pass.draw(0..3, flags..flags + 1);
     }
 }

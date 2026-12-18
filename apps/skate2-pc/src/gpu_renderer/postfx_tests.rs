@@ -196,7 +196,8 @@ fn gpu_native_cube_channels_and_bloom_composition() {
         for pixel in sdr.chunks_exact(4) {
             for (actual, expected) in pixel[..3].iter().zip(expected) {
                 assert!(
-                    (*actual as i32 - expected).abs() <= 2,
+                    // The lens now receives light. Convert the reference display values.
+                    (f64::from(*actual) - f64::from(expected).powi(2) / 255.).abs() <= 3.,
                     "cinematic={cinematic}, bloom={bloom:?}: {pixel:?}"
                 );
             }

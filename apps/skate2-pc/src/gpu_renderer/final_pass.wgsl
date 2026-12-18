@@ -1,5 +1,5 @@
 // Final shipped basictex_fisheye_PS8212cda8 / noise_PS8212cff0.
-// This pass consumes gamma-encoded scene colour, as does the native blit.
+// Lens taps and light transport use linear FP16. Authored gains are gamma-2.
 struct Parameters {
     warp: vec4<f32>,
     vignette: vec4<f32>,
@@ -52,14 +52,14 @@ fn warped_scene(uv: vec2<f32>) -> vec4<f32> {
     let colour = textureSample(scene, clamp_sampler, sample_uv);
     // PC brightness lift for world/sky only. The original warp,
     // vignette and noise constants stay separate; HUD draws after this pass.
-    var rgb = colour.rgb * parameters.display_adjustment.x;
+    let lift = max(0., parameters.display_adjustment.x);
+    var rgb = colour.rgb * (lift * lift);
     // PC weather: rain greys the image (z, zero otherwise).
     let rain = clamp(parameters.display_adjustment.z, 0.0, 1.0);
     if rain > 0.0 {
-        let light = rgb * rgb;
-        let luminance = dot(light, vec3<f32>(0.2126, 0.7152, 0.0722));
-        rgb = sqrt(mix(light, vec3<f32>(luminance), rain * 0.5));
-        rgb *= 1.0 - rain * 0.1;
+        let luminance = dot(rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+        let dim = 1.0 - rain * 0.1;
+        rgb = mix(rgb, vec3<f32>(luminance), rain * 0.5) * (dim * dim);
     }
     // Raw scene alpha is a material mask. Only the graded HDR path can
     // carry highlights past the LUT. Filter them with the same taps as RGB.
@@ -82,7 +82,9 @@ fn resolve_colour(uv: vec2<f32>, step: vec2<f32>) -> vec4<f32> {
     let c=warped_scene(uv-dy);
     let d=warped_scene(uv+dy);
     let luma=vec3<f32>(.2126,.7152,.0722);
-    let slope=abs(vec2<f32>(dot(a.rgb-b.rgb,luma),dot(c.rgb-d.rgb,luma)));
+    // Perceptual edge detection controls the weights of a linear filter.
+    let slope=abs(sqrt(vec2(dot(a.rgb,luma),dot(c.rgb,luma)))
+                - sqrt(vec2(dot(b.rgb,luma),dot(d.rgb,luma))));
     let contrast=max(slope.x,slope.y);
     let diagonal=min(slope.x,slope.y)/max(.001,contrast);
     let weight=smoothstep(.085,.34,contrast)*(.07+.31*diagonal);
@@ -139,12 +141,13 @@ fn contact_light(uv:vec2<f32>,rgb:vec3<f32>)->vec3<f32>{
             let ny=continuous(surface_at(q+y,size)-c-v,c+v-surface_at(q-y,size));
             let receiver=cross(ny,nx);
             let facing=clamp(dot(receiver,-v)*inverseSqrt(max(1.e-20,d2*dot(receiver,receiver))),0.,1.);
-            bounce+=w*facing*min(neighbour*neighbour,vec3<f32>(.62));
+            bounce+=w*facing*min(neighbour,vec3<f32>(.62));
         }
     }
     let fade=1.-smoothstep(32.,65.,c.z);
-    let highlights=smoothstep(.36,.86,max(rgb.r,max(rgb.g,rgb.b)));
-    return rgb*(1.-fade*min(.35,visibility*.094)*(1.-.74*highlights)+fade*bounce*.106);
+    let highlights=smoothstep(.36*.36,.86*.86,max(rgb.r,max(rgb.g,rgb.b)));
+    let response=1.-fade*min(.35,visibility*.094)*(1.-.74*highlights)+fade*bounce*.106;
+    return rgb*response*response;
 }
 // PC clear-sky shafts. Integrate distant bright openings along the
 // projected solar ray. Uniform open sky contributes very little. Use the
@@ -173,13 +176,13 @@ fn sun_shafts(uv:vec2<f32>)->vec3<f32>{
         let far=surface_at(p,vec2<i32>(size)).z;
         if far>95. {
             let color=textureLoad(scene,vec2<i32>(at*vec2<f32>(textureDimensions(scene))),0).rgb;
-            open+=w*smoothstep(95.,235.,far)*smoothstep(.38,.78,dot(color,vec3<f32>(.27,.61,.12)));
+            open+=w*smoothstep(95.,235.,far)*smoothstep(.38*.38,.78*.78,dot(color,vec3<f32>(.27,.61,.12)));
         }
     }
     let f=open/weight;
     let hue=mix(vec3<f32>(1.,.54,.26),vec3<f32>(1.,.92,.78),smoothstep(.01,.58,sun.z));
     let gain=sun.w*smoothstep(.0,.10,sun.z)*(1.-smoothstep(.05,.84,r));
-    return hue*(.13*gain*amount*f*(1.-.86*f));
+    return hue*hue*(.13*gain*amount*f*(1.-.86*f));
 }
 fn scene_colour(uv:vec2<f32>,step:vec2<f32>)->vec4<f32>{
     let resolved=resolve_colour(uv,step);
@@ -188,12 +191,12 @@ fn scene_colour(uv:vec2<f32>,step:vec2<f32>)->vec4<f32>{
     if clock<=0. {
         // Keep Vanilla's baked colour, PostFX and LUT. Expand the bright end
         // of its own image, independent of the Dynamic sky and exposure meter.
-        let peak = max(base.r, max(base.g,base.b));
+        let peak = sqrt(max(base.r, max(base.g,base.b)));
         let shoulder = smoothstep(.74, 1.16, peak);
         let energy = mix(shoulder, 1., resolved.a * smoothstep(.74, 1., peak));
         return vec4<f32>(base, 1. - parameters.fade.w * energy);
     }
-    let protection=smoothstep(.36,.81,max(base.r,max(base.g,base.b)));
+    let protection=smoothstep(.36*.36,.81*.81,max(base.r,max(base.g,base.b)));
     let gain=mix(adapted.x,1.,protection);
     let coord=warp_uv(uv);
     let halo=textureSampleLevel(glare,clamp_sampler,coord,0.).rgb;
@@ -204,21 +207,25 @@ fn scene_colour(uv:vec2<f32>,step:vec2<f32>)->vec4<f32>{
     let day=smoothstep(-.21,.28,solar);
     let dusk=1.-smoothstep(.02,.43,abs(solar));
     let luma=dot(rgb,vec3<f32>(.213,.715,.072));
-    let warm=smoothstep(.08,.30,rgb.r-rgb.b)*smoothstep(.24,.60,luma);
-    let moon=rgb*mix(vec3<f32>(.48,.58,.80),vec3<f32>(.99,.88,.82),warm)+vec3<f32>(.014,.019,.038);
-    let night=moon+vec3<f32>(.16,.135,.095)*smoothstep(.56,.84,luma);
-    let graded=vec4<f32>(mix(night,rgb*1.32,day)*mix(vec3<f32>(1.),vec3<f32>(1.14,.95,.81),dusk),1.);
+    let warm=smoothstep(.08,.30,rgb.r-rgb.b)*smoothstep(.24*.24,.60*.60,luma);
+    let tint=mix(vec3(.48,.58,.80),vec3(.99,.88,.82),warm);
+    let floor_light=vec3(.014,.019,.038);
+    let moon=rgb*tint*tint+floor_light*floor_light;
+    let night=moon+vec3(.16,.135,.095)*smoothstep(.56*.56,.84*.84,luma);
+    let sunset=mix(vec3(1.),vec3(1.14,.95,.81),dusk);
+    let graded=vec4(mix(night,rgb*(1.32*1.32),day)*sunset*sunset,1.);
     let g=parameters.grade;
     let col=max(vec3<f32>(0.),vec3<f32>(dot(graded,g[0]),dot(graded,g[1]),dot(graded,g[2])));
     // Continuous shoulder in display space. Scale all channels together
     // to keep coloured windows, lamps and dusk skies from clipping to white.
-    let peak=max(col.r,max(col.g,col.b));
+    let peak=sqrt(max(col.r,max(col.g,col.b)));
     let over=max(0.,peak-.74);
     let mapped=min(.74,peak)+over/(1.+over/.26);
     // Retain intensity before the SDR shoulder for scRGB presentation.
     let excess = max(peak - .76, 0.);
     let energy = excess * excess / (.36 + excess * excess);
-    return vec4<f32>(col*(mapped/max(.00001,peak)), 1. - parameters.fade.w * energy);
+    let scale=mapped/max(.00001,peak);
+    return vec4<f32>(col*(scale*scale), 1. - parameters.fade.w * energy);
 }
 fn quarter_pixel(uv: vec2<f32>) -> vec2<f32> {
     return vec2<f32>(dpdx(uv.x), dpdy(uv.y)) * 0.25;
@@ -233,7 +240,8 @@ fn vignette_colour(uv: vec2<f32>, x: f32) -> vec4<f32> {
 fn standard_colour(input: VertexOutput) -> vec4<f32> {
     let x = fma(input.uv.x, 1.7777777910232544, -0.8888888955116272);
     let scene_pixel = scene_colour(input.uv, quarter_pixel(input.uv));
-    return vec4<f32>(scene_pixel.rgb * vignette_colour(input.uv, x).rgb, scene_pixel.a);
+    let mask = vignette_colour(input.uv, x).rgb;
+    return vec4<f32>(scene_pixel.rgb * mask * mask, scene_pixel.a);
 }
 fn noise_colour(input: VertexOutput) -> vec4<f32> {
     let first_uv = input.uv * vec2<f32>(10.0, 5.625) + parameters.scroll.xy;
@@ -249,24 +257,31 @@ fn noise_colour(input: VertexOutput) -> vec4<f32> {
     let base = scene_pixel.rgb * parameters.fade.x;
     // Noise slots4/11 use separate MUL/ADD; standard slot3 uses MAD.
     let x = input.uv.x * 1.7777777910232544 - 0.8888888955116272;
-    let colour = fma(base, vignette_colour(input.uv, x).rgb, vec3<f32>(snow * parameters.fade.y));
+    let mask = vignette_colour(input.uv, x).rgb;
+    let colour = fma(base, mask * mask, vec3<f32>(snow * snow * parameters.fade.y));
     return vec4<f32>(colour, mix(1., scene_pixel.a, clamp(parameters.fade.x, 0., 1.)));
 }
 
+// Preserve the game's gamma-2 look at the single display boundary. HDR
+// retains the same signal at full precision before UI coverage is applied.
+fn display_pixel(light: vec4<f32>) -> vec4<f32> {
+    return vec4(sqrt(max(light.rgb,vec3(0.))), light.a);
+}
 struct HdrPixel {
     @location(0) composite: vec4<f32>,
     @location(1) light: vec4<f32>,
 }
-fn split_light(pixel: vec4<f32>) -> HdrPixel {
+fn split_light(light: vec4<f32>) -> HdrPixel {
+    let pixel = display_pixel(light);
     // Start HUD coverage at zero. Keep the scene and highlight intensity
     // independent of the SDR capture surface and the overlaid UI.
     return HdrPixel(vec4<f32>(pixel.rgb,0.), vec4<f32>(pixel.rgb,1.-pixel.a));
 }
 @fragment fn fs_standard(input: VertexOutput) -> @location(0) vec4<f32> {
-    return standard_colour(input);
+    return display_pixel(standard_colour(input));
 }
 @fragment fn fs_noise(input: VertexOutput) -> @location(0) vec4<f32> {
-    return noise_colour(input);
+    return display_pixel(noise_colour(input));
 }
 @fragment fn fs_hdr(input: VertexOutput) -> HdrPixel {
     return split_light(standard_colour(input));

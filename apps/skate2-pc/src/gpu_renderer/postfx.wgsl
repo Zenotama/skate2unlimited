@@ -19,7 +19,7 @@ struct Vertex { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f3
     return Vertex(vec4(x*2.-1.,1.-y*2.,0.,1.),vec2(x,y));
 }
 fn sample_at(uv: vec2<f32>) -> vec4<f32> { return textureSampleLevel(source,linear_clamp,uv,0.); }
-@fragment fn inspect(v: Vertex) -> @location(0) vec4<f32> { return vec4(sqrt(max(sample_at(v.uv).rgb,vec3(0.))),1.); }
+@fragment fn inspect(v: Vertex) -> @location(0) vec4<f32> { return vec4(max(sample_at(v.uv).rgb,vec3(0.)),1.); }
 fn matrix(value: vec4<f32>) -> vec3<f32> {
     return vec3(dot(p.v[10],value),dot(p.v[11],value),dot(p.v[12],value));
 }
@@ -163,7 +163,7 @@ fn skate1_vignette(uv: vec2<f32>, grade: vec4<f32>) -> vec4<f32> {
 }
 
 // The LUT lattice is addressed in native gamma-2 coordinates, but its
-// texels and interpolation are linear. The final lens expects gamma-2.
+// texels, interpolation and output to the final lens are linear.
 fn display_rgb(light:vec3<f32>) -> vec3<f32> {
     return sqrt(max(light,vec3(0.)));
 }
@@ -182,7 +182,7 @@ fn lit_scene(light:vec3<f32>, gain:f32, uv:vec2<f32>) -> vec4<f32> {
     let value=matrix(lit_scene(skate1_lens(uv),p.v[15].x,uv)) * (radial*radial);
     let graded=skate1_vignette(v.uv,lookup_grade(value));
     let peak = sqrt(max(0., max(value.r, max(value.g, value.b))));
-    return vec4(display_rgb(graded.rgb), 1. + smoothstep(1., 2., peak));
+    return vec4(max(graded.rgb,vec3(0.)), 1. + smoothstep(1., 2., peak));
 }
 // ICE ApplyVisualFX82847610 (visualFX_PS8212e570) writes the near/far colour
 // transform into an A8R8G8B8 intermediate before ApplyUber828334d8 samples
@@ -220,7 +220,8 @@ fn lit_scene(light:vec3<f32>, gain:f32, uv:vec2<f32>) -> vec4<f32> {
     let modulation=vec4(1.)+p.v[32].x*(2.*xray-vec4(1.));
     graded*=vec4(modulation.rgb*modulation.rgb,modulation.a);
     graded+=(value-graded)*(s*p.v[32].x)*(1.-p.v[32].z);
-    return vec4(display_rgb(graded.rgb),graded.a)*p.v[25];
+    let gain=max(p.v[25].rgb,vec3(0.));
+    return vec4(max(graded.rgb,vec3(0.))*gain*gain,graded.a*p.v[25].a);
 }
 
 // Original stereo_uberPostFX_PS8212e1a8: right scene *1.41 + bloom,
@@ -228,5 +229,5 @@ fn lit_scene(light:vec3<f32>, gain:f32, uv:vec2<f32>) -> vec4<f32> {
 @fragment fn stereo_grade(v:Vertex) -> @location(0) vec4<f32> {
     let right=lookup_grade(matrix(lit_scene(sample_at(v.uv).rgb,1.41,v.uv)));
     let left=textureSampleLevel(left_eye,linear_clamp,v.uv,0.);
-    return vec4(display_rgb(vec3(left.r,right.gb)),right.a);
+    return vec4(max(vec3(left.r,right.gb),vec3(0.)),right.a);
 }

@@ -41,6 +41,8 @@ Optional environment controls, set before launching the game
 - `SKATE2_HDR_WHITE` overrides the default paper white when the slider is at 180.
 - `SKATE2_HDR_PEAK` overrides automatic peak detection in nits. Values outside 250–10000 disable HDR.
 - `SKATE2_TRACE_HDR=1` logs applied values, precision and HUD coverage on diagnostic captures.
+- Set `SKATE2_DIAGNOSTIC_INDIRECT_HUD=1` to exercise the SDR fallback for
+  adapters without mutable swapchain views.
 
 ## Signal path
 
@@ -106,20 +108,66 @@ order. Its RGB texels are squared before the six-second transition and
 uploaded in FP16, so trilinear interpolation operates on light. The extra
 LUT storage is 128 KiB each on CPU and GPU.
 
-The last grade step encodes for the existing lens, adaptation and video
-consumers. With PostFX disabled, the scene resolve performs this encoding
-itself. The corner camera applies the curve after filtering. The existing
-FP16 targets exchange roles, with no additional fullscreen pass or
-full-resolution target compared to the previous scene build. UI blending,
-the final lens effects and SDR media output retain display conventions.
-This cannot recover information clipped in the original assets.
+### Final lens and HUD
+
+Both the ordinary grade and the cinematic and stereo paths pass FP16 linear
+RGB to the lens. Without PostFX the resolve sends the same signal directly.
+The warp, edge filter and four-tap supersampling average light. Contrast
+detection and highlight roll-off retain perceptual thresholds. Vignetting,
+rain desaturation, brightness, fades and noise operate on light. Dynamic
+meters linear luminance and applies its exposure, glare, contact light, sun
+shafts and daylight grade before the final transfer. Vanilla retains its
+baked lighting. Neither path applies lens effects to the screen HUD.
+
+The lens uses the original gamma-2 transfer at output. Startup frames with
+no lens pass, the in-world video feed and the corner camera each encode at
+their own output boundary. The flat UI still samples and tints native artwork
+in its authored space. The fragment decodes this colour to linear sRGB and
+the GPU blends it over the decoded destination using straight alpha. APT
+panels, fades, replay watermarks and the FPS overlay use the same blend.
+Opaque movie and camera blits still write their display bytes directly.
+
+The HDR display pass restores the uncovered scene's rounding error in
+linear light. It computes the extra highlight and shadow contribution from
+the scene colour and weights it by the uncovered fraction. This keeps a
+translucent icon's hue independent of the light behind it. UI coverage and
+the SDR capture image remain byte precision. The normal path reuses the
+existing allocations. On SDR adapters without mutable surface views a
+single cached full-size 8-bit intermediate is presented with a fitted blit.
 
 At 3840x2160, replacing a full-size RGBA8 target costs about 31.6 MiB per
 sample before driver compression and alignment. Three single-sample scene
 targets plus 4x MSAA therefore add roughly 221 MiB at 100% render scale.
 Higher render scales multiply that cost by the square of the scale.
 
-### Validation of the combined path
+### Linear lens and HUD validation
+
+- Naga accepted the standard and multisample lens variants, adaptation,
+  display, HUD, monitor feed, weather, grade and 21 environment variants.
+  Nineteen focused tests passed. The optional original neutral cube test
+  remained skipped because the extracted fixture was unavailable.
+- A separate GPU probe sampled a 2x2 FP16 black/white edge at its centre
+  using the production lens functions. Both bilinear and four-tap resolves
+  returned byte 180, matching sqrt(0.5) at display output. Full rain
+  attenuation yielded 162.
+- The HUD fragment blended half-opacity RGB (1, 0.5, 0) over a peak blue
+  background. With 180-nit paper white and 775-nit peak the scRGB readback
+  measured (89.38, 19.26, 389.06) nits. Opaque white remained at 180.
+- RTX 3060 Vulkan with original game data, companion mods and scratch saves.
+  Forced indirect and direct SDR Waterfront captures at 3840x2160 differed
+  by 0.14% normalized mean absolute error. Compared with the prior release,
+  Vanilla noon differed by 0.24%, Dynamic noon with 200/700 calibration by
+  1.43% and Dynamic 23:00 by 2.41%. These SDR captures include animation
+  and HUD differences. Dynamic skies were darker at night.
+- Fourteen 215-tick gameplay runs and one menu run completed. Coverage
+  included both lighting modes, 4K HDR and SDR, ultrawide SDR, rain, snow,
+  PostFX off, resolution scaling and live 1x/2x/4x/1x MSAA changes. The
+  calibration menu detected 775 nits. Changing paper white to 190 persisted
+  through a restart and applied to Dynamic on the same display.
+- Physical panel luminance, other GPU models, stereo gameplay, full replay
+  export and the full workspace test and Clippy suites remain unverified.
+
+### Previous validation of the combined path
 
 - Nineteen focused tests passed. The blend probe at 1x reads 0.375
   linear red after blending half-transparent red over blue and applying

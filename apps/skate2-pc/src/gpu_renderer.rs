@@ -376,6 +376,7 @@ struct RecordedFrame {
 
 pub struct GpuRenderer {
     media_capture: Option<media_capture::Target>,
+    sdr_intermediate: Option<media_capture::Target>,
     stereo_objects_active: bool,
     /// Skate During Turn Wait's corner (PC port addition): its pass into the window and its scene
     /// targets at the corner's size, made when a frame first shows it.
@@ -669,6 +670,11 @@ impl GpuRenderer {
                 )
             })
             .ok_or("original gamma-2 output requires a non-sRGB 8-bit surface")?;
+        // Some Vulkan devices lack mutable swapchain formats. On those
+        // adapters blend on a compatible texture, then present its bytes.
+        let direct_hud = adapter.get_downlevel_capabilities().flags
+            .contains(wgpu::DownlevelFlags::SURFACE_VIEW_FORMATS)
+            && std::env::var_os("SKATE2_DIAGNOSTIC_INDIRECT_HUD").is_none();
         let capture_supported = caps.usages.contains(wgpu::TextureUsages::COPY_SRC);
         let present_modes = caps.present_modes.clone();
         // `SKATE2_NO_VSYNC` forces VSync off and Unlimited, for measuring renderer headroom.
@@ -698,7 +704,7 @@ impl GpuRenderer {
                     .first()
                     .ok_or("surface has no alpha modes")?
             },
-            view_formats: Vec::new(),
+            view_formats: if direct_hud { vec![format.add_srgb_suffix()] } else { Vec::new() },
             desired_maximum_frame_latency: 2,
         };
         let mut hdr = hdr::Output::new(&caps);
@@ -859,6 +865,7 @@ impl GpuRenderer {
             lamp_glow,
             sampler: Arc::new(sampler),
             media_capture: None,
+            sdr_intermediate: None,
             drawable: size.width != 0 && size.height != 0,
             capture_supported,
             present_modes,
@@ -1274,7 +1281,17 @@ impl GpuRenderer {
         let frame = acquire(&self.surface).map_err(|unavailable| self.surface_unavailable(unavailable))?;
         let record_start = Instant::now();
         let composite = self.hdr.pass.as_ref().map_or(&frame.texture, |pass| &pass.texture).clone();
-        let render_texture = self.media_capture.as_ref().map_or(&composite, |c| &c.texture).clone();
+        if self.config.view_formats.is_empty() && self.hdr.pass.is_none() && self.media_capture.is_none() {
+            let size = (self.config.width, self.config.height);
+            if self.sdr_intermediate.as_ref().is_none_or(|target| target.window_size != size) {
+                eprintln!("Indirect linear HUD at {}x{}", size.0, size.1);
+                self.sdr_intermediate = Some(media_capture::Target::new(&self.device, self.config.format, size, size));
+            }
+        } else {
+            self.sdr_intermediate = None;
+        }
+        let render_texture = self.media_capture.as_ref().or(self.sdr_intermediate.as_ref())
+            .map_or(&composite, |c| &c.texture).clone();
         let view=render_texture.create_view(&Default::default());
         let stereo=scene.stereoscopy && settings.postfx && scene.postfx.is_some() && scene.final_blit.is_some() && map_view.is_some();
         let eyes=if stereo {
@@ -1401,7 +1418,7 @@ impl GpuRenderer {
         if pip_targets.is_some() {
             self.pip_targets = pip_targets;
         }
-        if let Some(capture)=&self.media_capture {
+        if let Some(capture) = self.media_capture.as_ref().or(self.sdr_intermediate.as_ref()) {
             self.queue.submit(Some(capture.preview(&self.device,&self.queue,&composite.create_view(&Default::default()))));
         }
         if let Some(pass) = &self.hdr.pass {
@@ -1444,6 +1461,7 @@ impl GpuRenderer {
         eye: Option<&stereoscopy::Eye>,
         pip: PipPass<'_>,
     ) -> RenderResult<RecordedFrame> {
+        let hud = marker_ui::hud_view(frame);
         // A map draw list built for another sample count waits for its rebuild.
         let map_view = scene.map.as_ref().filter(|map| !scene.studio && map.sample_count == self.sample_count);
         crate::weather::set_visible(map_view.is_some_and(|map| map.outdoors()));
@@ -1792,9 +1810,8 @@ impl GpuRenderer {
             } else {
                 pass.release_weather();
             }
-            let output = if postfx {linear_scene::Output::PostFx} else {linear_scene::Output::Ungraded};
             self.scene_encode.record(&self.device, &mut encoder, pass.scene_view(!postfx),
-                pass.scene_view(postfx), output, dynamic);
+                pass.scene_view(postfx), linear_scene::Output::Lens, dynamic);
             if let Some((assets,frame))=scene.postfx.as_ref().filter(|_| settings.postfx) {
                 self.final_pass.as_mut().expect("initialized final pass").record_postfx(&self.device,&self.queue,&mut encoder,assets,frame,scene.deck_ao.as_ref(),eye,self.lighting_preview.get())?;
             } else if let (Some((assets,frame)),Some(deck_ao),None)=(scene.postfx.as_ref(),scene.deck_ao.as_ref(),eye) {
@@ -1847,7 +1864,7 @@ impl GpuRenderer {
             // Without PostFX its bloom to white has no pass to lower the bloom threshold in:
             // the NIS fades show as a white cover of the same value over the scene.
             if !settings.postfx && let Some(white) = &scene.nis_white {
-                self.marker_ui.draw(&mut encoder, view, white);
+                self.marker_ui.draw(&mut encoder, &hud, white);
             }
             }
         } else {
@@ -1860,10 +1877,10 @@ impl GpuRenderer {
                     label:Some("Replay media watermark target"),
                     size:wgpu::Extent3d {width:self.config.width,height:self.config.height,depth_or_array_layers:1},
                     mip_level_count:1,sample_count:1,dimension:wgpu::TextureDimension::D2,format:self.config.format,
-                    usage:wgpu::TextureUsages::COPY_DST|wgpu::TextureUsages::COPY_SRC|wgpu::TextureUsages::RENDER_ATTACHMENT,view_formats:&[],
+                    usage:wgpu::TextureUsages::COPY_DST|wgpu::TextureUsages::COPY_SRC|wgpu::TextureUsages::RENDER_ATTACHMENT,view_formats:&[self.config.format.add_srgb_suffix()],
                 });
                 encoder.copy_texture_to_texture(frame.as_image_copy(),texture.as_image_copy(),texture.size());
-                self.marker_ui.draw(&mut encoder,&texture.create_view(&Default::default()),watermark);
+                self.marker_ui.draw(&mut encoder,&marker_ui::hud_view(&texture),watermark);
                 Some(texture)
             } else {None};
             encoder.copy_texture_to_buffer(
@@ -1896,13 +1913,13 @@ impl GpuRenderer {
         // AptRenderingIntegration::Render2D (0x82631b70): a movie not in the foreground
         // renders before the APT levels, one in the foreground after them.
         // FrontEndManager::Render2D (0x82633be0) draws the chase arrows before
-        if let Some(black) = &scene.fade_black { self.marker_ui.draw(&mut encoder, view, black); }
+        if let Some(black) = &scene.fade_black { self.marker_ui.draw(&mut encoder, &hud, black); }
         // AptIntegration::Render2D.
-        if let Some(arrows) = &scene.chase_arrows { self.marker_ui.draw(&mut encoder, view, arrows); }
+        if let Some(arrows) = &scene.chase_arrows { self.marker_ui.draw(&mut encoder, &hud, arrows); }
         if let Some(movie) = scene.movie.filter(|movie| !movie.foreground) {
             self.movie.borrow().draw(&self.queue, &mut encoder, view, &movie, size);
         }
-        if let Some(ui) = &scene.marker_ui { self.marker_ui.draw(&mut encoder, view, ui); }
+        if let Some(ui) = &scene.marker_ui { self.marker_ui.draw(&mut encoder, &hud, ui); }
         // PC port addition, Skate During Turn Wait: the local skater's own view, drawn before this
         // frame, in its corner over the scene and the HUD (the watched player's gap and trick
         // notices stay under it) and under the front end's fade. The game shows none while a menu
@@ -1911,13 +1928,13 @@ impl GpuRenderer {
             self.pip_composite.draw(&self.queue, &mut encoder, view, targets, layout, dynamic);
         }
         // FrontEndManager::RenderBackground82630dc0 covers the scene and APT.
-        if let Some(fade) = &scene.frontend_fade { self.marker_ui.draw(&mut encoder, view, fade); }
+        if let Some(fade) = &scene.frontend_fade { self.marker_ui.draw(&mut encoder, &hud, fade); }
         if let Some(movie) = scene.movie.filter(|movie| movie.foreground) {
             self.movie.borrow().draw(&self.queue, &mut encoder, view, &movie, size);
         }
         if self.display_settings.get().fps_counter {
             if let Some(fps) = &scene.fps_ui {
-                self.marker_ui.draw(&mut encoder, view, fps);
+                self.marker_ui.draw(&mut encoder, &hud, fps);
             } else {
                 self.fps.draw(&mut encoder, view, self.config.width, self.config.height);
             }

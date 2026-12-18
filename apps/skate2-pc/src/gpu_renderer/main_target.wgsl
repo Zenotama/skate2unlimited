@@ -26,5 +26,6 @@ struct VertexOutput {
         + textureSampleLevel(scene, clamp_sampler, input.uv + vec2<f32>(q.x, -q.y), 0.0)
         + textureSampleLevel(scene, clamp_sampler, input.uv + vec2<f32>(-q.x, q.y), 0.0)
         + textureSampleLevel(scene, clamp_sampler, input.uv + q, 0.0);
-    return sum * 0.25;
+    // The in-world monitor texture is a native gamma-2 asset. Filter first.
+    return vec4(sqrt(max(sum.rgb * 0.25, vec3(0.))), sum.a * 0.25);
 }

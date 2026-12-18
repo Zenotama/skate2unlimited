@@ -108,15 +108,14 @@ fn blend_and_resolve_before_gamma_preserving_alpha_and_headroom() {
         }
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
-            size: 1024,
+            size: 768,
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
         for (format, offset, output, dynamic) in [
             (byte, 0, Output::Startup, false),
-            (SCENE_FORMAT, 256, Output::PostFx, false),
-            (SCENE_FORMAT, 512, Output::PostFx, true),
-            (SCENE_FORMAT, 768, Output::Ungraded, false),
+            (SCENE_FORMAT, 256, Output::Lens, false),
+            (SCENE_FORMAT, 512, Output::Lens, true),
         ] {
             let target = texture(format, 1, wgpu::TextureUsages::COPY_SRC);
             encode.record(
@@ -164,7 +163,6 @@ fn blend_and_resolve_before_gamma_preserving_alpha_and_headroom() {
             assert_eq!(half(258), 0x4000); // 13 * 0.125 + 0.375
             assert!((0x3d80..=0x3d90).contains(&half(514))); // Dynamic knee at 13
             assert_eq!(half(518), 0x3800);
-            assert!((0x3da7..=0x3da9).contains(&half(770))); // ungraded sqrt(2)
             assert_eq!(half(262), 0x3800); // alpha = 0.5
         } else {
             assert_eq!(half(262), 0x3400); // alpha = 0.25

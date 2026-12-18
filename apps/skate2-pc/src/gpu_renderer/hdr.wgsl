@@ -13,6 +13,10 @@ struct Controls {
     return vec4<f32>(uv * 2. - 1., 0., 1.);
 }
 
+fn decode(c: vec3<f32>) -> vec3<f32> {
+    return select(pow((c + .055) / 1.055, vec3(2.4)), c / 12.92, c <= vec3(.04045));
+}
+
 fn detail(peak: f32) -> f32 {
     return 1. + controls.levels.w * (1. - smoothstep(.005, .16, peak));
 }
@@ -35,21 +39,23 @@ fn detail(peak: f32) -> f32 {
         }
     }
     let pixel = textureLoad(image, at, 0);
-    var c = pixel.rgb;
+    var composite = decode(pixel.rgb);
     let coverage = select(1. - pixel.a, 0., controls.flags.z > .5);
-    var energy = coverage;
+    var source = composite;
+    var energy = 1.;
     if controls.flags.y > .5 {
         let scene = textureLoad(lighting, at, 0);
-        // Restore the sub-byte residue in the uncovered part of the pixel.
-        // HUD draws use ordinary gamma-space source-over blending.
         let rgb = saturate(scene.rgb);
-        c = select(saturate(c + (rgb - round(rgb * 255.) / 255.) * coverage), rgb, pixel.a == 0.);
-        energy = scene.a * coverage;
+        source = decode(rgb);
+        // The attachment blended in linear light. Only the uncovered scene
+        // carries sub-byte detail and contributes to the highlight colour.
+        let residue = source - decode(round(rgb * 255.) / 255.);
+        composite = select(saturate(composite + residue * coverage), source, pixel.a == 0.);
+        energy = scene.a;
     }
-    let linear = select(pow((c + .055) / 1.055, vec3<f32>(2.4)), c / 12.92, c <= vec3<f32>(.04045));
-    let peak = max(linear.r, max(linear.g, linear.b));
+    let peak = max(source.r, max(source.g, source.b));
     let boost = saturate(energy * levels.z) * smoothstep(.12, .79, peak);
-    let diffuse = levels.x * mix(1.,detail(peak),coverage);
-    let nits = linear * (diffuse + (levels.y - levels.x) * boost / max(.001, peak));
+    let extra = levels.x * (detail(peak) - 1.) + (levels.y - levels.x) * boost / max(.001,peak);
+    let nits = composite * levels.x + source * (coverage * extra);
     return vec4<f32>(min(nits, vec3<f32>(levels.y)) / 80., 1.);
 }

@@ -1,5 +1,5 @@
-//! HDR presentation for both lighting modes. Keep the native gamma-space render targets,
-//! capture bytes and UI colours independent of the monitor's swapchain.
+//! HDR presentation for both lighting modes. Keep native display bytes,
+//! captures and UI colours independent of the monitor's swapchain.
 use skate2_core::ui::hdr as calibration;
 use std::time::{Duration, Instant};
 use wgpu::util::DeviceExt;
@@ -178,6 +178,7 @@ impl Output {
         let mut actual = config.clone();
         if self.pass.is_some() {
             actual.format = FORMAT;
+            actual.view_formats.clear();
             actual.color_space = wgpu::SurfaceColorSpace::ExtendedSrgbLinear;
             actual.usage = wgpu::TextureUsages::RENDER_ATTACHMENT;
         }
@@ -215,7 +216,7 @@ impl Pass {
             usage: config.usage
                 | wgpu::TextureUsages::TEXTURE_BINDING
                 | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
+            view_formats: &[config.format.add_srgb_suffix()],
         });
         let light = device
             .create_texture(&wgpu::TextureDescriptor {

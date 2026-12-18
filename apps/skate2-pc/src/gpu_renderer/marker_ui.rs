@@ -36,6 +36,15 @@ impl Textures {
     pub(crate) fn extend(&mut self,other:Self){self.bindings.extend(other.bindings);}
     pub(crate) fn contains_key(&self, key: &str) -> bool { self.bindings.contains_key(key) }
 }
+// The same bytes remain available to the native capture and movie paths.
+// Only the UI attachment view asks the GPU to decode, blend and re-encode.
+pub(super) fn hud_view(texture: &wgpu::Texture) -> wgpu::TextureView {
+    texture.create_view(&wgpu::TextureViewDescriptor {
+        format: Some(texture.format().add_srgb_suffix()),
+        ..Default::default()
+    })
+}
+
 impl Pipeline {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat, samples:u32) -> Self {
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -102,7 +111,7 @@ impl Pipeline {
                 module: &shader,
                 entry_point: if world { Some("fs_world") } else { Some("fs") },
                 targets: &[Some(wgpu::ColorTargetState {
-                    format: if world { super::SCENE_FORMAT } else { format },
+                    format: if world { super::SCENE_FORMAT } else { format.add_srgb_suffix() },
                     blend: Some(wgpu::BlendState {
                         color: wgpu::BlendComponent {
                             src_factor: wgpu::BlendFactor::SrcAlpha,
@@ -262,11 +271,11 @@ impl GpuRenderer {
                 label:Some("Original frontend APT offscreen1280x720"),
                 size:wgpu::Extent3d{width:1280,height:720,depth_or_array_layers:1},mip_level_count:1,sample_count:1,
                 dimension:wgpu::TextureDimension::D2,format:self.config.format,
-                usage:wgpu::TextureUsages::RENDER_ATTACHMENT|wgpu::TextureUsages::TEXTURE_BINDING,view_formats:&[],
+                usage:wgpu::TextureUsages::RENDER_ATTACHMENT|wgpu::TextureUsages::TEXTURE_BINDING,view_formats:&[self.config.format.add_srgb_suffix()],
             });
             let view=texture.create_view(&Default::default());
-            let texture=Arc::new(bind(&self.device,&self.marker_ui.layout,&self.marker_ui.samplers[0],&view));
-            scene.world_ui=Some(WorldPanel{view,texture,contents:None,quad:None});
+            let sampled=Arc::new(bind(&self.device,&self.marker_ui.layout,&self.marker_ui.samplers[0],&view));
+            scene.world_ui=Some(WorldPanel{view:hud_view(&texture),texture:sampled,contents:None,quad:None});
         }
         let panel=scene.world_ui.as_mut().expect("allocated panel");
         panel.contents=self.upload_ui_batches(textures,batches)?;

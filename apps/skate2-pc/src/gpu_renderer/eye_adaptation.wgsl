@@ -14,7 +14,7 @@ fn meter(@builtin(local_invocation_id) id:vec3<u32>, @builtin(local_invocation_i
         let rgb=textureLoad(scene,vec2<i32>(at*vec2<f32>(textureDimensions(scene))),0).rgb;
         let luma=dot(rgb,vec3<f32>(.2126,.7152,.0722));
         let weight=1./(1.+8.*dot(off,off));
-        sums+=vec3<f32>(log2(clamp(luma,.027,.70))*weight,weight,smoothstep(.54,.93,luma));
+        sums+=vec3<f32>(log2(clamp(luma,.027*.027,.70*.70))*weight,weight,smoothstep(.54*.54,.93*.93,luma));
     }
     samples[i]=sums;
     workgroupBarrier();
@@ -25,11 +25,12 @@ fn meter(@builtin(local_invocation_id) id:vec3<u32>, @builtin(local_invocation_i
     if i==0u {
         let level=samples[0].x/samples[0].y;
         let bright=samples[0].z/512.;
-        let ev=clamp((log2(mix(.11,.24,timing.y))-level)*.36-.16*smoothstep(.045,.4,bright),-.31,.46);
+        let reference=mix(.11,.24,timing.y);
+        let ev=clamp((log2(reference*reference)-level)*.36-.32*smoothstep(.045,.4,bright),-.62,.92);
         let prev=select(log2(max(state.x,.5)),ev,timing.z>.5 || state.x<.5);
         let delta=ev-prev;
         let rate=select(3.5+bright*3.,.91,delta>0.);
-        let gain=exp2(prev+delta*smoothstep(.008,.05,abs(delta))*(1.-exp(-rate*timing.x)));
+        let gain=exp2(prev+delta*smoothstep(.016,.10,abs(delta))*(1.-exp(-rate*timing.x)));
         state=vec4<f32>(gain,exp2(level),bright,ev);
     }
 }
@@ -48,8 +49,8 @@ fn extract_glare(@builtin(global_invocation_id) id:vec3<u32>){
         let peak=max(c.r,max(c.g,c.b));
         // Keep saturated signs and lamps bright without giving a broad pale sky
         // the same gain as a filament. The meter measures bright screen area.
-        let knee=smoothstep(.69,.98,peak);
-        light+=c*c*(knee/max(.21,1.-.88*peak*peak));
+        let knee=smoothstep(.69*.69,.98*.98,peak);
+        light+=c*(knee/max(.21,1.-.88*peak));
     }
     textureStore(output_image,vec2<i32>(id.xy),vec4<f32>(light/16.,1.));
 }

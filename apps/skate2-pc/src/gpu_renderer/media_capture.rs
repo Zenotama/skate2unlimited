@@ -15,7 +15,7 @@ impl Target {
         let texture=device.create_texture(&wgpu::TextureDescriptor {
             label:Some("1080p media render"),size:wgpu::Extent3d{width:size.0,height:size.1,depth_or_array_layers:1},
             mip_level_count:1,sample_count:1,dimension:wgpu::TextureDimension::D2,format,
-            usage:wgpu::TextureUsages::RENDER_ATTACHMENT|wgpu::TextureUsages::COPY_SRC|wgpu::TextureUsages::TEXTURE_BINDING,view_formats:&[],
+            usage:wgpu::TextureUsages::RENDER_ATTACHMENT|wgpu::TextureUsages::COPY_SRC|wgpu::TextureUsages::TEXTURE_BINDING,view_formats:&[format.add_srgb_suffix()],
         });
         let layout=device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label:Some("Media preview"),entries:&[
