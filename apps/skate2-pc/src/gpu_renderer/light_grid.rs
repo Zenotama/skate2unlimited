@@ -2,6 +2,61 @@
 //! four bit masks. Fragments visit only intersecting sources, even when
 //! distant lamps are visible down a long avenue.
 pub(super) const COUNT: usize = 128;
+// Distant lenses are depth-tested sprites only. They never consume a
+// near light, shadow tile or cell bit, and carry no surface irradiance.
+pub(super) const DISTANT: usize = 384;
+pub(super) const DISTANT_BYTES: usize = DISTANT * 16;
+
+pub(super) fn distant_lenses(
+    eye: [f32; 3],
+    sources: &[[f32; 3]],
+    nearby: &Lamps,
+    scale: f32,
+    bytes: &mut [u8],
+) -> usize {
+    let limit = 350. * scale;
+    let mut candidates: Vec<_> = sources.iter().filter_map(|&p| {
+        let d = separation(eye, p).sqrt();
+        if !d.is_finite() || d >= limit { return None; }
+        let local = nearby.chunks_exact(2).skip(32)
+            .find(|slot| slot[0][3] == 3. && separation(p, [slot[0][0], slot[0][1], slot[0][2]]) <= 1.44)
+            .map_or(0., |slot| slot[1][0]);
+        (local < 1.).then_some((d, p, 1. - local))
+    }).collect();
+    candidates.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+    let mut heads = Vec::with_capacity(candidates.len().min(DISTANT + 1));
+    for (d, p, gain) in candidates {
+        if !heads.iter().any(|&(_, q, _)| separation(p, q) <= 1.44) {
+            heads.push((d, p, gain));
+            if heads.len() > DISTANT { break; }
+        }
+    }
+    let edge = heads.get(DISTANT).map_or(limit, |head| head.0);
+    for (dst, &(d, [x, y, z], gain)) in bytes.chunks_exact_mut(16).zip(&heads) {
+        let t = ((edge - d) / (edge * 0.22).max(1.)).clamp(0., 1.);
+        let power = gain * t * t * (3. - 2. * t) / (1. + (d / 480.).powi(2));
+        for (out, value) in dst.chunks_exact_mut(4).zip([x, y, z, power]) {
+            out.copy_from_slice(&value.to_ne_bytes());
+        }
+    }
+    heads.len().min(DISTANT)
+}
+
+#[test]
+fn distant_lenses_do_not_duplicate_or_displace_near_lights() {
+    let mut lamps = [[0.; 4]; COUNT * 2];
+    lamps[64] = [12., 5., 0., 3.];
+    lamps[65][0] = 1.;
+    let sources = [[12., 5., 0.], [412., 0., 0.], [412.2, 0., 0.], [1300., 0., 0.]];
+    let mut data = [0; DISTANT_BYTES];
+    assert_eq!(distant_lenses([0.; 3], &sources, &lamps, 1., &mut data), 0);
+    assert_eq!(distant_lenses([0.; 3], &sources, &lamps, 3., &mut data), 1);
+    assert_eq!(f32::from_ne_bytes(data[..4].try_into().unwrap()), 412.);
+    lamps[65][0] = 0.5;
+    assert_eq!(distant_lenses([0.; 3], &sources, &lamps, 3., &mut data), 2);
+    assert!((0.49..0.51).contains(&f32::from_ne_bytes(data[12..16].try_into().unwrap())));
+}
+
 const WIDTH: usize = 24;
 const CELL: f32 = 16.;
 pub(super) const GRID_BYTES: usize = WIDTH * WIDTH * 16;

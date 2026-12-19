@@ -142,7 +142,8 @@ pub(crate) fn update_lamps(eye:[f32;3], cars:&[([[f32;3];2],[f32;3])], people:&[
     let mut lamps=[[0.;4];256];
     if time.is_some_and(|h|!(7.5..16.5).contains(&h) || cloud_cover()>0.72){
         let distance=|p:[f32;3]|(p[0]-eye[0]).hypot(p[2]-eye[2]);
-        let mut nearby=cars.iter().filter(|(p,_)|distance(p[0])<92.).collect::<Vec<_>>();
+        let reach=92.*skate2_core::ui::graphics::active().view_distance();
+        let mut nearby=cars.iter().filter(|(p,_)|distance(p[0])<reach).collect::<Vec<_>>();
         nearby.sort_unstable_by(|a,b|distance(a.0[0]).total_cmp(&distance(b.0[0])));
         for (slots,(pair,[x,y,z])) in lamps.chunks_exact_mut(4).take(14).zip(nearby){
             let length=x.hypot(*z).max(0.01);

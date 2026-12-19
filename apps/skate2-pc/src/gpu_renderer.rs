@@ -1794,7 +1794,7 @@ impl GpuRenderer {
             {
                 pass.set_pipeline(&self.lamp_glow);
                 pass.set_bind_group(0, &self.camera_binding, &[]);
-                pass.draw(0..6, 0..128);
+                pass.draw(0..6, 0..(light_grid::COUNT + light_grid::DISTANT) as u32);
             }
             // SceneRenderView::Render 0x828508f8 draws each visible entity's name after the meshes.
             if let Some(names) = &scene.online_names {

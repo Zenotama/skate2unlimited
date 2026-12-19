@@ -1456,6 +1456,11 @@ impl GpuMap {
             .map_or([0.0; 4], |environment| environment.envattributes2);
         if let Some(exposure)=self.frame.exposure {envattributes2[0]=exposure;}
         if let Some(exposure)=exposure_override {envattributes2[0]=exposure;}
+        // Only x is read by the reconstructed environment programs. Supply
+        // the live world controls to the main pass and its reflection probes.
+        let quality = skate2_core::ui::graphics::active();
+        envattributes2[1] = if self.outdoors() { quality.baked_detail() } else { 0. };
+        envattributes2[2] = if self.outdoors() { (quality.view_distance() - 1.) * 0.5 } else { 0. };
         let lighting = [
             self.frame.light_direction,
             self.frame.fog_colour,
@@ -1532,6 +1537,20 @@ impl GpuMap {
                     eprintln!("City lights at {h:.2} lenses={} guards={} fixtures={} candidates={} location={} eye={:?} power={:.2}",counts[0],counts[1],counts[2],self.street_lamps.len(), self.lighting_location(), self.camera(), lamps.chunks_exact(2).skip(32).map(|p|p[1][0]).sum::<f32>());
                 }
             }
+            if c < 0.25 && self.frame.world_light_mode != 4
+                && !TRACE.get().is_some_and(|mode| mode.as_deref() == Some("off"))
+            {
+                let start = bytes.len() - super::light_grid::DISTANT_BYTES;
+                let count = super::light_grid::distant_lenses(
+                    self.camera(), &self.street_lamps, &lamps, quality.view_distance(), &mut bytes[start..],
+                );
+                if TRACE.get().is_some_and(Option::is_some) {
+                    static LAST: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(usize::MAX);
+                    if LAST.swap(count, std::sync::atomic::Ordering::Relaxed) != count {
+                        eprintln!("Distant city lenses={count}");
+                    }
+                }
+            }
             static DISABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
             if !DISABLE.get_or_init(|| std::env::var("SKATE2_DIAGNOSTIC_LAMP_SHADOWS").is_ok_and(|v| v=="off")) {
                 *plan = super::light_grid::shadow_plan(self.camera(), &mut lamps);
@@ -1552,7 +1571,7 @@ impl GpuMap {
         }
         // Cluster by the longest world axis, retaining all live marks.
         // A fragment rejects a whole group with a single bounds test.
-        let offset = bytes.len() - 416 * 16;
+        let offset = bytes.len() - super::light_grid::DISTANT_BYTES - 416 * 16;
         let mut sites = [[0.0_f32;8];192];
         let mut count = 0;
         let mut min = [f32::MAX;3];

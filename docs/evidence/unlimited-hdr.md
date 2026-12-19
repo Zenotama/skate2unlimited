@@ -7,9 +7,13 @@ Unlimited presentation enhancement, independent of the original console referenc
 **Unlimited Settings → Advanced Graphics** contains the shared Vanilla and
 Dynamic quality controls. Use left and right to cycle a value or X to reset
 the page. The game saves to `skate2-graphics.txt` under the save root.
-Restart the game to apply these settings. The renderer and streaming workers
-use one fixed set per launch so existing textures, shader variants, culling
-and atlas coordinates stay in sync.
+World Detail and Atmosphere apply in the running game. Tile changes
+complete with the next background city build. Shadows & Occlusion,
+Reflections, Textures & Materials, Image Quality and HDR & Capture take
+effect on restart so resources stay consistent for all streamed materials.
+Both live pages publish together after
+a successful save. Changing the sampling grid rebuilds the outdoor targets,
+and changing the live values invalidates temporal history.
 
 | Control | Default | Choices and scope |
 | --- | --- | --- |
@@ -33,16 +37,18 @@ and atlas coordinates stay in sync.
 | Bloom Quality | Enhanced | Original, Enhanced or High |
 | Sharpening | Off | Off, Low, Medium or High before the HUD |
 | Temporal AA | Off | Off, Balanced or High alongside the separate MSAA setting |
+| View Distance | Far | Original, Extended, Far or Ultra for visual streaming, culling and skyline detail |
+| Baked Detail (Dynamic) | Normal | Off, Subtle, Normal or Strong modulation of diffuse ambient light |
 | Volumetric Fog | Medium | Off, Low, Medium, High or Original for legacy map fog |
+| Fog Density | Normal | Thin, Normal, Thick or Heavy for the volumetric layer |
 | Sun Shafts | Medium | Off, Low, Medium or High |
 | Aerial Perspective | Low | Off, Low, Medium or High |
-| View Distance | 2x | Original, 1.5x, 2x or 3x for scenery detail and additional visual tiles |
-| Fog Density | Normal | Thin, Normal, Thick or Heavy for the volumetric layer |
 | Mist Detail | Low | Off, Low, Medium or High variation in air density |
 | Lamp Mist (Dynamic) | Medium | Off, Low, Medium or High scattering under shadowed streetlights |
 
-Older settings files with 8, 9, 13, 16, 19, 23 or 24 values keep their choices. New controls
-use the defaults above. X resets the whole page. Restart after adjusting.
+Older files with 8, 9, 13, 16, 19, 23, 24 or 27 fields keep their choices.
+The previous 1.5x, 2x and 3x view selections map to Extended, Far and
+Ultra. Baked Detail is appended to the file and defaults to Normal.
 
 ### Outdoor atmosphere and temporal AA
 
@@ -51,18 +57,22 @@ Both lighting modes share the main outdoor camera pass in `outdoor.rs` and
 or 180 metres. Each sample checks the world shadow map for sunlight.
 The higher of the two settings sets their shared cost. Low, Medium and
 High take 8, 16 and 28 steps at 1/6, 1/4 and 1/3 of each scene dimension.
-The two controls also adjust the strength of their respective effects.
+Quality changes volume sampling. Low, Medium and High use one, two
+and three world-space mist bands even if shafts require a finer grid.
+Fog Density sets the extinction independently.
 A depth-aware filter upsamples the result. Aerial Perspective adds a
 separate distance tint beyond 25 metres. Dynamic uses its clock to dim
 scattering and suppress direct sunlight at night. The new pass replaces
 the old screen-space shafts in the main view.
 
 Beyond the sampled interval, the shader integrates the exponential height
-layer analytically for up to another 1050 metres. A cleared depth sample
+layer analytically with a smooth distance tail approaching 1650 effective
+metres beyond the march. A cleared depth sample
 uses the whole column. This keeps haze on the horizon across the boundary
 between the sky and distant buildings, including imported Skate 1 geometry.
 Upward rays exit the layer quickly. The effect fades in from 2 to 12 metres.
-Vanilla fog density and distance scale the optical depth in the new modes.
+Legacy Vanilla PostFX density and distance affect Original only. A saved
+zero density there leaves the volumetric pass and aerial perspective intact.
 Dynamic uses its own clock. Original restores per-material fog including
 the separate Skate 1 horizontal-distance formula. Off suppresses both types
 of map fog. Aerial Perspective, Sun Shafts and explicit weather still have
@@ -70,7 +80,7 @@ independent controls. Set the first two to Off with Original for the native
 fog comparison.
 
 Fog Density changes the optical depth of the near and far layers by
-0.5x, 1x, 1.65x or 2.6x. Mist Detail varies the near layer with position
+0.23x, 0.82x, 1.65x or 2.6x. Mist Detail varies the near layer with position
 in the world. The pattern is fixed so rotating the camera or scrubbing a
 replay does not move it. Longer integration steps suppress its finest
 detail. Near depth edges the upsampler limits the influence of sky samples.
@@ -212,13 +222,58 @@ resolution over a larger area softens small details.
 View Distance scales the minimum culling distance and divides the projected
 area threshold by the squared scale. The original occluders and view
 frustum remain active. The renderer retains all required presentation and
-texture collections first. At extended ranges it can add up to 2, 4 or 8
-neighbouring collections per stream within the cap, except in merged
-worlds. Skate 1 instead adds available low-detail tiles out to 600 metres
-or 800 metres at 3x. Original keeps its 400 metre tile radius. These are
-visual budgets. Objects still need source geometry and available stream
-capacity. Simulation, collision, traffic spawning and replay readiness
-continue using the original focus rules.
+texture collections first. The PC presentation and texture owners extend
+the original selection independently. Extended, Far and Ultra add at most
+4/8/14 presentation and 6/10/16 texture collections within 400/600/900 m
+search boxes. Each list has a ceiling of 32 or 64 for Skate 3 records.
+The search favours tiles ahead of the camera. A 100 m focus grid and
+eight headings with turn hysteresis limit small camera-induced changes.
+Merged worlds retain their original membership. Skate 1 uses its separate
+200 m grid with a low ring to 600 or 800 m. Far and Ultra can promote
+three or six matching low tiles to original high assets. Stock sky and
+distant proxy geometry stay available outside the detailed areas.
+
+The remaining proxy surfaces have no separate glass mask or lightmap.
+The extended tiers add filtered facade shading. Dynamic adds night
+windows on distant vertical proxy faces at all tiers. This is a procedural material approximation.
+It cannot restore missing silhouettes, individual street objects or
+architectural interiors. Larger visual sets cost memory and can take
+longer to arrive after travel. The simulation focus remains unchanged.
+
+The texture table for a PC map build grows to the inventory of proxy,
+presentation and high-detail texture registrations when this exceeds the
+original 5120 slots. It is discarded with the generation. The reference
+constructor retains the stock limit and high/low pairing rules.
+
+### Night visibility
+
+Dynamic blends unresolved glass into an estimate of average room light
+instead of discarding the building's lighting when individual windows
+become smaller than a pixel. The maximum fade distances at Original and
+Ultra are 560 and 1400 m for glass, 1950 and 4100 m for proxy facades,
+350 and 1050 m for streetlight lenses and 92 and 276 m for headlights.
+These are upper bounds. Visibility also requires geometry or an available
+source, an unobstructed view and sufficient atmospheric transmission.
+
+Up to 384 additional streetlight lenses share the depth-tested glow pass.
+A lens contributes only the fraction missing from the local fixture list.
+The additional sources use 6144 bytes after the mark data in the camera
+buffer. They do not add shadow tiles, illuminate nearby ground or extend
+the simulation range of traffic. Beyond streamed districts, proxy windows
+approximate occupied buildings without inventing streetlamp positions.
+
+### Dynamic lighting and authored detail
+
+Vanilla samples packed intensity and chromaticity in Skate 2, channel
+maps in Skate 1 and RGB irradiance in Skate 3. Dynamic previously
+discarded these inputs on relit surfaces. Baked Detail derives a bounded
+ambient visibility and colour tint from them on supported world materials.
+The direct sun, specular response, streetlights and emissions use the
+live lighting path. The original bake includes a fixed sun so this is a
+heuristic for indirect light and may retain hints of daytime contrast.
+Off keeps the previous fully relit response. The fixed sky, static sun,
+map fog and PostFX overrides remain Vanilla choices to avoid applying
+a second time of day or haze on top of the moving one.
 
 Character and environment surface colours use separate views from masks,
 normal maps and lighting data. Linear Materials uses the filtered
@@ -260,6 +315,69 @@ When MSAA is active, environment shaders interpolate surface attributes
 inside the covered portion of the triangle. The lens uses nearest covered
 depth for occlusion, fog and focus. Cinematic character masking averages
 stencil coverage across the samples.
+
+### Top of the E and graphics page validation
+
+The first measurements below used the streaming and atmosphere build
+before the extended night pass and texture table change.
+
+- The original BAM location table supplied `dway_location_top_of_the_e`.
+  Use the same spawn with an off-board camera facing 0.05 radians at
+  frame 55. At frame 175 the position and camera matched across runs
+  to within a centimetre. On the first implementation the turn trace
+  exposed a reversed forward vector. The corrected release selected +Z
+  as the skater looked toward increasing Z.
+- RTX 3060, Vulkan, 1440×810, 4× MSAA, noon Dynamic, shafts, aerial
+  perspective and fog disabled for the detail comparison. Original loaded
+  14 presentation and 2 texture collections. Ultra loaded 28 and 18.
+  The furthest selected presentation centre was 859 m in the final view.
+  The apartment fronts and roofs changed visibly. The HUD memory readings
+  were 2520 and 3658 MiB respectively. The previous 3x build selected 16
+  and 10 at this location. These are scene-specific observations.
+- Thin and Heavy produced different sky and city visibility in Dynamic and
+  Vanilla, including Vanilla with legacy PostFX enabled and its density
+  at zero. Baked Detail Off and Normal differed on the foreground stone.
+  A 3840×2160 4× MSAA HDR readback at Normal density was finite and
+  peaked at 355.625 nits before display processing. A separate night
+  capture completed. These checks do not measure the TV panel.
+- Frontend navigation reached all seven category labels, changed density
+  on the second Atmosphere row and changed HDR HUD Blend on its own
+  page. A fresh process loaded the saved blend. Tests used scratch saves.
+  The focused harnesses covered page membership, old settings, shader
+  validation, heading selection and GPU readback. Live edits increased
+  fog monotonically on 1× and 4× targets before returning to Original.
+- A separate old-build comparison ran out of memory during simultaneous
+  compilation and play. The release runs were serialized after compilation.
+  Long sessions, all imported districts, stereo, PiP and the full workspace
+  test and lint suites remain unverified.
+
+### Distant light validation
+
+- The initial expanded set hit `NoFreeSlot` in the presentation texture
+  table on the Waterfront travel test. After allocating from the inventory,
+  Vanilla reached Skate 1. Dynamic went to Skate 1 at night and returned
+  to the Waterfront. Both used Skate 3 physics with Ultra and completed
+  900 ticks. The log recorded the paired landing fallback in Skate 1.
+  A 790-tick SDR run turned the camera at Top of the E and restored the
+  initial view. The selected scenery followed the heading.
+- A Vulkan probe placed a single additional lamp at 600 m. The centre
+  pixel was lit with clear depth at night, black with nearer opaque depth
+  and black in daylight at both 1× and 4× MSAA. Alpha stayed zero.
+  Focused tests checked local light handoff, duplicate lenses, distance
+  limits, shader validity and high/low texture pairing above 5120 entries.
+- The first night comparison still showed dim rooms at Top of the E.
+  The final pass separates emission from the proxy diffuse multiplier
+  and varies the colour and intensity by occupied block. It still uses
+  the common fog and exposure path.
+- The revised Top of the E run again selected 28 presentation and 18
+  texture collections on Ultra, with the most distant presentation centre
+  859 m away. Original and Ultra used 2518 and 3593 MiB on the daytime HUD.
+  At night the Ultra lens list filled all 384 slots. Visibility after
+  depth testing depends on the camera. The 3840×2160 HDR night capture
+  at Normal fog had finite values and a 398.75-nit maximum. The final
+  comparison showed warm and cool windows across the skyline. Thin and
+  Heavy remained distinct with both lighting modes and the Atmosphere
+  menu placed density immediately after Volumetric Fog.
 
 ### Mist and shadow validation
 

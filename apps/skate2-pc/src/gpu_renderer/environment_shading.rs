@@ -28,7 +28,8 @@ use std::sync::Arc;
 
 /// `GlobalShaderData` subset read by these effects, in WGSL `Globals` order,
 /// then the WorldPainter-blended `material_sky/default` `m_params[0..2]`.
-pub(crate) const GLOBALS_SIZE: u64 = 480 + 16 * 256 + super::light_grid::GRID_BYTES as u64 + 416 * 16;
+pub(crate) const GLOBALS_SIZE: u64 = 480 + 16 * 256 + super::light_grid::GRID_BYTES as u64 + 416 * 16
+    + super::light_grid::DISTANT_BYTES as u64;
 
 /// TEXCOORD1 (lightmap UV, or baseenvironment `lm_norm`), TANGENT, then
 /// TEXCOORD0.zw (decalenvironment `uv_decal.zw`, zero for two-lane UV0).
@@ -2010,7 +2011,7 @@ fn window_light(pos:vec3<f32>, normal:vec3<f32>, uv:vec2<f32>, pitch:vec2<f32>, 
     let dark=darkness();
     let d=distance(pos,globals.view_position.xyz);
     if !dynamic_enabled() || dark<=0. || glass<=.12 || min(count.x,count.y)<1. ||
-        d>365. || abs(normal.y)>.34 {return vec3<f32>(0.);}
+        d>1400. || abs(normal.y)>.34 {return vec3<f32>(0.);}
     let cell=floor(grid);
     // Invert the pane UV gradient to locate its centre on the facade.
     // Continuous phases avoid hash seams through rooms on tile boundaries.
@@ -2028,7 +2029,11 @@ fn window_light(pos:vec3<f32>, normal:vec3<f32>, uv:vec2<f32>, pitch:vec2<f32>, 
     let arc=cos((hour-3.)*.26179939);
     let share=.43-.29*smoothstep(.12,.94,arc);
     let on=smoothstep(activity-.047,activity+.047,share);
-    let fade=(1.-smoothstep(154.,365.,d))*(1.-smoothstep(.24,.80,max(footprint.x,footprint.y)));
+    let reach=560.+840.*globals.envattributes2.z;
+    let fade=1.-smoothstep(.62*reach,reach,d);
+    // Preserve the mean energy of unresolved rooms. Turning individual
+    // lights off at a pixel threshold makes whole towers go dark at once.
+    let resolved=1.-smoothstep(.32,1.1,max(footprint.x,footprint.y));
     let edge=abs(fract(grid)-.5);
     // The original specular mask draws the frame. Fade the inset on
     // sub-pixel dividers to avoid flicker while the camera moves.
@@ -2046,7 +2051,9 @@ fn window_light(pos:vec3<f32>, normal:vec3<f32>, uv:vec2<f32>, pitch:vec2<f32>, 
     let warmth=mix(vec3<f32>(1.,.55,.245),vec3<f32>(.80,.88,1.),smoothstep(.46,.97,tint));
     let intensity=.40+.64*city_hash(id+vec3<f32>(15.));
     let cover=smoothstep(.12,.38,glass)*(1.-smoothstep(.16,.34,abs(normal.y)));
-    return warmth*(cover*inset*inside*fade*intensity*on*dark);
+    let individual=warmth*(inset*inside*intensity*on);
+    let average=vec3<f32>(1.,.69,.43)*(.42*share);
+    return mix(average,individual,resolved)*(cover*fade*dark);
 }
 
 fn night_light(pos:vec3<f32>,normal:vec3<f32>,albedo:vec3<f32>,surface:vec2<f32>)->vec3<f32>{
@@ -2549,7 +2556,24 @@ fn local_irradiance(world:vec3<f32>,normal:vec3<f32>)->vec3<f32>{
     let actor=csm_shadow_map(vec4<f32>(world,1.),vec3<f32>(-.005,10.,25.));
     return city_light(world,normal,actor).rgb+artificial_light(world,normal,vec3<f32>(1.));
 }
+// Use the authored lightmap as a bounded estimate of diffuse sky
+// visibility and colour bleed. It must not shadow a moving sun, fixtures
+// or specular reflections. A missing bake has neutral response.
+fn baked_ambient(level:f32, tint:vec3<f32>)->vec3<f32>{
+    let luma=dot(tint,vec3<f32>(.2126,.7152,.0722));
+    let hue=clamp(tint/max(.001,luma),vec3<f32>(.70),vec3<f32>(1.30));
+    let visibility=mix(.54,1.08,smoothstep(.01,.42,level));
+    let bounce=mix(vec3<f32>(1.),hue,.46*smoothstep(.01,.12,luma));
+    return mix(vec3<f32>(1.),visibility*bounce,globals.envattributes2.y);
+}
 fn city_light(world:vec3<f32>,normal:vec3<f32>,actor_visibility:f32)->vec4<f32>{
+    return city_surface(world,normal,actor_visibility,vec3<f32>(1.));
+}
+fn mapped_irradiance(world:vec3<f32>,normal:vec3<f32>,detail:vec3<f32>)->vec3<f32>{
+    let actor=csm_shadow_map(vec4<f32>(world,1.),vec3<f32>(-.005,10.,25.));
+    return city_surface(world,normal,actor,detail).rgb+artificial_light(world,normal,vec3<f32>(1.));
+}
+fn city_surface(world:vec3<f32>,normal:vec3<f32>,actor_visibility:f32,detail:vec3<f32>)->vec4<f32>{
     let n=normal*inverseSqrt(max(dot(normal,normal),1.e-18));
     let sun=globals.light_direction.xyz;
     let elevation=globals.solar.y;
@@ -2569,7 +2593,7 @@ fn city_light(world:vec3<f32>,normal:vec3<f32>,actor_visibility:f32)->vec4<f32>{
     // Keep shaded walls cool and pick up a warm bounce toward sunset.
     let low_sun=(1.-rise)*day;
     let bounce_tint=mix(vec3<f32>(1.),vec3<f32>(1.42,1.06,.73),low_sun);
-    let ambient=mix(ground*bounce_tint,upper,wrap)*tint;
+    let ambient=mix(ground*bounce_tint,upper,wrap)*tint*detail;
     let facing=max(0.,dot(n,sun))*actor_visibility;
     var transmission=1.;
     if facing>0. {transmission=cloud_transmission(world,sun);}
@@ -2614,7 +2638,10 @@ fn bake_sample(tex:texture_2d<f32>,s:sampler,uv:vec2<f32>,selector:vec4<f32>)->f
     }
     let coords=uv*vec2<f32>(textureDimensions(tex));
     let footprint=max(length(dpdx(coords)),length(dpdy(coords)));
-    if dynamic_enabled() {return 0.;}
+    if dynamic_enabled() {
+        if globals.envattributes2.y<=0. {return 0.;}
+        if textureDimensions(tex).x<=1u {return .30;}
+    }
     let lod=clamp(log2(max(1.,footprint)),0.,f32(textureNumLevels(tex)-1u));
     let a=bake_level(tex,uv,selector,i32(lod));
     if fract(lod)<.001 {return a;}
@@ -2634,7 +2661,7 @@ fn shadowed_lightmap(
     normal: vec3<f32>
 ) -> vec4<f32> {
     if dynamic_enabled() {
-        return city_light(world,normal,shadow_inv_lerp);
+        return city_surface(world,normal,shadow_inv_lerp,baked_ambient(lm_val,chromaticity.rgb));
     }
     let gamma = sqrt(max(0.,lm_val));
     let mode = globals.view_position.w;
@@ -2791,7 +2818,21 @@ fn default_lit(input: PsIn) -> vec4<f32> {
     // Default geometry has no normal attribute. Derive it from the visible triangle.
     let normal=face_normal(input.world);
     if dynamic_enabled(){
-        let light=city_light(input.world,normal,shadow_inv_lerp);
+        var detail=vec3<f32>(1.);
+        if globals.envattributes2.y>0. && textureDimensions(i_lightmap).x>1u {
+            let sample=textureSampleLevel(i_lightmap,clamp_sampler,input.uv.zw,0.);
+            if input.lightmap_channel.w<0. {
+                if input.material.w<=.5 {
+                    let level=dot(sample.rgb,input.lightmap_channel.xyz);
+                    detail=baked_ambient(level*level,vec3<f32>(1.));
+                }
+            } else {
+                let level=dot(sample,input.lightmap_channel);
+                let hue=textureSampleLevel(i_chromaticity,clamp_sampler,input.uv.zw,0.).rgb;
+                detail=baked_ambient(level*level,hue);
+            }
+        }
+        let light=city_surface(input.world,normal,shadow_inv_lerp,detail);
         return vec4<f32>(diffuse.rgb*light.rgb+artificial_light(input.world,normal,diffuse.rgb),diffuse.a);
     }
     if input.lightmap_channel.w < 0.0 {
@@ -3025,7 +3066,11 @@ fn skate1_glass(input: PsIn, diffuse: vec3<f32>, decal_mask: f32) -> vec4<f32> {
         + textureSample(i_lightmap, clamp_sampler, uv + half_texel * vec2<f32>(-1.0, 1.0))
         + textureSample(i_lightmap, clamp_sampler, uv + half_texel)) * 0.25;
     var bake = skate1_lightmap_colour(sampled, input.lightmap_channel.xyz, mix(csm, 1.0, fade));
-    if dynamic_enabled(){bake=sqrt(local_irradiance(input.world,normal));}
+    if dynamic_enabled(){
+        let level=dot(sampled.rgb,input.lightmap_channel.xyz);
+        let detail=baked_ambient(level*level,vec3<f32>(1.));
+        bake=sqrt(mapped_irradiance(input.world,normal,detail));
+    }
     let mask = textureSample(i_specular, wrap_sampler, input.uv.xy).r;
     let rough_bake = max(bake - vec3<f32>(mask / 3.0), vec3<f32>(0.0));
     let fresnel = pow(max(0.0, 1.0 - abs(dot(normal, view))), 0.6);
@@ -3551,8 +3596,15 @@ fn s3_lightmap(uv: vec2<f32>) -> vec3<f32> {
     return average * average;
 }
 
+fn s3_dynamic(world:vec3<f32>,normal:vec3<f32>,uv:vec2<f32>)->vec3<f32>{
+    if globals.envattributes2.y<=0. || textureDimensions(i_lightmap).x<=1u {
+        return local_irradiance(world,normal);
+    }
+    let rgb=s3_lightmap(uv);
+    return mapped_irradiance(world,normal,baked_ambient(dot(rgb,vec3<f32>(.3,.6,.1)),rgb));
+}
 fn s3_shadowed_lightmap(world: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
-    if dynamic_enabled(){return local_irradiance(world,face_normal(world));}
+    if dynamic_enabled(){return s3_dynamic(world,face_normal(world),uv);}
     let shadow = csm_shadow_map(vec4<f32>(world, 1.0), vec3<f32>(-0.005, 10.0, 25.0));
     let baked = s3_lightmap(uv);
     let mode = globals.view_position.w;
@@ -3599,7 +3651,7 @@ fn s3_lighting(input: PsIn, raw_albedo: vec3<f32>) -> S3Lighting {
     let world_normal = normalize(n.x * input.tangent + n.y * input.binormal + n.z * input.normal);
     let view_dir = normalize(globals.view_position.xyz - input.world);
     var lit=vec3<f32>(0.);
-    if dynamic_enabled(){lit=local_irradiance(input.world,world_normal);}
+    if dynamic_enabled(){lit=s3_dynamic(input.world,world_normal,input.uv.zw);}
     else {lit=s3_shadowed_lightmap(input.world, input.uv.zw);}
     let reflected = reflect(select(vec3<f32>(-0.14, 0.5, 0.9),light,dynamic_enabled()), world_normal);
     let highlight = pow(clamp(dot(view_dir, -reflected), 0.0, 1.0), 10.0 + specular.y * 290.0);
@@ -3712,7 +3764,7 @@ fn s3_base_lighting(input: PsIn, raw_albedo: vec3<f32>, overlay_weight: f32) -> 
     let world_normal = normalize(n.x * input.tangent + n.y * input.binormal + n.z * input.normal);
     let view_dir = normalize(globals.view_position.xyz - input.world);
     var lit=vec3<f32>(0.);
-    if dynamic_enabled(){lit=local_irradiance(input.world,world_normal);}
+    if dynamic_enabled(){lit=s3_dynamic(input.world,world_normal,input.uv.zw);}
     else {lit=s3_shadowed_lightmap(input.world, input.uv.zw);}
     let reflected = reflect(select(vec3<f32>(-0.14, 0.5, 0.9),light,dynamic_enabled()), world_normal);
     let highlight = pow(clamp(dot(view_dir, -reflected), 0.0, 1.0), 10.0 + specular.y * 290.0);
@@ -3960,7 +4012,9 @@ fn s3_foliage(world:vec3<f32>, lightmap_uv: vec2<f32>, minimum: f32, albedo: vec
     if mode == 31101. { light = vec3<f32>(0.22) + 0.78 * lightmap; }
     if mode == 31102. { light = max(4.5 * lightmap * lightmap,vec3<f32>(minimum)) * globals.view_dot_light.x; }
     if mode == 31104. { light = vec3<f32>(1.); }
-    if dynamic_enabled(){light=local_irradiance(world,normal);}
+    if dynamic_enabled(){
+        light=mapped_irradiance(world,normal,baked_ambient(dot(baked,vec3<f32>(.3,.6,.1)),baked));
+    }
     let tone = fog_bloom_tone(vec4<f32>(light * albedo, 1.0), fog, globals.envattributes2.x);
     return vec4<f32>(tone.rgb, alpha);
 }
@@ -4149,11 +4203,53 @@ struct PsIn {
     }
     let diffuse = albedo_sample(i_diffuse, pass_reset_sampler, input.uv);
     var out_colour = vec4<f32>(diffuse.rgb, diffuse.a);
-    if dynamic_enabled(){out_colour*=vec4<f32>(local_irradiance(input.world,face_normal(input.world)),1.);}
-    if city {
-        return skate1_surface_output(out_colour, input.world_xz);
+    let normal=face_normal(input.world);
+    if dynamic_enabled(){out_colour*=vec4<f32>(local_irradiance(input.world,normal),1.);}
+    // A distant proxy has no lightmap, glass mask or normal map. Restore
+    // facade scale only on tall vertical faces, fading subpixel floors
+    // into their mean reflectance. Keep real streamed meshes untouched.
+    let detail=globals.envattributes2.z;
+    let span=distance(input.world,globals.view_position.xyz);
+    let face=1.-smoothstep(.08,.28,abs(normal.y));
+    let facade=face*smoothstep(185.,390.,span);
+    var emission=vec3<f32>(0.);
+    // Use a stable world projection. A derivative normal multiplied
+    // by a kilometre-scale position would make windows swim on turns.
+    let wall=select(input.world.xz,input.world.zx,abs(normal.x)>abs(normal.z));
+    let across=wall.x;
+    let grid=vec2<f32>(across/4.6,input.world.y/3.6);
+    let footprint=fwidth(grid);
+    let contrast=1.-smoothstep(.40,1.15,max(footprint.x,footprint.y));
+    let frame=abs(fract(grid)-.5);
+    let window=1.-smoothstep(.28,.42,max(frame.x,frame.y));
+    if facade>0. {
+        let sector=city_hash(vec3<f32>(floor(grid.x/5.),floor(grid.y/4.),floor(wall.y/12.)));
+        let room=city_hash(vec3<f32>(floor(grid),sector));
+        let glass=mix(.43,window,contrast);
+        let sky=vec3<f32>(.041,.073,.124)*(.6+.4*sector);
+        let unlit=out_colour.rgb;
+        let daylight=select(1.,smoothstep(-.14,.16,globals.solar.y),dynamic_enabled());
+        let share=.43-.29*smoothstep(.12,.94,cos((globals.solar.w-4.)*.26179939));
+        let lit=smoothstep(.92-share,1.08-share,room+.18*(sector-.5));
+        // Below one pixel per room retain variation across occupied
+        // blocks, without a uniform wash over every distant facade.
+        let activity=mix(share*(.08+.95*sector*sector),lit,contrast);
+        let reach=1950.+2150.*detail;
+        let fade=1.-smoothstep(.68*reach,reach,span);
+        let warmth=mix(vec3<f32>(1.,.53,.23),vec3<f32>(.73,.86,1.),smoothstep(.68,.96,sector));
+        let occupancy=activity*darkness()*fade*facade*glass;
+        // Emission is independent of the proxy's diffuse scale. Preserve
+        // brighter offices among dim residential windows through the night grade.
+        let intensity=mix(.65,1.65,sector)*mix(1.,.75+2.*room*room,contrast);
+        emission=warmth*occupancy*intensity*select(3.8,1.2,city);
+        let pane=unlit*.58+sky*(.12+.88*daylight);
+        out_colour=vec4<f32>(mix(unlit,pane,detail*facade*glass),out_colour.a);
     }
-    return fog_bloom_tone(out_colour * input.material.y, input.fog, globals.envattributes2.x);
+    let source=vec4<f32>(emission,0.);
+    if city {
+        return skate1_surface_output(out_colour+source, input.world_xz);
+    }
+    return fog_bloom_tone(out_colour * input.material.y + source, input.fog, globals.envattributes2.x);
 }
 ";
 
