@@ -23,11 +23,15 @@ pub enum Control {
     ScreenReflections,
     LocalProbes,
     WetReflections,
+    LinearSkies,
+    BloomQuality,
+    Sharpening,
 }
 use Control::*;
-pub const ALL: [Control; 16] = [
+pub const ALL: [Control; 19] = [
     Sun, Street, Distance, Textures, Filtering, Mips, Composite, Capture, Hud,
     Materials, Dither, Occlusion, Contacts, ScreenReflections, LocalProbes, WetReflections,
+    LinearSkies, BloomQuality, Sharpening,
 ];
 impl Control {
     pub const fn title(self) -> &'static str {
@@ -48,6 +52,9 @@ impl Control {
             ScreenReflections => "Screen Reflections",
             LocalProbes => "Local Probes",
             WetReflections => "Wet Reflections",
+            LinearSkies => "Linear Skies",
+            BloomQuality => "Bloom Quality",
+            Sharpening => "Sharpening",
         }
     }
     fn choices(self) -> &'static [&'static str] {
@@ -60,9 +67,10 @@ impl Control {
             Composite => &["Standard", "FP16"],
             Capture => &["Off", "PFM"],
             Hud => &["Original", "Translucent"],
-            Textures | Materials | Dither => &["Off", "On"],
+            Textures | Materials | Dither | LinearSkies => &["Off", "On"],
             Occlusion => &["Off", "GTAO Low", "GTAO Medium", "GTAO High"],
-            Contacts | WetReflections => &["Off", "Low", "Medium", "High"],
+            BloomQuality => &["Original", "Enhanced", "High"],
+            Contacts | WetReflections | Sharpening => &["Off", "Low", "Medium", "High"],
             ScreenReflections => &["Off", "360p", "720p", "1080p"],
             LocalProbes => &["Off", "128", "256", "512"],
         }
@@ -73,7 +81,7 @@ impl Control {
 pub struct Settings([u8; ALL.len()]);
 impl Default for Settings {
     fn default() -> Self {
-        Self([1, 0, 1, 1, 3, 1, 1, 0, 0, 1, 1, 2, 2, 2, 2, 2])
+        Self([1, 0, 1, 1, 3, 1, 1, 0, 0, 1, 1, 2, 2, 2, 2, 2, 1, 1, 0])
     }
 }
 impl Settings {
@@ -126,6 +134,15 @@ impl Settings {
     pub fn wet_reflections(self) -> u8 {
         self.0[WetReflections as usize]
     }
+    pub fn linear_skies(self) -> bool {
+        self.0[LinearSkies as usize] != 0
+    }
+    pub fn bloom_grid(self) -> u8 {
+        [2, 4, 8][usize::from(self.0[BloomQuality as usize])]
+    }
+    pub fn sharpening(self) -> f32 {
+        0.2 * f32::from(self.0[Sharpening as usize])
+    }
     pub fn contacts(self) -> u8 {
         self.0[Contacts as usize]
     }
@@ -139,7 +156,7 @@ impl Settings {
         let mut s = Self::default();
         for c in ALL {
             let Some(value) = fields.next() else {
-                return matches!(c, Hud | Materials | ScreenReflections).then_some(s);
+                return matches!(c, Hud | Materials | ScreenReflections | LinearSkies).then_some(s);
             };
             let i = value.parse::<u8>().ok()?;
             if usize::from(i) >= c.choices().len() {
@@ -223,6 +240,16 @@ fn quality_ranges_and_persistence() {
     assert_eq!((old.probe_size(), old.wet_reflections()), (256, 2));
     assert!(Settings::decode("1 0 1 1 3 1 1 0 1 0 0 3 1 1").is_none());
     assert!(Settings::decode("1 0 1 1 3 1 1 0 1 0 0 3 1 1 1 4").is_none());
+    let previous = "1 0 1 1 3 1 1 0 1 0 0 3 1 1 0 3";
+    let old = Settings::decode(previous).unwrap();
+    assert!(old.linear_skies() && old.sharpening().abs() < f32::EPSILON);
+    assert_eq!((old.probe_size(), old.wet_reflections(), old.bloom_grid()), (0, 3, 4));
+    let high = Settings::decode(&format!("{previous} 0 2 3")).unwrap();
+    assert!(!high.linear_skies() && high.sharpening() > 0.59);
+    assert_eq!(high.bloom_grid(), 8);
+    for tail in ["1", "1 0", "1 3 0", "0 0 4", "1 2 3 0"] {
+        assert!(Settings::decode(&format!("{previous} {tail}")).is_none());
+    }
     for invalid in ["", "4 1 1 1 1 1 1 1", "0 3 0 0 0 0 0 0", "0 0 0 0 0 0 2 0"] {
         assert!(Settings::decode(invalid).is_none());
     }

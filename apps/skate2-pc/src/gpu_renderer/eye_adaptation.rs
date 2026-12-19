@@ -17,7 +17,12 @@ impl Adaptation {
     pub fn new(device: &wgpu::Device, scene: &wgpu::TextureView, width: u32, height: u32) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Dynamic exposure meter"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("eye_adaptation.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(include_str!("eye_adaptation.wgsl")
+                .replace("const GLARE_RADIUS:i32=2;", match skate2_core::ui::graphics::active().bloom_grid() {
+                    4 => "const GLARE_RADIUS:i32=3;",
+                    8 => "const GLARE_RADIUS:i32=6;",
+                    _ => "const GLARE_RADIUS:i32=2;",
+                }).into()),
         });
         let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("Dynamic exposure"),

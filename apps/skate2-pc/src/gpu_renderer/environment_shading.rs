@@ -1019,13 +1019,21 @@ impl EnvironmentPipelines {
             bind_group_layouts: &[Some(globals_layout), Some(&sky_layout)],
             immediate_size: 0,
         });
+        let sky = SKY_VS.replace(
+            "const LINEAR_SKIES:bool=true;",
+            if skate2_core::ui::graphics::active().linear_skies() {
+                "const LINEAR_SKIES:bool=true;"
+            } else {
+                "const LINEAR_SKIES:bool=false;"
+            },
+        );
         let sky_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("sky.fx"),
-            source: wgpu::ShaderSource::Wgsl(format!("{common}{SKY_VS}{SKY_PS}").into()),
+            source: wgpu::ShaderSource::Wgsl(format!("{common}{sky}{SKY_PS}").into()),
         });
         let s3_sky_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("skate 3 sky.fx"),
-            source: wgpu::ShaderSource::Wgsl(format!("{common}{SKY_VS}{S3_SKY_PS}").into()),
+            source: wgpu::ShaderSource::Wgsl(format!("{common}{sky}{S3_SKY_PS}").into()),
         });
         let decal_zbias_pipeline_layout =
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -3222,9 +3230,53 @@ struct PsIn {
     @location(3) @interpolate(flat) params1: vec4<f32>,
 }
 
+// Unlimited sky colours use the original gamma-2 palette. The authored
+// signed detail map and solar profile alpha are data, never RGB light.
+const LINEAR_SKIES:bool=true;
+fn sky_light(c:vec3<f32>)->vec3<f32>{
+    return select(c,c*c,LINEAR_SKIES);
+}
+fn sky_gain(v:f32)->f32{
+    return select(v,v*v,LINEAR_SKIES);
+}
+fn sky_output(c:vec3<f32>)->vec3<f32>{
+    return select(c*c,c,LINEAR_SKIES);
+}
+fn sky_texel(tex:texture_2d<f32>,p:vec2<i32>,size:vec2<i32>,level:i32,wrap:bool)->vec4<f32>{
+    let x=select(clamp(p.x,0,size.x-1),(p.x+size.x)%size.x,wrap);
+    let c=textureLoad(tex,vec2(x,clamp(p.y,0,size.y-1)),level);
+    return vec4(c.rgb*c.rgb,c.a);
+}
+fn sky_level(tex:texture_2d<f32>,uv:vec2<f32>,level:i32,wrap:bool)->vec4<f32>{
+    let size=vec2<i32>(textureDimensions(tex,level));
+    let pos=uv*vec2<f32>(size)-.5;
+    let p=vec2<i32>(floor(pos));
+    let f=fract(pos);
+    let a=sky_texel(tex,p,size,level,wrap);
+    let b=sky_texel(tex,p+vec2(1,0),size,level,wrap);
+    let c=sky_texel(tex,p+vec2(0,1),size,level,wrap);
+    let d=sky_texel(tex,p+vec2(1,1),size,level,wrap);
+    return mix(mix(a,b,f.x),mix(c,d,f.x),f.y);
+}
+fn sky_filter(tex:texture_2d<f32>,s:sampler,uv:vec2<f32>,wrap:bool)->vec4<f32>{
+    if !LINEAR_SKIES {
+        let c=textureSample(tex,s,uv);
+        return vec4(c.rgb*c.rgb,c.a);
+    }
+    let coords=uv*vec2<f32>(textureDimensions(tex));
+    let last=i32(textureNumLevels(tex))-1;
+    let footprint=max(length(dpdx(coords)),length(dpdy(coords)));
+    let lod=min(log2(max(1.,footprint)),f32(last));
+    let level=i32(lod);
+    let bounded=vec2(select(saturate(uv.x),fract(uv.x),wrap),saturate(uv.y));
+    let a=sky_level(tex,bounded,level,wrap);
+    if level==last || fract(lod)==0. {return a;}
+    return mix(a,sky_level(tex,bounded,level+1,wrap),fract(lod));
+}
+
 fn clock_sky(direction:vec3<f32>,native:vec3<f32>)->vec3<f32>{
     let sun=globals.solar.xyz;
-    if globals.solar.w<=0. {return native;}
+    if globals.solar.w<=0. {return sky_light(native);}
     let v=normalize(direction);
     let sky=max(v.y,0.);
     let horizon=exp(-sky*5.);
@@ -3233,8 +3285,8 @@ fn clock_sky(direction:vec3<f32>,native:vec3<f32>)->vec3<f32>{
     let day=smoothstep(-.17,.25,sun.y);
     let dusk=1.-smoothstep(.01,.32,abs(sun.y));
     let dawn=globals.solar.w<13.;
-    let twilight=mix(vec3<f32>(.34,.26,.52),select(vec3<f32>(1.,.43,.16),vec3<f32>(1.,.62,.46),dawn),horizon);
-    var night=mix(vec3<f32>(.036,.063,.16),vec3<f32>(.23,.32,.47),horizon);
+    let twilight=mix(sky_light(vec3<f32>(.34,.26,.52)),sky_light(select(vec3<f32>(1.,.43,.16),vec3<f32>(1.,.62,.46),dawn)),horizon);
+    var night=mix(sky_light(vec3<f32>(.036,.063,.16)),sky_light(vec3<f32>(.23,.32,.47)),horizon);
     let cell=v*370.;
     let rnd=city_hash(floor(cell));
     let dist=length(fract(cell)-vec3<f32>(.5));
@@ -3243,16 +3295,16 @@ fn clock_sky(direction:vec3<f32>,native:vec3<f32>)->vec3<f32>{
     let disc=1.-smoothstep(.019,.022,moon);
     let craters=city_hash(floor((v+sun)*280.));
     let above=smoothstep(-.008,.014,v.y);
-    night+=clear*vec3<f32>(.85,.92,1.)*(stars*1.6+above*(disc*(1.55+.24*craters)+.46*exp(-moon*17.)));
-    let blue=mix(vec3<f32>(.065,.265,.59),vec3<f32>(.71,.815,.90),horizon);
+    night+=clear*sky_light(vec3<f32>(.85,.92,1.)*(stars*1.6+above*(disc*(1.55+.24*craters)+.46*exp(-moon*17.))));
+    let blue=mix(sky_light(vec3<f32>(.065,.265,.59)),sky_light(vec3<f32>(.71,.815,.90)),horizon);
     // Keep the stock texture, including its baked clouds, in Vanilla only.
     let forward_air=pow(facing,4.)*(.052+.085*horizon);
-    let sky_tint=blue+vec3<f32>(.14,.13,.095)*(1.-sky)*.54+vec3<f32>(1.,.88,.68)*forward_air;
+    let sky_tint=blue+sky_light(vec3<f32>(.14,.13,.095)*(1.-sky)*.54)+sky_light(vec3<f32>(1.,.88,.68)*forward_air);
     var col=mix(night,sky_tint,day);
-    col=mix(col,twilight*(.72+.44*facing)+.10*sky_tint,dusk*(.35+.62*horizon));
+    col=mix(col,twilight*sky_gain(.72+.44*facing)+sky_gain(.10)*sky_tint,dusk*(.35+.62*horizon));
     let radius=length(v-sun);
     let glow=exp(-radius*6.)*.46+exp(-radius*32.)*.54;
-    col+=clear*above*mix(vec3<f32>(1.),vec3<f32>(1.,.58,.23),dusk)*(glow+1.5*(1.-smoothstep(.012,.015,radius)));
+    col+=clear*above*mix(vec3<f32>(1.),sky_light(vec3<f32>(1.,.58,.23)),dusk)*sky_gain(glow+1.5*(1.-smoothstep(.012,.015,radius)));
     // March from the camera toward the visible horizon through a bounded
     // layer. The step is longer for grazing rays, with a haze fade at 4 km.
     let eye=globals.view_position.xyz;
@@ -3267,9 +3319,9 @@ fn clock_sky(direction:vec3<f32>,native:vec3<f32>)->vec3<f32>{
     let directional=smoothstep(0.,.095,abs(sun.y+.075));
     let light_step=source*56.;
     let rim=pow(max(0.,dot(v,source)),12.);
-    let direct=mix(vec3<f32>(.21,.27,.43),vec3<f32>(1.,.986,.96),day);
-    let light=mix(direct,vec3<f32>(1.,.52,.26),dusk)*(.81+.49*rim)*directional;
-    let fill=mix(vec3<f32>(.045,.068,.131),vec3<f32>(.36,.47,.61),day);
+    let direct=mix(sky_light(vec3<f32>(.21,.27,.43)),sky_light(vec3<f32>(1.,.986,.96)),day);
+    let light=mix(direct,sky_light(vec3<f32>(1.,.52,.26)),dusk)*sky_gain(.81+.49*rim)*directional;
+    let fill=mix(sky_light(vec3<f32>(.045,.068,.131)),sky_light(vec3<f32>(.36,.47,.61)),day);
     let air=1.-smoothstep(1600.,4300.,near);
     var transmittance=1.;
     var scattered=vec3<f32>(0.);
@@ -3289,14 +3341,14 @@ fn clock_sky(direction:vec3<f32>,native:vec3<f32>)->vec3<f32>{
         // edges transmit more sunlight than the dense underside.
         let toward_light=cloud_mass(cloud_coord(point+light_step));
         let lit=exp(-1.94*toward_light-.64*density);
-        let ambient=fill*(.68+.51*p.y+.16*erosion);
+        let ambient=fill*sky_gain(.68+.51*p.y+.16*erosion);
         let incoming=ambient+light*lit;
         let alpha=1.-exp(-density*ds*.032);
         scattered+=transmittance*alpha*incoming;
         transmittance*=1.-alpha;
         if transmittance<.012 {break;}
     }
-    let distant=mix(col,vec3<f32>(.65,.74,.88),day*.23);
+    let distant=mix(col,sky_light(vec3<f32>(.65,.74,.88)),day*.23);
     let fog=smoothstep(850.,3600.,near);
     let cloudy=col*transmittance+mix(scattered,distant*(1.-transmittance),fog);
     return mix(col,cloudy,air*globals.animation_time.w);
@@ -3331,16 +3383,16 @@ const SKY_PS: &str = r"
 // sky.fx defaultPS, then PS_Bloom_Tone (tonemap, MoveFromLinearSpace).
 @fragment fn defaultPS(input: PsIn) -> @location(0) vec4<f32> {
     if input.params0.x < 0.0 {
-        let diffuse = textureSample(i_diffuse, sky_sampler, input.uv).rgb;
+        let diffuse = sqrt(sky_filter(i_diffuse, sky_sampler, input.uv, true).rgb);
         let sunward = max(dot(normalize(input.v_pos), globals.light_direction.xyz), 0.0);
         let brightness = pow(sunward, input.params1.x) * input.params1.y + input.params1.z;
         let colour = diffuse * brightness;
         let tone = min(colour, vec3<f32>(1.0)) / 1.41;
         let sky_display = clock_sky(input.v_pos,tone);
-        return vec4<f32>(scene_from_palette(sky_display * sky_display, dynamic_enabled()), clamp(dot(colour, input.params0.yzw), 0.0, 1.0));
+        return vec4<f32>(scene_from_palette(sky_output(sky_display), dynamic_enabled()), clamp(dot(colour, input.params0.yzw), 0.0, 1.0));
     }
     let sky_detail = textureSample(i_detail, sky_sampler, input.uv).rgb;
-    var sky_gradient = textureSample(i_diffuse, sky_sampler, input.uv).rgb;
+    var sky_gradient = sqrt(sky_filter(i_diffuse, sky_sampler, input.uv, true).rgb);
     let grey = dot(vec3<f32>(0.3, 0.59, 0.11), sky_gradient);
     sky_gradient = mix(vec3<f32>(grey), sky_gradient, vec3<f32>(input.params1.w)) * input.params1.xyz;
     var skycolour = sky_gradient + sky_detail - vec3<f32>(0.5);
@@ -3349,8 +3401,7 @@ const SKY_PS: &str = r"
     let sin_a = sqrt(1.0 - dot_pl * dot_pl);
     let s = sin_a / input.params0.x;
     // tex1D: the one-row sun colour table along u.
-    var sun = textureSample(i_specular, clamp_sampler, vec2<f32>(s, 0.0));
-    sun = vec4<f32>(sun.rgb * sun.rgb, sun.a);
+    var sun = sky_filter(i_specular, clamp_sampler, vec2<f32>(s, 0.0), false);
     // PC weather: clouds take the solar disc before bloom spreads its light.
     if globals.animation_time.w > 0.0 { sun = vec4<f32>(sun.rgb * (1.0 - globals.animation_time.w), sun.a); }
     let out_colour = vec4<f32>(skycolour + select(sun.rgb / clamp(sun.a + 0.01, 0.0, 1.0),vec3<f32>(0.),globals.solar.w>0.), 1.0);
@@ -3358,7 +3409,7 @@ const SKY_PS: &str = r"
         return vec4<f32>(out_colour.rgb * input.params0.y * globals.envattributes2.x, 1.);
     }
     let sky_display = clock_sky(input.v_pos,vec3<f32>(0.));
-    return vec4<f32>(scene_from_palette(sky_display * sky_display, true), 1.);
+    return vec4<f32>(scene_from_palette(sky_output(sky_display), true), 1.);
 }
 ";
 
@@ -3368,13 +3419,11 @@ const SKY_PS: &str = r"
 /// are Skate 2's.
 const S3_SKY_PS: &str = r"
 @fragment fn defaultPS(input: PsIn) -> @location(0) vec4<f32> {
-    let diffuse = textureSample(i_diffuse, sky_sampler, input.uv).rgb;
-    let skycolour = diffuse * diffuse;
+    let skycolour = sky_filter(i_diffuse, sky_sampler, input.uv, true).rgb;
     let dot_pl = clamp(dot(normalize(input.v_pos), globals.light_direction.xyz), 0.0, 1.0);
     let sin_a = sqrt(1.0 - dot_pl * dot_pl);
     let s = sin_a / input.params0.x;
-    var sun = textureSample(i_specular, clamp_sampler, vec2<f32>(s, 0.0));
-    sun = vec4<f32>(sun.rgb * sun.rgb, sun.a);
+    var sun = sky_filter(i_specular, clamp_sampler, vec2<f32>(s, 0.0), false);
     // PC weather: clouds take the solar disc before bloom spreads its light.
     if globals.animation_time.w > 0.0 { sun = vec4<f32>(sun.rgb * (1.0 - globals.animation_time.w), sun.a); }
     // PC port: under Skate 2's PostFX the disc keeps Skate 3's on-screen brightness.
@@ -3384,7 +3433,7 @@ const S3_SKY_PS: &str = r"
         return vec4<f32>(out_colour.rgb * input.params0.y * globals.envattributes2.x, 1.);
     }
     let sky_display = clock_sky(input.v_pos,vec3<f32>(0.));
-    return vec4<f32>(scene_from_palette(sky_display * sky_display, true), 1.);
+    return vec4<f32>(scene_from_palette(sky_output(sky_display), true), 1.);
 }
 ";
 

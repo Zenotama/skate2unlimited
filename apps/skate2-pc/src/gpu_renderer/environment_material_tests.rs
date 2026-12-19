@@ -278,7 +278,7 @@ fn clear_sky_ignores_baked_clouds_and_wind_only_in_dynamic() {
 @compute @workgroup_size(1) fn probe() {
     let direction=vec3<f32>(.2,.4,.8);
     let stock=vec3<f32>(.12,.32,.75);
-    result[0]=vec4<f32>(clock_sky(direction,stock),0.);
+    result[0]=vec4<f32>(sky_output(clock_sky(direction,stock)),0.);
     for(var i=0;i<4;i++){
         let a=f32(i)*1.5707963;
         globals.solar=vec4<f32>(sin(a),cos(a),0.,1.+f32(i)*6.);
@@ -290,8 +290,33 @@ fn clear_sky_ignores_baked_clouds_and_wind_only_in_dynamic() {
 }
 "),true);
     if actual.is_empty() {return;}
-    assert_eq!(&actual[..3], &[0.12,0.32,0.75]);
+    for (value, expected) in actual.iter().zip([0.12_f32,0.32,0.75]) {
+        assert!((value-expected*expected).abs()<1.0e-6_f32);
+    }
     assert_eq!(&actual[4..], &[0.;4]);
+}
+
+#[test]
+fn sky_palette_filters_light_only_when_enabled() {
+    for (enabled, midpoint) in [(true, 0.5), (false, 0.25)] {
+        let sky = super::SKY_VS.replace(
+            "const LINEAR_SKIES:bool=true;",
+            &format!("const LINEAR_SKIES:bool={enabled};"),
+        );
+        let values = compute_material(&format!("{COMMON}{sky}{}", r"
+@group(0) @binding(1) var<storage,read_write> result: array<vec4<f32>,2>;
+@compute @workgroup_size(1) fn probe() {
+    let lo=sky_light(vec3<f32>(0.,.5,1.));
+    let hi=sky_light(vec3<f32>(1.,.5,0.));
+    result[0]=vec4(sky_output(mix(lo,hi,.5)),sky_gain(.5));
+    result[1]=vec4(sky_output(sky_light(vec3<f32>(.5,1.,2.))),1.);
+}
+"));
+        if values.is_empty() { return; }
+        assert_eq!(&values[..3], &[midpoint, 0.25, midpoint]);
+        assert_eq!(values[3], if enabled { 0.25 } else { 0.5 });
+        assert_eq!(&values[4..], &[0.25, 1., 4., 1.]);
+    }
 }
 
 #[test]

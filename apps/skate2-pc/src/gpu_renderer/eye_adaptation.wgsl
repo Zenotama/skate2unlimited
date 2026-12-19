@@ -70,6 +70,9 @@ fn blur_glare(@builtin(global_invocation_id) id:vec3<u32>){
     textureStore(output_image,vec2<i32>(id.xy),vec4<f32>(light/256.,1.));
 }
 
+// The extraction already visits every pixel. Increase density across the
+// same six-texel radius instead of enlarging the halo or changing the meter.
+const GLARE_RADIUS:i32=2;
 // Retain a tight core and scatter a fraction of its energy into a wider skirt.
 // The binomial prefilter above suppresses gaps between the wider taps.
 // Reuse the extraction target, keeping the two-buffer allocation.
@@ -81,11 +84,11 @@ fn diffuse_glare(@builtin(global_invocation_id) id:vec3<u32>){
     let limit=vec2<i32>(textureDimensions(scene))-1;
     var skirt=vec3<f32>(0.);
     var weight=0.;
-    for(var y=-2;y<=2;y++){
-        for(var x=-2;x<=2;x++){
-            let delta=vec2<i32>(x,y);
-            let w=1./(1.+.65*f32(x*x+y*y));
-            let q=clamp(p+delta*3,vec2<i32>(0),limit);
+    for(var y=-GLARE_RADIUS;y<=GLARE_RADIUS;y++){
+        for(var x=-GLARE_RADIUS;x<=GLARE_RADIUS;x++){
+            let delta=vec2<i32>(x,y)*(6/GLARE_RADIUS);
+            let w=1./(1.+.65*(f32(dot(delta,delta))/9.));
+            let q=clamp(p+delta,vec2<i32>(0),limit);
             skirt+=textureLoad(scene,q,0).rgb*w;
             weight+=w;
         }

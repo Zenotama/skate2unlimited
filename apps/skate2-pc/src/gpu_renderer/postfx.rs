@@ -473,10 +473,15 @@ impl PostFx {
         let cube = |key| assets.cubes.get(&key)
             .or_else(|| city_cube.filter(|_| key == requested_cube));
         let lighting_active = frame.lighting.is_some();
+        // A scripted pass can run after the player switches lighting. Never
+        // fade a cached Vanilla preset into a Dynamic cinematic.
+        let drop_preset = skate2_core::ui::world_clock::current().dynamic()
+            && [self.current_cube, self.target_cube].into_iter()
+                .any(|id| id & !0xff == crate::unlimited_lighting::GRADE_BASE);
         let key = if cube(requested_cube).is_some() {
             requested_cube
-        } else if lighting_active
-            && self.current_cube & !0xff == crate::unlimited_lighting::GRADE_BASE
+        } else if drop_preset || (lighting_active
+            && self.current_cube & !0xff == crate::unlimited_lighting::GRADE_BASE)
         {
             DEFAULT_CUBE
         } else if self.current_cube != 0 {
@@ -488,7 +493,7 @@ impl PostFx {
         let preview_reload = lighting_preview && lighting_active
             && (self.current_cube != key || self.target_cube != key)
             && cube(key).is_some();
-        if self.current_cube == 0 || preview_reload {
+        if self.current_cube == 0 || preview_reload || drop_preset {
             let texels = cube(key).ok_or("PostFX initial cube absent")?;
             self.current_cube = key;
             self.target_cube = key;
@@ -579,7 +584,10 @@ impl PostFx {
         // saved cube even for cinematic frames, after ICE chooses its inputs.
         let host_cube = assets.cubes.contains_key(&frame.cube).then_some(frame.cube);
         let mut lighting_frame = *frame;
-        let lighting_assets = frame.lighting
+        if skate2_core::ui::world_clock::current().dynamic() {
+            lighting_frame.lighting = None;
+        }
+        let lighting_assets = lighting_frame.lighting
             .and_then(|prefs| crate::unlimited_lighting::postfx(assets, &mut lighting_frame, prefs));
         let assets = lighting_assets.as_ref().unwrap_or(assets);
         let frame = &lighting_frame;
@@ -684,6 +692,8 @@ impl PostFx {
         // m_RadialBlur: 0 outside ICE (SetParameters 0x8284bc58).
         let radial = frame.ice.map_or(0., |ice| ice.radial_blur);
         let mut c = [[0.; 4]; 33];
+        // Extraction only. The exposure meter retains the native four samples.
+        c[32][3] = f32::from(skate2_core::ui::graphics::active().bloom_grid());
         c[9] = math::bloom_coefficients(threshold);
         c[10..13].copy_from_slice(&math::saturation_matrix(1. + saturation));
         // GenerateBloomBuffers 0x82832c68: offsets use main2's native

@@ -53,6 +53,27 @@ fn skate1_bloom_sample(uv: vec2<f32>) -> vec4<f32> {
     return vec4<f32>(colour.rgb, select(colour.a, brightness, skater));
 }
 
+// Each cell spans four reference pixels. Threshold the denser grid before
+// reduction so a small bright source can contribute even against dark ground.
+fn bloom_grid(uv:vec2<f32>,d:vec2<f32>,city:bool)->vec3<f32>{
+    let n=i32(p.v[32].w);
+    var sum=vec3(0.);
+    for(var y=0;y<n;y++){
+        for(var x=0;x<n;x++){
+            let t=(vec2<f32>(f32(x),f32(y))+.5)/f32(n)-.5;
+            let pos=uv+t*4.*d;
+            if city {
+                let v=skate1_bloom_sample(pos);
+                sum+=v.rgb*saturate((v.a-p.v[25].x)/(1.0000001-p.v[25].x));
+            } else {
+                let v=sample_at(pos).rgb;
+                sum+=max((v-p.v[9].w)*p.v[9].z,vec3(0.))+p.v[9].x;
+            }
+        }
+    }
+    return sum/f32(n*n);
+}
+
 @fragment fn extract(v: Vertex) -> @location(0) vec4<f32> {
     // RenderQuad's explicit UV offset plus the Xenos-to-WGPU pixel-center
     // conversion. Downsample/Blur9 already compensate their native centers.
@@ -65,7 +86,9 @@ fn skate1_bloom_sample(uv: vec2<f32>) -> vec4<f32> {
         let threshold = p.v[25].x;
         let bloom = clamp((average.a - threshold) / (1.0000001 - threshold), 0.0, 1.0);
         let luminance = dot(4.*sqrt(max(average.rgb,vec3(0.))), vec3<f32>(0.0375, 0.0625, 0.025));
-        return bloom_light(vec4<f32>(average.rgb * bloom, (sum.a * 0.5 + 1.0) * luminance));
+        var glow=average.rgb*bloom;
+        if p.v[32].w>2. {glow=bloom_grid(uv,d,true);}
+        return bloom_light(vec4<f32>(glow, (sum.a * 0.5 + 1.0) * luminance));
     }
     let a=sample_at(uv+vec2(-d.x,-d.y)).rgb;
     let b=sample_at(uv+vec2(d.x,-d.y)).rgb;
@@ -73,7 +96,8 @@ fn skate1_bloom_sample(uv: vec2<f32>) -> vec4<f32> {
     let e=sample_at(uv+d).rgb;
     let avg=(e+c+b+a)*0.25;
     let alpha=clamp(dot(clamp(avg,vec3(0.),vec3(1.)),vec3(0.3,0.4,0.3)),0.,1.);
-    let colour=max((avg-p.v[9].w)*p.v[9].z,vec3(0.))+p.v[9].x;
+    var colour=max((avg-p.v[9].w)*p.v[9].z,vec3(0.))+p.v[9].x;
+    if p.v[32].w>2. {colour=bloom_grid(uv,d,false);}
     return bloom_light(vec4(matrix(vec4(colour,1.)),alpha));
 }
 @fragment fn downsample(v: Vertex) -> @location(0) vec4<f32> {

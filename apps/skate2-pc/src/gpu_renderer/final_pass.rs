@@ -448,7 +448,8 @@ impl FinalPass {
             [parameters.brightness, if parameters.supersample { 1.0 } else { 0.0 }, rain_desaturation(), hour.map_or(0.,|h|1.+h)],
             projection, grade[0], grade[1], grade[2], sun_screen,
             [f32::from(hdr && graded), f32::from(float_hud),
-                f32::from(skate2_core::ui::graphics::active().dither()), 0.],
+                f32::from(skate2_core::ui::graphics::active().dither()),
+                skate2_core::ui::graphics::active().sharpening()],
         ];
         let bytes: Vec<u8> = values
             .into_iter()

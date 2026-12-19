@@ -29,9 +29,44 @@ and atlas coordinates stay in sync.
 | Screen Reflections | 720p | Off, 360p, 720p or 1080p |
 | Local Probes | 256 | Off, 128, 256 or 512 pixels per cube face |
 | Wet Reflections | Medium | Off, Low, Medium or High |
+| Linear Skies | On | Off or On for the stock sky textures and Dynamic sky palette |
+| Bloom Quality | Enhanced | Original, Enhanced or High |
+| Sharpening | Off | Off, Low, Medium or High before the HUD |
 
-Older eight-, nine- and thirteen-value settings files keep their choices. New controls
+Older eight-, nine-, thirteen- and sixteen-value settings files keep their choices. New controls
 use the defaults above. X resets the whole page. Restart after adjusting.
+
+### Sky, bloom and lens detail
+
+The legacy PostFX switch and the SkateLighting preset pages belong to
+Vanilla. Dynamic hides them, including in PC Clock mode. The choice survives
+a mode change. A paused map checks the active clock before binding alternate
+sky textures. Scripted effects can still require a cinematic pass. That pass
+discards cached Vanilla presets and any pending preset LUT blend in Dynamic.
+HDR calibration and the shared Advanced Graphics controls stay available.
+
+Linear Skies decodes the native gamma-2 gradient and solar colours per
+texel before interpolation in and between mip levels. Longitude wraps,
+latitude clamps, and the solar lookup clamps at both ends. The signed
+detail texture, solar alpha and authored tint operations retain their native
+meaning. Dynamic decodes palette colours before interpolating the horizon,
+time of day and cloud lighting. It composites cloud transmittance and
+scattered light in linear RGB. Switching Linear Skies off restores the
+previous colour interpolation independently of Linear Materials.
+
+Vanilla PostFX normally extracts bloom on a 288 by 160 grid. Original
+keeps four taps per cell. Enhanced samples 4 by 4 and High samples 8 by 8,
+applying the brightness threshold per tap before averaging. All three use
+the original four taps for meter alpha. With Vanilla PostFX off there is
+no legacy bloom pass. Dynamic already extracts every scene pixel in a
+4 by 4 cell. Its quality control instead increases sampling density across
+the same outer glow radius from 5 by 5 to 7 by 7 or 13 by 13. Weights
+are normalized and the meter is independent. No extra targets are needed.
+
+Sharpening follows the lens edge filter or supersample resolve. Four
+neighbours drive a single RGB gain capped at 12 percent in either direction
+and reduced near strong edges. It preserves the highlight channel and
+runs before lens grain and flat artwork.
 
 ### Reflections in Vanilla and Dynamic
 
@@ -113,7 +148,7 @@ uses its own irradiance. The crowd atlas now retains FP16 RGB and alpha.
 Authored mip chains are retained.
 For eligible surfaces with no mipmaps and longest side 16 through 1024,
 the GPU builds an sRGB chain on demand and caches it with its source.
-Render targets, UI, sky gradients and data masks keep their sampling.
+Render targets, UI and data masks keep their sampling. Sky gradients use Linear Skies.
 Vehicle cubes and particles retain their authored levels. Seasonal colour
 classification, imported palette lookups and authored tint masks keep
 their original domains. Missing mip generation and linear sampling can
@@ -143,6 +178,40 @@ When MSAA is active, environment shaders interpolate surface attributes
 inside the covered portion of the triangle. The lens uses nearest covered
 depth for occlusion, fog and focus. Cinematic character masking averages
 stencil coverage across the samples.
+
+### Sky and PostFX validation
+
+Focused checks covered both sky programs, the two sky interpolation modes,
+single and multisampled PostFX and final lens shaders, all three glare
+kernels, settings migration and the existing material probes. A two-texel
+GPU test wrapped the black/white seam to 0.5 in light and clamped the
+solar lookup to either end. With a half-white test cell and a 0.5 threshold,
+the four-tap extraction returned zero bloom. The denser filters returned
+0.375, with the same 0.5 meter value in all three cases.
+
+Vulkan runs at the Waterfront used a scratch profile with PostFX enabled.
+Setting the legacy sky and grade to Skate 1, Skate 2 and Skate 3 Beta
+with 25%, 100% and 200% sky brightness changed the Vanilla image. In a
+740 by 270 sky crop starting at (350, 55) on the 4K SDR diagnostic copy,
+the mean absolute RGB differences from the middle setting were 26.51
+and 18.32 byte levels in Vanilla, and below 0.001 in Dynamic at noon.
+The legacy pass logged the intended overrides in Vanilla and did not run
+in Dynamic. These are separate playbacks with small clock differences.
+
+At 3840 by 2160 HDR and 4x MSAA on an RTX 3060, the median GPU overlay
+time over the last three profile windows of 245-tick runs was 3.46 ms
+at the defaults and 4.18 ms with High bloom and High sharpening in
+Vanilla. Dynamic at night measured 3.54 and 4.11 ms respectively. These
+are combined stage costs in one view. A 2x MSAA Kickflip capture contained
+finite 4K scRGB with a 427-nit peak.
+
+Controller captures confirmed the PostFX row disappeared on a switch
+to Dynamic and returned with Vanilla. HDR calibration stayed visible.
+The Advanced Graphics page reached row 19 and saved Low sharpening.
+The 22 runs also covered ultrawide SDR, 125% render scale, Vanilla rain
+and the legacy switch off. The clock was not exercised in PC Clock mode.
+Scripted cinematic transitions, stereo, PiP, every district, the full
+workspace suite and Clippy were not tested for this change.
 
 ### Reflection validation
 

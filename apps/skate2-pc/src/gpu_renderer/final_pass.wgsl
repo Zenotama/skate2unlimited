@@ -67,7 +67,7 @@ fn warped_scene(uv: vec2<f32>) -> vec4<f32> {
 }
 // PC Resolution Scale above 100%: four warped samples a quarter of a target pixel from its
 // centre (`step`), a box over the larger scene: at 200% exactly the target pixel's 2x2 texels.
-fn resolve_colour(uv: vec2<f32>, step: vec2<f32>) -> vec4<f32> {
+fn lens_resolve(uv: vec2<f32>, step: vec2<f32>) -> vec4<f32> {
     if parameters.display_adjustment.y > 0.5 {
         return 0.25 * (warped_scene(uv - step) + warped_scene(uv + vec2<f32>(step.x, -step.y))
             + warped_scene(uv + vec2<f32>(-step.x, step.y)) + warped_scene(uv + step));
@@ -89,6 +89,26 @@ fn resolve_colour(uv: vec2<f32>, step: vec2<f32>) -> vec4<f32> {
     let diagonal=min(slope.x,slope.y)/max(.001,contrast);
     let weight=smoothstep(.085,.34,contrast)*(.07+.31*diagonal);
     return mix(centre,(a+b+c+d)*.25,weight);
+}
+// Contrast-limited luma sharpening before grain and HUD. Keep colour
+// ratios and the filtered HDR signal, and suppress high-contrast silhouettes.
+fn resolve_colour(uv:vec2<f32>, step:vec2<f32>)->vec4<f32>{
+    let base=lens_resolve(uv,step);
+    let strength=parameters.graded_hdr.w;
+    if strength<=0. {return base;}
+    let luma=vec3<f32>(.2126,.7152,.0722);
+    let center=dot(base.rgb,luma);
+    let dx=vec2<f32>(step.x*4.,0.);
+    let dy=vec2<f32>(0.,step.y*4.);
+    let taps=vec4(dot(warped_scene(uv-dx).rgb,luma),dot(warped_scene(uv+dx).rgb,luma),
+                  dot(warped_scene(uv-dy).rgb,luma),dot(warped_scene(uv+dy).rgb,luma));
+    let lo=min(min(taps.x,taps.y),min(taps.z,taps.w));
+    let hi=max(max(taps.x,taps.y),max(taps.z,taps.w));
+    let contrast=(max(hi,center)-min(lo,center))/max(.01,max(hi,center));
+    let amount=strength*(1.-smoothstep(.55,.94,contrast));
+    let delta=(center-dot(taps,vec4(.25)))*amount;
+    let scale=1.+clamp(delta/max(.01,center),-.12,.12);
+    return vec4(base.rgb*scale,base.a);
 }
 // Reconstruct metric view-space positions from the actual projection.
 fn surface_at(p:vec2<i32>,size:vec2<i32>)->vec3<f32>{
