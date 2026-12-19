@@ -934,6 +934,11 @@ impl LiveSkatingView {
         if *OPAQUE_FIT.get_or_init(|| std::env::var_os("SKATE2_DIAGNOSTIC_OPAQUE_FIT").is_some()) {
             local.ghost = CharacterGhostState { opacity: 1., ghosted: false };
         }
+        // Small camera fades expose full HDR radiance through otherwise solid
+        // fabric. Snap only the near-opaque tail, preserving intentional ghosts.
+        if local.ghost.ghosted && local.ghost.opacity >= 0.90 && !retained.in_replay {
+            local.ghost = CharacterGhostState { opacity: 1., ghosted: false };
+        }
         let broken = retained.deck_break.broken;
         if broken && !self.snapped && !retained.in_replay && let Some(audio)=&self.audio {
             audio.play_gameplay_one_shot(deck_crack());

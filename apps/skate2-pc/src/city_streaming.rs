@@ -94,39 +94,19 @@ impl FocusSource {
     }
 }
 
-// A camera turn must not continually rebuild the city. Hold one of eight
-// sectors until the view passes the next sector's midpoint by another 15°.
-fn view_sector(previous: [f32; 2], forward: [f32; 3]) -> [f32; 2] {
-    // set_world_shader_state supplies [right, up, forward].
-    let [x, _, z] = forward;
-    let len = x.hypot(z);
-    if !len.is_finite() || len < 0.15 || (x * previous[0] + z * previous[1]) > 0.793 * len {
-        return previous;
-    }
-    let step = std::f32::consts::FRAC_PI_4;
-    let angle = (z.atan2(x) / step).round() * step;
-    [angle.cos(), angle.sin()]
-}
-
-fn visual_priority(tile: &FocusCollection, focus: [f32; 3], heading: [f32; 2]) -> f32 {
-    let dx = tile.position[0] - focus[0];
-    let dz = tile.position[2] - focus[2];
-    dx.hypot(dz) - 0.56 * (dx * heading[0] + dz * heading[1])
+// Keep residency independent of camera yaw so turning in place never swaps
+// the authored facade for the skyline proxy. Distance ties retain file order.
+fn visual_priority(tile: &FocusCollection, focus: [f32; 3]) -> f32 {
+    (tile.position[0] - focus[0]).hypot(tile.position[2] - focus[2])
 }
 
 #[test]
-fn skyline_priority_favors_the_view_and_ignores_small_turns() {
-    let sector = view_sector([0.; 2], [0., 0., 1.]);
-    assert!(sector[1] > 0.99);
-    assert_eq!(view_sector(sector, [0.5, 0., 0.866]), sector);
-    assert_eq!(view_sector(sector, [0., 1., 0.]), sector);
-    let tile = |z| FocusCollection {
+fn skyline_priority_is_symmetric() {
+    let score = |z: f32| visual_priority(&FocusCollection {
         index: 0, id: 1, position: [0., 0., z], distance_xz: z.abs(), stream_order: 0,
-    };
-    let score = |z| visual_priority(&tile(z), [0.; 3], sector);
-    assert!(score(600.) < score(-300.));
-    assert!(score(300.) < score(600.));
-    assert_ne!(view_sector(sector, [1., 0., 0.]), sector);
+    }, [0.; 3]);
+    assert_eq!(score(600.), score(-600.));
+    assert!(score(-300.) < score(600.));
 }
 
 /// Unlimited only expands visual membership. The engine's original set
@@ -138,7 +118,6 @@ fn extend_view(
     position: [f32; 3],
     range: f32,
     skate1: bool,
-    heading: [f32; 2],
 ) {
     if range <= 1. || selected.is_empty() { return; }
     let original = selected.len();
@@ -159,7 +138,7 @@ fn extend_view(
                 }
             }
             let focus = [center[0], position[1], center[1]];
-            high.sort_by(|a, b| visual_priority(&a.1, focus, heading).total_cmp(&visual_priority(&b.1, focus, heading)));
+            high.sort_by(|a, b| visual_priority(&a.1, focus).total_cmp(&visual_priority(&b.1, focus)));
             for (slot, tile) in high.into_iter().take(if range >= 3. { 6 } else { 3 }) {
                 selected[slot] = tile;
             }
@@ -192,7 +171,7 @@ fn extend_view(
         }
         let radius = [400., 600., 900.][tier];
         let mut candidates = source.space.focus_collections(focus, radius, usize::MAX);
-        candidates.sort_by(|a, b| visual_priority(a, focus, heading).total_cmp(&visual_priority(b, focus, heading)));
+        candidates.sort_by(|a, b| visual_priority(a, focus).total_cmp(&visual_priority(b, focus)));
         for candidate in candidates {
             let tile = source.space.focus_collection(candidate.index, position);
             if !selected.iter().any(|c| c.id == tile.id) {
@@ -202,7 +181,7 @@ fn extend_view(
         }
     }
     if selected.len() > original && std::env::var_os("SKATE2_TRACE_VIEW_DISTANCE").is_some() {
-        eprintln!("Visual focus range={range} original={original} expanded={} heading={heading:?} furthest={:.0}",
+        eprintln!("Visual focus range={range} original={original} expanded={} furthest={:.0}",
             selected.len(), selected.iter().map(|tile| tile.distance_xz).fold(0., f32::max));
     }
 }
@@ -333,7 +312,6 @@ pub(crate) struct CityStreaming {
     additional: Option<AdditionalSources>,
     district_proxy: Option<DistrictProxy>,
     district_proxy_load: Option<DistrictProxyLoad>,
-    heading: [f32; 2],
     pending: Option<mpsc::Receiver<Loaded>>,
 }
 
@@ -361,7 +339,6 @@ impl CityStreaming {
             additional: None,
             district_proxy: None,
             district_proxy_load: None,
-            heading: [0.; 2],
             pending: None,
         }
     }
@@ -679,7 +656,7 @@ impl CityStreaming {
         scene: &mut Option<PresentationScene>,
         textures: &mut Option<TextureScene>,
         position: [f32; 3],
-        camera_forward: [f32; 3],
+        _camera_forward: [f32; 3],
         disabled: bool,
         xml_enabled: bool,
         hulls: &[HullPresentation],
@@ -763,18 +740,17 @@ impl CityStreaming {
             }
             let (mut selected_pres, mut selected_tex) = self.select(position, xml_enabled).expect("sources initialized above");
             let range = skate2_core::ui::graphics::active().view_distance();
-            self.heading = view_sector(self.heading, camera_forward);
             // Keep merged worlds on their own selection to avoid displacing
             // a required collection from either file at a district boundary.
             if let Some(district) = self.exclusive() {
                 let skate1 = skate2_core::skate1_city::is_world(&district.world);
-                extend_view(&mut selected_pres, &district.pres, position, range, skate1, self.heading);
+                extend_view(&mut selected_pres, &district.pres, position, range, skate1);
                 if let Some(tex) = &district.tex {
-                    extend_view(&mut selected_tex, tex, position, range, skate1, self.heading);
+                    extend_view(&mut selected_tex, tex, position, range, skate1);
                 }
             } else if self.selectable().is_none() && let Some((pres, tex)) = &self.sources {
-                extend_view(&mut selected_pres, pres, position, range, false, self.heading);
-                extend_view(&mut selected_tex, tex, position, range, false, self.heading);
+                extend_view(&mut selected_pres, pres, position, range, false);
+                extend_view(&mut selected_tex, tex, position, range, false);
             }
             let ids = |selected: &[FocusCollection]| {
                 selected.iter().map(|c| c.id).collect::<BTreeSet<_>>()

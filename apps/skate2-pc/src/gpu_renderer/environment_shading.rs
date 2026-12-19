@@ -2027,7 +2027,7 @@ fn window_light(pos:vec3<f32>, normal:vec3<f32>, uv:vec2<f32>, pitch:vec2<f32>, 
     let tint=.5+.5*cos(dot(center,vec3<f32>(.073,.17,.038))+4.*city_hash(id+4.));
     let hour=globals.solar.w-1.;
     let arc=cos((hour-3.)*.26179939);
-    let share=.43-.29*smoothstep(.12,.94,arc);
+    let share=.29-.19*smoothstep(.12,.94,arc);
     let on=smoothstep(activity-.047,activity+.047,share);
     let reach=560.+840.*globals.envattributes2.z;
     let fade=1.-smoothstep(.62*reach,reach,d);
@@ -2049,10 +2049,10 @@ fn window_light(pos:vec3<f32>, normal:vec3<f32>, uv:vec2<f32>, pitch:vec2<f32>, 
     let strips=(.5+.5*cos(room.y*56.55))*(1.-smoothstep(.012,.065,footprint.y));
     let inside=mix(.87,(.70+.48*depth)*(1.-blinds*(.24+.31*strips)),border);
     let warmth=mix(vec3<f32>(1.,.55,.245),vec3<f32>(.80,.88,1.),smoothstep(.46,.97,tint));
-    let intensity=.40+.64*city_hash(id+vec3<f32>(15.));
+    let intensity=.16+.28*city_hash(id+vec3<f32>(15.));
     let cover=smoothstep(.12,.38,glass)*(1.-smoothstep(.16,.34,abs(normal.y)));
     let individual=warmth*(inset*inside*intensity*on);
-    let average=vec3<f32>(1.,.69,.43)*(.42*share);
+    let average=vec3<f32>(1.,.69,.43)*(.26*share);
     return mix(average,individual,resolved)*(cover*fade*dark);
 }
 
@@ -4215,35 +4215,41 @@ struct PsIn {
     var emission=vec3<f32>(0.);
     // Use a stable world projection. A derivative normal multiplied
     // by a kilometre-scale position would make windows swim on turns.
-    let wall=select(input.world.xz,input.world.zx,abs(normal.x)>abs(normal.z));
-    let across=wall.x;
-    let grid=vec2<f32>(across/4.6,input.world.y/3.6);
-    let footprint=fwidth(grid);
-    let contrast=1.-smoothstep(.40,1.15,max(footprint.x,footprint.y));
-    let frame=abs(fract(grid)-.5);
-    let window=1.-smoothstep(.28,.42,max(frame.x,frame.y));
+    // Avoid flipping projection on diagonal facades as derivatives change.
+    // Filter each projection separately, then blend only across the diagonal.
+    let weight=smoothstep(-.09,.09,abs(normal.x)-abs(normal.z));
+    let daylight=select(1.,smoothstep(-.14,.16,globals.solar.y),dynamic_enabled());
+    let share=.29-.19*smoothstep(.12,.94,cos((globals.solar.w-4.)*.26179939));
+    let reach=1950.+2150.*detail;
+    let fade=1.-smoothstep(.65*reach,reach,span);
+    let unlit=out_colour.rgb;
+    let dx=dpdx(input.world);
+    let dy=dpdy(input.world);
     if facade>0. {
-        let sector=city_hash(vec3<f32>(floor(grid.x/5.),floor(grid.y/4.),floor(wall.y/12.)));
-        let room=city_hash(vec3<f32>(floor(grid),sector));
-        let glass=mix(.43,window,contrast);
-        let sky=vec3<f32>(.041,.073,.124)*(.6+.4*sector);
-        let unlit=out_colour.rgb;
-        let daylight=select(1.,smoothstep(-.14,.16,globals.solar.y),dynamic_enabled());
-        let share=.43-.29*smoothstep(.12,.94,cos((globals.solar.w-4.)*.26179939));
-        let lit=smoothstep(.92-share,1.08-share,room+.18*(sector-.5));
-        // Below one pixel per room retain variation across occupied
-        // blocks, without a uniform wash over every distant facade.
-        let activity=mix(share*(.08+.95*sector*sector),lit,contrast);
-        let reach=1950.+2150.*detail;
-        let fade=1.-smoothstep(.68*reach,reach,span);
-        let warmth=mix(vec3<f32>(1.,.53,.23),vec3<f32>(.73,.86,1.),smoothstep(.68,.96,sector));
-        let occupancy=activity*darkness()*fade*facade*glass;
-        // Emission is independent of the proxy's diffuse scale. Preserve
-        // brighter offices among dim residential windows through the night grade.
-        let intensity=mix(.65,1.65,sector)*mix(1.,.75+2.*room*room,contrast);
-        emission=warmth*occupancy*intensity*select(3.8,1.2,city);
-        let pane=unlit*.58+sky*(.12+.88*daylight);
-        out_colour=vec4<f32>(mix(unlit,pane,detail*facade*glass),out_colour.a);
+        for(var axis=0u;axis<2u;axis++){
+            let w=select(1.-weight,weight,axis==1u);
+            if w<=0. {continue;}
+            let wall=select(input.world.xz,input.world.zx,axis==1u);
+            let grid=vec2<f32>(wall.x/4.6,input.world.y/3.6);
+            let footprint=(abs(dx)+abs(dy))/vec3<f32>(4.6,3.6,4.6);
+            let size=max(footprint.y,select(footprint.x,footprint.z,axis==1u));
+            let contrast=1.-smoothstep(.22,1.,size);
+            let frame=abs(fract(grid)-.5);
+            let edge=clamp(.5*size,.05,.32);
+            let window=1.-smoothstep(.32-edge,.32+edge,max(frame.x,frame.y));
+            // Non-integral offset keeps axis aligned walls off hash boundaries.
+            let sector=city_hash(vec3<f32>(floor(grid.x/5.),floor(grid.y/4.),floor(wall.y/12.+.37)));
+            let room=city_hash(vec3<f32>(floor(grid),sector));
+            let sky=vec3<f32>(.041,.073,.124)*(.6+.4*sector);
+            let lit=smoothstep(.94-share,1.06-share,room+.12*(sector-.5));
+            let warmth=mix(vec3<f32>(1.,.59,.33),vec3<f32>(.81,.86,1.),smoothstep(.78,.97,sector));
+            // Filter integrated light, rather than multiplying two fading
+            // masks. Keep the unresolved energy close to the lit area mean.
+            let energy=mix(.41*share,window*lit,contrast)*mix(.24,.53,sector);
+            emission+=warmth*(energy*darkness()*fade*facade*w);
+            let pane=unlit*.58+sky*(.12+.88*daylight);
+            out_colour+=vec4<f32>((pane-unlit)*(w*detail*facade*mix(.41,window,contrast)),0.);
+        }
     }
     let source=vec4<f32>(emission,0.);
     if city {
