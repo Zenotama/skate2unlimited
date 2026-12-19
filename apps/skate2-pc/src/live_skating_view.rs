@@ -26,6 +26,8 @@ use std::{
 mod trick_guide_room;
 #[path = "sidekick.rs"]
 mod sidekick;
+#[path = "travel_camera.rs"]
+mod travel_camera;
 
 /// Keeps the inspection map in the scene's retained map draw list, the
 /// selected character objects in its object list and spawned DMOs/vehicles in
@@ -73,6 +75,7 @@ pub(crate) struct LiveSkatingView {
     pending_draw: bool,
     /// PC port: the screen fades show as a black cover, none of them as a bloom to white.
     black_fades: bool,
+    flight: Option<travel_camera::Flight>,
     /// `VIPresentation`: the challenge indicators drawn into the scene.
     visual_indicators: crate::visual_indicator_view::VisualIndicatorView,
     /// `ParticlePresentation`: the world's smoke, steam and leaves.
@@ -121,6 +124,30 @@ impl LiveSkatingView {
     pub(crate) fn take_screen_events(&mut self) -> crate::marker_ui::ScreenEvents {
         self.marker_ui.as_mut().map_or_else(Default::default, crate::marker_ui::MarkerUi::take_screen_events)
     }
+    pub(crate) fn step_flight(&mut self, target: Option<[f32; 3]>, dt: f32, scene: &mut GpuScene) -> bool {
+        scene.travel = [0.; 4];
+        if !self.draws_between_ticks() || self.retained.as_ref().is_some_and(|r| r.in_replay) {
+            self.flight = None;
+            return false;
+        }
+        if let Some(goal) = target && self.flight.is_none() {
+            let frame = self.retained.as_ref().unwrap();
+            self.flight = Some(travel_camera::Flight::new(frame.camera, frame.local.hips_position, goal));
+            eprintln!("Map flight departing {:?} for {goal:?}", frame.local.hips_position);
+        }
+        if let Some(flight) = &mut self.flight {
+            let rising = flight.holding();
+            if flight.advance(dt, target) {
+                scene.travel = flight.effect();
+                if rising && !flight.holding() { eprintln!("Map flight covered"); }
+                return flight.holding();
+            }
+            self.flight = None;
+            eprintln!("Map flight returned to gameplay camera");
+        }
+        false
+    }
+
     pub(crate) fn set_black_fades(&mut self, black: bool) {
         self.black_fades = black;
     }
@@ -352,6 +379,7 @@ impl LiveSkatingView {
             retained: None,
             pending_draw: false,
             black_fades: false,
+            flight: None,
             visual_indicators,
             particles: crate::particle_view::ParticleView::new(),
             movie: Default::default(),
@@ -970,6 +998,7 @@ impl LiveSkatingView {
             }
         }
         let view = self.sidekick.inspection_view(local.palette, view).unwrap_or(view);
+        let view = self.flight.as_ref().map_or(view, |flight| flight.camera(view));
         scene.stereo_planes=Some(view.planes);
         // PC port addition, Skate During Turn Wait: the local skater's own camera for the corner,
         // while the frame shows another player's.
@@ -1048,8 +1077,9 @@ impl LiveSkatingView {
         static TRACE_DRAWN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         if *TRACE_DRAWN.get_or_init(|| std::env::var_os("SKATE2_TRACE_DRAWN_SKATER").is_some()) {
             eprintln!(
-                "drawn skater: tick={} palette_generation={} hips={:?} camera={:?} restore={}",
+                "drawn skater: tick={} palette_generation={} hips={:?} camera={:?} restore={} opacity={} ghost={} flight={}",
                 retained.simulation_tick, local.palette.generation(), local.hips_position, view.position, restore.is_some(),
+                local.ghost.opacity, local.ghost.ghosted, scene.travel[3],
             );
         }
         self.lighting.update_tick(self.map.light_probe_at(local.hips_position), retained.simulation_tick);

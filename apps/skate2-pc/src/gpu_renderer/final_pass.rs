@@ -154,7 +154,7 @@ impl FinalPass {
         }
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("original final-blit constants"),
-            size: 14 * 16,
+            size: 15 * 16,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -417,6 +417,7 @@ impl FinalPass {
         paused: bool,
         projection: [f32; 4],
         sun_screen: [f32; 4],
+        travel: [f32; 4],
         hdr: bool,
         graded: bool,
         float_hud: bool,
@@ -450,6 +451,7 @@ impl FinalPass {
             [f32::from(hdr && graded), f32::from(float_hud),
                 f32::from(skate2_core::ui::graphics::active().dither()),
                 skate2_core::ui::graphics::active().sharpening()],
+            travel,
         ];
         let bytes: Vec<u8> = values
             .into_iter()

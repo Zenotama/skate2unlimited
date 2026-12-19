@@ -193,6 +193,7 @@ pub struct GpuScene {
     pub(crate) fps_ui: Option<marker_ui::DrawList>,
     pub(crate) frontend_fade: Option<marker_ui::DrawList>,
     pub(crate) frontend_fade_alpha: f32,
+    pub(crate) travel: [f32; 4],
     /// The NIS transition's bloom to white as a white cover, for frames without PostFX.
     pub(crate) nis_white: Option<marker_ui::DrawList>,
     pub(crate) nis_white_alpha: f32,
@@ -1933,7 +1934,7 @@ impl GpuRenderer {
                 if projection[0] > 0. { parameters.brightness /= final_pass::UNGRADED_LIFT; }
                 projection
             } else { [0.;4] };
-            self.final_pass.as_mut().expect("initialized final pass").record(&self.queue,&mut encoder,view,&parameters,scene.out_of_boundary_amount,0.0,false,projection,sun_screen,
+            self.final_pass.as_mut().expect("initialized final pass").record(&self.queue,&mut encoder,view,&parameters,scene.out_of_boundary_amount,0.0,false,projection,sun_screen,scene.travel,
                 self.hdr.pass.is_some(),settings.postfx && scene.postfx.is_some(),float_hud,self.hdr.pass.as_ref().filter(|_| self.media_capture.is_none()).map(|pass| &pass.light))?;
             if let Some(view) = &overlay {
                 let _clear = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -1999,25 +2000,29 @@ impl GpuRenderer {
         let size = (self.config.width, self.config.height);
         // AptRenderingIntegration::Render2D (0x82631b70): a movie not in the foreground
         // renders before the APT levels, one in the foreground after them.
-        // FrontEndManager::Render2D (0x82633be0) draws the chase arrows before
-        if let Some(black) = &scene.fade_black { draw_hud(&self.marker_ui, &mut encoder, black); }
-        // AptIntegration::Render2D.
-        if let Some(arrows) = &scene.chase_arrows { draw_hud(&self.marker_ui, &mut encoder, arrows); }
-        if let Some(movie) = scene.movie.filter(|movie| !movie.foreground) {
-            self.movie.borrow().draw(&self.queue, &mut encoder, view, &movie, size);
-        }
-        if let Some(ui) = &scene.marker_ui { draw_hud(&self.marker_ui, &mut encoder, ui); }
-        // PC port addition, Skate During Turn Wait: the local skater's own view, drawn before this
-        // frame, in its corner over the scene and the HUD (the watched player's gap and trick
-        // notices stay under it) and under the front end's fade. The game shows none while a menu
-        // is up.
-        if let PipPass::Show(targets, layout) = pip {
-            self.pip_composite.draw(&self.queue, &mut encoder, view, targets, layout, dynamic);
-        }
-        // FrontEndManager::RenderBackground82630dc0 covers the scene and APT.
-        if let Some(fade) = &scene.frontend_fade { draw_hud(&self.marker_ui, &mut encoder, fade); }
-        if let Some(movie) = scene.movie.filter(|movie| movie.foreground) {
-            self.movie.borrow().draw(&self.queue, &mut encoder, view, &movie, size);
+        // FrontEndManager::Render2D draws chase arrows before the APT levels.
+        // The travel lens covers the handoff. Keep native fade acknowledgements
+        // running underneath it, including the map's close and reveal.
+        if scene.travel[0] == 0. {
+            if let Some(black) = &scene.fade_black { draw_hud(&self.marker_ui, &mut encoder, black); }
+            // AptIntegration::Render2D.
+            if let Some(arrows) = &scene.chase_arrows { draw_hud(&self.marker_ui, &mut encoder, arrows); }
+            if let Some(movie) = scene.movie.filter(|movie| !movie.foreground) {
+                self.movie.borrow().draw(&self.queue, &mut encoder, view, &movie, size);
+            }
+            if let Some(ui) = &scene.marker_ui { draw_hud(&self.marker_ui, &mut encoder, ui); }
+            // PC port addition, Skate During Turn Wait: the local skater's own view, drawn before this
+            // frame, in its corner over the scene and the HUD (the watched player's gap and trick
+            // notices stay under it) and under the front end's fade. The game shows none while a menu
+            // is up.
+            if let PipPass::Show(targets, layout) = pip {
+                self.pip_composite.draw(&self.queue, &mut encoder, view, targets, layout, dynamic);
+            }
+            // FrontEndManager::RenderBackground82630dc0 covers the scene and APT.
+            if let Some(fade) = &scene.frontend_fade { draw_hud(&self.marker_ui, &mut encoder, fade); }
+            if let Some(movie) = scene.movie.filter(|movie| movie.foreground) {
+                self.movie.borrow().draw(&self.queue, &mut encoder, view, &movie, size);
+            }
         }
         if self.display_settings.get().fps_counter {
             if let Some(fps) = &scene.fps_ui {

@@ -4067,6 +4067,7 @@ impl<T, C> SelectedLiveSession<T, C> {
         transform[12..15].copy_from_slice(&position);
         transform[15] = 1.0;
         self.frontend_fade.cover();
+        self.map_flight = true;
         self.map_travel = Some(transform);
         self.map_travel_presentation_ready = false;
         self.map_travel_dispatched = false;

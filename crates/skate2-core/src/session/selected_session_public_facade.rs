@@ -597,6 +597,8 @@ pub struct SelectedLiveSession<T, C> {
     frontend_reveal_pending: bool,
     editor_outro_complete: bool,
     map_travel: Option<[f32; 16]>,
+    map_flight: bool,
+    flight_hold: bool,
     map_travel_presentation_ready: bool,
     map_travel_dispatched: bool,
     map_travel_generation: Option<u32>,
@@ -766,6 +768,8 @@ impl<T, C> SelectedLiveSession<T, C> {
             frontend_reveal_pending: false,
             editor_outro_complete: false,
             map_travel: None,
+            map_flight: false,
+            flight_hold: false,
             map_travel_presentation_ready: false,
             map_travel_dispatched: false,
             map_travel_generation: None,
@@ -2444,6 +2448,9 @@ impl<T, C> SelectedLiveSession<T, C> {
             (frontend_input, phone_requested, hud_dpad, spectate_cycle)
         };
         if let Some(transform) = self.map_travel.filter(|_| !self.map_travel_dispatched) {
+            if self.flight_hold && self.map_flight {
+                return Ok(SelectedQueuedFrameOutcome::Frontend);
+            }
             if !self.frontend_fade.covered() && !self.time_travel_in_progress() {
                 trace_travel(&mut self.map_travel_gate, "the fade");
                 return Ok(SelectedQueuedFrameOutcome::Frontend);
@@ -2605,6 +2612,7 @@ impl<T, C> SelectedLiveSession<T, C> {
                     if terrain.is_some_and(|t|t.landable([x,y,z]).unwrap_or(false)){
                         let transform = [1.,0.,0.,0., 0.,1.,0.,0., 0.,0.,1.,0., x,y,z,1.];
                         self.start_world_travel(Default::default(),transform,false);
+                        self.map_flight = true;
                     }else{cursor.rejected=true;}
                 }
                 return Ok(SelectedQueuedFrameOutcome::Frontend);
@@ -2640,6 +2648,7 @@ impl<T, C> SelectedLiveSession<T, C> {
                     if let Some(spot) = crate::skate1_city::destination(key) {
                         let world = self.world_operation(key, Some(crate::skate1_city::WORLD)).unwrap_or_default();
                         self.start_world_travel(world, spot.transform, false);
+                        self.map_flight = true;
                     } else {
                         career.close_challenge_map();
                         self.map_menu.close();
@@ -2654,6 +2663,7 @@ impl<T, C> SelectedLiveSession<T, C> {
                         eprintln!("travel: skate 3 teleport into {stream}");
                         let world = self.world_operation(location, Some(stream)).unwrap_or_default();
                         self.start_world_travel(world, transform, false);
+                        self.map_flight = true;
                     } else {
                         career.close_challenge_map();
                         self.map_menu.close();
@@ -2697,6 +2707,7 @@ impl<T, C> SelectedLiveSession<T, C> {
                 if let Some(transform) = destination {
                     let world = self.world_operation(world_location.unwrap_or(u64::MAX), world_file.as_deref()).unwrap_or_default();
                     self.start_world_travel(world, transform, false);
+                    self.map_flight = matches!(action, MapAction::TeleportLocation(_));
                 } else {
                     // DoTeleport (0x8265f280) pops to the start hub's state 7 without a destination.
                     career.close_challenge_map();
@@ -2739,6 +2750,7 @@ impl<T, C> SelectedLiveSession<T, C> {
                             }
                         };
                         self.start_world_travel(world, transform, false);
+                        self.map_flight = true;
                     },
                 }
             }
@@ -3136,6 +3148,7 @@ impl<T, C> SelectedLiveSession<T, C> {
                     self.map_travel_dispatched = false;
                     self.map_travel_on_board = on_board;
                     self.time_travel_stance = Some(stance);
+                    self.map_flight = true;
                     return Ok(SelectedQueuedFrameOutcome::Frontend);
                 }
                 self.career_instant_restart();
@@ -4019,6 +4032,8 @@ impl<T, C> SelectedLiveSession<T, C> {
                         // CheckForTeleport82e01db8 consumes the PRIOR ready output
                         // in Update1. Keep both stream focuses pinned through that tick.
                         self.map_travel = None;
+                        self.map_flight = false;
+                        self.flight_hold = false;
                         self.map_travel_dispatched = false;
                         self.map_travel_generation = None;
                         self.map_travel_ready_seen = false;
@@ -4363,8 +4378,18 @@ impl<T, C> SelectedLiveSession<T, C> {
         Some(([position[0], position[2]], [heading[0], heading[2]]))
     }
     #[must_use]
+    pub fn flight_target(&self) -> Option<[f32; 3]> {
+        self.map_travel.filter(|_| self.map_flight && self.online.game.is_none() && self.party_play.game.is_none())
+            .map(|m| [m[12], m[13], m[14]])
+    }
+
+    // Only the presentation client with a valid departure frame requests a hold.
+    pub fn hold_flight_departure(&mut self, hold: bool) {
+        self.flight_hold = hold && self.map_flight;
+    }
+
     pub fn map_travel_position(&self) -> Option<[f32; 3]> {
-        self.map_travel.filter(|_| !self.map_travel_dispatched && (self.frontend_fade.covered() || self.time_travel_in_progress()))
+        self.map_travel.filter(|_| !self.flight_hold && !self.map_travel_dispatched && (self.frontend_fade.covered() || self.time_travel_in_progress()))
             .map(|m| [m[12], m[13], m[14]])
     }
     pub fn time_travel_in_progress(&self) -> bool {

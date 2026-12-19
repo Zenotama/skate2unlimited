@@ -5322,8 +5322,11 @@ impl RenderWindowClient for LiveSkatingWindow {
         // A completed simulation tick can queue a draw while the other city's
         // stream or the skater's teleport is still pending. Keep the last
         // displayed frame until the session has published both together.
-        let time_travel = client.session.time_travel_in_progress();
-        let pending_draw = self.view.take_pending_draw() && !time_travel;
+        let hold = self.view.step_flight(client.session.flight_target(), dt, scene);
+        client.session.hold_flight_departure(hold);
+        let flying = scene.travel[0] > 0.;
+        let time_travel = client.session.time_travel_in_progress() && !flying;
+        let pending_draw = (self.view.take_pending_draw() || flying) && !time_travel;
         if time_travel {
             self.restorer.reset();
             scene.unchanged = true;
@@ -5335,7 +5338,7 @@ impl RenderWindowClient for LiveSkatingWindow {
             scene.unchanged = false;
             self.idle = false;
         }
-        self.restoring = !time_travel && wake && self.restorer.is_running() && self.view.draws_between_ticks();
+        self.restoring = !flying && !time_travel && wake && self.restorer.is_running() && self.view.draws_between_ticks();
         client.session.set_presentation_cloth(self.restoring);
         drop(slot);
         if wake {

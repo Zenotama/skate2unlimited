@@ -13,6 +13,7 @@ struct Parameters {
     grade: array<vec4<f32>,3>,
     sun_screen: vec4<f32>,
     graded_hdr: vec4<f32>,
+    travel: vec4<f32>,
 }
 @group(0) @binding(0) var<uniform> parameters: Parameters;
 @group(0) @binding(1) var scene: texture_2d<f32>;
@@ -158,8 +159,18 @@ fn sun_shafts(uv:vec2<f32>)->vec3<f32>{
     let gain=sun.w*smoothstep(.0,.10,sun.z)*(1.-smoothstep(.05,.84,r));
     return hue*hue*(.13*gain*amount*f*(1.-.86*f));
 }
-fn scene_colour(uv:vec2<f32>,step:vec2<f32>)->vec4<f32>{
-    let resolved=resolve_colour(uv,step);
+fn travel_source(uv:vec2<f32>,step:vec2<f32>)->vec4<f32>{
+    var resolved=resolve_colour(uv,step);
+    let flight=parameters.travel;
+    if flight.y>0. {
+        var blur=vec3<f32>(0.);
+        for(var i=0; i<12; i++) {
+            let t=(f32(i)+.5)/12.;
+            let offset=(uv-.5)*(t-.5)*.24+vec2(cos(t*31.4),sin(t*31.4))*.009;
+            blur+=warped_scene(uv+flight.y*offset).rgb;
+        }
+        resolved=mix(resolved,vec4(blur/12.,0.),flight.y);
+    }
     let base=resolved.rgb;
     let clock=parameters.display_adjustment.w;
     if clock<=0. {
@@ -200,6 +211,17 @@ fn scene_colour(uv:vec2<f32>,step:vec2<f32>)->vec4<f32>{
     let energy = excess * excess / (.36 + excess * excess);
     let scale=mapped/max(.00001,peak);
     return vec4<f32>(col*(scale*scale), 1. - parameters.fade.w * energy);
+}
+fn scene_colour(uv:vec2<f32>,step:vec2<f32>)->vec4<f32>{
+    let source=travel_source(uv,step);
+    let cover=parameters.travel.z;
+    if cover<=0. {return source;}
+    let hour=parameters.display_adjustment.w;
+    let day=select(smoothstep(-.2,.32,cos((hour-13.)*.26179939)),1.,hour<=0.);
+    let mist=mix(vec3(.029,.048,.1),vec3(.44,.57,.7),day);
+    let drift=uv+vec2(.11,.04)*parameters.travel.w;
+    let cloud=.91+.06*sin(drift.x*14.+sin(drift.y*9.))+.035*cos(17.*drift.y-6.*drift.x);
+    return mix(source,vec4(mist*cloud,1.),cover);
 }
 fn quarter_pixel(uv: vec2<f32>) -> vec2<f32> {
     return vec2<f32>(dpdx(uv.x), dpdy(uv.y)) * 0.25;

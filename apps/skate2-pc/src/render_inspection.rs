@@ -669,6 +669,7 @@ impl RenderWindowClient for Inspection {
             fps_ui: None,
             frontend_fade: None,
             frontend_fade_alpha: 0.,
+            travel: [0.; 4],
             nis_white: None,
             nis_white_alpha: 0.,
             fade_black: None,
