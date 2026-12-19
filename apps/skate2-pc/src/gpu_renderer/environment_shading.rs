@@ -2305,6 +2305,15 @@ fn csm_shadow_map(world: vec4<f32>, bias: vec3<f32>) -> f32 {
         }
         coverage = mix(coverage,.25*filtered,.8*smoothstep(.06,.45,height));
     }
+    // The far cascade occupies the right half of the atlas. Feather its
+    // last tenth before the guard band, never the join between cascades.
+    // Outside both tiles the native sentinel is (-1,-1). Explicitly
+    // reject it even on adapters which clamp to an occupied edge texel.
+    if light_space.x<0. {return 1.;}
+    if light_space.x>=.5 {
+        let edge=max(abs(4.*light_space.x-3.),abs(2.*light_space.y-1.));
+        coverage*=1.-smoothstep(.89,.99,edge);
+    }
     let visibility = 1. - coverage;
     let near_contact = (1. - smoothstep(.003, .012, abs(gap))) * coverage;
     // PC weather: overcast light is diffuse, without a hard solar shadow.
