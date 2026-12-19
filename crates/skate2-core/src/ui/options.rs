@@ -69,6 +69,7 @@ pub enum Page {
     Unlimited,
     Gore,
     Graphics,
+    GraphicsGroup(super::graphics::Group),
     Hdr,
     Audio,
     Video,
@@ -118,6 +119,7 @@ pub enum Row {
     VideoSettings,
     UnlimitedSettings,
     GraphicsSettings,
+    GraphicsGroup(super::graphics::Group),
     Graphics(super::graphics::Control),
     HdrCalibration,
     Hdr(super::hdr::Control),
@@ -225,7 +227,7 @@ impl Row {
             Self::MusicPlayer | Self::AudioSettings | Self::VideoSettings | Self::ControlSettings | Self::DisplaySettings
             | Self::OnlineSettings | Self::StickSettings | Self::LeftStick | Self::RightStick | Self::ResetSticks
             | Self::PhysicsSettings | Self::WeatherSettings | Self::PollingDelay
-            | Self::GraphicsSettings | Self::HdrCalibration | Self::PostFxMenu | Self::LightingPage(_) | Self::UnlimitedSettings | Self::GoreSettings | Self::ThemeSettings | Self::CityMapSettings => "option",
+            | Self::GraphicsSettings | Self::GraphicsGroup(_) | Self::HdrCalibration | Self::PostFxMenu | Self::LightingPage(_) | Self::UnlimitedSettings | Self::GoreSettings | Self::ThemeSettings | Self::CityMapSettings => "option",
             Self::SfxVolume | Self::DialogueVolume | Self::MusicVolume | Self::RainVolume => "slider",
             Self::StickDeadzone | Self::StickAntiDeadzone | Self::TriggerThreshold | Self::InputDelay
             | Self::FieldOfView | Self::Brightness => "morph",
@@ -246,6 +248,7 @@ impl Row {
             Self::VideoSettings => "Gameplay Settings",
             Self::UnlimitedSettings => "Unlimited Settings",
             Self::GraphicsSettings => "Advanced Graphics",
+            Self::GraphicsGroup(group) => group.title(),
             Self::Graphics(control) => control.title(),
             Self::HdrCalibration => "HDR Calibration",
             Self::Hdr(control) => control.title(),
@@ -501,9 +504,18 @@ impl Snapshot {
         match self.page {
             Page::Hidden => &[],
             Page::Graphics => {
-                static ROWS: std::sync::LazyLock<[Row; super::graphics::ALL.len()]> =
-                    std::sync::LazyLock::new(|| super::graphics::ALL.map(Row::Graphics));
+                use super::graphics::Group;
+                static ROWS: std::sync::LazyLock<[Row; Group::ALL.len()]> =
+                    std::sync::LazyLock::new(|| Group::ALL.map(Row::GraphicsGroup));
                 &*ROWS
+            }
+            Page::GraphicsGroup(group) => {
+                use super::graphics::Group;
+                static PAGES: std::sync::LazyLock<[Vec<Row>; Group::ALL.len()]> =
+                    std::sync::LazyLock::new(|| Group::ALL.map(|g| {
+                        g.controls().iter().copied().map(Row::Graphics).collect()
+                    }));
+                &PAGES[group as usize]
             }
             Page::Hdr => {
                 use super::hdr::Control;
@@ -581,6 +593,7 @@ impl Snapshot {
             Page::PollingDelay => "Polling & Delay",
             Page::Physics => "Physics Settings",
             Page::Graphics => "Advanced Graphics",
+            Page::GraphicsGroup(group) => group.title(),
             Page::Hdr => "HDR Calibration",
             Page::Gore => "Gore Settings",
             Page::Unlimited => "Unlimited Settings",
@@ -910,6 +923,7 @@ impl Controller {
                 Page::LeftStick => (Page::StickSettings, 0),
                 Page::RightStick => (Page::StickSettings, 1),
                 Page::PollingDelay => (Page::Control, CONTROL.iter().position(|&row| row == Row::PollingDelay).unwrap_or(0)),
+                Page::GraphicsGroup(group) => (Page::Graphics, group as usize),
                 Page::Graphics | Page::Gore | Page::Theme | Page::CityMap | Page::Weather => {
                     let row = match self.state.page {
                         Page::Graphics => Row::GraphicsSettings,
@@ -976,6 +990,7 @@ impl Controller {
                 }
                 Row::UnlimitedSettings => self.state.page = Page::Unlimited,
                 Row::GraphicsSettings => self.state.page = Page::Graphics,
+                Row::GraphicsGroup(group) => self.state.page = Page::GraphicsGroup(group),
                 Row::HdrCalibration => self.state.page = Page::Hdr,
                 Row::GoreSettings => self.state.page = Page::Gore,
                 Row::ThemeSettings => self.state.page = Page::Theme,

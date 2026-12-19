@@ -225,7 +225,7 @@ impl SettingsMovie {
         // visible APT selector clips. A new window needs a fresh highlight.
         let window = |s: &Snapshot| {
             let count = s.rows().len();
-            if matches!(s.page, Page::Graphics | Page::Gore) {
+            if matches!(s.page, Page::GraphicsGroup(_) | Page::Gore) {
                 selector_window(count, s.selected)
             } else {
                 0..count
@@ -264,8 +264,12 @@ impl SettingsMovie {
                 letterbox.set_title(&title)?;
             }
             // GetButtonHelpTextA 0x82644128 names A only over `option` rows.
-            let help: &[(&str, &str)] = if state.page == Page::Graphics {
-                &[("B", "ID_COMMON_BACK"), ("X", "#Reset (Restart to Apply)")]
+            let help: &[(&str, &str)] = if let Page::GraphicsGroup(group) = state.page {
+                if group.live() {
+                    &[("B", "ID_COMMON_BACK"), ("X", "#Reset Page (Live)")]
+                } else {
+                    &[("B", "ID_COMMON_BACK"), ("X", "#Reset Page (Restart to Apply)")]
+                }
             } else if matches!(state.page, Page::Lighting(_) | Page::Hdr) {
                 &[("B", "ID_COMMON_BACK"), ("X", "#Reset Page")]
             } else if on_postfx_row(&state) || (state.page != Page::Display

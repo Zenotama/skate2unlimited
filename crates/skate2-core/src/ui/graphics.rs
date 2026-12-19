@@ -34,14 +34,59 @@ pub enum Control {
     FogDensity,
     MistDetail,
     LampMist,
+    BakedDetail,
 }
 use Control::*;
-pub const ALL: [Control; 27] = [
+pub const ALL: [Control; 28] = [
     Sun, Street, Distance, Textures, Filtering, Mips, Composite, Capture, Hud,
     Materials, Dither, Occlusion, Contacts, ScreenReflections, LocalProbes, WetReflections,
     LinearSkies, BloomQuality, Sharpening, TemporalAa, Volumetrics, Shafts, Aerial, ViewDistance,
-    FogDensity, MistDetail, LampMist,
+    FogDensity, MistDetail, LampMist, BakedDetail,
 ];
+
+// File order is stable across menu reorganizations.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Group {
+    World,
+    Atmosphere,
+    Shadows,
+    Reflections,
+    Surfaces,
+    Image,
+    Output,
+}
+impl Group {
+    pub const ALL: [Self; 7] = [
+        Self::World, Self::Atmosphere, Self::Shadows, Self::Reflections,
+        Self::Surfaces, Self::Image, Self::Output,
+    ];
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::World => "World Detail",
+            Self::Atmosphere => "Atmosphere",
+            Self::Shadows => "Shadows & Occlusion",
+            Self::Reflections => "Reflections",
+            Self::Surfaces => "Textures & Materials",
+            Self::Image => "Image Quality",
+            Self::Output => "HDR & Capture",
+        }
+    }
+    pub const fn controls(self) -> &'static [Control] {
+        match self {
+            Self::World => &[ViewDistance, BakedDetail],
+            Self::Atmosphere => &[Volumetrics, FogDensity, MistDetail, LampMist, Aerial, Shafts],
+            Self::Shadows => &[Distance, Sun, Street, Contacts, Occlusion],
+            Self::Reflections => &[ScreenReflections, LocalProbes, WetReflections],
+            Self::Surfaces => &[Filtering, Mips, Textures, Materials, LinearSkies],
+            Self::Image => &[TemporalAa, Sharpening, BloomQuality, Dither],
+            Self::Output => &[Composite, Hud, Capture],
+        }
+    }
+    pub const fn live(self) -> bool {
+        matches!(self, Self::World | Self::Atmosphere)
+    }
+}
+
 impl Control {
     pub const fn title(self) -> &'static str {
         match self {
@@ -72,13 +117,16 @@ impl Control {
             FogDensity => "Fog Density",
             MistDetail => "Mist Detail",
             LampMist => "Lamp Mist (Dynamic)",
+            BakedDetail => "Baked Detail (Dynamic)",
         }
     }
     fn choices(self) -> &'static [&'static str] {
         match self {
             Sun => &["512", "1024", "2048", "4096"],
             Street => &["512", "1024", "2048"],
-            Distance | ViewDistance => &["Original", "1.5x", "2x", "3x"],
+            ViewDistance => &["Original", "Extended", "Far", "Ultra"],
+            BakedDetail => &["Off", "Subtle", "Normal", "Strong"],
+            Distance => &["Original", "1.5x", "2x", "3x"],
             Filtering => &["1x", "4x", "8x", "16x"],
             Mips => &["Original", "Generate Missing"],
             Composite => &["Standard", "FP16"],
@@ -103,7 +151,7 @@ impl Control {
 pub struct Settings([u8; ALL.len()]);
 impl Default for Settings {
     fn default() -> Self {
-        Self([1, 0, 1, 1, 3, 1, 1, 0, 0, 1, 1, 2, 2, 2, 2, 2, 1, 1, 0, 0, 2, 2, 1, 2, 1, 1, 2])
+        Self([1, 0, 1, 1, 3, 1, 1, 0, 0, 1, 1, 2, 2, 2, 2, 2, 1, 1, 0, 0, 2, 2, 1, 2, 1, 1, 2, 2])
     }
 }
 impl Settings {
@@ -121,6 +169,9 @@ impl Settings {
     }
     pub fn view_distance(self) -> f32 {
         [1., 1.5, 2., 3.][self.0[ViewDistance as usize] as usize]
+    }
+    pub fn baked_detail(self) -> f32 {
+        [0., 0.45, 0.8, 1.][usize::from(self.0[BakedDetail as usize])]
     }
     pub fn linear(self) -> bool {
         self.0[Textures as usize] != 0
@@ -185,13 +236,23 @@ impl Settings {
             return [0.; 3];
         }
         [
-            [0.5, 1., 1.65, 2.6][usize::from(self.0[FogDensity as usize])],
+            [0.23, 0.82, 1.65, 2.6][usize::from(self.0[FogDensity as usize])],
             [0., 0.3, 0.6, 0.9][usize::from(self.0[MistDetail as usize])],
             [0., 0.45, 1., 1.7][usize::from(self.0[LampMist as usize])],
         ]
     }
     pub fn contacts(self) -> u8 {
         self.0[Contacts as usize]
+    }
+    fn reset_page(&mut self, c: Control) {
+        let defaults = Self::default();
+        for group in Group::ALL {
+            if group.controls().contains(&c) {
+                for &item in group.controls() {
+                    self.0[item as usize] = defaults.0[item as usize];
+                }
+            }
+        }
     }
     fn step(&mut self, c: Control, right: bool) {
         let v = &mut self.0[c as usize];
@@ -203,7 +264,7 @@ impl Settings {
         let mut s = Self::default();
         for c in ALL {
             let Some(value) = fields.next() else {
-                return matches!(c, Hud | Materials | ScreenReflections | LinearSkies | TemporalAa | ViewDistance | FogDensity).then_some(s);
+                return matches!(c, Hud | Materials | ScreenReflections | LinearSkies | TemporalAa | ViewDistance | FogDensity | BakedDetail).then_some(s);
             };
             let i = value.parse::<u8>().ok()?;
             if usize::from(i) >= c.choices().len() {
@@ -237,16 +298,36 @@ fn saved() -> &'static RwLock<Settings> {
 pub fn current() -> Settings {
     *saved().read().unwrap()
 }
+// Keep resource formats pinned to startup. Publish only the live pages as
+// one snapshot after a successful save, without a lock in the render loop.
+use std::sync::atomic::{AtomicU32, Ordering};
+static LIVE: AtomicU32 = AtomicU32::new(0);
+fn live_controls() -> impl Iterator<Item = Control> {
+    Group::ALL.into_iter().filter(|g| g.live()).flat_map(|g| g.controls().iter().copied())
+}
+fn pack(settings: Settings) -> u32 {
+    live_controls().enumerate().fold(1 << 31, |bits, (i, c)| {
+        bits | (u32::from(settings.0[c as usize]) << (i * 3))
+    })
+}
+fn apply_live(mut startup: Settings, bits: u32) -> Settings {
+    if bits != 0 {
+        for (i, c) in live_controls().enumerate() {
+            startup.0[c as usize] = ((bits >> (i * 3)) & 7) as u8;
+        }
+    }
+    startup
+}
 pub fn active() -> Settings {
     static ACTIVE: OnceLock<Settings> = OnceLock::new();
-    *ACTIVE.get_or_init(current)
+    apply_live(*ACTIVE.get_or_init(current), LIVE.load(Ordering::Relaxed))
 }
 pub fn adjust(c: Control, right: bool, reset: bool) -> io::Result<Settings> {
     let _ = active();
     let mut old = saved().write().unwrap();
     let mut next = *old;
     if reset {
-        next = Settings::default()
+        next.reset_page(c);
     } else {
         next.step(c, right)
     }
@@ -254,7 +335,33 @@ pub fn adjust(c: Control, right: bool, reset: bool) -> io::Result<Settings> {
     std::fs::create_dir_all(file.parent().unwrap())?;
     std::fs::write(file, next.encode())?;
     *old = next;
+    LIVE.store(pack(next), Ordering::Relaxed);
     Ok(next)
+}
+
+#[test]
+fn graphics_pages_are_complete_and_live_edits_isolate_resources() {
+    let rows: Vec<_> = Group::ALL.iter().flat_map(|g| g.controls()).copied().collect();
+    assert_eq!(rows.len(), ALL.len());
+    assert!(ALL.iter().all(|c| rows.contains(c)));
+    assert!(rows.windows(2).any(|pair| pair == [Volumetrics, FogDensity]));
+    assert!(live_controls().count() * 3 < 32);
+    let initial = Settings::default();
+    let mut next = initial;
+    next.step(Sun, true);
+    next.step(ViewDistance, true);
+    next.step(FogDensity, false);
+    next.step(Volumetrics, false);
+    let applied = apply_live(initial, pack(next));
+    assert_eq!(applied.sun(), initial.sun());
+    assert_eq!(applied.view_distance(), 3.);
+    assert_eq!(applied.mist()[0], 0.23);
+    next.reset_page(FogDensity);
+    assert_eq!(next.mist(), initial.mist());
+    assert_eq!(next.view_distance(), 3.);
+    assert_ne!(next.sun(), initial.sun());
+    let legacy = initial.encode().split_whitespace().take(27).collect::<Vec<_>>().join(" ");
+    assert_eq!(Settings::decode(&legacy), Some(initial));
 }
 
 #[test]
@@ -307,10 +414,10 @@ fn quality_ranges_and_persistence() {
     assert_eq!(original.view_distance(), 3.);
     assert_eq!(original.mist(), [0.; 3]);
     let legacy = format!("{previous} 1 1 0 1 2 2 1 2");
-    assert_eq!(Settings::decode(&legacy).unwrap().mist(), [1., 0.3, 1.]);
+    assert_eq!(Settings::decode(&legacy).unwrap().mist(), [0.82, 0.3, 1.]);
     assert_eq!(Settings::decode(&format!("{legacy} 3 0 2")).unwrap().mist(), [2.6, 0., 1.]);
     assert_eq!(Settings::decode(&format!("{previous} 1 1 0 1 0 2 1 2 3 3 3")).unwrap().mist(), [0.; 3]);
-    for suffix in ["0", "1 2", "1 4 0", "4 1 2", "1 2 4", "1 1 1 1"] {
+    for suffix in ["0", "1 2", "1 4 0", "4 1 2", "1 2 4", "1 1 1 4", "1 1 1 1 1"] {
         assert!(Settings::decode(&format!("{legacy} {suffix}")).is_none());
     }
     for tail in ["3 2 1 0", "1 0", "0 1 2 4", "2 3 3 3 4", "0 5 1 1 2"] {

@@ -55,6 +55,7 @@ fn jitter(index: usize, size: [u32; 2]) -> [f32; 2] {
 pub(super) struct Resolve {
     size: [u32; 2],
     samples: u32,
+    quality: skate2_core::ui::graphics::Settings,
     field: wgpu::TextureView,
     volume: wgpu::RenderPipeline,
     resolve: wgpu::RenderPipeline,
@@ -66,6 +67,11 @@ pub(super) struct Resolve {
     shift: [f32; 2],
     active: bool,
     trace: bool,
+}
+
+fn field_quality(quality: skate2_core::ui::graphics::Settings) -> u8 {
+    let [fog, shafts, _] = quality.atmosphere();
+    fog.max(shafts)
 }
 
 impl Resolve {
@@ -89,11 +95,17 @@ impl Resolve {
         let samples = source.sample_count();
         if !slot
             .as_ref()
-            .is_some_and(|s| s.size == size && s.samples == samples)
+            .is_some_and(|s| s.size == size && s.samples == samples
+                && field_quality(s.quality) == field_quality(quality))
         {
             *slot = Some(Self::new(device, size, samples, quality));
         }
         let state = slot.as_mut().unwrap();
+        if state.quality != quality {
+            state.quality = quality;
+            state.previous = None;
+            state.phase = 0;
+        }
         state.active = true;
         state.shift = if state.histories.is_some() {
             jitter(state.phase, size)
@@ -196,6 +208,7 @@ impl Resolve {
         Self {
             size,
             samples,
+            quality,
             field,
             volume,
             resolve,
@@ -289,25 +302,17 @@ impl Resolve {
             );
         }
         let prev = self.previous.as_ref().filter(|_| valid).unwrap_or(&current);
-        let quality = skate2_core::ui::graphics::active();
+        // Use the same snapshot that selected this frame's scattering field.
+        // PostFX density and distance belong only to the original material fog.
+        let quality = self.quality;
         let [fog, shafts, aerial] = quality.atmosphere();
-        // Keep the Vanilla density and distance controls useful with
-        // full-view fog. Dynamic must never import a legacy preset.
-        let fog_scale = if hour.is_none() && !quality.original_fog() {
-            crate::unlimited_lighting::settings().map_or(1., |prefs| {
-                use skate2_core::skate_lighting::Setting;
-                prefs.factor(Setting::FogDensity) / prefs.factor(Setting::FogDistance).max(0.1)
-            })
-        } else {
-            1.
-        };
         let steps = [0., 8., 16., 28.][usize::from(fog.max(shafts))];
         let [x, y, z, _] = map.contact_direction();
         let day = hour.map_or(1., |h| {
             (((h - 12.) * std::f32::consts::TAU / 24.).cos() * 4. + 0.25).clamp(0., 1.)
         });
         let [density, detail, lamp_gain] = quality.mist();
-        let lamp_count = if hour.is_some() && lamp_gain > 0. && fog_scale > 0. {
+        let lamp_count = if hour.is_some() && lamp_gain > 0. {
             lamps.count
         } else {
             0
@@ -340,7 +345,7 @@ impl Resolve {
             .chain([
                 self.field.texture().width() as f32,
                 self.field.texture().height() as f32,
-                fog_scale,
+                0., // reserved
                 hour.unwrap_or(12.),
             ])
             .chain([density, detail, lamp_gain, lamp_count as f32])

@@ -2489,7 +2489,10 @@ impl LiveSkatingClient {
                     let display = target.starts_with("display");
                     let control = target.starts_with("control");
                     let delay = target == "control_delay";
-                    let graphics = matches!(target.as_str(), "graphics" | "graphics_hud");
+                    use skate2_core::ui::graphics::{Control as GraphicsControl, Group};
+                    let graphics = matches!(target.as_str(), "graphics" | "graphics_hud" | "graphics_fog");
+                    let group = if target == "graphics_hud" { Group::Output } else { Group::Atmosphere };
+                    let graphics_control = if target == "graphics_hud" { GraphicsControl::Hud } else { GraphicsControl::FogDensity };
                     let gore = target == "gore";
                     let hdr = target == "hdr" || graphics || gore;
                     let wanted = if hdr {
@@ -2520,12 +2523,17 @@ impl LiveSkatingClient {
                         }
                         Page::Unlimited if graphics && row == Some(Row::GraphicsSettings) => 0x1000,
                         Page::Unlimited if graphics => 0x0002,
-                        Page::Graphics if target == "graphics_hud" && options.selected == 0 => 0x0001,
-                        Page::Graphics if graphics && !self.options_page_adjusted => {
+                        Page::Graphics if graphics && target != "graphics" => {
+                            if row == Some(Row::GraphicsGroup(group)) { 0x1000 }
+                            else if group == Group::Output { 0x0001 } else { 0x0002 }
+                        }
+                        Page::GraphicsGroup(_) if graphics && row != Some(Row::Graphics(graphics_control)) => 0x0002,
+                        Page::GraphicsGroup(_) if graphics && !self.options_page_adjusted => {
                             self.options_page_adjusted = true;
                             0x0008
                         }
-                        Page::Graphics if graphics => {
+                        Page::Graphics | Page::GraphicsGroup(_) if graphics => {
+                            self.options_page_adjusted = true;
                             if tick == 1020 { crate::render_window::request_diagnostic_capture(); }
                             if tick % 60 == 0 { eprintln!("Advanced Graphics: {:?}", options.graphics); }
                             if tick >= 1260 { 0x0010 } else { 0 }

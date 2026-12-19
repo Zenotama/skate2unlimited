@@ -68,7 +68,11 @@ fn shadow_space(v:vec4<f32>)->vec3<f32>{
 fn mist_layer(point:vec3<f32>,stride:f32)->f32 {
     if p.mist.y<=0. {return 1.;}
     let a=sin(dot(point,vec3(.042,.072,.023)));
+    // Shafts can demand a finer shared grid. Keep the fog tier in
+    // control of the spatial frequencies even on that finer grid.
+    if p.quality.y<1.5 {return 1.+p.mist.y*.45*a;}
     let b=sin(dot(point,vec3(-.036,.084,.077))+1.4*a);
+    if p.quality.y<2.5 {return 1.+p.mist.y*(.45*a+.35*b);}
     let c=sin(dot(point,vec3(.12,-.19,.089))+1.7*b);
     return 1.+p.mist.y*(.45*a+.35*b+.20*c*(1.-smoothstep(6.,16.,stride)));
 }
@@ -150,7 +154,7 @@ fn lamp_light(ray:vec3<f32>,distance:f32,density:f32)->f32 {
         transmission*=1.-a;
     }
     // Lighting and optical depth share one low-resolution field.
-    let lamp_density=density*.5*p.quality.y*p.field_size.z*p.mist.x;
+    let lamp_density=density*p.mist.x;
     return vec4(direct,lamp_light(direction,distance,lamp_density),1.-transmission,z);
 }
 
@@ -200,18 +204,23 @@ fn atmosphere(pixel:vec2<i32>, z:f32, value:vec3<f32>)->vec3<f32>{
     let phase=.13+.44*pow(cosine,5.)+3.8*pow(cosine,28.);
     let clear=1.-p.jitter.w;
     let shafts=s.x*phase*day*clear*clear*.5*p.quality.z*sunlight;
-    let scatter=ambient*mix(1.,.65,p.jitter.w);
+    // Keep the high-altitude skyline distinguishable from sky at midday.
+    // Both are in linear scene units before the exposure and grade passes.
+    let scatter=ambient*mix(1.,.72,day)*mix(1.,.65,p.jitter.w);
     // Sky and distant objects continue through the same height layer.
-    let far_length=clamp(path_length-180.,0.,1050.);
+    // Use a smooth tail instead of giving every remote building the
+    // same optical depth past a hard cap.
+    let far_length=1650.*(1.-exp(-max(0.,path_length-180.)/1650.));
     let column=exp(-180.*slope)*air_path(slope,far_length);
     let optical_depth=column*.00084*(1.+2.5*p.jitter.w);
-    let volume=.5*p.quality.y*p.field_size.z*p.mist.x;
+    // Sample count controls precision. Extinction depends on density alone.
+    let volume=p.mist.x;
     let remote=mix(value,scatter,1.-exp(-volume*optical_depth));
     let opacity=1.-pow(max(.00001,1.-s.z),volume);
     let lit=remote*(1.-opacity)+scatter*(.52+.48*s.x/max(.00001,s.z))*opacity;
     // A lighter, independent distance tint. Thin at the zenith to keep
     // the sky gradient, stars and solar disc visible.
-    let aerial=(1.-exp(-max(path_length-25.,0.)*.0019*p.field_size.z))*p.quality.w*.105
+    let aerial=(1.-exp(-max(path_length-25.,0.)*.0019))*p.quality.w*.085
         *exp(-4.*abs(direction.y));
     let result=max(vec3(0.),mix(lit,scatter,aerial)+shafts+s.y*vec3(1.,.705,.4));
     // Fade in behind the skater, especially at silhouettes where low-res
