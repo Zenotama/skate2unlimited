@@ -308,7 +308,7 @@ fn living_world_constants(
         UNBOUND_COLORIZE,
         UNBOUND_COLORIZE,
         frame.fog_k1,
-        frame.fog_colour,
+        frame.actor_fog_colour(),
         [rows[0][1], exposure, rows[5][3], rows[7][3]],
     ]))
 }

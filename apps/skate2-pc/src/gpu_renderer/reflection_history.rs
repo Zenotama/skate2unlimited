@@ -33,7 +33,7 @@ pub(super) fn layout() -> [BindGroupLayoutEntry; 2] {
 }
 
 // None denotes the baked Vanilla lighting, distinct from Dynamic noon.
-fn continuous_time(previous: Option<f32>, current: Option<f32>) -> bool {
+pub(super) fn continuous_time(previous: Option<f32>, current: Option<f32>) -> bool {
     match (previous, current) {
         (None, None) => true,
         (Some(a), Some(b)) => {

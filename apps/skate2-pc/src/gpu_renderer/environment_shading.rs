@@ -2212,6 +2212,8 @@ fn air_column(y0:f32, y1:f32)->f32 {
 
 // postfx_functions.fxh:21 ComputeFogFactor (matV argument unused).
 fn compute_fog_factor(position: vec3<f32>) -> vec4<f32> {
+    // A single depth resolve covers both the sky and opaque surfaces.
+    if globals.camera_axes[1].w>.5 { return vec4<f32>(0.,0.,0.,1.); }
     let view_distance = length(position - globals.view_position.xyz);
     if dynamic_enabled() {
         let direction=(position-globals.view_position.xyz)/max(view_distance,.001);
@@ -2713,7 +2715,8 @@ fn skate1_lightmap_colour(texel: vec4<f32>, selector: vec3<f32>, visibility: f32
 // Keep the uncompressed surface colour for the original bloom/luminance signal.
 fn skate1_surface_output(colour: vec4<f32>, world_xz: vec2<f32>) -> vec4<f32> {
     let distance = length(world_xz - globals.view_position.xz);
-    let amount = min(pow(clamp((distance - 70.0) * 0.001, 0.0, 1.0), 0.7), 0.45);
+    let amount = select(min(pow(clamp((distance - 70.0) * 0.001, 0.0, 1.0), 0.7), 0.45),
+                        0., globals.camera_axes[1].w>.5);
     let fog = vec3<f32>(0.7133464, 0.7666355, 0.8974359);
     let display = sqrt(mix(max(colour.rgb, vec3<f32>(0.0)), fog * fog, amount)) * globals.envattributes2.x;
     let brightness = clamp(dot(display, vec3<f32>(0.3, 0.6, 0.1)) / 8.0, 0.0, 1.0);
@@ -2793,7 +2796,7 @@ fn default_lit(input: PsIn) -> vec4<f32> {
         let c = textureSample(i_lightmap, clamp_sampler, uv + half_texel * vec2<f32>(-1.0, 1.0));
         let d = textureSample(i_lightmap, clamp_sampler, uv + half_texel);
         let s1_shadow = csm_shadow_map(vec4<f32>(input.world, 1.0), vec3<f32>(-0.0005, 10.0, 25.0));
-        let shadow_fade = clamp((distance(input.world, globals.view_position.xyz) - 25.0) / 10.0, 0.0, 1.0);
+        let shadow_fade = smoothstep(25.,35.,distance(input.world,globals.view_position.xyz)/max(1.,globals.camera_axes[0].w));
         let visibility = mix(s1_shadow, 1.0, shadow_fade);
         var bake = skate1_lightmap_colour((a + b + c + d) * 0.25, input.lightmap_channel.xyz, visibility);
         if input.material.z > 0.0 {
@@ -3005,7 +3008,7 @@ fn skate1_glass(input: PsIn, diffuse: vec3<f32>, decal_mask: f32) -> vec4<f32> {
     let sun = globals.light_direction.xyz;
     let view = normalize(globals.view_position.xyz - input.world);
     let csm = csm_shadow_map(position, vec3<f32>(-0.0005, 10.0, 25.0));
-    let fade = clamp((distance(input.world, globals.view_position.xyz) - 25.0) / 10.0, 0.0, 1.0);
+    let fade = smoothstep(25.,35.,distance(input.world,globals.view_position.xyz)/max(1.,globals.camera_axes[0].w));
     let uv = input.uv.zw;
     let half_texel = vec2<f32>(0.5) / vec2<f32>(textureDimensions(i_lightmap));
     let sampled = (textureSample(i_lightmap, clamp_sampler, uv - half_texel)

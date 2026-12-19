@@ -1497,7 +1497,7 @@ fn crowd_frame(
             })
         })
         .collect();
-    Ok(renderer.crowd_frame(targets, &imposters, camera, [environment.fog_k1, environment.fog_colour]))
+    Ok(renderer.crowd_frame(targets, &imposters, camera, [environment.fog_k1, environment.actor_fog_colour()]))
 }
 
 /// `eEntTyp` values of the gameplay entities a NIS can leave out (the scene

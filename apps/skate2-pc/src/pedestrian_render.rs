@@ -99,7 +99,7 @@ impl PedestrianRender{
                         std::eprintln!("pedestrian draw id={} lod={} opacity={} ghosted={} camera={:?} clip={:?} palette_prefix={:?}",
                             visual.entity_id,selected_lod,ghost.opacity,ghost.ghosted,camera.camera,clip,rows.rows.get(..3));
                     }
-                    let mut constants=[visual.colours[0],visual.colours[1],frame.fog_k1,frame.fog_colour,[0.;4]];
+                    let mut constants=[visual.colours[0],visual.colours[1],frame.fog_k1,frame.actor_fog_colour(),[0.;4]];
                     constants[4][1]=self.environment.frame_character_attributes(frame)?[2][2];
                     let mut pose=CharacterPoseRows{rows:rows.rows,source_generation:rows.generation,
                         shadow_root:Some(placement.position),
@@ -218,7 +218,7 @@ pub(crate) struct ColorizedInputs{pub(crate) colours:[[f32;4];2],pub(crate) irra
     pub(crate) position:[f32;3],pub(crate) bounds:[[f32;3];2]}
 fn colorized_pose<'a>(environment:&EnvironmentLighting,frame:FrameEnvironment,rows:&'a [[f32;4]],generation:u64,
     inputs:ColorizedInputs,camera:&'a CameraRelativeClip)->RenderResult<CharacterPoseRows<'a>>{
-    let mut constants=[inputs.colours[0],inputs.colours[1],frame.fog_k1,frame.fog_colour,[0.;4]];
+    let mut constants=[inputs.colours[0],inputs.colours[1],frame.fog_k1,frame.actor_fog_colour(),[0.;4]];
     constants[4][1]=environment.frame_character_attributes(frame)?[2][2];
     Ok(CharacterPoseRows{rows,source_generation:generation,world_to_clip:&camera.clip_from_camera,
         shadow_root:Some(inputs.position),

@@ -15,7 +15,7 @@ and atlas coordinates stay in sync.
 | --- | --- | --- |
 | Sun Shadows | 1024 | 512, 1024, 2048 or 4096 pixels per cascade and for the world map |
 | Lamp Shadows | 512 | 512, 1024 or 2048 pixels per tile for active shadow-casting streetlights |
-| Shadow Distance | 1.5x | Original, 1.5x or 2x for the outer cascade, caster range and lamp selection distance |
+| Shadow Distance | 1.5x | Original, 1.5x, 2x or 3x for the city shadow map, outer cascade, caster range and lamp selection |
 | Linear Textures | On | Use sRGB decoding before filtering surface colour textures |
 | Anisotropy | 16x | 1x, 4x, 8x or 16x for supported surface samplers |
 | Color Mipmaps | Generate Missing | Original or Generate Missing for eligible single-level colour textures |
@@ -32,9 +32,55 @@ and atlas coordinates stay in sync.
 | Linear Skies | On | Off or On for the stock sky textures and Dynamic sky palette |
 | Bloom Quality | Enhanced | Original, Enhanced or High |
 | Sharpening | Off | Off, Low, Medium or High before the HUD |
+| Temporal AA | Off | Off, Balanced or High alongside the separate MSAA setting |
+| Volumetric Fog | Medium | Off, Low, Medium, High or Original for legacy map fog |
+| Sun Shafts | Medium | Off, Low, Medium or High |
+| Aerial Perspective | Low | Off, Low, Medium or High |
+| View Distance | 2x | Original, 1.5x, 2x or 3x for scenery detail and additional visual tiles |
 
-Older eight-, nine-, thirteen- and sixteen-value settings files keep their choices. New controls
+Older settings files with 8, 9, 13, 16, 19 or 23 values keep their choices. New controls
 use the defaults above. X resets the whole page. Restart after adjusting.
+
+### Outdoor atmosphere and temporal AA
+
+Both lighting modes share the main outdoor camera pass in `outdoor.rs` and
+`outdoor.wgsl`. Fog and shafts march a view ray up to the nearest surface
+or 180 metres. Each sample checks the world shadow map for sunlight.
+The higher of the two settings sets their shared cost. Low, Medium and
+High take 8, 16 and 28 steps at 1/6, 1/4 and 1/3 of each scene dimension.
+The two controls also adjust the strength of their respective effects.
+A depth-aware filter upsamples the result. Aerial Perspective adds a
+separate distance tint beyond 25 metres. Dynamic uses its clock to dim
+scattering and suppress direct sunlight at night. The new pass replaces
+the old screen-space shafts in the main view.
+
+Beyond the sampled interval, the shader integrates the exponential height
+layer analytically for up to another 1050 metres. A cleared depth sample
+uses the whole column. This keeps haze on the horizon across the boundary
+between the sky and distant buildings, including imported Skate 1 geometry.
+Upward rays exit the layer quickly. The effect fades in from 2 to 12 metres.
+Vanilla fog density and distance scale the optical depth in the new modes.
+Dynamic uses its own clock. Original restores per-material fog including
+the separate Skate 1 horizontal-distance formula. Off suppresses both types
+of map fog. Aerial Perspective, Sun Shafts and explicit weather still have
+independent controls. Set the first two to Off with Original for the native
+fog comparison.
+
+The atmosphere is applied before the material tone curve. Optional temporal
+AA accumulates the resulting linear RGB before grading, bloom, lens effects
+and the HUD. Each pixel keeps its current material alpha. The eight-phase
+projection offset stays below half a pixel per axis. Balanced bounds history
+against four neighbours plus the current pixel. High includes diagonal
+neighbours and clamps by local variance. Both reject inconsistent depth,
+camera cuts, map and lighting changes, long gaps and changes of render size
+or MSAA. The two FP16 history targets cost about 32 MiB at 1080p or
+127 MiB at 4K. Off avoids both allocations.
+
+The renderer has camera motion but no per-object motion vectors. Character
+stencil pixels skip accumulation and store negative history depth. Moving
+transparent surfaces can still blur, and characters benefit from MSAA.
+Menus without an outdoor view, movies, stereo and picture-in-picture
+bypass this pass. The next main view starts fresh.
 
 ### Sky, bloom and lens detail
 
@@ -135,8 +181,23 @@ texel grid. Dynamic caster edges tighten near contact and soften with blocker
 height. The streetlight filter works in tile-local coordinates and clamps
 each tap to its own tile. These settings do not add Dynamic lamps to Vanilla
 or replace the original shadow geometry for vegetation and fences. Larger
-maps cost memory and GPU time. A 4096 cascade pair or eight 2048 lamp tiles
-each contain about 33.6 million texels before counting other targets.
+maps cost memory and GPU time. Original uses eight lamp tiles, 1.5x uses
+twelve and 2x or 3x uses sixteen. Sixteen 2048 tiles contain about 67.1
+million texels before other targets. The fixed city shadow projection
+now scales alongside the outer cascade. The two Skate 1 material fades
+at 25 to 35 metres also use the selected range. Spreading the same shadow
+resolution over a larger area softens small details.
+
+View Distance scales the minimum culling distance and divides the projected
+area threshold by the squared scale. The original occluders and view
+frustum remain active. The renderer retains all required presentation and
+texture collections first. At extended ranges it can add up to 2, 4 or 8
+neighbouring collections per stream within the cap, except in merged
+worlds. Skate 1 instead adds available low-detail tiles out to 600 metres
+or 800 metres at 3x. Original keeps its 400 metre tile radius. These are
+visual budgets. Objects still need source geometry and available stream
+capacity. Simulation, collision, traffic spawning and replay readiness
+continue using the original focus rules.
 
 Character and environment surface colours use separate views from masks,
 normal maps and lighting data. Linear Materials uses the filtered
@@ -178,6 +239,42 @@ When MSAA is active, environment shaders interpolate surface attributes
 inside the covered portion of the triangle. The lens uses nearest covered
 depth for occlusion, fog and focus. Cinematic character masking averages
 stencil coverage across the samples.
+
+### Outdoor rendering validation
+
+Focused tests covered migration of the graphics settings, camera continuity,
+centred subpixel offsets, shadow projection and lamp selection. GPU probes
+checked 1x and 4x depth reads, near geometry, distant surfaces, clear sky,
+material alpha and history rejection. Separate collection tests exercised
+all four distances, original ordering, duplicate exclusion and budget caps.
+
+At the Waterfront, the same original set of 11 presentation collections
+expanded to 15 at 2x and 16 at 3x. In Skate 1 at Big Ass Wall, the
+3x trace expanded 22 to 57. Two 3440x1440 Vanilla captures at the same
+landing showed the sky and distant scenery with Original fog and with all
+outdoor controls on High. The memory counter was about 1 GiB higher in
+the latter capture, which also had 3x view and shadow distances. This
+comparison does not isolate the cost of any single option.
+
+At the same nighttime Waterfront view with 2x View Distance and otherwise
+identical settings, Original Shadow Distance selected two to three street
+shadow tiles. The 3x test selected sixteen. The test does not reproduce
+each individual plaza occluder or measure the full range of every caster.
+
+Waterfront checks included both lighting modes at 4K with 4x MSAA, as
+well as SDR and HDR windowed runs. A 1080p HDR run switched through 1x,
+2x, 4x and 1x MSAA with Balanced temporal AA. The 2x kickflip capture
+had finite FP16-derived RGB samples and a peak of about 380 nits.
+Some offscreen fullscreen tests under concurrent GPU load reached their
+tick limit without a final capture. The windowed reruns avoid relying on
+a background fullscreen present. The exact cause was not isolated.
+
+A nighttime Dynamic HDR run with Skate 3 physics completed 900 ticks,
+entered S1_BAM, returned to the Waterfront and captured the last frame.
+Temporal history was invalid on each map switch and valid again after
+the return. In the Advanced Graphics menu, scrolling to the last row
+and changing View Distance from 1.5x to 2x updated the saved setting.
+A new process loaded the updated 24 values and finished a 140-tick run.
 
 ### Sky and PostFX validation
 

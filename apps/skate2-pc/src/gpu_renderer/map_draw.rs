@@ -138,6 +138,18 @@ pub(crate) struct FrameEnvironment {
     pub(crate) skate3_district: bool,
 }
 
+impl FrameEnvironment {
+    /// A zero fog contribution keeps actors from receiving distance haze
+    /// twice when the world and sky are fogged together after drawing.
+    pub(crate) fn actor_fog_colour(&self) -> [f32; 4] {
+        if self.frontend || skate2_core::ui::graphics::active().original_fog() {
+            self.fog_colour
+        } else {
+            [0.; 4]
+        }
+    }
+}
+
 /// Axis-aligned bounds of positions exactly as the vertex buffer holds them.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Bounds {
@@ -1651,7 +1663,14 @@ impl GpuMap {
     /// for this view, from the frame's settings and camera Z axis. Without it,
     /// or for a degenerate view, islands cull by the frustum alone.
     fn island_area_cull_for(&self, clip:&[f32;16]) -> Option<IslandAreaCull> {
-        let settings = self.frame.scene_cull?;
+        let mut settings = self.frame.scene_cull?;
+        // Projected area falls with distance squared. Preserve the original
+        // frustum and occluders, including when area culling is unavailable.
+        if self.outdoors() {
+            let range = skate2_core::ui::graphics::active().view_distance();
+            settings.min_dist *= range;
+            settings.min_area /= range * range;
+        }
         let rows = std::array::from_fn(|row| std::array::from_fn(|column| clip[column * 4 + row]));
         let [x, y, z, _] = self.frame.camera_axes[2];
         IslandAreaCull::try_new(rows, [x, y, z], settings).ok()

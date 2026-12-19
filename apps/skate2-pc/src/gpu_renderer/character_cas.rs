@@ -85,7 +85,7 @@ impl GpuRenderer {
             .ok_or(CharacterGpuError::NotCharacterObject)?;
         let mut data = [0; 32];
         for (bytes, value) in data.chunks_exact_mut(4)
-            .zip(frame.fog_k1.into_iter().chain(frame.fog_colour)) {
+            .zip(frame.fog_k1.into_iter().chain(frame.actor_fog_colour())) {
             bytes.copy_from_slice(&value.to_ne_bytes());
         }
         self.character_uploads

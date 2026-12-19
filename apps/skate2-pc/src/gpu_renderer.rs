@@ -42,6 +42,7 @@ mod frame_uploads;
 pub(crate) mod marker_ui;
 pub(crate) mod final_pass;
 mod ground;
+mod outdoor;
 mod postfx;
 mod gpu_profile;
 mod hdr;
@@ -416,6 +417,7 @@ pub struct GpuRenderer {
     // Startup scenes can draw before the original final-blit assets exist.
     startup_scene: Option<wgpu::TextureView>,
     scene_encode: linear_scene::Encode,
+    outdoor: Option<outdoor::Resolve>,
     /// `PostFX`'s main render target, which the video screens sample (`main_target.rs`).
     main_target: main_target::MainTarget,
     surface: wgpu::Surface<'static>,
@@ -830,6 +832,7 @@ impl GpuRenderer {
             final_pass: None,
             startup_scene: None,
             scene_encode: linear_scene::Encode::new(&device, config.format),
+            outdoor: None,
             main_target,
             stereo_objects_active: false,
             pip_composite,
@@ -1339,6 +1342,10 @@ impl GpuRenderer {
         let pip_targets = if pip_eye.is_some() { self.pip_targets.take() } else { None };
         let passes: Vec<(Option<stereoscopy::Eye>, bool)> =
             pip_eye.map(|eye| (Some(eye), true)).into_iter().chain(eyes.into_iter().map(|eye| (eye, false))).collect();
+        let outdoor_view = !stereo && pip_layout.is_none() && scene.final_blit.is_some()
+            && scene.movie.is_none() && map_view.is_some_and(|map| map.outdoors());
+        outdoor::Resolve::begin(&mut self.outdoor, &self.device, &self.depth_sample, outdoor_view);
+        let subpixel = self.outdoor.as_ref().and_then(outdoor::Resolve::correction);
         // The objects' uniforms hold an eye's clips rather than their own until a pass writes
         // their own back.
         let mut objects_corrected = self.stereo_objects_active;
@@ -1375,18 +1382,23 @@ impl GpuRenderer {
             depth,
             threads: self.map_threads,
         };
-        self.marker_ui.set_eye(&self.queue,eye.as_ref());
-        self.visual_indicators.set_eye(&self.queue,eye.as_ref());
-        self.particles.set_eye(&self.queue,eye.as_ref());
+        // Only world-space draws consume this correction. UI, stereo composition
+        // and the camera used for culling and reprojection stay centred.
+        let vertex_eye = eye.as_ref().or(subpixel.as_ref());
+        self.marker_ui.set_eye(&self.queue,vertex_eye);
+        self.visual_indicators.set_eye(&self.queue,vertex_eye);
+        self.particles.set_eye(&self.queue,vertex_eye);
         self.crowd.set_eye(&self.queue,eye.as_ref());
-        if eye.is_some() || objects_corrected {
+        if vertex_eye.is_some() || objects_corrected {
             for object in scene.objects.iter().chain(&scene.held_phone) {
                 let central=*object.central_clip.lock().map_err(|_| "object projection lock")?;
-                let clip=eye.as_ref().map_or(central,|e|e.transform(central));
+                // Skinned objects bypass accumulation, so keep their native projection.
+                let projection = if object.character.is_some() { eye.as_ref() } else { vertex_eye };
+                let clip=projection.map_or(central,|e|e.transform(central));
                 let bytes:Vec<_>=clip.into_iter().flat_map(f32::to_ne_bytes).collect();
                 self.character_uploads.write(&object.uniform,0,&bytes);
             }
-            objects_corrected = eye.is_some();
+            objects_corrected = vertex_eye.is_some();
         }
         // The corner's pass keeps out of the GPU profile, which times the frame's main view.
         let profile = if pip_pass { self.gpu_profile.take() } else { None };
@@ -1517,7 +1529,14 @@ impl GpuRenderer {
             // The fourth lane of camera_axes[2] is padding. Gate both reflection
             // sources per view without changing Vanilla's lighting uniforms.
             let main_view = if reflection_map.is_some() { 1_f32 } else { 0_f32 };
+            // The other two camera-axis padding lanes keep material shadow
+            // fades in sync with the caster and select full-view fog.
+            let quality = skate2_core::ui::graphics::active();
+            let replace_fog = reflection_map.is_some() && scene.movie.is_none() && !quality.original_fog();
+            globals[428..432].copy_from_slice(&quality.distance().to_ne_bytes());
+            globals[444..448].copy_from_slice(&f32::from(replace_fog).to_ne_bytes());
             globals[460..464].copy_from_slice(&main_view.to_ne_bytes());
+            if let Some(state) = &self.outdoor { state.shift_map(&mut globals); }
             self.queue.write_buffer(&self.camera, 0, &globals);
             if reflection_map.is_some() && probes {
                 self.reflections.probe.upload_lamps(&self.queue, &globals);
@@ -1858,8 +1877,15 @@ impl GpuRenderer {
             } else {
                 pass.release_weather();
             }
-            self.scene_encode.record(&self.device, &mut encoder, pass.scene_view(!postfx),
-                pass.scene_view(postfx), linear_scene::Output::Lens, dynamic);
+            let outdoor_resolved = if let (Some(state), Some(map)) = (&mut self.outdoor, reflection_map) {
+                state.record(&self.device, &mut encoder, map, &self.shadows,
+                    pass.scene_view(!postfx), pass.scene_view(postfx),
+                    &self.depth_sample, &self.stencil_sample, postfx)
+            } else { false };
+            if !outdoor_resolved {
+                self.scene_encode.record(&self.device, &mut encoder, pass.scene_view(!postfx),
+                    pass.scene_view(postfx), linear_scene::Output::Lens, dynamic);
+            }
             if let Some((assets,frame))=scene.postfx.as_ref().filter(|_| settings.postfx) {
                 self.final_pass.as_mut().expect("initialized final pass").record_postfx(&self.device,&self.queue,&mut encoder,assets,frame,scene.deck_ao.as_ref(),eye,self.lighting_preview.get())?;
             } else if let (Some((assets,frame)),Some(deck_ao),None)=(scene.postfx.as_ref(),scene.deck_ao.as_ref(),eye) {
@@ -1901,7 +1927,7 @@ impl GpuRenderer {
                 && !settings.postfx && crate::weather::hour().is_some() {
                 let clip = CameraRelativeClip::new(&map.view_clip(eye), map.camera()).clip_from_camera;
                 let projection = final_pass::contact_projection(clip);
-                if crate::weather::visible() && let Some(hour) = crate::weather::hour() {
+                if reflection_map.is_none() && crate::weather::visible() && let Some(hour) = crate::weather::hour() {
                     sun_screen = final_pass::project_sun(clip, hour);
                 }
                 if projection[0] > 0. { parameters.brightness /= final_pass::UNGRADED_LIFT; }
