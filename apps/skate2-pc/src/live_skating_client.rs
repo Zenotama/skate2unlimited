@@ -2538,10 +2538,12 @@ impl LiveSkatingClient {
                             if tick % 60 == 0 { eprintln!("Advanced Graphics: {:?}", options.graphics); }
                             if tick >= 1260 { 0x0010 } else { 0 }
                         }
-                        Page::Unlimited if hdr && row == Some(Row::WeatherSettings) => 0x1000,
+                        Page::Unlimited if hdr && row == Some(Row::GraphicsSettings) => 0x1000,
                         Page::Unlimited if hdr => 0x0002,
-                        Page::Weather if hdr && row == Some(Row::HdrCalibration) => 0x1000,
-                        Page::Weather if hdr => 0x0001,
+                        Page::Graphics if hdr && row == Some(Row::GraphicsGroup(Group::Output)) => 0x1000,
+                        Page::Graphics if hdr => 0x0001,
+                        Page::GraphicsGroup(_) if hdr && row == Some(Row::HdrCalibration) => 0x1000,
+                        Page::GraphicsGroup(_) if hdr => 0x0001,
                         Page::Hdr if hdr && options.selected == 0 => 0x0002,
                         Page::Hdr if hdr && !self.options_page_adjusted => {
                             self.options_page_adjusted = true;

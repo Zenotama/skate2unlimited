@@ -1,11 +1,22 @@
-# Vanilla and Dynamic lighting on Windows HDR displays
+# Vanilla and Remastered lighting on Windows HDR displays
 
 Unlimited presentation enhancement, independent of the original console reference.
 
 ## Advanced Graphics
 
-**Unlimited Settings → Advanced Graphics** contains the shared Vanilla and
-Dynamic quality controls. Use left and right to cycle a value or X to reset
+**Unlimited Settings → Lighting Settings** selects Vanilla or Remastered.
+Remastered is the lighting system previously called Dynamic in these notes.
+Time chooses a whole hour. Static Timecycle holds it and Dynamic Timecycle
+starts there at the selected Timescale. PC Clock follows the computer's time
+during a Dynamic cycle. Static still uses the selected hour. Existing clock
+files keep their running cycle until Static is selected.
+
+**Unlimited Settings → Advanced Graphics** is the first entry and requires
+Remastered. Vanilla uses fixed defaults and authored fog. Restart after
+switching modes to fully change startup resources such as texture filtering,
+shadow maps and shader formats. Saved Remastered preferences survive the switch.
+
+Use left and right to cycle a value or X to reset
 the page. The game saves to `skate2-graphics.txt` under the save root.
 World Detail and Atmosphere apply in the running game. Tile changes
 complete with the next background city build. Shadows & Occlusion,
@@ -114,11 +125,12 @@ bypass this pass. The next main view starts fresh.
 ### Sky, bloom and lens detail
 
 The legacy PostFX switch and the SkateLighting preset pages belong to
-Vanilla. Dynamic hides them, including in PC Clock mode. The choice survives
+Vanilla. Display Settings lists PostFX first and shows a Vanilla-only notice
+when Remastered is active. The choice survives
 a mode change. A paused map checks the active clock before binding alternate
 sky textures. Scripted effects can still require a cinematic pass. That pass
 discards cached Vanilla presets and any pending preset LUT blend in Dynamic.
-HDR calibration and the shared Advanced Graphics controls stay available.
+HDR output retains its calibration in either mode.
 
 Linear Skies decodes the native gamma-2 gradient and solar colours per
 texel before interpolation in and between mip levels. Longitude wraps,
@@ -226,8 +238,8 @@ texture collections first. The PC presentation and texture owners extend
 the original selection independently. Extended, Far and Ultra add at most
 4/8/14 presentation and 6/10/16 texture collections within 400/600/900 m
 search boxes. Each list has a ceiling of 32 or 64 for Skate 3 records.
-The search favours tiles ahead of the camera. A 100 m focus grid and
-eight headings with turn hysteresis limit small camera-induced changes.
+The search orders extra tiles by horizontal distance on a 100 m focus
+grid. Rotating the camera leaves residency unchanged.
 Merged worlds retain their original membership. Skate 1 uses its separate
 200 m grid with a low ring to 600 or 800 m. Far and Ultra can promote
 three or six matching low tiles to original high assets. Stock sky and
@@ -235,7 +247,10 @@ distant proxy geometry stay available outside the detailed areas.
 
 The remaining proxy surfaces have no separate glass mask or lightmap.
 The extended tiers add filtered facade shading. Dynamic adds night
-windows on distant vertical proxy faces at all tiers. This is a procedural material approximation.
+windows on distant vertical proxy faces at all tiers. Filtered occupied
+area approaches the mean at subpixel scales. Diagonal walls blend world
+projections. This procedural approximation cannot match each individual
+window in the authored building when the streaming level changes.
 It cannot restore missing silhouettes, individual street objects or
 architectural interiors. Larger visual sets cost memory and can take
 longer to arrive after travel. The simulation focus remains unchanged.
@@ -595,9 +610,9 @@ game runs. The full workspace suite was not run.
 
 ## Selecting an output
 
-Enable HDR on the Windows display, then open **Unlimited Settings → Lighting
-Settings → HDR Calibration**. The same calibration applies to Vanilla and
-Dynamic, independent of time of day or PostFX. Use left and right to change
+Enable HDR on the Windows display, select Remastered and open **Unlimited
+Settings → Advanced Graphics → HDR & Capture → HDR Calibration**. The same
+calibration applies to Vanilla and Remastered, independent of time or PostFX. Use left and right to change
 a row and X to reset the page. Changes apply immediately and persist in
 `skate2-hdr.txt` under the save root.
 
@@ -885,3 +900,19 @@ Higher render scales multiply that cost by the square of the scale.
 - Physical panel luminance, alternate GPUs, monitor hot-plug during play and
   replay video export remain unverified. The broader workspace test and
   Clippy suites were not run.
+
+### Remastered controls and skyline checks
+
+At Top of the E with 4x MSAA, use yaw 0.05 and -0.40 at
+971.1687,185.5844,-894.0562. The second angle puts the skyline behind
+the local skater. Compare frames after the spawn fade. The local skater
+takes the opaque pass for the upper ten percent of a ghost fade outside
+replays. Normal spawn and stronger intentional transparency remain visible.
+The 3840 by 2160 captures showed dim window groups and an opaque skater.
+A multi-angle run returned to the starting heading over 790 ticks.
+
+The front-end exercise wrapped 23:00 to midnight, changed Static to
+Dynamic, changed 6x to 12x and returned to Static. It persisted 4 0 4 static.
+Changing availability rebuilds the selector clips, including the Timescale
+subtitle. The HDR path reached paper white and changed 180 to 190 in the
+scratch save. Advanced Graphics remained locked on the Vanilla menu.

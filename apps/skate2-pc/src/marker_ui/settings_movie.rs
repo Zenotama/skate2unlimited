@@ -225,7 +225,7 @@ impl SettingsMovie {
         // visible APT selector clips. A new window needs a fresh highlight.
         let window = |s: &Snapshot| {
             let count = s.rows().len();
-            if matches!(s.page, Page::GraphicsGroup(_) | Page::Gore) {
+            if matches!(s.page, Page::GraphicsGroup(_) | Page::Gore | Page::Display) {
                 selector_window(count, s.selected)
             } else {
                 0..count
@@ -248,12 +248,10 @@ impl SettingsMovie {
         };
         let knob = on_knob(&state);
         let was_knob = previous.page == state.page && on_knob(previous);
-        let on_postfx_row = |snapshot: &Snapshot| {
-            snapshot.page == Page::Weather
-                && matches!(snapshot.rows().get(snapshot.selected), Some(Row::PostFxMenu | Row::HdrCalibration))
-        };
+        let selected_row = |snapshot: &Snapshot| snapshot.rows().get(snapshot.selected).copied();
+        let selected_item = selected_row(&state);
         if moved || previous.page != state.page || knob != was_knob
-            || on_postfx_row(&state) != on_postfx_row(previous)
+            || selected_item != selected_row(previous) || previous.clock != state.clock
         {
             if moved || previous.page != state.page {
                 let title = state.title();
@@ -264,7 +262,11 @@ impl SettingsMovie {
                 letterbox.set_title(&title)?;
             }
             // GetButtonHelpTextA 0x82644128 names A only over `option` rows.
-            let help: &[(&str, &str)] = if let Page::GraphicsGroup(group) = state.page {
+            let help: &[(&str, &str)] = if selected_item.is_some_and(|row| state.disabled_reason(row).is_some()) {
+                &[("B", "ID_COMMON_BACK")]
+            } else if selected_item == Some(Row::HdrCalibration) {
+                &[("B", "ID_COMMON_BACK"), ("A", "ID_COMMON_SELECT")]
+            } else if let Page::GraphicsGroup(group) = state.page {
                 if group.live() {
                     &[("B", "ID_COMMON_BACK"), ("X", "#Reset Page (Live)")]
                 } else {
@@ -272,8 +274,7 @@ impl SettingsMovie {
                 }
             } else if matches!(state.page, Page::Lighting(_) | Page::Hdr) {
                 &[("B", "ID_COMMON_BACK"), ("X", "#Reset Page")]
-            } else if on_postfx_row(&state) || (state.page != Page::Display
-                && rows.first().is_some_and(|row| row.kind == "option"))
+            } else if selected_item.is_some_and(|row| row.kind() == "option")
             {
                 &[("B", "ID_COMMON_BACK"), ("A", "ID_COMMON_SELECT")]
             } else if knob {
@@ -293,8 +294,11 @@ impl SettingsMovie {
                 0xffff_ffec,
             )?;
         }
-        // PC port: a Physics Settings or Lighting Settings value can add or take away a row.
-        if moved || previous.page != state.page || previous.rows() != state.rows() {
+        // Static and PC Clock can change a selector into a read-only option
+        // without changing its row ID. The option clip has no subtitle.
+        let availability_changed = previous.clock != state.clock && state.rows().iter().any(|&row|
+            previous.disabled_reason(row) != state.disabled_reason(row));
+        if moved || previous.page != state.page || previous.rows() != state.rows() || availability_changed {
             // options.CreateOptions0008e5..ab1: first position is dummy0;
             // subsequent y = previous.y + previous.GetHeight(), no CAC gap.
             let mut matrix = child(&mut self.root, "dummy0")?.entry.matrix;
@@ -426,9 +430,8 @@ fn options_row(assets: &Assets, state: &Snapshot, row: Row) -> RenderResult<Edit
     let title = row.title();
     let title = if title.starts_with("ID_") { assets.localize(title)? } else { title.into() };
     // Read-only rows carry no selector arrows or A prompt.
-    if row==Row::Weather || (row==Row::PostFx && state.clock.dynamic()) {
-        let value=if row==Row::Weather {"Vanilla".to_owned()} else {assets.localize("ID_COMMON_OFF")?};
-        return Ok(EditSkaterRow {kind:"option".into(),title:format!("{title}   {value}"),..Default::default()});
+    if let Some(reason) = state.disabled_reason(row) {
+        return Ok(EditSkaterRow {kind:"option".into(),title:format!("{title}   ({reason})"),..Default::default()});
     }
     // PC port: a stick page's rows: the multiplier as its value, a deadzone as
     // its percent after its title and as its knob along the morph line, whose
@@ -472,6 +475,8 @@ fn options_row(assets: &Assets, state: &Snapshot, row: Row) -> RenderResult<Edit
         (String::from_utf16_lossy(&percent), value)
     } else if row == Row::ResolutionScale {
         (format!("{}%", state.values.resolution_scale), 0)
+    } else if row == Row::Timecycle {
+        (state.clock.cycle().to_owned(), 0)
     } else if row == Row::Timescale {
         (state.clock.timescale().to_owned(), 0)
     } else if row == Row::ClockHour {
@@ -685,12 +690,8 @@ mod tests {
                 state.selected = 0;
                 movie.update(&assets, state, main.as_mut()).unwrap();
                 tick(&mut movie, &mut main, &assets, 90);
-                // Display Settings starts higher by its Brightness knob's gap under Fullscreen, by
-                // the 45 its knob reaches past seven selector rows (`LONGEST_LIST`) at the bottom.
-                assert_eq!(
-                    child(&mut movie.root, "mItem1").unwrap().entry.matrix.ty,
-                    anchor.ty - MORPH_UNDER_SELECTOR_GAP - 45. + 58.
-                );
+                // Only seven selectors are visible until scrolling reveals Brightness.
+                assert_eq!(child(&mut movie.root, "mItem1").unwrap().entry.matrix.ty, anchor.ty + 58.);
                 for selected in [0, 1, 0] {
                     state.selected = selected;
                     movie.update(&assets, state, main.as_mut()).unwrap();
@@ -709,7 +710,7 @@ mod tests {
                     .playback
                     .timeline()
                     .frame();
-                state.values.fisheye = !state.values.fisheye;
+                state.values.postfx = !state.values.postfx;
                 movie.update(&assets, state, main.as_mut()).unwrap();
                 assert_eq!(
                     movie
@@ -731,7 +732,7 @@ mod tests {
                 assert_eq!(
                     String::from_utf16(units).unwrap(),
                     assets
-                        .localize(if state.values.fisheye {
+                        .localize(if state.values.postfx {
                             "ID_COMMON_ON"
                         } else {
                             "ID_COMMON_OFF"
@@ -767,13 +768,13 @@ mod tests {
                 ] {
                     state.values.frame_rate_cap = frame_rate_cap;
                     movie.update(&assets, state, main.as_mut()).unwrap();
-                    selector_value(&mut movie, &assets, "mItem1", label);
+                    selector_value(&mut movie, &assets, "mItem2", label);
                 }
                 // So does every Resolution Scale.
                 for scale in skate2_core::ui::options::RESOLUTION_SCALES.step_by(10) {
                     state.values.resolution_scale = scale;
                     movie.update(&assets, state, main.as_mut()).unwrap();
-                    selector_value(&mut movie, &assets, "mItem3", &format!("{scale}%"));
+                    selector_value(&mut movie, &assets, "mItem4", &format!("{scale}%"));
                 }
                 state.values.resolution_scale = 100;
                 // Render the real retained movie at normal and ultrawide sizes.

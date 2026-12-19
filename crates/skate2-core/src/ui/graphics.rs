@@ -318,9 +318,46 @@ fn apply_live(mut startup: Settings, bits: u32) -> Settings {
     }
     startup
 }
+// Vanilla uses fixed presentation defaults and authored fog. Keep shared
+// HDR output and the display menu (including MSAA) independent of presets.
+fn vanilla() -> Settings {
+    let mut s = Settings([0; ALL.len()]);
+    s.0[Sun as usize] = 1;
+    s.0[Composite as usize] = 1;
+    s.0[Volumetrics as usize] = 4;
+    s
+}
 pub fn active() -> Settings {
     static ACTIVE: OnceLock<Settings> = OnceLock::new();
-    apply_live(*ACTIVE.get_or_init(current), LIVE.load(Ordering::Relaxed))
+    let remastered = super::world_clock::current().dynamic();
+    let startup = *ACTIVE.get_or_init(|| if remastered { current() } else { vanilla() });
+    if remastered {
+        // When switching from Vanilla, publish the saved live controls even
+        // before the first edit on either of the two live pages.
+        let bits = LIVE.load(Ordering::Relaxed);
+        static INITIAL: OnceLock<u32> = OnceLock::new();
+        let bits = if bits == 0 { *INITIAL.get_or_init(|| pack(current())) } else { bits };
+        apply_live(startup, bits)
+    } else {
+        let mut s = vanilla();
+        // Storage, sampler and compiled shader formats must match existing
+        // resources until the renderer is recreated at next launch.
+        for c in [Sun, Street, Textures, Filtering, Mips, Composite, Materials, LinearSkies, BloomQuality] {
+            s.0[c as usize] = startup.0[c as usize];
+        }
+        s
+    }
+}
+
+#[test]
+fn vanilla_uses_original_visibility_and_disables_screen_effects() {
+    let s = vanilla();
+    assert!(s.original_fog());
+    assert_eq!(s.atmosphere(), [0;3]);
+    assert_eq!(s.view_distance(), 1.);
+    assert_eq!(s.temporal_aa(), 0);
+    assert_eq!(s.probe_size(), 0);
+    assert_eq!(s.occlusion(), 0);
 }
 pub fn adjust(c: Control, right: bool, reset: bool) -> io::Result<Settings> {
     let _ = active();

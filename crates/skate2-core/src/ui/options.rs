@@ -207,6 +207,7 @@ pub enum Row {
     WeatherSettings,
     Weather,
     DayCycle,
+    Timecycle,
     ClockHour,
     Timescale,
     RainVolume,
@@ -235,7 +236,7 @@ impl Row {
             | Self::FpsCounter | Self::Fullscreen | Self::Subtitles | Self::CameraAngle | Self::GrindTransparency
             | Self::MiniMap | Self::Hud | Self::OffboardYAxis | Self::Vibration | Self::ShowLobbyChat
             | Self::ShowGhostPlayers | Self::SkateDuringTurnWait | Self::StickMultiplier | Self::PhysicsMode | Self::Difficulty
-            | Self::DayCycle | Self::Timescale | Self::ClockHour | Self::Weather | Self::SnowCover | Self::PuddlePhysics | Self::OnlineSpeed | Self::ShuvBounce | Self::PollingRate
+            | Self::DayCycle | Self::Timecycle | Self::Timescale | Self::ClockHour | Self::Weather | Self::SnowCover | Self::PuddlePhysics | Self::OnlineSpeed | Self::ShuvBounce | Self::PollingRate
             | Self::BackgroundInput | Self::BetaMenuAudio | Self::BetaWorldAudio | Self::Graphics(_) | Self::Hdr(_) | Self::Lighting(_) | Self::Theme(_) | Self::Gore(_) | Self::CityMap(_) => "selector",
         }
     }
@@ -305,8 +306,9 @@ impl Row {
             Self::Difficulty => "Difficulty",
             Self::WeatherSettings => "Lighting Settings",
             Self::Weather => "Weather",
-            Self::DayCycle => "Time of Day",
-            Self::ClockHour => "Start Hour",
+            Self::DayCycle => "Lighting",
+            Self::Timecycle => "Timecycle",
+            Self::ClockHour => "Time",
             Self::Timescale => "Timescale",
             Self::RainVolume => "Rain Volume",
             Self::SnowCover => "Snow Cover",
@@ -358,10 +360,9 @@ const IN_GAME_LINKED: &[Row] = &[
 const PHYSICS_SKATE2: &[Row] = &[Row::PhysicsMode];
 const PHYSICS_SKATE3: &[Row] = &[Row::PhysicsMode, Row::Difficulty, Row::ShuvBounce];
 // Keep Vanilla presets saved while Dynamic owns the sky and grade.
-const VANILLA_LIGHTING: &[Row] = &[Row::DayCycle, Row::Weather, Row::PostFx, Row::HdrCalibration];
-const VANILLA_WITH_PRESETS: &[Row] = &[Row::DayCycle, Row::Weather, Row::PostFxMenu, Row::HdrCalibration];
-const DYNAMIC_LIGHTING: &[Row] = &[Row::DayCycle, Row::Timescale, Row::ClockHour, Row::Weather, Row::HdrCalibration];
-const LOCAL_LIGHTING: &[Row] = &[Row::DayCycle, Row::Timescale, Row::Weather, Row::HdrCalibration];
+const VANILLA_LIGHTING: &[Row] = &[Row::DayCycle, Row::Weather];
+const REMASTERED_LIGHTING: &[Row] =
+    &[Row::DayCycle, Row::ClockHour, Row::Timecycle, Row::Timescale, Row::Weather];
 
 const AUDIO: &[Row] = &[Row::SfxVolume, Row::DialogueVolume, Row::MusicVolume];
 const BETA_AUDIO: &[Row] = &[
@@ -414,7 +415,8 @@ const STICK_SETTINGS: &[Row] = &[Row::LeftStick, Row::RightStick, Row::ResetStic
 const STICK: &[Row] = &[Row::StickMultiplier, Row::StickDeadzone, Row::StickAntiDeadzone];
 /// `FE_SOUND_CAS_SLIDER`, which Edit Skater loops while a morph knob moves (`OnUpdate` 0x82670400).
 const SLIDER_SOUND: &str = "FE_SOUND_CAS_SLIDER";
-const DISPLAY: &[Row] = &[
+const fn display(postfx: Row) -> [Row; 9] { [
+    postfx,
     Row::Fisheye,
     Row::FrameRateCap,
     Row::VSync,
@@ -423,7 +425,9 @@ const DISPLAY: &[Row] = &[
     Row::FpsCounter,
     Row::Fullscreen,
     Row::Brightness,
-];
+] }
+const DISPLAY: [Row;9] = display(Row::PostFx);
+const LIGHTING_DISPLAY: [Row;9] = display(Row::PostFxMenu);
 const POSTFX: &[Row] = &[
     Row::LightingPage(LightingSection::Lighting), Row::LightingPage(LightingSection::Atmosphere),
     Row::LightingPage(LightingSection::Exposure), Row::LightingPage(LightingSection::Bloom),
@@ -499,6 +503,19 @@ pub struct Snapshot {
     pub city_map: crate::skate1_city::settings::Preferences,
 }
 impl Snapshot {
+    pub fn disabled_reason(&self, row: Row) -> Option<&'static str> {
+        match row {
+            Row::Weather => Some("Vanilla"),
+            Row::PostFx | Row::PostFxMenu | Row::LightingPage(_) | Row::Lighting(_)
+                if self.clock.dynamic() => Some("Vanilla Lighting only"),
+            Row::GraphicsSettings | Row::GraphicsGroup(_) | Row::Graphics(_) | Row::HdrCalibration | Row::Hdr(_)
+                if !self.clock.dynamic() => Some("Remastered only"),
+            Row::Timescale if self.clock.fixed() => Some("Static"),
+            Row::ClockHour if self.clock.local() => Some("PC Clock"),
+            _ => None,
+        }
+    }
+
     #[must_use]
     pub fn rows(&self) -> &'static [Row] {
         match self.page {
@@ -513,7 +530,8 @@ impl Snapshot {
                 use super::graphics::Group;
                 static PAGES: std::sync::LazyLock<[Vec<Row>; Group::ALL.len()]> =
                     std::sync::LazyLock::new(|| Group::ALL.map(|g| {
-                        g.controls().iter().copied().map(Row::Graphics).collect()
+                        g.controls().iter().copied().map(Row::Graphics)
+                            .chain((g == Group::Output).then_some(Row::HdrCalibration)).collect()
                     }));
                 &PAGES[group as usize]
             }
@@ -526,8 +544,8 @@ impl Snapshot {
                 static ROWS:std::sync::LazyLock<[Row;15]>=std::sync::LazyLock::new(||crate::gore::ALL.map(Row::Gore));
                 &*ROWS
             }
-            Page::Unlimited if self.city_map_installed => &[Row::ThemeSettings, Row::CityMapSettings, Row::WeatherSettings, Row::GoreSettings, Row::GraphicsSettings],
-            Page::Unlimited => &[Row::ThemeSettings, Row::WeatherSettings, Row::GoreSettings, Row::GraphicsSettings],
+            Page::Unlimited if self.city_map_installed => &[Row::GraphicsSettings, Row::ThemeSettings, Row::CityMapSettings, Row::WeatherSettings, Row::GoreSettings],
+            Page::Unlimited => &[Row::GraphicsSettings, Row::ThemeSettings, Row::WeatherSettings, Row::GoreSettings],
             Page::Options if self.in_game && self.skate3_linked => IN_GAME_LINKED,
             Page::Options if self.in_game => IN_GAME,
             Page::Options if self.skate3_linked => FRONT_END_LINKED,
@@ -543,7 +561,8 @@ impl Snapshot {
             Page::Theme => THEME,
             Page::CityMap => CITY_MAP,
             Page::Control => CONTROL,
-            Page::Display => DISPLAY,
+            Page::Display if self.lighting.is_some() => &LIGHTING_DISPLAY,
+            Page::Display => &DISPLAY,
             Page::PostFx => POSTFX,
             Page::Lighting(section) => lighting_rows(section),
             Page::Online => ONLINE,
@@ -554,9 +573,7 @@ impl Snapshot {
                 PhysicsMode::Skate2 => PHYSICS_SKATE2,
                 PhysicsMode::Skate3 => PHYSICS_SKATE3,
             },
-            Page::Weather if self.clock.dynamic() && self.clock.local() => LOCAL_LIGHTING,
-            Page::Weather if self.clock.dynamic() => DYNAMIC_LIGHTING,
-            Page::Weather if self.lighting.is_some() => VANILLA_WITH_PRESETS,
+            Page::Weather if self.clock.dynamic() => REMASTERED_LIGHTING,
             Page::Weather => VANILLA_LIGHTING,
         }
     }
@@ -935,11 +952,11 @@ impl Controller {
                     let rows = Snapshot { page: Page::Unlimited, ..self.state }.rows();
                     (Page::Unlimited, rows.iter().position(|&entry| entry == row).unwrap_or(0))
                 }
-                Page::Hdr | Page::PostFx => {
-                    let row = if self.state.page == Page::Hdr { Row::HdrCalibration } else { Row::PostFxMenu };
-                    let rows = Snapshot { page: Page::Weather, ..self.state }.rows();
-                    (Page::Weather, rows.iter().position(|&r| r == row).unwrap_or(0))
+                Page::Hdr => {
+                    let output = super::graphics::Group::Output;
+                    (Page::GraphicsGroup(output), output.controls().len())
                 }
+                Page::PostFx => (Page::Display, 0),
                 Page::Lighting(section) => (Page::PostFx, crate::skate_lighting::Section::ALL.iter().position(|&page| page == section).unwrap_or(0)),
                 Page::Unlimited | Page::Physics => {
                     let row = if self.state.page == Page::Unlimited { Row::UnlimitedSettings } else { Row::PhysicsSettings };
@@ -975,10 +992,7 @@ impl Controller {
             self.update_knob(row, input);
             return Action::None;
         }
-        if row==Row::Weather || (self.state.clock.dynamic() && matches!(row,
-            Row::PostFx | Row::PostFxMenu | Row::LightingPage(_) | Row::Lighting(_))) {
-            return Action::None;
-        }
+        if self.state.disabled_reason(row).is_some() { return Action::None; }
         if input.select && row.kind() == "option" {
             // OnMenuSelect: core_a_button, then the category's screen.
             self.sounds.push("FE_SOUND_CORE_A_BUTTON");
@@ -1012,11 +1026,11 @@ impl Controller {
             self.state.selected = 0;
             return Action::None;
         }
-        if matches!(row, Row::DayCycle | Row::Timescale | Row::ClockHour) {
+        if matches!(row, Row::DayCycle | Row::Timecycle | Row::Timescale | Row::ClockHour) {
             if input.left != input.right || input.select {
                 use super::world_clock::Change;
                 let change=match row {
-                    Row::ClockHour=>Change::Hour, Row::Timescale=>Change::Timescale, _=>Change::Mode,
+                    Row::Timecycle=>Change::Cycle, Row::ClockHour=>Change::Hour, Row::Timescale=>Change::Timescale, _=>Change::Mode,
                 };
                 match super::world_clock::adjust(change, !input.left) {
                     Ok(value) => {
@@ -1443,17 +1457,13 @@ mod tests {
         }
         assert_eq!(menu.update(press(|i| i.select = true), &mut settings), Action::None);
         assert_eq!(menu.snapshot().page, Page::Display);
-        assert_eq!(menu.snapshot().rows()[0],Row::Fisheye);
-        assert!(!menu.snapshot().rows().contains(&Row::PostFx));
-        menu.state.page=Page::Weather;
         menu.state.lighting=None;
         menu.state.clock=Default::default();
-        menu.state.selected=2;
-        assert_eq!(menu.snapshot().rows()[2],Row::PostFx);
+        assert_eq!(menu.snapshot().rows()[0],Row::PostFx);
+        assert!(menu.snapshot().disabled_reason(Row::GraphicsSettings).is_some());
         menu.update(press(|i| i.left = true), &mut settings);
         assert_eq!(menu.snapshot().values, PcDisplaySettings { postfx: false, ..PcDisplaySettings::default() });
-        menu.state.page=Page::Display;
-        menu.state.selected=0;
+        menu.update(press(|i| i.down = true), &mut settings);
         menu.update(press(|i| i.right = true), &mut settings);
         assert_eq!(
             menu.snapshot().values,

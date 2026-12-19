@@ -6,10 +6,10 @@ const SCALES: [(usize,&str,f32);5] = [
     (3,"6x",6.), (4,"12x",12.), (5,"24x",24.), (6,"60x",60.), (1,"PC Clock",0.)
 ];
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Settings { dynamic: bool, scale: usize, hour: u8 }
+pub struct Settings { dynamic: bool, fixed: bool, scale: usize, hour: u8 }
 
 #[derive(Clone, Copy)]
-pub enum Change { Mode, Timescale, Hour }
+pub enum Change { Mode, Cycle, Timescale, Hour }
 
 impl Settings {
     fn decode(raw:&str)->Self {
@@ -17,23 +17,29 @@ impl Settings {
         let code=parts.next().and_then(|v|v.parse::<usize>().ok()).unwrap_or(0);
         let hour=parts.next().and_then(|v|v.parse().ok()).filter(|&i|i<24).unwrap_or(12);
         let dynamic=(1..=6).contains(&code);
-        let saved=if dynamic {code} else {parts.next().and_then(|v|v.parse().ok()).unwrap_or(3)};
+        let retained=parts.next().and_then(|v|v.parse().ok()).unwrap_or(3);
+        let saved=if dynamic {code} else {retained};
+        // Old two/three-column files always ran the selected timescale.
+        let fixed=parts.next()==Some("static");
         let scale=SCALES.iter().position(|s|s.0==saved).unwrap_or(0);
-        Self{dynamic,scale,hour}
+        Self{dynamic,fixed,scale,hour}
     }
     fn encode(self)->String {
         let code=SCALES[self.scale].0;
-        format!("{} {} {}\n",if self.dynamic{code}else{0},self.hour,code)
+        format!("{} {} {}{}\n",if self.dynamic{code}else{0},self.hour,code,if self.fixed{" static"}else{""})
     }
     pub const fn dynamic(self)->bool { self.dynamic }
-    pub const fn local(self)->bool { SCALES[self.scale].0==1 }
-    pub fn label(self)->&'static str { if self.dynamic {"Dynamic"} else {"Vanilla"} }
+    pub const fn local(self)->bool { !self.fixed && SCALES[self.scale].0==1 }
+    pub const fn fixed(self)->bool { self.fixed }
+    pub const fn cycle(self)->&'static str { if self.fixed {"Static"} else {"Dynamic"} }
+    pub fn label(self)->&'static str { if self.dynamic {"Remastered"} else {"Vanilla"} }
     pub fn timescale(self)->&'static str { SCALES[self.scale].1 }
     pub fn start(self)->String { format!("{:02}:00",self.hour) }
     fn step(mut self,change:Change,forward:bool)->Self {
         match change {
             Change::Mode=>self.dynamic=!self.dynamic,
-            Change::Timescale if self.dynamic=>{
+            Change::Cycle if self.dynamic=>self.fixed=!self.fixed,
+            Change::Timescale if self.dynamic && !self.fixed=>{
                 let count=SCALES.len();
                 self.scale=(self.scale+if forward{1}else{count-1})%count;
             }
@@ -51,6 +57,7 @@ fn path() -> PathBuf {
 struct Clock { settings:Settings, start:Instant, offset:f32 }
 impl Clock {
     fn scaled_hour(&self)->f32 {
+        if self.settings.fixed {return f32::from(self.settings.hour);}
         (self.offset+self.start.elapsed().as_secs_f32()*SCALES[self.settings.scale].2/3600.).rem_euclid(24.)
     }
 }
@@ -65,6 +72,7 @@ pub fn current()->Settings {clock().read().unwrap().settings}
 pub fn adjust(change:Change,forward:bool)->io::Result<Settings> {
     let mut lock=clock().write().unwrap();
     let next=lock.settings.step(change,forward);
+    if next==lock.settings {return Ok(next);}
     let file=path();
     std::fs::create_dir_all(file.parent().unwrap())?;
     std::fs::write(file,next.encode())?;
@@ -87,7 +95,7 @@ pub fn hour(local:impl FnOnce()->[u16;6])->Option<f32>{
 #[test]
 fn scale_selection_and_upgrade() {
     let mut s=Settings::decode("2 22");
-    assert_eq!((s.label(),s.start()),("Dynamic","22:00".to_owned()));
+    assert_eq!((s.label(),s.start()),("Remastered","22:00".to_owned()));
     for name in ["6x","12x","24x","60x","PC Clock"] {
         assert_eq!(s.timescale(),name);
         let off=s.step(Change::Mode,true);
@@ -98,6 +106,18 @@ fn scale_selection_and_upgrade() {
     assert_eq!(s.timescale(),"6x");
     assert!(!Settings::decode("0 15").dynamic());
     assert!(Settings::decode("1 13").local());
+}
+
+#[test]
+fn static_time_ignores_wall_clock_and_preserves_speed() {
+    let s=Settings::decode("1 23").step(Change::Cycle,true).step(Change::Hour,true);
+    assert_eq!((s.start(),s.cycle()),("00:00".to_owned(),"Static"));
+    assert!(!s.local());
+    assert_eq!(Settings::decode(&s.encode()),s);
+    assert_eq!(Clock{settings:s,start:Instant::now(),offset:8.}.scaled_hour(),0.);
+    assert!(s.step(Change::Cycle,false).local());
+    let off=s.step(Change::Mode,false);
+    assert_eq!(Settings::decode(&off.encode()).step(Change::Mode,true),s);
 }
 
 // The PC renderer supplies the same local-time sample used by its sun.
