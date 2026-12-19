@@ -660,10 +660,16 @@ fn diagnostic_press(tick: u64) -> Option<u16> {
 /// or 4 samples), as the Display Settings row changes it.
 fn diagnostic_display(mut values: skate2_formats::skater_profile::PcDisplaySettings, frame: u64) -> skate2_formats::skater_profile::PcDisplaySettings {
     use skate2_formats::skater_profile::Msaa;
-    static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static FORCE_POSTFX: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
     static SCHEDULE: std::sync::OnceLock<Vec<(u64, Msaa)>> = std::sync::OnceLock::new();
-    if *OFF.get_or_init(|| std::env::var_os("SKATE2_DIAGNOSTIC_POSTFX_OFF").is_some()) {
-        values.postfx = false;
+    if let Some(enabled) = *FORCE_POSTFX.get_or_init(|| {
+        if std::env::var_os("SKATE2_DIAGNOSTIC_POSTFX_OFF").is_some() {
+            Some(false)
+        } else {
+            std::env::var_os("SKATE2_DIAGNOSTIC_POSTFX_ON").map(|_| true)
+        }
+    }) {
+        values.postfx = enabled;
     }
     let schedule = SCHEDULE.get_or_init(|| {
         std::env::var("SKATE2_DIAGNOSTIC_MSAA").unwrap_or_default().split(';').filter_map(|entry| {
@@ -5148,6 +5154,7 @@ impl RenderWindowClient for LiveSkatingWindow {
         scene: &mut GpuScene,
         _now: Instant,
     ) -> RenderResult<()> {
+        self.view.follow_graphics(renderer, scene);
         scene.tick_due = None;
         scene.unchanged = false;
         // AppMan::RenderLoop 0x82989fc0: the time since the previous frame, at most

@@ -88,6 +88,7 @@ pub(crate) fn run() -> RenderResult<()> {
 }
 
 pub(crate) struct Inspection {
+    graphics_generation: u64,
     scene: Option<PresentationScene>,
     world_probes: crate::render_irradiance::WorldProbes,
     /// The resident arenas' emitter waypoint blocks, kept while a map build holds the scene.
@@ -321,6 +322,7 @@ impl Inspection {
             location_vaults: None,
             environment_resources: None,
             mesh_cache: BTreeMap::new(),
+            graphics_generation: 0,
             texture_cache: BTreeMap::new(),
             material_cache: BTreeMap::new(),
             diagnostic_pipelines: BTreeMap::new(),
@@ -520,7 +522,7 @@ impl Inspection {
     ) -> RenderResult<()> {
         self.city_focus = Some(position);
         if self.pending_gpu.is_some() {
-            return self.poll_map_build(scene);
+            return self.poll_map_build(scene, false);
         }
         // PC weather picked over a map built without the rain's world model, or Vanilla over one
         // built with it: the same draws build again in the background, as a streaming change
@@ -553,9 +555,14 @@ impl Inspection {
         self.spawn_map_build(renderer, queue, techniques)
     }
     /// The pending map build's draw list in place of the current one once it is done.
-    fn poll_map_build(&mut self, scene: &mut GpuScene) -> RenderResult<()> {
+    fn poll_map_build(&mut self, scene: &mut GpuScene, wait: bool) -> RenderResult<()> {
         let Some(pending) = &self.pending_gpu else { return Ok(()) };
-        match pending.try_recv() {
+        let ready = if wait {
+            pending.recv().map_err(|_| std::sync::mpsc::TryRecvError::Disconnected)
+        } else {
+            pending.try_recv()
+        };
+        match ready {
             Ok(result) => {
                 self.pending_gpu = None;
                 let (build, replacement) = result?;
@@ -586,14 +593,33 @@ impl Inspection {
     /// built for the old count no longer draws; the same draws build again in the background, as
     /// a weather change's do, without the diagnostic pipelines kept for the old count.
     fn follow_sample_count(&mut self, renderer: &GpuRenderer, scene: &mut GpuScene) -> RenderResult<()> {
+        // Only a profile change invalidates the entire scene. Keep the last
+        // presentation visible while the worker returns any outstanding job
+        // and rebuilds the material bindings for the new shadow targets.
+        let stale = |scene: &GpuScene| scene.map.as_ref()
+            .is_some_and(|map| map.graphics_generation != renderer.graphics_generation);
         if self.pending_gpu.is_some() {
-            return self.poll_map_build(scene);
+            if !stale(scene) {
+                return self.poll_map_build(scene, false);
+            }
+            self.poll_map_build(scene, true)?;
         }
-        if self.scene.is_some() && scene.map.as_ref().is_some_and(|map| map.sample_count != renderer.sample_count()) {
+        let lighting_changed = stale(scene);
+        if lighting_changed && let Some(stream) = self.streaming.as_mut()
+            && let Some((queue, techniques)) = stream.receive(&mut self.scene, &mut self.textures, true)?
+        {
+            self.spawn_map_build(renderer, queue, techniques)?;
+            return self.poll_map_build(scene, true);
+        }
+        let msaa_changed = scene.map.as_ref().is_some_and(|map| map.sample_count != renderer.sample_count());
+        if self.scene.is_some() && (lighting_changed || msaa_changed) {
             self.diagnostic_pipelines.clear();
             let queue = std::mem::take(&mut self.queue);
             let techniques = std::mem::take(&mut self.diagnostic_techniques);
-            return self.spawn_map_build(renderer, queue, techniques);
+            self.spawn_map_build(renderer, queue, techniques)?;
+            if lighting_changed {
+                self.poll_map_build(scene, true)?;
+            }
         }
         Ok(())
     }
@@ -615,6 +641,7 @@ impl Inspection {
                             CityJob::Retire(old) => drop(old),
                             CityJob::Build(job) => {
                                 let (mut build, gpu, reply) = *job;
+                                gpu.profile.bind();
                                 let result = build.build(&gpu)
                                     .map(|map| (build, map))
                                     .map_err(|error| error.to_string());
@@ -1768,6 +1795,18 @@ impl Inspection {
         queue: NativeRenderQueue,
         diagnostic_techniques: DiagnosticTechniques,
     ) -> RenderResult<MapBuild> {
+        // A completed old job can return its caches after the switch.
+        // Invalidate at dispatch, including for streaming and retained views.
+        if self.graphics_generation != renderer.graphics_generation {
+            self.graphics_generation = renderer.graphics_generation;
+            self.environment_resources = None;
+            self.material_cache.clear();
+            self.diagnostic_pipelines.clear();
+            let uploader = renderer.texture_uploader();
+            for texture in self.texture_cache.values_mut() {
+                uploader.rebind_diffuse(texture);
+            }
+        }
         let proxy_textures = self
             .proxy_textures
             .iter()
@@ -2251,6 +2290,7 @@ impl MapBuild {
                 envattributes2: self.environment.exposure(),
             }),
         );
+        map.graphics_generation = renderer.graphics_generation;
         map.set_view(self.clip, self.view_position, self.frame);
         map.rain_location = scene.location_name.clone();
         map.rain_gathered = gather_rain;

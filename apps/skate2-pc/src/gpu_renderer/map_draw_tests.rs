@@ -509,6 +509,8 @@ fn ported_effects_validate_and_draw_on_an_available_adapter() {
     let (texture_layout, sampler) = create_texture_bindings(&device);
     let pipelines = Arc::new(MapPipelines::new(&device, format, 1, &texture_layout));
     let builder = GpuResourceBuilder {
+        profile: skate2_core::ui::graphics::Profile::selected(),
+        graphics_generation: 0,
         mesh_arena: Arc::new(std::sync::Mutex::new(Default::default())),
         device: Arc::clone(&device),
         queue: Arc::clone(&queue),

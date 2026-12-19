@@ -269,6 +269,14 @@ pub fn run_with_options(
     let failure = Arc::new(std::sync::Mutex::new(None::<String>));
     let event_failure = Arc::clone(&failure);
     let mut presented = 0_u64;
+    // Exercise the real menu transition at fixed presentation boundaries.
+    // Only available to scripted runs with an explicit scratch save root.
+    let mut lighting_changes = std::collections::BTreeSet::<u64>::new();
+    if std::env::var_os("SKATE2_SAVE_ROOT").is_some()
+        && let Ok(frames) = std::env::var("SKATE2_DIAGNOSTIC_LIGHTING_SWITCHES")
+    {
+        lighting_changes.extend(frames.split(';').filter_map(|s| s.trim().parse::<u64>().ok()));
+    }
     // SKATE2_DIAGNOSTIC_CAPTURE_EVERY: besides the completion capture, one every given number
     // of seconds, written beside it as <capture>_<n>.png.
     let periodic = std::env::var("SKATE2_DIAGNOSTIC_CAPTURE_EVERY")
@@ -359,6 +367,11 @@ pub fn run_with_options(
                         last_redraw = Instant::now();
                         renderer.wait_for_frame_cap();
                         let redraw_start = Instant::now();
+                        if lighting_changes.remove(&presented) {
+                            use skate2_core::ui::world_clock;
+                            world_clock::adjust(world_clock::Change::Mode, true)?;
+                        }
+                        renderer.follow_lighting();
                         client.frame(&renderer, &mut scene, Instant::now())?;
                         if client.exit_requested() {
                             target.exit();

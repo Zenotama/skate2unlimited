@@ -916,3 +916,41 @@ Dynamic, changed 6x to 12x and returned to Static. It persisted 4 0 4 static.
 Changing availability rebuilds the selector clips, including the Timescale
 subtitle. The HDR path reached paper white and changed 180 to 190 in the
 scratch save. Advanced Graphics remained locked on the Vanilla menu.
+
+### Switching graphics profiles during play
+
+Lighting now selects the renderer profile before the next client frame.
+Vanilla uses the same fixed settings on startup and after a switch. It
+retains the display menu, automatic HDR detection and the saved Vanilla
+PostFX preference. Remastered uses the saved Advanced Graphics and HDR
+calibration values. Its normal gameplay pass ignores Vanilla PostFX. A
+scripted cinematic can still request its own effects. Changing lighting
+reloads the resource settings that otherwise apply on restart.
+
+The renderer keeps the device and gameplay session. It replaces the shadow
+targets, reflection history, samplers, dependent material and camera bindings,
+shader pipelines, temporal history and final pass. An upload job carries the
+profile of its renderer. Old city draws cannot be submitted against new
+targets. Retained scenes refresh their caches on the next map build.
+
+For a repeatable switch test use a scratch save root and the live idle demo
+with SKATE2_DIAGNOSTIC_LIGHTING_SWITCHES set to 88;235;385;515. Run once
+from each lighting mode with SKATE2_DIAGNOSTIC_POSTFX_ON set, and again
+with SKATE2_DIAGNOSTIC_POSTFX_OFF instead. Compare the lighting generation
+messages and the saved settings after the run.
+
+The native Waterfront runs completed 725 ticks each, starting from either
+profile and including a PostFX-off run. A fourth test switched on frames
+68, 70, 75, 80, 125 and 235. Across these 18 changes the game stayed in
+HDR, alternating between default display levels and a 210/650-nit custom
+profile. Vanilla returned to 1024/512 shadows, 1x filtering, no local
+probe and authored fog. Remastered returned to 4096/2048 shadows, 16x
+filtering, a 512 probe and high fog. The graphics and calibration files
+were unchanged. A mode change can pause for about a second while the
+renderer waits for the city loader and replaces incompatible bindings.
+Ordinary streaming continues to poll asynchronously.
+
+The front-end Lighting row completed a round trip. Four more switches
+spanned a Waterfront to Top of the E camera flight, including departure
+and arrival. The flight handed control back to the gameplay camera.
+A separate 2x MSAA run completed all 760 ticks and saved the HDR capture.

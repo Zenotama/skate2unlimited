@@ -123,7 +123,7 @@ impl GpuTexture {
         if !skate2_core::ui::graphics::active().linear() {
             return &self.view;
         }
-        self.colour.get_or_init(|| {
+        self.colour[0].get_or_init(|| {
             let texture = self.view.texture();
             texture.create_view(&TextureViewDescriptor {
                 format: Some(texture.format().add_srgb_suffix()),
@@ -154,7 +154,13 @@ impl GpuTexture {
         generator: &Generator,
         prefs: skate2_core::ui::graphics::Settings,
     ) -> &TextureView {
-        self.colour.get_or_init(|| {
+        // Streamed proxies can outlive a lighting change. Never reuse a
+        // generated chain for a profile requesting the native texture.
+        if !prefs.linear() && !prefs.mips() {
+            return &self.view;
+        }
+        let slot = if prefs.mips() { 1 + usize::from(prefs.linear()) } else { 0 };
+        self.colour[slot].get_or_init(|| {
             let tex = self.view.texture();
             let srgb = tex.format().add_srgb_suffix();
             let original = tex.create_view(&TextureViewDescriptor {

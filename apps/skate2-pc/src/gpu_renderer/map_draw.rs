@@ -990,6 +990,7 @@ impl GpuMapBuilder {
             lighting_world: None,
             rain_gathered: false,
             sample_count: self.pipelines.sample_count,
+            graphics_generation: 0,
         }
     }
 }
@@ -1207,6 +1208,7 @@ pub(crate) struct GpuMap {
     pub(crate) rain_gathered: bool,
     /// The main pass's samples its pipelines were made for (PC Anti-Aliasing setting).
     pub(crate) sample_count: u32,
+    pub(crate) graphics_generation: u64,
 }
 
 impl GpuMap {

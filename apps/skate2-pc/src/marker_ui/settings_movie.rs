@@ -270,7 +270,7 @@ impl SettingsMovie {
                 if group.live() {
                     &[("B", "ID_COMMON_BACK"), ("X", "#Reset Page (Live)")]
                 } else {
-                    &[("B", "ID_COMMON_BACK"), ("X", "#Reset Page (Restart to Apply)")]
+                    &[("B", "ID_COMMON_BACK"), ("X", "#Reset Page (Restart or Switch Lighting)")]
                 }
             } else if matches!(state.page, Page::Lighting(_) | Page::Hdr) {
                 &[("B", "ID_COMMON_BACK"), ("X", "#Reset Page")]

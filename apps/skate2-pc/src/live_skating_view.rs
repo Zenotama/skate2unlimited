@@ -34,6 +34,7 @@ mod travel_camera;
 /// the shared dynamic draw list. Vehicles use the existing character palette
 /// implementation and shared dynamic material/shadow pipelines.
 pub(crate) struct LiveSkatingView {
+    graphics_generation: u64,
     map: Inspection,
     lighting: crate::render_irradiance::SkaterLighting,
     /// The Vault the character materials' draw orders come from.
@@ -346,6 +347,7 @@ impl LiveSkatingView {
             Arc::clone(map.environment()),
         );
         Self {
+            graphics_generation: 0,
             lighting: crate::render_irradiance::SkaterLighting::new(map.environment().default_irradiance),
             pedestrians: crate::pedestrian_render::PedestrianRender::new(Arc::clone(&mounts),Arc::clone(map.environment())),
             crowd: (0..CROWD_TARGETS)
@@ -456,6 +458,43 @@ impl LiveSkatingView {
         for id in ids {
             audio.play_nis_sfx(id);
         }
+    }
+
+    /// Characters and moving scenery hold material bindings to the old
+    /// shadow atlas. Recreate those bindings from the retained visual state.
+    pub(crate) fn follow_graphics(&mut self, renderer: &GpuRenderer, scene: &mut GpuScene) {
+        if self.graphics_generation == renderer.graphics_generation {
+            return;
+        }
+        self.graphics_generation = renderer.graphics_generation;
+        for view in std::iter::once(scene)
+            .chain(&mut self.retained_main_scene)
+            .chain(&mut self.retained_world_scene)
+            .chain(&mut self.retained_trick_guide_scene)
+        {
+            view.objects.clear();
+            view.dynamic_objects.clear();
+            view.particles = None;
+            view.crowd = Default::default();
+            view.held_phone = None;
+        }
+        self.viewer = None;
+        self.frontend_ai.clear();
+        self.character_palette = None;
+        self.bindings.clear();
+        self.party.clear();
+        self.scene_characters.clear();
+        self.sidekick = Default::default();
+        self.particles = crate::particle_view::ParticleView::new();
+        let mounts = &self.mounts;
+        let env = self.map.environment();
+        self.dynamic_objects = DmoRender::new(Arc::clone(mounts), Arc::clone(env));
+        self.vehicles = crate::vehicle_render::VehicleRender::new(Arc::clone(mounts), Arc::clone(env));
+        self.pedestrians = crate::pedestrian_render::PedestrianRender::new(Arc::clone(mounts), Arc::clone(env));
+        for target in &mut self.crowd {
+            *target = crate::pedestrian_render::PedestrianRender::crowd_target(Arc::clone(mounts), Arc::clone(env));
+        }
+        self.pending_draw = self.retained.is_some() && self.main_menu.is_none();
     }
 
     pub(crate) fn initialize(&mut self, renderer: &GpuRenderer) -> RenderResult<GpuScene> {

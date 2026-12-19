@@ -143,7 +143,7 @@ impl GpuObject {
 /// diffuse bind group.
 #[derive(Clone)]
 pub struct GpuTexture {
-    colour: Arc<std::sync::OnceLock<wgpu::TextureView>>,
+    colour: Arc<[std::sync::OnceLock<wgpu::TextureView>; 3]>,
     view: Arc<wgpu::TextureView>,
     pub(crate) binding: Option<Arc<wgpu::BindGroup>>,
     cube: bool,
@@ -380,6 +380,8 @@ struct RecordedFrame {
 }
 
 pub struct GpuRenderer {
+    profile: skate2_core::ui::graphics::Profile,
+    pub(crate) graphics_generation: u64,
     media_capture: Option<media_capture::Target>,
     sdr_intermediate: Option<media_capture::Target>,
     stereo_objects_active: bool,
@@ -508,7 +510,7 @@ impl GpuRenderer {
         // Preserve the user's Vanilla switch. Scripted cinematic transitions
         // retain their required post pass even when the user switch is off.
         settings.postfx = self.cutscene_postfx.get()
-            || (settings.postfx && !skate2_core::ui::world_clock::current().dynamic());
+            || (settings.postfx && !self.profile.remastered());
         settings
     }
     pub(crate) fn update_decal(&self, target: &GpuTexture, update: &skate2_core::custom_graphics::DecalUpdate) {
@@ -595,6 +597,8 @@ impl GpuRenderer {
         interval
     }
     pub async fn new(window: Arc<Window>) -> RenderResult<Self> {
+        let profile = skate2_core::ui::graphics::Profile::selected();
+        profile.bind();
         let size = window.inner_size();
         // Every backend and FXC, which ships with Windows, for DX12 shaders: wgpu's automatic
         // choice takes any dxcompiler.dll on the PATH, and an old one without dxil.dll fails every
@@ -718,7 +722,7 @@ impl GpuRenderer {
         hdr.configure(&surface, &device, &config);
         // Presentation-only enhancement: MSAA, up to 4x where both the scene and depth formats
         // support it on this device. Display Settings' Anti-Aliasing picks the count from the
-        // first frame (`set_sample_count`); SKATE2_NO_MSAA keeps 1x.
+        // first frame (`rebuild_pipelines`); SKATE2_NO_MSAA keeps 1x.
         let no_msaa = std::env::var_os("SKATE2_NO_MSAA").is_some();
         // WebGPU guarantees 1 and 4 samples; 2 needs the adapter's own format features, which the
         // device has with TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES.
@@ -817,6 +821,8 @@ impl GpuRenderer {
         let main_target = main_target::MainTarget::new(&device, config.format);
         let gpu_profile = gpu_profile::GpuProfile::new(&device, &queue);
         Ok(Self {
+            profile,
+            graphics_generation: 0,
             character_uploads: frame_uploads::FrameUploads::new(&device),
             present_pacing: PresentPacing::default(),
             frame_cap: FrameCap::default(),
@@ -906,6 +912,29 @@ impl GpuRenderer {
         }
     }
 
+    /// Rebind the entire quality profile before the client builds any
+    /// objects for this frame. Retain the window, device and simulation.
+    pub(crate) fn follow_lighting(&mut self) {
+        use skate2_core::ui::{graphics, world_clock};
+        if self.profile.remastered() == world_clock::current().dynamic() {
+            return;
+        }
+        self.submit_uploads();
+        self.profile = graphics::Profile::selected();
+        self.profile.bind();
+        self.graphics_generation += 1;
+        self.outdoor = None;
+        self.fixtures = Default::default();
+        self.sampler = Arc::new(create_texture_bindings(&self.device).1);
+        self.hdr_preview.set(false);
+        self.hdr.rebuild_pass(&self.device, &self.config);
+        self.rebuild_pipelines(self.wanted_sample_count(), true);
+        let quality = graphics::active();
+        eprintln!("Lighting generation {} remastered={} postfx={} sun={} street={} linear={} filter={} probes={} fog={:?}",
+            self.graphics_generation, self.profile.remastered(), self.effective_display_settings().postfx,
+            quality.sun(), quality.street(), quality.linear(), quality.anisotropy(), quality.probe_size(), quality.atmosphere());
+    }
+
     /// The main pass's samples per pixel.
     pub(crate) fn sample_count(&self) -> u32 {
         self.sample_count
@@ -941,9 +970,9 @@ impl GpuRenderer {
     /// pipelines take the same layouts and every material, object, texture and character keeps
     /// its bindings; the final pass is made again for the new depth. A map draw list built for
     /// the old count no longer draws until it is built again (`GpuMap::sample_count`).
-    fn set_sample_count(&mut self, samples: u32) {
+    fn rebuild_pipelines(&mut self, samples: u32, lighting_changed: bool) {
         eprintln!("diagnostic MSAA samples: {samples}");
-        if (self.sample_count > 1) != (samples > 1) {
+        if !lighting_changed && (self.sample_count > 1) != (samples > 1) {
             self.reflections.set_msaa(&self.device, samples > 1);
         }
         self.sample_count = samples;
@@ -965,12 +994,23 @@ impl GpuRenderer {
             character::CharacterPipelines::new(&self.device, format, samples, &self.object_layout, &self.texture_layout);
         self.map_pipelines = Arc::new(map_draw::MapPipelines::new(&self.device, format, samples, &self.texture_layout));
         self.lamp_glow = light_grid::glow(&self.device, format, samples, self.map_pipelines.camera_layout());
+        let layout = Arc::new(dynamic_object::object_layout(&self.device));
+        if lighting_changed {
+            self.shadows = shadow_map::ShadowMaps::new(&self.device, self.character_pipelines.row_layout(), &layout);
+            self.reflections = reflection_history::History::new(
+                &self.device, samples > 1, &self.texture_layout, self.character_pipelines.row_layout(),
+                &layout, &self.shadows.street.depth,
+            );
+            (self.camera, self.camera_binding) = self.map_pipelines.create_camera(
+                &self.device, &self.clouds, &self.shadows.street.depth, &self.reflections,
+            );
+        }
         self.dynamic_objects = Arc::new(dynamic_object::DynamicObjectPipelines::new(
             &self.device,
             format,
             samples,
             self.map_pipelines.camera_layout(),
-            Arc::new(dynamic_object::object_layout(&self.device)),
+            layout,
             self.shadows.atlas(),
             self.shadows.world_map(),
             self.shadows.world_rows(),
@@ -1244,10 +1284,10 @@ impl GpuRenderer {
         // PC Display Settings' Anti-Aliasing, which changes on the fly.
         let samples = self.wanted_sample_count();
         if samples != self.sample_count {
-            self.set_sample_count(samples);
+            self.rebuild_pipelines(samples, false);
         }
         // A map draw list built for another sample count waits for its rebuild.
-        let map_view = scene.map.as_ref().filter(|map| !scene.studio && map.sample_count == self.sample_count);
+        let map_view = scene.map.as_ref().filter(|map| !scene.studio && map.sample_count == self.sample_count && map.graphics_generation == self.graphics_generation);
         // PC Resolution Scale: the scene renders at the scale only where a final blit brings it to
         // the window; a frame without one draws straight into the window, at 100%.
         let wanted = if scene.final_blit.is_some() {
@@ -1507,7 +1547,7 @@ impl GpuRenderer {
             if capture_hud { pipeline.draw_screen(encoder, &byte_hud, list, authored); }
         };
         // A map draw list built for another sample count waits for its rebuild.
-        let map_view = scene.map.as_ref().filter(|map| !scene.studio && map.sample_count == self.sample_count);
+        let map_view = scene.map.as_ref().filter(|map| !scene.studio && map.sample_count == self.sample_count && map.graphics_generation == self.graphics_generation);
         crate::weather::set_visible(map_view.is_some_and(|map| map.outdoors()));
         crate::weather::update_snow_cover(map_view.map(|map| map.rain_location.as_str()));
         self.shadows.begin_frame();
@@ -2270,16 +2310,27 @@ impl GpuTextureUploader {
             }),
             ..Default::default()
         });
+        let mut texture = GpuTexture {
+            colour: Default::default(),
+            view: Arc::new(view),
+            binding: None,
+            cube,
+        };
+        self.rebind_diffuse(&mut texture);
+        Ok(texture)
+    }
+
+    pub(crate) fn rebind_diffuse(&self, texture: &mut GpuTexture) {
         // One diffuse binding per 2D texture, shared by every object that
         // samples it, instead of a new view and bind group per draw object.
-        let binding = (!cube).then(|| {
+        texture.binding = (!texture.cube).then(|| {
             Arc::new(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("actual diffuse texture diagnostic"),
                 layout: &self.texture_layout,
                 entries: &[
                     wgpu::BindGroupEntry {
                         binding: 0,
-                        resource: wgpu::BindingResource::TextureView(&view),
+                        resource: wgpu::BindingResource::TextureView(&texture.view),
                     },
                     wgpu::BindGroupEntry {
                         binding: 1,
@@ -2288,12 +2339,6 @@ impl GpuTextureUploader {
                 ],
             }))
         });
-        Ok(GpuTexture {
-            colour: Default::default(),
-            view: Arc::new(view),
-            binding,
-            cube,
-        })
     }
 }
 
@@ -3023,6 +3068,8 @@ mod tests {
 /// Cloneable creation-only device context. Workers never own or configure the surface.
 #[derive(Clone)]
 pub(crate) struct GpuResourceBuilder {
+    pub(crate) profile: skate2_core::ui::graphics::Profile,
+    pub(crate) graphics_generation: u64,
     mesh_arena: Arc<std::sync::Mutex<mesh_arena::MeshArena>>,
     device: Arc<wgpu::Device>,
     queue: Arc<wgpu::Queue>,
@@ -3041,6 +3088,8 @@ pub(crate) struct GpuResourceBuilder {
 impl GpuRenderer {
     pub(crate) fn resource_builder(&self) -> GpuResourceBuilder {
         GpuResourceBuilder {
+            profile: self.profile,
+            graphics_generation: self.graphics_generation,
             mesh_arena: Arc::clone(&self.mesh_arena),
             device: self.device.clone(),
             queue: self.queue.clone(),

@@ -1,6 +1,15 @@
 //! HDR presentation for both lighting modes. Keep native display bytes,
 //! captures and UI colours independent of the monitor's swapchain.
 use skate2_core::ui::hdr as calibration;
+
+fn settings() -> calibration::Settings {
+    if skate2_core::ui::world_clock::current().dynamic() {
+        calibration::current()
+    } else {
+        // Vanilla retains automatic display detection, with no custom grade.
+        calibration::Settings::default()
+    }
+}
 use std::time::{Duration, Instant};
 use wgpu::util::DeviceExt;
 use winit::window::Window;
@@ -116,7 +125,7 @@ impl Output {
             return false;
         }
         let previous = self.levels;
-        let monitor = (eligible && calibration::current().enabled)
+        let monitor = (eligible && settings().enabled)
             .then(|| window.current_monitor())
             .flatten()
             .map(|m| m.size().into());
@@ -168,13 +177,19 @@ impl Output {
         previous != self.levels
     }
 
+    // A new HUD or dither pipeline does not change the swapchain. Let
+    // update() request a surface change only for actual output changes.
+    pub(super) fn rebuild_pass(&mut self, device: &wgpu::Device, config: &wgpu::SurfaceConfiguration) {
+        self.pass = self.levels.map(|levels| Pass::new(device, config, levels));
+    }
+
     pub(super) fn configure(
         &mut self,
         surface: &wgpu::Surface<'_>,
         device: &wgpu::Device,
         config: &wgpu::SurfaceConfiguration,
     ) {
-        self.pass = self.levels.map(|levels| Pass::new(device, config, levels));
+        self.rebuild_pass(device, config);
         let mut actual = config.clone();
         if self.pass.is_some() {
             actual.format = FORMAT;
@@ -338,7 +353,7 @@ impl Pass {
         scene: bool,
         float_hud: bool,
     ) {
-        let settings = calibration::current();
+        let settings = settings();
         let peak = if settings.peak == 0 {
             self.detected.peak
         } else {

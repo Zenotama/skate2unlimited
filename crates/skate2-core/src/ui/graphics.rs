@@ -298,7 +298,7 @@ fn saved() -> &'static RwLock<Settings> {
 pub fn current() -> Settings {
     *saved().read().unwrap()
 }
-// Keep resource formats pinned to startup. Publish only the live pages as
+// Keep resource formats pinned within a profile. Publish only the live pages as
 // one snapshot after a successful save, without a lock in the render loop.
 use std::sync::atomic::{AtomicU32, Ordering};
 static LIVE: AtomicU32 = AtomicU32::new(0);
@@ -327,25 +327,59 @@ fn vanilla() -> Settings {
     s.0[Volumetrics as usize] = 4;
     s
 }
-pub fn active() -> Settings {
-    static ACTIVE: OnceLock<Settings> = OnceLock::new();
-    let remastered = super::world_clock::current().dynamic();
-    let startup = *ACTIVE.get_or_init(|| if remastered { current() } else { vanilla() });
-    if remastered {
-        // When switching from Vanilla, publish the saved live controls even
-        // before the first edit on either of the two live pages.
-        let bits = LIVE.load(Ordering::Relaxed);
-        static INITIAL: OnceLock<u32> = OnceLock::new();
-        let bits = if bits == 0 { *INITIAL.get_or_init(|| pack(current())) } else { bits };
-        apply_live(startup, bits)
-    } else {
-        let mut s = vanilla();
-        // Storage, sampler and compiled shader formats must match existing
-        // resources until the renderer is recreated at next launch.
-        for c in [Sun, Street, Textures, Filtering, Mips, Composite, Materials, LinearSkies, BloomQuality] {
-            s.0[c as usize] = startup.0[c as usize];
+/// Immutable resource choices for one renderer generation. The menu may
+/// change on the simulation thread while a city upload is still in flight.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Profile {
+    Vanilla,
+    Remastered(Settings),
+}
+
+thread_local! {
+    static BOUND: std::cell::Cell<Option<Profile>> = const { std::cell::Cell::new(None) };
+}
+
+impl Profile {
+    pub fn selected() -> Self {
+        if super::world_clock::current().dynamic() {
+            Self::Remastered(current())
+        } else {
+            Self::Vanilla
         }
-        s
+    }
+
+    pub fn remastered(self) -> bool {
+        matches!(self, Self::Remastered(_))
+    }
+
+    /// Called at renderer creation, at a mode boundary and before each
+    /// background upload. Worker jobs inherit their creator's resources.
+    pub fn bind(self) {
+        BOUND.set(Some(self));
+    }
+
+    fn settings(self, live: u32) -> Settings {
+        match self {
+            Self::Vanilla => vanilla(),
+            Self::Remastered(saved) => apply_live(saved, live),
+        }
+    }
+}
+
+pub fn active() -> Settings {
+    BOUND.get().unwrap_or_else(Profile::selected).settings(LIVE.load(Ordering::Relaxed))
+}
+
+#[test]
+fn switching_lighting_isolates_all_advanced_controls() {
+    let max = Settings(ALL.map(|c| (c.choices().len() - 1) as u8));
+    let live = pack(Settings::default());
+    for saved in [max, Settings::default(), Settings([0; ALL.len()])] {
+        let remastered = Profile::Remastered(saved);
+        assert_eq!(remastered.settings(0), saved);
+        assert_eq!(Profile::Vanilla.settings(live), vanilla());
+        assert_eq!(remastered.settings(live), apply_live(saved, live));
+        assert_eq!(Profile::Vanilla.settings(pack(saved)), vanilla());
     }
 }
 
@@ -360,7 +394,6 @@ fn vanilla_uses_original_visibility_and_disables_screen_effects() {
     assert_eq!(s.occlusion(), 0);
 }
 pub fn adjust(c: Control, right: bool, reset: bool) -> io::Result<Settings> {
-    let _ = active();
     let mut old = saved().write().unwrap();
     let mut next = *old;
     if reset {

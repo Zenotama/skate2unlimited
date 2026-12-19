@@ -648,6 +648,40 @@ impl CityStreaming {
         Ok(textures)
     }
 
+    /// During normal streaming the current map remains drawable. A profile
+    /// switch invalidates it and must finish the outstanding transfer before
+    /// the renderer can construct compatible materials.
+    pub(crate) fn receive(
+        &mut self,
+        scene: &mut Option<PresentationScene>,
+        textures: &mut Option<TextureScene>,
+        wait: bool,
+    ) -> RenderResult<Option<PreparedRenderState>> {
+        let Some(pending) = &self.pending else { return Ok(None) };
+        let ready = if wait {
+            pending.recv().map_err(|_| mpsc::TryRecvError::Disconnected)
+        } else {
+            pending.try_recv()
+        };
+        match ready {
+            Ok(result) => {
+                self.pending = None;
+                let (loaded_scene, loaded_textures, render_state, proxy_revision) = result?;
+                *scene = Some(loaded_scene);
+                *textures = Some(loaded_textures);
+                self.proxy_revision = proxy_revision;
+                for district in &mut self.district_proxy {
+                    district.revision = Some(district.proxy.lock().map_err(|_| "district proxy world lock poisoned")?.revision()?);
+                }
+                Ok(Some(render_state))
+            }
+            Err(mpsc::TryRecvError::Empty) => Ok(None),
+            Err(mpsc::TryRecvError::Disconnected) => {
+                Err("city loader stopped without completion".into())
+            }
+        }
+    }
+
     /// Transfer the existing CPU owners to one loader while the immutable GPU
     /// draw generation stays live. No scene cloning or concurrent second loader.
     /// Return prepared render state only when a complete replacement is available.
@@ -662,24 +696,8 @@ impl CityStreaming {
         hulls: &[HullPresentation],
         additional_world: Option<&str>,
     ) -> RenderResult<Option<PreparedRenderState>> {
-        if let Some(pending) = &self.pending {
-            match pending.try_recv() {
-                Ok(result) => {
-                    self.pending = None;
-                    let (loaded_scene, loaded_textures, render_state, proxy_revision) = result?;
-                    *scene = Some(loaded_scene);
-                    *textures = Some(loaded_textures);
-                    self.proxy_revision = proxy_revision;
-                    for district in &mut self.district_proxy {
-                        district.revision = Some(district.proxy.lock().map_err(|_| "district proxy world lock poisoned")?.revision()?);
-                    }
-                    return Ok(Some(render_state));
-                }
-                Err(mpsc::TryRecvError::Empty) => return Ok(None),
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    return Err("city loader stopped without completion".into());
-                }
-            }
+        if self.is_pending() {
+            return self.receive(scene, textures, false);
         }
         self.sync_additional(additional_world, scene.as_ref(), textures.as_ref())?;
         // A proxy registration change without a focus change (a mapping that
