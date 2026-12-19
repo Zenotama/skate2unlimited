@@ -296,6 +296,11 @@ pub fn run_with_options(
     // Unfocused and its swapchain stalled: the client's frames run on the minimized timer and
     // draw nothing until the window is focused again or the cursor moves over it.
     let mut background = false;
+    // A scripted offscreen window cannot receive the focus or mouse event
+    // that wakes a background window. Keep servicing its capture requests
+    // even after a slow acquire, without changing the player window policy.
+    let scripted_capture = options.capture.is_some()
+        && std::env::var_os("SKATE2_DIAGNOSTIC_BACKGROUND_WINDOW").is_some();
     // When the window thread last began a frame's redraw (`REDRAW_WATCHDOG`).
     let mut last_redraw = Instant::now();
     event_loop.run(move |event, target| {
@@ -513,13 +518,13 @@ pub fn run_with_options(
                             match renderer.render(&scene) {
                                 Ok(()) => {
                                     let last = renderer.last_frame();
-                                    background = !focused && last.acquire + last.present >= BACKGROUND_STALL;
+                                    background = !scripted_capture && !focused && last.acquire + last.present >= BACKGROUND_STALL;
                                     true
                                 }
                                 Err(error) => match error.downcast_ref::<crate::gpu_renderer::SurfaceUnavailable>() {
                                     Some(crate::gpu_renderer::SurfaceUnavailable::Timeout
                                         | crate::gpu_renderer::SurfaceUnavailable::Occluded) => {
-                                        background = !focused;
+                                        background = !scripted_capture && !focused;
                                         false
                                     }
                                     Some(crate::gpu_renderer::SurfaceUnavailable::Lost
