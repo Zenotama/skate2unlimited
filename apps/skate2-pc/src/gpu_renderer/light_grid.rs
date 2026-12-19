@@ -134,9 +134,12 @@ fn fixtures_survive_partial_refresh_and_fade_only_when_absent() {
     assert_eq!(draw(2110,"waterfront",1.,&[]),[0.,0.]);
 }
 
-// Only the nearest fixtures need depth tiles. The ninth distance sets
-// a continuous fade at the budget boundary, even when two lamps swap.
-pub(super) const TILES: usize = 8;
+// Four columns per row. Only allocate rows the selected range can use.
+pub(super) const TILES: usize = 16;
+pub(super) fn tile_budget() -> usize {
+    let distance = skate2_core::ui::graphics::active().distance();
+    ((8. * distance) as usize).min(TILES)
+}
 #[derive(Default)]
 pub(super) struct LampPlan {
     pub positions: [[f32; 3]; TILES],
@@ -147,9 +150,11 @@ pub(super) fn shadow_plan(eye: [f32; 3], lamps: &mut Lamps) -> LampPlan {
     let mut plan = LampPlan::default();
     let distance = |p: &[f32;4]| (p[0]-eye[0]).hypot(p[2]-eye[2]);
     let limit = 48. * skate2_core::ui::graphics::active().distance();
+    // Start fading before the next omitted lamp, keeping the handoff smooth.
+    let budget = tile_budget();
     let edge = lamps.chunks_exact(2).skip(32).filter(|l| l[0][3]==3.)
-        .nth(TILES).map_or(limit, |l| distance(&l[0]).min(limit));
-    for l in lamps.chunks_exact_mut(2).skip(32).filter(|l| l[0][3]==3.).take(TILES) {
+        .nth(budget).map_or(limit, |l| distance(&l[0]).min(limit));
+    for l in lamps.chunks_exact_mut(2).skip(32).filter(|l| l[0][3]==3.).take(budget) {
         let t = ((edge-distance(&l[0])) / (edge*0.22).clamp(1.5,9.)).clamp(0.,1.);
         if t <= 0. {break;}
         plan.positions[plan.count].copy_from_slice(&l[0][..3]);
@@ -185,16 +190,18 @@ pub(super) fn in_cone(p:[f32;3], [lo,hi]:[[f32;3];2]) -> bool {
 fn lamp_tiles_fade_at_handoff_and_ignore_mobile_lights() {
     let mut lights = [[0.;4]; COUNT*2];
     lights[0]=[1.,1.,0.,1.];
-    let sources: [[f32;3];10] = std::array::from_fn(|i| [i as f32*2.,8.,0.]);
+    let sources: [[f32;3];TILES+2] = std::array::from_fn(|i| [i as f32*2.,8.,0.]);
     streetlights([0.;3],&sources,&mut lights);
     let plan = shadow_plan([0.;3],&mut lights);
-    assert_eq!(plan.count,8);
-    assert_eq!(plan.positions, sources[..8]);
+    let budget = tile_budget();
+    assert_eq!(plan.count,budget);
+    assert_eq!(plan.positions[..budget], sources[..budget]);
     assert_eq!(lights[1],[0.;4]);
     assert_eq!(lights[65][2],1.);
-    assert!((0.01..0.99).contains(&lights[79][2]));
-    assert_eq!(lights[81][2],0.);
-    assert_eq!(lights[80][3],3.);
+    let omitted = 64 + 2*budget;
+    assert!((0.01..0.99).contains(&lights[omitted-1][2]));
+    assert_eq!(lights[omitted+1][2],0.);
+    assert_eq!(lights[omitted][3],3.);
 }
 
 #[test]

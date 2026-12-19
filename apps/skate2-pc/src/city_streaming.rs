@@ -94,6 +94,51 @@ impl FocusSource {
     }
 }
 
+/// Unlimited only expands visual membership. The engine's original set
+/// stays first and intact, including XML choices and replay dependencies.
+/// Bound the extra work even where many small collections overlap.
+fn extend_view(
+    selected: &mut Vec<FocusCollection>,
+    source: &FocusSource,
+    position: [f32; 3],
+    range: f32,
+    skate1: bool,
+) {
+    if range <= 1. || selected.is_empty() { return; }
+    let original = selected.len();
+    if skate1 {
+        // The imported city has a separate low-detail ring. Never load two
+        // LODs of a tile, or substitute new high tiles beyond the stock grid.
+        let center = [position[0], position[2]].map(|v| (v / 200.).floor() * 200. + 100.);
+        let radius = if range >= 3. { 800. } else { 600. };
+        for (index, entry) in source.space.collections.iter().enumerate() {
+            if entry.lod != 1 { continue; }
+            let tile = source.space.focus_collection(index, position);
+            let [x, _, z] = tile.position;
+            let distance = (x - center[0]).abs().max((z - center[1]).abs());
+            if distance > 400. && distance <= radius && !selected.iter().any(|c| {
+                c.id == tile.id || (c.position[0] == x && c.position[2] == z)
+            }) {
+                selected.push(tile);
+            }
+        }
+    } else {
+        let budget = (4. * (range - 1.)) as usize;
+        let cap = if source.records.is_some() { 64 } else { MAX_FOCUS_ENTRIES };
+        let limit = (original + budget).min(cap);
+        if original >= limit { return; }
+        for tile in source.space.focus_collections(position, source.radius * range, cap) {
+            if !selected.iter().any(|c| c.id == tile.id) {
+                selected.push(tile);
+                if selected.len() == limit { break; }
+            }
+        }
+    }
+    if selected.len() > original && std::env::var_os("SKATE2_TRACE_VIEW_DISTANCE").is_some() {
+        eprintln!("Visual focus range={range} original={original} expanded={}", selected.len());
+    }
+}
+
 /// A loaded additional world's Pres and Tex files (`StartAdditionalWorldStreamLoad`), which the
 /// selection takes from with BAM's while the session holds the world loaded. Once it no longer
 /// does, they leave the selection and go when the installed generation holds none of their
@@ -645,7 +690,20 @@ impl CityStreaming {
                     )?,
                 ));
             }
-            let (selected_pres, selected_tex) = self.select(position, xml_enabled).expect("sources initialized above");
+            let (mut selected_pres, mut selected_tex) = self.select(position, xml_enabled).expect("sources initialized above");
+            let range = skate2_core::ui::graphics::active().view_distance();
+            // Keep merged worlds on their own selection to avoid displacing
+            // a required collection from either file at a district boundary.
+            if let Some(district) = self.exclusive() {
+                let skate1 = skate2_core::skate1_city::is_world(&district.world);
+                extend_view(&mut selected_pres, &district.pres, position, range, skate1);
+                if let Some(tex) = &district.tex {
+                    extend_view(&mut selected_tex, tex, position, range, skate1);
+                }
+            } else if self.selectable().is_none() && let Some((pres, tex)) = &self.sources {
+                extend_view(&mut selected_pres, pres, position, range, false);
+                extend_view(&mut selected_tex, tex, position, range, false);
+            }
             let ids = |selected: &[FocusCollection]| {
                 selected.iter().map(|c| c.id).collect::<BTreeSet<_>>()
             };

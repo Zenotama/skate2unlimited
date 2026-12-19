@@ -62,7 +62,10 @@ impl WorldShadowProjection {
             (-forward[0]).mul_add(side[2], forward[2] * side[0]),
             -(forward[1] * side[0]),
         ]);
-        let scale = attributes.scale * 16.0; // ScaleLevel[3], 82ff0248.
+        // The static city map has its own projection. Extending only the
+        // character cascades left buildings at the stock ScaleLevel[3].
+        let range = shadow_range();
+        let scale = attributes.scale * 16.0 * range;
         let centre: [f32; 3] = std::array::from_fn(|i| {
             (inputs.camera_forward[i] * scale)
                 .mul_add(attributes.offset[i], inputs.camera_position[i])
@@ -81,7 +84,10 @@ impl WorldShadowProjection {
                     if column == 3 { snap(value) } else { value }
                 })
             }),
-            settings: attributes.cull,
+            settings: WorldShadowCullSettings {
+                minimum_pixels: attributes.cull.minimum_pixels / range,
+                ..attributes.cull
+            },
         }
     }
 
@@ -386,6 +392,8 @@ mod tests {
             skater_bounds: [[0.0; 3]; 2],
         };
         let projection = WorldShadowProjection::new([0.0, 0.6, 0.8, 0.0], &attributes, &inputs);
+        let radius = 16. * attributes.scale * shadow_range();
+        assert!((projection.preliminary[0][0].abs() * radius - 1.).abs() < 1e-5);
         let bounds = WorldShadowBounds {
             min: [0.0, 10.0, 0.0, 0.0],
             max: [0.0, 20.0, 0.0, 0.0],
