@@ -150,7 +150,7 @@ impl Resolve {
         .to_owned();
         if samples > 1 {
             shader = shader
-                .replace("texture_depth_2d", "texture_depth_multisampled_2d")
+                .replace("depth:texture_depth_2d;", "depth:texture_depth_multisampled_2d;")
                 .replace("texture_2d<u32>", "texture_multisampled_2d<u32>")
                 .replace("1u /*samples*/", "textureNumSamples(depth)");
         }
@@ -246,6 +246,7 @@ impl Resolve {
         encoder: &mut wgpu::CommandEncoder,
         map: &GpuMap,
         shadows: &ShadowMaps,
+        lamps: &super::light_grid::LampPlan,
         source: &wgpu::TextureView,
         destination: &wgpu::TextureView,
         depth: &wgpu::TextureView,
@@ -305,6 +306,12 @@ impl Resolve {
         let day = hour.map_or(1., |h| {
             (((h - 12.) * std::f32::consts::TAU / 24.).cos() * 4. + 0.25).clamp(0., 1.)
         });
+        let [density, detail, lamp_gain] = quality.mist();
+        let lamp_count = if hour.is_some() && lamp_gain > 0. && fog_scale > 0. {
+            lamps.count
+        } else {
+            0
+        };
         let data: Vec<u8> = inverse
             .map(|v| v as f32)
             .into_iter()
@@ -334,8 +341,12 @@ impl Resolve {
                 self.field.texture().width() as f32,
                 self.field.texture().height() as f32,
                 fog_scale,
-                0.,
+                hour.unwrap_or(12.),
             ])
+            .chain([density, detail, lamp_gain, lamp_count as f32])
+            .chain(lamps.positions.iter().zip(lamps.mist_weights).flat_map(
+                |(&[x, y, z], weight)| [x, y, z, weight],
+            ))
             .flat_map(f32::to_ne_bytes)
             .collect();
         let params = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -390,6 +401,7 @@ impl Resolve {
                     (1, View(depth)),
                     (2, View(shadows.world_map())),
                     (3, shadows.world_rows().as_entire_binding()),
+                    (9, View(&shadows.street.depth)),
                 ],
                 &[&self.field],
             );

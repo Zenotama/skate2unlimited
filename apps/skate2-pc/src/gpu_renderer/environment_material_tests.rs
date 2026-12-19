@@ -356,6 +356,49 @@ fn cloud_shadows_move_and_leave_vanilla_unchanged() {
     assert_eq!(sampled[6],1.);
 }
 
+#[test]
+fn street_mist_obeys_camera_depth_shadow_tiles_and_fixture_fade() {
+    // The first tile is occluded, the adjacent one clear. Exercise the
+    // actual view-ray integration with deterministic atlas contents.
+    let outdoor = include_str!("outdoor.wgsl")
+        .replace("@group(0) @binding(0) var<uniform> p:Params;", "var<private> p:Params;")
+        .replace("@binding(1) var depth", "@binding(10) var depth")
+        .replace("textureDimensions(street).x", "2048u")
+        .replace("textureLoad(street,origin+pixel,0)", "select(0.,1.,origin.x+pixel.x>=512)");
+    let samples = compute_material(&format!("{}\n{outdoor}\n{}", include_str!("scene_tone.wgsl"), r"
+@group(0) @binding(1) var<storage,read_write> result:array<vec4<f32>,2>;
+@compute @workgroup_size(1) fn probe() {
+    let ray=vec3(0.,0.,1.);
+    p.field_size.w=23.;
+    p.mist=vec4(1.,0.,1.,1.);
+    p.fixtures[0]=vec4(0.,6.,18.,1.);
+    p.fixtures[1]=p.fixtures[0];
+    result[0].x=lamp_light(ray,50.,.001);
+    p.mist.w=2.;
+    result[0].y=lamp_light(ray,50.,.001);
+    result[0].z=lamp_light(ray,7.,.001);
+    p.fixtures[1].w=.5;
+    result[0].w=lamp_light(ray,50.,.001);
+    p.field_size.w=12.;
+    result[1].x=lamp_light(ray,50.,.001);
+    result[1].y=air_path(0.,180.);
+    result[1].z=air_path(.028,180.);
+    result[1].w=mist_layer(vec3(8.,4.,2.),4.);
+}
+"));
+    if samples.is_empty() {
+        return;
+    }
+    assert_eq!(samples[0], 0.);
+    assert!(samples[1] > 0.);
+    assert_eq!(samples[2], 0.);
+    assert!((samples[3] - 0.5 * samples[1]).abs() < 1e-6);
+    assert_eq!(samples[4], 0.);
+    assert_eq!(samples[5], 180.);
+    assert!((35.0..36.0).contains(&samples[6]));
+    assert_eq!(samples[7], 1.);
+}
+
 fn compute_material(program:&str)->Vec<f32> {
     compute_with_volume(program, false)
 }

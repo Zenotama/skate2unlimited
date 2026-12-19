@@ -37,8 +37,11 @@ and atlas coordinates stay in sync.
 | Sun Shafts | Medium | Off, Low, Medium or High |
 | Aerial Perspective | Low | Off, Low, Medium or High |
 | View Distance | 2x | Original, 1.5x, 2x or 3x for scenery detail and additional visual tiles |
+| Fog Density | Normal | Thin, Normal, Thick or Heavy for the volumetric layer |
+| Mist Detail | Low | Off, Low, Medium or High variation in air density |
+| Lamp Mist (Dynamic) | Medium | Off, Low, Medium or High scattering under shadowed streetlights |
 
-Older settings files with 8, 9, 13, 16, 19 or 23 values keep their choices. New controls
+Older settings files with 8, 9, 13, 16, 19, 23 or 24 values keep their choices. New controls
 use the defaults above. X resets the whole page. Restart after adjusting.
 
 ### Outdoor atmosphere and temporal AA
@@ -65,6 +68,22 @@ the separate Skate 1 horizontal-distance formula. Off suppresses both types
 of map fog. Aerial Perspective, Sun Shafts and explicit weather still have
 independent controls. Set the first two to Off with Original for the native
 fog comparison.
+
+Fog Density changes the optical depth of the near and far layers by
+0.5x, 1x, 1.65x or 2.6x. Mist Detail varies the near layer with position
+in the world. The pattern is fixed so rotating the camera or scrubbing a
+replay does not move it. Longer integration steps suppress its finest
+detail. Near depth edges the upsampler limits the influence of sky samples.
+Where none of the four samples matches, an analytic estimate fills the gap.
+
+Dynamic can scatter warm light in the air below active streetlights. The
+renderer intersects the view ray with each selected fixture's local volume
+and integrates up to the first opaque surface. Six samples per intersection
+(twelve on High) use that fixture's own shadow atlas tile and fade. These
+are the same lights that cast pavement shadows, subject to the same budget.
+The approximation excludes headlights, transparent occluders and individual
+light sources outside the tile budget. Vanilla keeps its own light sources.
+Volumetric Fog set to Original or Off disables all three mist controls.
 
 The atmosphere is applied before the material tone curve. Optional temporal
 AA accumulates the resulting linear RGB before grading, bloom, lens effects
@@ -184,7 +203,9 @@ or replace the original shadow geometry for vegetation and fences. Larger
 maps cost memory and GPU time. Original uses eight lamp tiles, 1.5x uses
 twelve and 2x or 3x uses sixteen. Sixteen 2048 tiles contain about 67.1
 million texels before other targets. The fixed city shadow projection
-now scales alongside the outer cascade. The two Skate 1 material fades
+now scales alongside the outer cascade. The outer moving-caster cascade fades
+through its final tenth to avoid a hard cutoff, and receivers outside both
+cascades return full visibility. The two Skate 1 material fades
 at 25 to 35 metres also use the selected range. Spreading the same shadow
 resolution over a larger area softens small details.
 
@@ -239,6 +260,30 @@ When MSAA is active, environment shaders interpolate surface attributes
 inside the covered portion of the triangle. The lens uses nearest covered
 depth for occlusion, fog and focus. Cinematic character masking averages
 stencil coverage across the samples.
+
+### Mist and shadow validation
+
+The GPU material test uses adjacent blocked and clear shadow tiles. It
+checks sunlight suppression of streetlight mist at noon, foreground depth,
+a half-weight fixture and the horizontal and upward air integrals. Separate
+1x and 4x render probes checked coverage, depth occlusion and tile fades.
+
+At the Waterfront, an off-board camera at yaw zero after teleporting to
+(786, -59.70, 940) at tick 55 saw the same sixteen active tiles with
+Lamp Mist Off and High at 23:00. The 1440x810 captures at tick 140 used
+4x MSAA, High volumetric fog, Heavy density and High detail. The air
+under the lamps brightened with a warm tint. Vanilla daylight captures
+compared Thin fog without variation to Heavy with High variation. The
+menu reached row 27, saved the High lamp setting and restored it after
+relaunch. The release checks included HDR, SDR, rain and a kickflip.
+Vanilla captured the Skate 1 landing with Heavy fog. A Dynamic night
+round trip with Skate 3 physics loaded and unloaded S1_BAM, finished
+900 ticks and saved the final HDR frame.
+
+Scripted background windows with a capture request now keep drawing after
+a slow present. An offscreen window otherwise cannot rely on focus to
+wake it up. A 3840x2160 HDR capture completed after switching from 1x
+to 2x, 4x and back to 1x MSAA. Normal window behavior is unchanged.
 
 ### Outdoor rendering validation
 

@@ -11,6 +11,8 @@ struct Params {
     quality:vec4<f32>,
     jitter:vec4<f32>,
     field_size:vec4<f32>,
+    mist:vec4<f32>, // density, variation, lamp gain, active shadow tiles
+    fixtures:array<vec4<f32>,16>, // world position and combined handoff fade
 }
 struct World { rows:array<vec4<f32>,3> }
 @group(0) @binding(0) var<uniform> p:Params;
@@ -22,6 +24,7 @@ struct World { rows:array<vec4<f32>,3> }
 @group(0) @binding(6) var history:texture_2d<f32>;
 @group(0) @binding(7) var linear_clamp:sampler;
 @group(0) @binding(8) var stencil:texture_2d<u32>;
+@group(0) @binding(9) var street:texture_depth_2d;
 
 @vertex fn vs(@builtin(vertex_index) i:u32)->@builtin(position) vec4<f32> {
     let uv=vec2<f32>(f32((i<<1u)&2u),f32(i&2u));
@@ -60,6 +63,64 @@ fn shadow_space(v:vec4<f32>)->vec3<f32>{
     return vec3(dot(world.rows[0],v),dot(world.rows[1],v),dot(world.rows[2],v));
 }
 
+// Broad, world-locked variations avoid screen-space noise swimming during
+// camera motion. Suppress finer detail when the ray steps cannot resolve it.
+fn mist_layer(point:vec3<f32>,stride:f32)->f32 {
+    if p.mist.y<=0. {return 1.;}
+    let a=sin(dot(point,vec3(.042,.072,.023)));
+    let b=sin(dot(point,vec3(-.036,.084,.077))+1.4*a);
+    let c=sin(dot(point,vec3(.12,-.19,.089))+1.7*b);
+    return 1.+p.mist.y*(.45*a+.35*b+.20*c*(1.-smoothstep(6.,16.,stride)));
+}
+
+// March just the portion of each downlight in front of the first surface.
+// Match local_lights.wgsl and lamp_clip, with a single depth comparison per
+// step instead of filtering each sample as a separate surface.
+fn lamp_light(ray:vec3<f32>,distance:f32,density:f32)->f32 {
+    if p.mist.w<1. || distance<=.4 {return 0.;}
+    let size=i32(textureDimensions(street).x)/4;
+    let n=select(6,12,p.mist.z>1.);
+    var sum=0.;
+    for(var i=0;i<i32(p.mist.w);i++){
+        let light=p.fixtures[i];
+        let to_center=light.xyz-p.eye.xyz-vec3(0.,5.,0.);
+        let along=dot(to_center,ray);
+        let side=to_center-along*ray;
+        let chord=100.-dot(side,side);
+        if chord<=0. || light.w<=0. {continue;}
+        let half_width=sqrt(chord);
+        let start=max(0.,along-half_width);
+        let end=min(distance,along+half_width);
+        if end<=start {continue;}
+        let step_size=(end-start)/f32(n);
+        let origin=vec2<i32>(i%4,i/4)*size;
+        var beam=0.;
+        for(var j=0;j<n;j++){
+            let t=start+(f32(j)+.5)*step_size;
+            let q=ray*t;
+            let v=q-(light.xyz-p.eye.xyz);
+            let h=-v.y;
+            if h<=.4 {continue;}
+            let xy=vec2(v.x,-v.z)/(1.9*h);
+            let edge=max(abs(xy.x),abs(xy.y));
+            if edge>=1. {continue;}
+            let pixel=clamp(vec2<i32>((xy*.5+.5)*f32(size)),vec2(0),vec2(size-1));
+            let depth_value=textureLoad(street,origin+pixel,0);
+            let projected=(18./17.6)*(1.-.4/h);
+            let visibility=1.-smoothstep(.0001,.0015,projected-depth_value);
+            let falloff=(1.-smoothstep(30.,100.,dot(q-to_center,q-to_center)))
+                *(1.-smoothstep(.25,1.,edge))*smoothstep(.4,1.,h);
+            let medium=mist_layer(p.eye.xyz+q,step_size)*exp(-.028*max(q.y,0.));
+            beam+=visibility*falloff*medium*76./(12.+dot(v,v));
+        }
+        sum+=light.w*step_size*beam*exp(-density*.5*(start+end));
+    }
+    // Use the same solar elevation and cloud thresholds as local_lights.
+    let elevation=.9*cos((p.field_size.w-12.)*.26179939);
+    let power=max(1.-smoothstep(-.09,.20,elevation),.48*smoothstep(.66,.98,p.jitter.w));
+    return sum*density*p.mist.z*power;
+}
+
 // Integrate a ground-hugging aerosol layer up to the first opaque
 // surface. The light ray uses the city's orthographic shadow texture,
 // including occluders outside the current view.
@@ -75,31 +136,31 @@ fn shadow_space(v:vec4<f32>)->vec3<f32>{
     let axis=shadow_space(vec4(direction,0.));
     let step_length=distance/p.quality.x;
     let noise=fract(52.982*fract(dot(floor(pos.xy),vec2(.06711056,.00583715))));
-    let sun=light_direction();
-    let forward=max(dot(direction,sun),0.);
-    let clear=1.-p.jitter.w;
-    let daylight=p.sun.w;
-    var air=0.;
+
     var direct=0.;
     var transmission=1.;
     let density=.00084*(1.+2.5*p.jitter.w);
     for(var i=0;i<i32(p.quality.x);i++){
         let t=(f32(i)+.25+.5*noise)*step_length;
         let altitude=max(0.,direction.y*t);
-        let layer=exp(-.028*altitude);
+        let layer=exp(-.028*altitude)*mist_layer(p.eye.xyz+direction*t,step_length);
         let a=1.-exp(-density*step_length*layer);
         let visible=visibility(start+axis*t);
-        air+=transmission*a*(.52+.48*visible);
         direct+=transmission*a*visible;
         transmission*=1.-a;
     }
-    // Preserve the receiver depth for edge-aware reconstruction. The
-    // third channel stores opacity independently of incident sunlight.
-    let phase=.13+.44*pow(forward,5.)+3.8*pow(forward,28.);
-    return vec4(air,direct*phase*daylight*clear*clear,1.-transmission,z);
+    // Lighting and optical depth share one low-resolution field.
+    let lamp_density=density*.5*p.quality.y*p.field_size.z*p.mist.x;
+    return vec4(direct,lamp_light(direction,distance,lamp_density),1.-transmission,z);
 }
 
-fn scattering(pixel:vec2<i32>,z:f32)->vec3<f32> {
+// Mean transmittance density over a ray segment, stable near the horizon.
+fn air_path(slope:f32,distance:f32)->f32 {
+    let h=slope*distance;
+    return distance*select((1.-exp(-h))/max(h,.0001),1.-.5*h,h<.001);
+}
+
+fn scattering(pixel:vec2<i32>,z:f32,near_column:f32)->vec3<f32> {
     if p.quality.x==0. {return vec3(0.);}
     let uv=(vec2<f32>(pixel)+.5)/vec2<f32>(textureDimensions(scene));
     let at=uv*p.field_size.xy-.5;
@@ -111,12 +172,16 @@ fn scattering(pixel:vec2<i32>,z:f32)->vec3<f32> {
         let q=clamp(base+offset,vec2(0),vec2<i32>(p.field_size.xy)-1);
         let sample=textureLoad(fog,q,0);
         let weight=1.-abs(vec2<f32>(offset)-fract(at));
-        let dz=abs(min(z,200.)-min(sample.w,200.))/max(1.,.08*z);
+        let dz=abs(min(z,200.)-min(sample.w,200.))/max(1.,.08*min(z,200.));
         let w=weight.x*weight.y/(1.+dz*dz);
         result+=w*sample.xyz;
         total+=w;
     }
-    return result/max(.05,total);
+    // A subpixel gap in foliage can have no matching low-resolution
+    // receiver. Reconstruct the clear column there instead of leaking a
+    // foreground lamp or leaving a clear fringe around a distant object.
+    let opacity=1.-exp(-near_column*.00084*(1.+2.5*p.jitter.w));
+    return mix(vec3(.8*opacity,0.,opacity),result/max(.001,total),smoothstep(.005,.16,total));
 }
 fn atmosphere(pixel:vec2<i32>, z:f32, value:vec3<f32>)->vec3<f32>{
     let uv=(vec2<f32>(pixel)+.5)/vec2<f32>(textureDimensions(scene));
@@ -129,28 +194,26 @@ fn atmosphere(pixel:vec2<i32>, z:f32, value:vec3<f32>)->vec3<f32>{
     let dust=mix(vec3(.43,.58,.81),vec3(.70,.42,.30),low_sun*(.35+.65*forward));
     let ambient=mix(vec3(.034,.052,.122),dust,day);
     let sunlight=mix(vec3(1.,.84,.58),vec3(1.,.35,.11),low_sun);
-    let s=scattering(pixel,z);
-    let shaft_gain=.5*p.quality.z;
-    let ambient_gain=mix(1.,.65,p.jitter.w);
-    let shafts=s.y*shaft_gain*sunlight;
-    let scatter=ambient*ambient_gain;
-    // Continue the height integral beyond the shadowed volume. Sky pixels
-    // traverse the entire layer. Rays facing upwards quickly leave it.
     let slope=max(direction.y,0.)*.028;
+    let s=scattering(pixel,z,air_path(slope,min(path_length,180.)));
+    let cosine=max(0.,dot(direction,light_direction()));
+    let phase=.13+.44*pow(cosine,5.)+3.8*pow(cosine,28.);
+    let clear=1.-p.jitter.w;
+    let shafts=s.x*phase*day*clear*clear*.5*p.quality.z*sunlight;
+    let scatter=ambient*mix(1.,.65,p.jitter.w);
+    // Sky and distant objects continue through the same height layer.
     let far_length=clamp(path_length-180.,0.,1050.);
-    let h=slope*far_length;
-    let mean=select((1.-exp(-h))/max(h,.0001),1.-.5*h,h<.001);
-    let column=exp(-180.*slope)*far_length*mean;
+    let column=exp(-180.*slope)*air_path(slope,far_length);
     let optical_depth=column*.00084*(1.+2.5*p.jitter.w);
-    let volume=.5*p.quality.y*p.field_size.z;
+    let volume=.5*p.quality.y*p.field_size.z*p.mist.x;
     let remote=mix(value,scatter,1.-exp(-volume*optical_depth));
     let opacity=1.-pow(max(.00001,1.-s.z),volume);
-    let lit=remote*(1.-opacity)+scatter*(s.x/max(.00001,s.z))*opacity;
+    let lit=remote*(1.-opacity)+scatter*(.52+.48*s.x/max(.00001,s.z))*opacity;
     // A lighter, independent distance tint. Thin at the zenith to keep
     // the sky gradient, stars and solar disc visible.
     let aerial=(1.-exp(-max(path_length-25.,0.)*.0019*p.field_size.z))*p.quality.w*.105
         *exp(-4.*abs(direction.y));
-    let result=max(vec3(0.),mix(lit,scatter,aerial)+shafts);
+    let result=max(vec3(0.),mix(lit,scatter,aerial)+shafts+s.y*vec3(1.,.705,.4));
     // Fade in behind the skater, especially at silhouettes where low-res
     // volume samples may have come from a much more distant receiver.
     return mix(value,result,smoothstep(2.,12.,path_length));

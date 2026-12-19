@@ -31,12 +31,16 @@ pub enum Control {
     Shafts,
     Aerial,
     ViewDistance,
+    FogDensity,
+    MistDetail,
+    LampMist,
 }
 use Control::*;
-pub const ALL: [Control; 24] = [
+pub const ALL: [Control; 27] = [
     Sun, Street, Distance, Textures, Filtering, Mips, Composite, Capture, Hud,
     Materials, Dither, Occlusion, Contacts, ScreenReflections, LocalProbes, WetReflections,
     LinearSkies, BloomQuality, Sharpening, TemporalAa, Volumetrics, Shafts, Aerial, ViewDistance,
+    FogDensity, MistDetail, LampMist,
 ];
 impl Control {
     pub const fn title(self) -> &'static str {
@@ -65,6 +69,9 @@ impl Control {
             Shafts => "Sun Shafts",
             Aerial => "Aerial Perspective",
             ViewDistance => "View Distance",
+            FogDensity => "Fog Density",
+            MistDetail => "Mist Detail",
+            LampMist => "Lamp Mist (Dynamic)",
         }
     }
     fn choices(self) -> &'static [&'static str] {
@@ -82,7 +89,8 @@ impl Control {
             BloomQuality => &["Original", "Enhanced", "High"],
             TemporalAa => &["Off", "Balanced", "High"],
             Volumetrics => &["Off", "Low", "Medium", "High", "Original"],
-            Contacts | WetReflections | Sharpening | Shafts | Aerial => {
+            FogDensity => &["Thin", "Normal", "Thick", "Heavy"],
+            Contacts | WetReflections | Sharpening | Shafts | Aerial | MistDetail | LampMist => {
                 &["Off", "Low", "Medium", "High"]
             }
             ScreenReflections => &["Off", "360p", "720p", "1080p"],
@@ -95,7 +103,7 @@ impl Control {
 pub struct Settings([u8; ALL.len()]);
 impl Default for Settings {
     fn default() -> Self {
-        Self([1, 0, 1, 1, 3, 1, 1, 0, 0, 1, 1, 2, 2, 2, 2, 2, 1, 1, 0, 0, 2, 2, 1, 2])
+        Self([1, 0, 1, 1, 3, 1, 1, 0, 0, 1, 1, 2, 2, 2, 2, 2, 1, 1, 0, 0, 2, 2, 1, 2, 1, 1, 2])
     }
 }
 impl Settings {
@@ -170,6 +178,18 @@ impl Settings {
     pub fn original_fog(self) -> bool {
         self.0[Volumetrics as usize] == 4
     }
+    /// Scale only the new volume. Keep the original map fog and
+    /// independently adjustable aerial perspective outside these controls.
+    pub fn mist(self) -> [f32; 3] {
+        if self.atmosphere()[0] == 0 {
+            return [0.; 3];
+        }
+        [
+            [0.5, 1., 1.65, 2.6][usize::from(self.0[FogDensity as usize])],
+            [0., 0.3, 0.6, 0.9][usize::from(self.0[MistDetail as usize])],
+            [0., 0.45, 1., 1.7][usize::from(self.0[LampMist as usize])],
+        ]
+    }
     pub fn contacts(self) -> u8 {
         self.0[Contacts as usize]
     }
@@ -183,7 +203,7 @@ impl Settings {
         let mut s = Self::default();
         for c in ALL {
             let Some(value) = fields.next() else {
-                return matches!(c, Hud | Materials | ScreenReflections | LinearSkies | TemporalAa | ViewDistance).then_some(s);
+                return matches!(c, Hud | Materials | ScreenReflections | LinearSkies | TemporalAa | ViewDistance | FogDensity).then_some(s);
             };
             let i = value.parse::<u8>().ok()?;
             if usize::from(i) >= c.choices().len() {
@@ -285,6 +305,14 @@ fn quality_ranges_and_persistence() {
     assert!(original.original_fog());
     assert_eq!(original.atmosphere(), [0; 3]);
     assert_eq!(original.view_distance(), 3.);
+    assert_eq!(original.mist(), [0.; 3]);
+    let legacy = format!("{previous} 1 1 0 1 2 2 1 2");
+    assert_eq!(Settings::decode(&legacy).unwrap().mist(), [1., 0.3, 1.]);
+    assert_eq!(Settings::decode(&format!("{legacy} 3 0 2")).unwrap().mist(), [2.6, 0., 1.]);
+    assert_eq!(Settings::decode(&format!("{previous} 1 1 0 1 0 2 1 2 3 3 3")).unwrap().mist(), [0.; 3]);
+    for suffix in ["0", "1 2", "1 4 0", "4 1 2", "1 2 4", "1 1 1 1"] {
+        assert!(Settings::decode(&format!("{legacy} {suffix}")).is_none());
+    }
     for tail in ["3 2 1 0", "1 0", "0 1 2 4", "2 3 3 3 4", "0 5 1 1 2"] {
         assert!(Settings::decode(&format!("{previous} 1 1 0 {tail}")).is_none());
     }

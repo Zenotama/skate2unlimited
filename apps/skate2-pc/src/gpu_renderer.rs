@@ -1878,7 +1878,7 @@ impl GpuRenderer {
                 pass.release_weather();
             }
             let outdoor_resolved = if let (Some(state), Some(map)) = (&mut self.outdoor, reflection_map) {
-                state.record(&self.device, &mut encoder, map, &self.shadows,
+                state.record(&self.device, &mut encoder, map, &self.shadows, &lamps,
                     pass.scene_view(!postfx), pass.scene_view(postfx),
                     &self.depth_sample, &self.stencil_sample, postfx)
             } else { false };

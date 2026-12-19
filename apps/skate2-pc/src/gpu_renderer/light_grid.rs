@@ -143,6 +143,8 @@ pub(super) fn tile_budget() -> usize {
 #[derive(Default)]
 pub(super) struct LampPlan {
     pub positions: [[f32; 3]; TILES],
+    /// The same fixture and tile handoff fades used on the pavement.
+    pub mist_weights: [f32; TILES],
     pub count: usize,
 }
 
@@ -160,6 +162,7 @@ pub(super) fn shadow_plan(eye: [f32; 3], lamps: &mut Lamps) -> LampPlan {
         plan.positions[plan.count].copy_from_slice(&l[0][..3]);
         l[1][1] = plan.count as f32;
         l[1][2] = t*t*(3.-2.*t);
+        plan.mist_weights[plan.count] = l[1][0] * l[1][2];
         plan.count += 1;
     }
     plan
@@ -201,6 +204,8 @@ fn lamp_tiles_fade_at_handoff_and_ignore_mobile_lights() {
     let omitted = 64 + 2*budget;
     assert!((0.01..0.99).contains(&lights[omitted-1][2]));
     assert_eq!(lights[omitted+1][2],0.);
+    assert_eq!(plan.mist_weights[budget-1],lights[omitted-1][2]);
+    assert!(plan.mist_weights[budget..].iter().all(|&x| x == 0.));
     assert_eq!(lights[omitted][3],3.);
 }
 
