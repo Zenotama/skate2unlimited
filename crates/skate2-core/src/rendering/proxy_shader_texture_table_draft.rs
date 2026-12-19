@@ -55,9 +55,17 @@ pub struct ShaderTextureTable<T> {
 impl<T: Copy + Eq> ShaderTextureTable<T> {
     /// `cTextureMan` constructor `82e1b400`; null texture starts raw null.
     pub fn new() -> Self {
+        Self::for_inventory(SHADER_TEXTURE_SLOT_COUNT)
+    }
+
+    /// Unlimited can retain more visual tiles than the original slot budget.
+    /// The renderer knows an upper bound before it starts registering a
+    /// generation. Only that temporary table needs the additional slots.
+    pub fn for_inventory(entries: usize) -> Self {
+        let capacity = entries.max(SHADER_TEXTURE_SLOT_COUNT);
         Self {
-            slots: vec![None; SHADER_TEXTURE_SLOT_COUNT],
-            free_indices: (0..SHADER_TEXTURE_SLOT_COUNT).collect(),
+            slots: vec![None; capacity],
+            free_indices: (0..capacity).collect(),
             by_normalized_id: BTreeMap::new(),
             null_texture: None,
         }
@@ -258,6 +266,22 @@ mod tests {
         );
         assert_eq!(table.find(key).unwrap().1.high, Some(99));
         assert_eq!(table.find(key).unwrap().1.active, Some(11));
+    }
+
+    #[test]
+    fn expanded_inventory_preserves_the_low_and_high_pair() {
+        let count = SHADER_TEXTURE_SLOT_COUNT + 768;
+        let mut table = ShaderTextureTable::for_inventory(count);
+        for i in 0..count {
+            table.add_texture((i as u64 + 1) << 1, i).unwrap();
+        }
+        let id = (count as u64) << 1;
+        table.add_texture(id | 1, count).unwrap();
+        let (_, slot) = table.find(id).unwrap();
+        assert_eq!(slot.high, Some(count - 1));
+        assert_eq!(slot.low, Some(count));
+        assert_eq!(slot.active, slot.high);
+        assert_eq!(table.add_texture(id + 2, count), Err(ShaderTextureAddError::NoFreeSlot));
     }
 
     #[test]

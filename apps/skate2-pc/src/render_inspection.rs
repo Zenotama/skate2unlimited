@@ -541,6 +541,7 @@ impl Inspection {
             &mut self.scene,
             &mut self.textures,
             position,
+            self.camera_axes.map_or([0.; 3], |axes| axes[2]),
             disabled,
             xml_enabled,
             &self.hull_presentations,
@@ -1828,7 +1829,17 @@ impl MapBuild {
         // PC port: each texture under its own game's IDs and low-resolution bit
         // (`shader_texture_table::low_resolution_bit`), by where it was loaded: a linked Skate 3
         // district's proxy, Pres or Tex collections.
-        let mut texture_table = ShaderTextureTable::new();
+        // Count the actual retained generation, including any proxy and
+        // additional-world overlap during travel. Each registration can
+        // consume at most one slot. The table dies with this build.
+        let high = textures.resident_texture_index();
+        let presentation: usize = scene.resident_collections()
+            .flat_map(|collection| collection.arenas.iter())
+            .map(|arena| arena.textures.len())
+            .sum();
+        let mut texture_table = ShaderTextureTable::for_inventory(
+            self.proxy_textures.len() + presentation + high.len(),
+        );
         for guid in self.proxy_textures.keys() {
             texture_table
                 .add_texture_from(*guid, TextureSource::Proxy(*guid), self.skate3_proxy_textures.contains(guid))
@@ -1849,7 +1860,7 @@ impl MapBuild {
                 }
             }
         }
-        for (guid, handle) in textures.resident_texture_index() {
+        for (guid, handle) in high {
             let skate3 = textures.collections.get(handle.collection_index).is_some_and(|collection| self.skate3_collections.contains(&collection.id));
             texture_table
                 .add_texture_from(guid, TextureSource::High(handle), skate3)

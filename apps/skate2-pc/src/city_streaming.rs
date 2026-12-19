@@ -94,6 +94,41 @@ impl FocusSource {
     }
 }
 
+// A camera turn must not continually rebuild the city. Hold one of eight
+// sectors until the view passes the next sector's midpoint by another 15°.
+fn view_sector(previous: [f32; 2], forward: [f32; 3]) -> [f32; 2] {
+    // set_world_shader_state supplies [right, up, forward].
+    let [x, _, z] = forward;
+    let len = x.hypot(z);
+    if !len.is_finite() || len < 0.15 || (x * previous[0] + z * previous[1]) > 0.793 * len {
+        return previous;
+    }
+    let step = std::f32::consts::FRAC_PI_4;
+    let angle = (z.atan2(x) / step).round() * step;
+    [angle.cos(), angle.sin()]
+}
+
+fn visual_priority(tile: &FocusCollection, focus: [f32; 3], heading: [f32; 2]) -> f32 {
+    let dx = tile.position[0] - focus[0];
+    let dz = tile.position[2] - focus[2];
+    dx.hypot(dz) - 0.56 * (dx * heading[0] + dz * heading[1])
+}
+
+#[test]
+fn skyline_priority_favors_the_view_and_ignores_small_turns() {
+    let sector = view_sector([0.; 2], [0., 0., 1.]);
+    assert!(sector[1] > 0.99);
+    assert_eq!(view_sector(sector, [0.5, 0., 0.866]), sector);
+    assert_eq!(view_sector(sector, [0., 1., 0.]), sector);
+    let tile = |z| FocusCollection {
+        index: 0, id: 1, position: [0., 0., z], distance_xz: z.abs(), stream_order: 0,
+    };
+    let score = |z| visual_priority(&tile(z), [0.; 3], sector);
+    assert!(score(600.) < score(-300.));
+    assert!(score(300.) < score(600.));
+    assert_ne!(view_sector(sector, [1., 0., 0.]), sector);
+}
+
 /// Unlimited only expands visual membership. The engine's original set
 /// stays first and intact, including XML choices and replay dependencies.
 /// Bound the extra work even where many small collections overlap.
@@ -103,13 +138,32 @@ fn extend_view(
     position: [f32; 3],
     range: f32,
     skate1: bool,
+    heading: [f32; 2],
 ) {
     if range <= 1. || selected.is_empty() { return; }
     let original = selected.len();
     if skate1 {
-        // The imported city has a separate low-detail ring. Never load two
-        // LODs of a tile, or substitute new high tiles beyond the stock grid.
+        // Promote matching tiles in the first low ring, keeping one LOD
+        // per coordinate. The outer ring still uses the light assets.
         let center = [position[0], position[2]].map(|v| (v / 200.).floor() * 200. + 100.);
+        if range >= 2. {
+            let mut high = Vec::new();
+            for (index, entry) in source.space.collections.iter().enumerate() {
+                if entry.lod != 0 { continue; }
+                let tile = source.space.focus_collection(index, position);
+                if let Some(slot) = selected.iter().position(|c| {
+                    c.position[0] == tile.position[0] && c.position[2] == tile.position[2]
+                        && source.space.collections[c.index].lod != 0
+                }) {
+                    high.push((slot, tile));
+                }
+            }
+            let focus = [center[0], position[1], center[1]];
+            high.sort_by(|a, b| visual_priority(&a.1, focus, heading).total_cmp(&visual_priority(&b.1, focus, heading)));
+            for (slot, tile) in high.into_iter().take(if range >= 3. { 6 } else { 3 }) {
+                selected[slot] = tile;
+            }
+        }
         let radius = if range >= 3. { 800. } else { 600. };
         for (index, entry) in source.space.collections.iter().enumerate() {
             if entry.lod != 1 { continue; }
@@ -123,11 +177,24 @@ fn extend_view(
             }
         }
     } else {
-        let budget = (4. * (range - 1.)) as usize;
-        let cap = if source.records.is_some() { 64 } else { MAX_FOCUS_ENTRIES };
-        let limit = (original + budget).min(cap);
+        // The native sixteen-entry request list is already nearly full at
+        // overlooks. The PC presentation owner can reconcile a longer Vec.
+        // Retain every required draw and texture, then spend a separate,
+        // bounded budget in the view direction. Never expand Sim.
+        let tier = if range >= 3. { 2 } else { usize::from(range >= 2.) };
+        let textures = source.radius == TEXTURE_FOCUS_RADIUS;
+        let budget = if textures { [6, 10, 16] } else { [4, 8, 14] }[tier];
+        let limit = (original + budget).min(if source.records.is_some() { 64 } else { 32 });
         if original >= limit { return; }
-        for tile in source.space.focus_collections(position, source.radius * range, cap) {
+        let mut focus = position;
+        for i in [0, 2] {
+            focus[i] = (focus[i] / 100.).floor() * 100. + 50.;
+        }
+        let radius = [400., 600., 900.][tier];
+        let mut candidates = source.space.focus_collections(focus, radius, usize::MAX);
+        candidates.sort_by(|a, b| visual_priority(a, focus, heading).total_cmp(&visual_priority(b, focus, heading)));
+        for candidate in candidates {
+            let tile = source.space.focus_collection(candidate.index, position);
             if !selected.iter().any(|c| c.id == tile.id) {
                 selected.push(tile);
                 if selected.len() == limit { break; }
@@ -135,7 +202,8 @@ fn extend_view(
         }
     }
     if selected.len() > original && std::env::var_os("SKATE2_TRACE_VIEW_DISTANCE").is_some() {
-        eprintln!("Visual focus range={range} original={original} expanded={}", selected.len());
+        eprintln!("Visual focus range={range} original={original} expanded={} heading={heading:?} furthest={:.0}",
+            selected.len(), selected.iter().map(|tile| tile.distance_xz).fold(0., f32::max));
     }
 }
 
@@ -265,6 +333,7 @@ pub(crate) struct CityStreaming {
     additional: Option<AdditionalSources>,
     district_proxy: Option<DistrictProxy>,
     district_proxy_load: Option<DistrictProxyLoad>,
+    heading: [f32; 2],
     pending: Option<mpsc::Receiver<Loaded>>,
 }
 
@@ -292,6 +361,7 @@ impl CityStreaming {
             additional: None,
             district_proxy: None,
             district_proxy_load: None,
+            heading: [0.; 2],
             pending: None,
         }
     }
@@ -609,6 +679,7 @@ impl CityStreaming {
         scene: &mut Option<PresentationScene>,
         textures: &mut Option<TextureScene>,
         position: [f32; 3],
+        camera_forward: [f32; 3],
         disabled: bool,
         xml_enabled: bool,
         hulls: &[HullPresentation],
@@ -692,17 +763,18 @@ impl CityStreaming {
             }
             let (mut selected_pres, mut selected_tex) = self.select(position, xml_enabled).expect("sources initialized above");
             let range = skate2_core::ui::graphics::active().view_distance();
+            self.heading = view_sector(self.heading, camera_forward);
             // Keep merged worlds on their own selection to avoid displacing
             // a required collection from either file at a district boundary.
             if let Some(district) = self.exclusive() {
                 let skate1 = skate2_core::skate1_city::is_world(&district.world);
-                extend_view(&mut selected_pres, &district.pres, position, range, skate1);
+                extend_view(&mut selected_pres, &district.pres, position, range, skate1, self.heading);
                 if let Some(tex) = &district.tex {
-                    extend_view(&mut selected_tex, tex, position, range, skate1);
+                    extend_view(&mut selected_tex, tex, position, range, skate1, self.heading);
                 }
             } else if self.selectable().is_none() && let Some((pres, tex)) = &self.sources {
-                extend_view(&mut selected_pres, pres, position, range, false);
-                extend_view(&mut selected_tex, tex, position, range, false);
+                extend_view(&mut selected_pres, pres, position, range, false, self.heading);
+                extend_view(&mut selected_tex, tex, position, range, false, self.heading);
             }
             let ids = |selected: &[FocusCollection]| {
                 selected.iter().map(|c| c.id).collect::<BTreeSet<_>>()
