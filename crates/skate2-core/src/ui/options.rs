@@ -354,11 +354,11 @@ const IN_GAME_LINKED: &[Row] = &[
 ];
 const PHYSICS_SKATE2: &[Row] = &[Row::PhysicsMode];
 const PHYSICS_SKATE3: &[Row] = &[Row::PhysicsMode, Row::Difficulty, Row::ShuvBounce];
-// Dynamic owns the sky and the grade. PostFX remains visible as Off.
+// Keep Vanilla presets saved while Dynamic owns the sky and grade.
 const VANILLA_LIGHTING: &[Row] = &[Row::DayCycle, Row::Weather, Row::PostFx, Row::HdrCalibration];
 const VANILLA_WITH_PRESETS: &[Row] = &[Row::DayCycle, Row::Weather, Row::PostFxMenu, Row::HdrCalibration];
-const DYNAMIC_LIGHTING: &[Row] = &[Row::DayCycle, Row::Timescale, Row::ClockHour, Row::Weather, Row::PostFx, Row::HdrCalibration];
-const LOCAL_LIGHTING: &[Row] = &[Row::DayCycle, Row::Timescale, Row::Weather, Row::PostFx, Row::HdrCalibration];
+const DYNAMIC_LIGHTING: &[Row] = &[Row::DayCycle, Row::Timescale, Row::ClockHour, Row::Weather, Row::HdrCalibration];
+const LOCAL_LIGHTING: &[Row] = &[Row::DayCycle, Row::Timescale, Row::Weather, Row::HdrCalibration];
 
 const AUDIO: &[Row] = &[Row::SfxVolume, Row::DialogueVolume, Row::MusicVolume];
 const BETA_AUDIO: &[Row] = &[

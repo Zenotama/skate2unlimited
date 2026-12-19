@@ -1206,9 +1206,9 @@ impl GpuMap {
         !self.frame.frontend
     }
 
-    /// PC weather: this frame's weather inputs, or none for Vanilla.
+    /// A paused map can retain a Vanilla frame across a clock change.
     pub(super) fn lighting(&self) -> Option<skate2_core::skate_lighting::Preferences> {
-        self.frame.lighting
+        self.frame.lighting.filter(|_| !skate2_core::ui::world_clock::current().dynamic())
     }
 
     pub(super) fn contact_direction(&self) -> [f32; 4] {
