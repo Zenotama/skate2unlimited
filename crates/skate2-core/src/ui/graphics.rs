@@ -26,12 +26,17 @@ pub enum Control {
     LinearSkies,
     BloomQuality,
     Sharpening,
+    TemporalAa,
+    Volumetrics,
+    Shafts,
+    Aerial,
+    ViewDistance,
 }
 use Control::*;
-pub const ALL: [Control; 19] = [
+pub const ALL: [Control; 24] = [
     Sun, Street, Distance, Textures, Filtering, Mips, Composite, Capture, Hud,
     Materials, Dither, Occlusion, Contacts, ScreenReflections, LocalProbes, WetReflections,
-    LinearSkies, BloomQuality, Sharpening,
+    LinearSkies, BloomQuality, Sharpening, TemporalAa, Volumetrics, Shafts, Aerial, ViewDistance,
 ];
 impl Control {
     pub const fn title(self) -> &'static str {
@@ -55,13 +60,18 @@ impl Control {
             LinearSkies => "Linear Skies",
             BloomQuality => "Bloom Quality",
             Sharpening => "Sharpening",
+            TemporalAa => "Temporal AA",
+            Volumetrics => "Volumetric Fog",
+            Shafts => "Sun Shafts",
+            Aerial => "Aerial Perspective",
+            ViewDistance => "View Distance",
         }
     }
     fn choices(self) -> &'static [&'static str] {
         match self {
             Sun => &["512", "1024", "2048", "4096"],
             Street => &["512", "1024", "2048"],
-            Distance => &["Original", "1.5x", "2x"],
+            Distance | ViewDistance => &["Original", "1.5x", "2x", "3x"],
             Filtering => &["1x", "4x", "8x", "16x"],
             Mips => &["Original", "Generate Missing"],
             Composite => &["Standard", "FP16"],
@@ -70,7 +80,11 @@ impl Control {
             Textures | Materials | Dither | LinearSkies => &["Off", "On"],
             Occlusion => &["Off", "GTAO Low", "GTAO Medium", "GTAO High"],
             BloomQuality => &["Original", "Enhanced", "High"],
-            Contacts | WetReflections | Sharpening => &["Off", "Low", "Medium", "High"],
+            TemporalAa => &["Off", "Balanced", "High"],
+            Volumetrics => &["Off", "Low", "Medium", "High", "Original"],
+            Contacts | WetReflections | Sharpening | Shafts | Aerial => {
+                &["Off", "Low", "Medium", "High"]
+            }
             ScreenReflections => &["Off", "360p", "720p", "1080p"],
             LocalProbes => &["Off", "128", "256", "512"],
         }
@@ -81,7 +95,7 @@ impl Control {
 pub struct Settings([u8; ALL.len()]);
 impl Default for Settings {
     fn default() -> Self {
-        Self([1, 0, 1, 1, 3, 1, 1, 0, 0, 1, 1, 2, 2, 2, 2, 2, 1, 1, 0])
+        Self([1, 0, 1, 1, 3, 1, 1, 0, 0, 1, 1, 2, 2, 2, 2, 2, 1, 1, 0, 0, 2, 2, 1, 2])
     }
 }
 impl Settings {
@@ -95,7 +109,10 @@ impl Settings {
         512 << self.0[Street as usize]
     }
     pub fn distance(self) -> f32 {
-        1. + 0.5 * f32::from(self.0[Distance as usize])
+        [1., 1.5, 2., 3.][self.0[Distance as usize] as usize]
+    }
+    pub fn view_distance(self) -> f32 {
+        [1., 1.5, 2., 3.][self.0[ViewDistance as usize] as usize]
     }
     pub fn linear(self) -> bool {
         self.0[Textures as usize] != 0
@@ -143,6 +160,16 @@ impl Settings {
     pub fn sharpening(self) -> f32 {
         0.2 * f32::from(self.0[Sharpening as usize])
     }
+    pub fn temporal_aa(self) -> u8 {
+        self.0[TemporalAa as usize]
+    }
+    pub fn atmosphere(self) -> [u8; 3] {
+        let fog = if self.original_fog() { 0 } else { self.0[Volumetrics as usize] };
+        [fog, self.0[Shafts as usize], self.0[Aerial as usize]]
+    }
+    pub fn original_fog(self) -> bool {
+        self.0[Volumetrics as usize] == 4
+    }
     pub fn contacts(self) -> u8 {
         self.0[Contacts as usize]
     }
@@ -156,7 +183,7 @@ impl Settings {
         let mut s = Self::default();
         for c in ALL {
             let Some(value) = fields.next() else {
-                return matches!(c, Hud | Materials | ScreenReflections | LinearSkies).then_some(s);
+                return matches!(c, Hud | Materials | ScreenReflections | LinearSkies | TemporalAa | ViewDistance).then_some(s);
             };
             let i = value.parse::<u8>().ok()?;
             if usize::from(i) >= c.choices().len() {
@@ -249,6 +276,17 @@ fn quality_ranges_and_persistence() {
     assert_eq!(high.bloom_grid(), 8);
     for tail in ["1", "1 0", "1 3 0", "0 0 4", "1 2 3 0"] {
         assert!(Settings::decode(&format!("{previous} {tail}")).is_none());
+    }
+    assert_eq!((high.temporal_aa(), high.atmosphere()), (0, [2, 2, 1]));
+    let full = Settings::decode(&format!("{previous} 1 1 0 2 3 2 0")).unwrap();
+    assert_eq!((full.temporal_aa(), full.atmosphere()), (2, [3, 2, 0]));
+    assert_eq!(full.view_distance(), 2.);
+    let original = Settings::decode(&format!("{previous} 1 1 0 0 4 0 0 3")).unwrap();
+    assert!(original.original_fog());
+    assert_eq!(original.atmosphere(), [0; 3]);
+    assert_eq!(original.view_distance(), 3.);
+    for tail in ["3 2 1 0", "1 0", "0 1 2 4", "2 3 3 3 4", "0 5 1 1 2"] {
+        assert!(Settings::decode(&format!("{previous} 1 1 0 {tail}")).is_none());
     }
     for invalid in ["", "4 1 1 1 1 1 1 1", "0 3 0 0 0 0 0 0", "0 0 0 0 0 0 2 0"] {
         assert!(Settings::decode(invalid).is_none());
