@@ -95,6 +95,9 @@ fn contact(c:vec3<f32>,n:vec3<f32>,size:vec2<i32>,pixel:f32)->f32{
     var occ=0.;
     for(var i=1u;i<=count;i++){
         let f=f32(i)/f32(count);
+        // Later samples cannot beat the best hit once their weight falls below it.
+        let weight=1.-smoothstep(.5,1.,f);
+        if weight<=occ {break;}
         let ray=origin+l*(.009+.30*f*f);
         if ray.z<.02 {break;}
         let uv=.5+.5*ray.xy*camera.projection.xy/ray.z;
@@ -102,7 +105,7 @@ fn contact(c:vec3<f32>,n:vec3<f32>,size:vec2<i32>,pixel:f32)->f32{
         let gap=ray.z-linear_z(vec2<i32>(uv*vec2<f32>(size)));
         let bias=max(.002,1.1*pixel);
         let hit=smoothstep(bias,2.*bias,gap)*(1.-smoothstep(.026,.085,gap));
-        occ=max(occ,hit*(1.-smoothstep(.5,1.,f)));
+        occ=max(occ,hit*weight);
     }
     return occ*smoothstep(.06,.45,cosine)*camera.light.w;
 }

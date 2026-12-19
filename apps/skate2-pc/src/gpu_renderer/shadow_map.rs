@@ -619,6 +619,7 @@ impl ShadowMaps {
             &self.world_resolve,
             &self.caster_binding,
             None,
+            None,
         );
         *self.pending_world_image.borrow_mut() = Some(WorldImageKey {
             commands: Arc::downgrade(&commands),
@@ -732,6 +733,7 @@ impl ShadowMaps {
             queue.write_buffer(buffer, 0, &bytes);
         }
         for cascade in 0..2 {
+            let mut region = FilterRegion::default();
             {
                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     multiview_mask: None,
@@ -756,6 +758,7 @@ impl ShadowMaps {
                 pass.set_pipeline(&self.dynamic_caster);
                 for (draw, casts) in dynamic.draws.iter().zip(dynamic.casts) {
                     if casts[cascade] {
+                        region.include(&cascades.rows[cascade], draw.world_bounds());
                         dynamic_object::draw_caster(&mut pass, draw);
                     }
                 }
@@ -766,8 +769,15 @@ impl ShadowMaps {
                         let casts=character.shadow_bounds.map_or(cascades.casts,|(position,bounds)|
                             crate::render_shadows::caster_cascades(&cascades.rows,position,bounds,camera));
                         if !casts[cascade] && !character.deck_break.broken {continue;}
+                        if let Some((_, bounds)) = character.shadow_bounds
+                            && !character.deck_break.broken
+                            && !character.injuries.as_ref().is_some_and(|r| r[0][2] > 0.)
+                        {
+                            region.include(&cascades.rows[cascade], bounds);
+                        } else {
+                            region.full = true;
+                        }
                         self.draw_skinned(&mut pass, object);
-
                     }
             }
             filter_pass(
@@ -776,6 +786,7 @@ impl ShadowMaps {
                 &self.horizontal[cascade],
                 &self.caster_binding,
                 None,
+                Some(region),
             );
             filter_pass(
                 encoder,
@@ -783,12 +794,69 @@ impl ShadowMaps {
                 &self.vertical[cascade],
                 &self.blur_binding,
                 Some(cascade),
+                Some(region),
             );
         }
     }
 }
 
-/// One full-target filter draw; `half` limits it to that cascade's half of
+/// Dynamic cascades often contain only the skater, or no casters at all.
+/// Restrict the two separable filters to their projected footprint. Keep
+/// the depth pass untouched and allow extra space for clothing and taps.
+#[derive(Clone, Copy, Default)]
+struct FilterRegion {
+    bounds: Option<[[f32; 2]; 2]>,
+    full: bool,
+}
+
+impl FilterRegion {
+    fn include(&mut self, rows: &[[f32; 4]; 3], [lo, hi]: [[f32; 3]; 2]) {
+        let b = self.bounds.get_or_insert([[1.; 2], [0.; 2]]);
+        for axis in 0..2 {
+            let row = rows[axis];
+            let mut center = row[3];
+            let mut extent = 0.;
+            for i in 0..3 {
+                center += row[i] * (hi[i] + lo[i]) * 0.5;
+                extent += row[i].abs() * ((hi[i] - lo[i]).abs() * 0.5 + 0.35);
+            }
+            if !center.is_finite() || !extent.is_finite() {
+                self.full = true;
+                return;
+            }
+            let uv = 0.5 + center * if axis == 0 { 0.5 } else { -0.5 };
+            b[0][axis] = b[0][axis].min(uv - extent * 0.5);
+            b[1][axis] = b[1][axis].max(uv + extent * 0.5);
+        }
+    }
+
+    fn rect(self, size: u32) -> Option<[u32; 4]> {
+        if self.full {
+            return Some([0, 0, size, size]);
+        }
+        let [lo, hi] = self.bounds?;
+        let [x, y] = lo.map(|v| ((v * size as f32) as u32).saturating_sub(3));
+        let [r, b] = hi.map(|v| ((v * size as f32).ceil() as u32).saturating_add(3).min(size));
+        (x < r && y < b).then(|| [x, y, r - x, b - y])
+    }
+}
+
+#[test]
+fn shadow_filters_cover_casters_and_clear_empty_cascades() {
+    let mut region = FilterRegion::default();
+    assert_eq!(region.rect(1024), None);
+    let rows = [[1.,0.,0.,0.], [0.,1.,0.,0.], [0.;4]];
+    region.include(&rows, [[0.,0.75,0.];2]);
+    let [x, y, w, h] = region.rect(1024).unwrap();
+    assert!(x < 509 && x + w > 515 && y == 0 && h < 512);
+    region.include(&rows, [[1.,-1.,0.];2]);
+    let [x, y, w, h] = region.rect(1024).unwrap();
+    assert_eq!([x + w, y + h], [1024, 1024]);
+    region.include(&rows, [[f32::NAN;3];2]);
+    assert_eq!(region.rect(1024), Some([0, 0, 1024, 1024]));
+}
+
+/// One filter draw; `half` limits it to that cascade's half of
 /// the atlas, as `quad_transform_VS` does, and keeps the other half.
 fn filter_pass(
     encoder: &mut wgpu::CommandEncoder,
@@ -796,6 +864,7 @@ fn filter_pass(
     pipeline: &wgpu::RenderPipeline,
     binding: &wgpu::BindGroup,
     half: Option<usize>,
+    region: Option<FilterRegion>,
 ) {
     let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         multiview_mask: None,
@@ -805,7 +874,9 @@ fn filter_pass(
             view: target,
             resolve_target: None,
             ops: wgpu::Operations {
-                load: if half.is_some() {
+                // Both uncovered channels are zero. Clear the whole
+                // atlas on the first pass so an empty tile cannot go stale.
+                load: if half == Some(1) {
                     wgpu::LoadOp::Load
                 } else {
                     wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)
@@ -827,6 +898,11 @@ fn filter_pass(
         };
         pass.set_viewport(x, 0.0, cascade_pixels, cascade_pixels, 0.0, 1.0);
         pass.set_scissor_rect(left, 0, cascade_size, cascade_size);
+    }
+    if let Some(region) = region {
+        let size = target.texture().height();
+        let Some([x, y, w, h]) = region.rect(size) else { return };
+        pass.set_scissor_rect(x + half.unwrap_or(0) as u32 * size, y, w, h);
     }
     pass.set_pipeline(pipeline);
     pass.set_bind_group(0, binding, &[]);

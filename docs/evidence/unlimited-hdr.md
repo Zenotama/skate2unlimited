@@ -954,3 +954,30 @@ The front-end Lighting row completed a round trip. Four more switches
 spanned a Waterfront to Top of the E camera flight, including departure
 and arrival. The flight handed control back to the gameplay camera.
 A separate 2x MSAA run completed all 760 ticks and saved the HDR capture.
+
+### Advanced Graphics performance
+
+Dynamic shadow filtering uses padded light-space caster bounds for both
+passes. Clear the atlas once per frame so empty cascades leave no shadow.
+Unknown bounds, a broken board and displaced injury geometry retain the
+full filter footprint. Contact shadows stop when further samples cannot
+improve the hit. Lamp fog skips unlit or fully occluded contributions.
+
+Compared the previous installed release (47f54aa) and this release with
+the compiler idle on the same RTX 3060. Each idle run used 760 ticks,
+uncapped presentation, HDR at 3840x2160, 4x MSAA, 4096/2048 shadows,
+16x filtering, a 512 probe and high temporal AA and volume quality.
+At Top of the E teleport to the coordinates above at tick 55, yaw 0.05.
+Average the ten one-second mean windows after the first three and before
+the final capture window in SKATE2_FRAME_PROFILE with SKATE2_GPU_PROFILE.
+
+| Scene | Previous FPS | New FPS | Previous dynamic GPU ms | New dynamic GPU ms |
+| --- | ---: | ---: | ---: | ---: |
+| Top of the E, noon | 64.0 | 68.7 | 1.45 | 0.50 |
+| Top of the E, 23:00 | 62.9 | 66.5 | 1.79 | 1.03 |
+| Waterfront, noon | 73.6 | 79.4 | 1.44 | 0.52 |
+| Waterfront, 23:00 | 71.7 | 76.5 | 1.74 | 0.98 |
+
+These are short fixed-view comparisons on one GPU. The isolated graphics
+and shader checks passed, including filter bounds, profile isolation and
+the temporal edge readback. The full workspace suite was not run.

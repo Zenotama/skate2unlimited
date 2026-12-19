@@ -82,6 +82,9 @@ fn mist_layer(point:vec3<f32>,stride:f32)->f32 {
 // step instead of filtering each sample as a separate surface.
 fn lamp_light(ray:vec3<f32>,distance:f32,density:f32)->f32 {
     if p.mist.w<1. || distance<=.4 {return 0.;}
+    let elevation=.9*cos((p.field_size.w-12.)*.26179939);
+    let power=max(1.-smoothstep(-.09,.20,elevation),.48*smoothstep(.66,.98,p.jitter.w));
+    if power<=0. || density<=0. {return 0.;}
     let size=i32(textureDimensions(street).x)/4;
     let n=select(6,12,p.mist.z>1.);
     var sum=0.;
@@ -89,6 +92,7 @@ fn lamp_light(ray:vec3<f32>,distance:f32,density:f32)->f32 {
         let light=p.fixtures[i];
         let to_center=light.xyz-p.eye.xyz-vec3(0.,5.,0.);
         let along=dot(to_center,ray);
+        if along < -10. || along > distance+10. {continue;}
         let side=to_center-along*ray;
         let chord=100.-dot(side,side);
         if chord<=0. || light.w<=0. {continue;}
@@ -114,14 +118,12 @@ fn lamp_light(ray:vec3<f32>,distance:f32,density:f32)->f32 {
             let visibility=1.-smoothstep(.0001,.0015,projected-depth_value);
             let falloff=(1.-smoothstep(30.,100.,dot(q-to_center,q-to_center)))
                 *(1.-smoothstep(.25,1.,edge))*smoothstep(.4,1.,h);
+            if visibility<=0. || falloff<=0. {continue;}
             let medium=mist_layer(p.eye.xyz+q,step_size)*exp(-.028*max(q.y,0.));
             beam+=visibility*falloff*medium*76./(12.+dot(v,v));
         }
         sum+=light.w*step_size*beam*exp(-density*.5*(start+end));
     }
-    // Use the same solar elevation and cloud thresholds as local_lights.
-    let elevation=.9*cos((p.field_size.w-12.)*.26179939);
-    let power=max(1.-smoothstep(-.09,.20,elevation),.48*smoothstep(.66,.98,p.jitter.w));
     return sum*density*p.mist.z*power;
 }
 
