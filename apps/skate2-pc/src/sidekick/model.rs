@@ -26,8 +26,12 @@ enum Material {
 impl Material {
     fn uv(self, u: f32, v: f32, donor: bool) -> [f32; 2] {
         let (x, y) = match self {
-            Self::SkateBody => return [(0.5 + 1023. * u) / 1024., (1023.5 - 511. * v) / 1024.],
-            Self::SkateBezel => return [(512.5 + 511. * u) / 1024., (383.5 - 383. * v) / 1024.],
+            // The two flattened donor sprites have different rotations and
+            // transparent gutters. Follow their key rows and bezel edges.
+            Self::SkateBody => return [(26. + 970.*u - 21.*v)/1024.,
+                (988. - 72.*u - 282.*v)/1024.],
+            Self::SkateBezel => return [(555. + 449.*u - 19.*v)/1024.,
+                (367. - 36.*u - 322.*v)/1024.],
             Self::Display => (8.5 + 159. * u, 119.5 - 79. * v),
             Self::Keys => (8.5 + 159. * u, 215.5 - 79. * v),
             _ => (16. + 32. * self as u8 as f32, 16.),
