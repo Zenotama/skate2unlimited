@@ -2,28 +2,36 @@
 
 Unlimited presentation enhancement, independent of the original console reference.
 
-## Advanced Graphics
+## Independent switches in Unlimited Settings
 
-**Unlimited Settings → Lighting Settings** selects Vanilla or Remastered.
-Remastered is the lighting system previously called Dynamic in these notes.
-Time chooses a whole hour. Static Timecycle holds it and Dynamic Timecycle
-starts there at the selected Timescale. PC Clock follows the computer's time
-during a Dynamic cycle. Static still uses the selected hour. Existing clock
-files keep their running cycle until Static is selected.
+**Graphics Mod** selects Remastered lighting and exposes Advanced Graphics
+and Lighting Settings. Switching it off restores Vanilla, removes those
+pages and returns control to the player's saved PostFX choice. Remastered
+suppresses the Vanilla PostFX stack. The renderer rebuilds at the switch.
+Time selects the hour. Static holds it, Dynamic starts there and runs at
+the chosen Timescale, and PC Clock follows the computer's time.
 
-**Unlimited Settings → Advanced Graphics** is the first entry and requires
-Remastered. Vanilla uses fixed defaults and authored fog. Restart after
-switching modes to fully change startup resources such as texture filtering,
-shadow maps and shader formats. Saved Remastered preferences survive the switch.
+**Graphics Improvements** has its own switch, initially off. View Distance,
+Shadow Distance, Sun Shadows, Anisotropy, Color Mipmaps and Bloom Quality
+work independently in either lighting mode. With Improvements off these
+controls return to fixed defaults, even when Graphics Mod is on.
 
-Use left and right to cycle a value or X to reset
-the page. The game saves to `skate2-graphics.txt` under the save root.
-World Detail and Atmosphere apply in the running game. Tile changes
-complete with the next background city build. Shadows & Occlusion,
-Reflections, Textures & Materials, Image Quality and HDR & Capture take
-effect on restart so resources stay consistent for all streamed materials.
-Both live pages publish together after
-a successful save. Changing the sampling grid rebuilds the outdoor targets,
+**HDR Settings** has its own HDR Output switch. Auto uses the display's HDR
+capability, and Off uses SDR. Calibration, HDR Composite, HUD Blend and
+Screenshots follow this switch. Existing calibration files remain valid.
+
+Left and right select a preset. Press A to apply, or move away to cancel.
+Presets preserve both independent groups. X on a graphics control resets
+its own group in `skate2-graphics.txt`. World Detail, View Distance and
+Atmosphere update live. City changes complete with a background build.
+Changes to resource formats, shadow maps and reflection sizes take effect
+at the next renderer rebuild or launch. Applying a preset rebuilds them.
+See [the switch and preset checks](unlimited-overhaul.md).
+
+## Earlier rendering work
+
+The following measurements and menu labels describe earlier builds.
+Changing the sampling grid rebuilds the outdoor targets,
 and changing the live values invalidates temporal history.
 
 | Control | Default | Choices and scope |

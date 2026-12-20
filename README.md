@@ -24,8 +24,12 @@ Some mods require companion `.big` files that I can’t host directly on GitHub.
 | --- | --- |
 | **Skate 1 San Vanelona** | The first game's city with its Own the Spot challenges, Party Play, map settings and selectable Skate 1, Skate 2 or mixed pedestrians and traffic. In supported areas, **Time Travel** in the cell phone swaps cities without a loading screen and keeps you on or off the board. |
 | **HUD** | Optional widescreen HUD placement at the edges of the display. |
-| **Skate Lighting** | In-game controls for lighting and post-processing. |
-| **Custom Graphics** | Four local image slots for compatible decks, apparel and tattoos. **Graphic Adjust** moves, scales and rotates logos. Compatible clothing can carry one graphic per placement. Skate 2 logos, Skate 3 logos and custom graphics have separate lists. |
+| **Graphics Mod** | Switches on Remastered lighting, Lighting Settings and Advanced Graphics. Choose Performance, Balanced or Quality, or customize individual effects. Vanilla restores the game's PostFX controls. |
+| **Graphics Improvements** | Independent switch for view and shadow distances, sun shadow resolution, filtering, mipmaps and bloom. Works with either lighting mode. |
+| **HDR Settings** | Independent HDR output, calibration, HUD blending and captures. Works with either lighting mode. |
+| **Travel Camera** | Full Flight, Quick Flight or Original Fade for eligible location changes. |
+| **Edit Skater presets** | Six slots each for Body, Outfit and Board per skater model. In pooled clothing grids press RB to mark a favorite and cycle X to Favorites. |
+| **Custom Graphics** | Eight local image slots for compatible decks, apparel and tattoos. **Graphic Adjust** moves, scales and rotates logos. Compatible clothing can carry one graphic per placement. Skate 2 logos, Skate 3 logos and custom graphics have separate lists. |
 | **Tattoos** | A Body Mods editor with move, scale and rotate controls, one design per placement, and separate face, neck and hand slots. Design pools include Skate 2 and Skate 3 art, logos and custom graphics. |
 | **Hair** | Shared male and female hairstyles and a switch for their hat variants. |
 | **Hoodie** | Open hoodies use the equipped shirt’s texture on the inner layer, and hats stay on under raised hoods. |
