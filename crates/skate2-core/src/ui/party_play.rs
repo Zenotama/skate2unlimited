@@ -526,8 +526,10 @@ impl Controller {
     /// its first location, the first skater, then `OpenScreen(51)`.
     #[must_use]
     pub fn new(characters: Vec<Character>, locations: [Vec<Location>; 3]) -> Self {
-        let has_map_filter = locations[Game::SpotBattle as usize].iter()
-            .any(|location| location.map_game() == MapGame::Skate1);
+        // Both setup and Change Game use this flag. A linked district can
+        // provide games independently of the optional Skate 1 spot pack.
+        let has_map_filter = locations.iter().flatten()
+            .any(|location| location.map_game() != MapGame::Skate2);
         Self {
             characters,
             locations,
@@ -962,6 +964,34 @@ mod tests {
         assert_eq!(change.take_screen_states(), [change_state::SELECT_LOCATION]);
         assert_eq!(change.update(a(), &mut backend, 1), ChangeAction::Switch(location(3)));
         assert_eq!(change.update(b(), &mut backend, 1), ChangeAction::Back);
+    }
+
+    #[test]
+    fn linked_locations_enable_the_selector_without_a_skate_one_pack() {
+        for game in Game::ALL {
+            let native = Location { key: 1, title: "Native".into(), image: "native".into() };
+            let linked = Location {
+                key: 2, title: "#Linked".into(), image: crate::skate3::LOCATION_IMAGE.into(),
+            };
+            let mut lists = Game::ALL.map(|_| vec![native.clone()]);
+            lists[game as usize].push(linked.clone());
+            let mut c = Controller::new(vec![Character { marquee: None, label: "#Player".into() }], lists);
+            for _ in 0..5 { press(&mut c, a()); }
+            for _ in 0..game as usize { press(&mut c, right()); }
+            press(&mut c, a());
+            assert!(c.snapshot().map_game_selected);
+            press(&mut c, left());
+            assert_eq!(c.snapshot().map_game, Some(MapGame::Skate3));
+            press(&mut c, a());
+            press(&mut c, right());
+            let Action::EnterGame(mut play) = press(&mut c, a()) else { panic!("no game") };
+            assert_eq!(play.location, linked);
+            let mut change = ChangeGame::open(&mut play.backend);
+            change.update(PauseMenuInput { down: true, ..Default::default() }, &mut play.backend, linked.key);
+            change.update(left(), &mut play.backend, linked.key);
+            assert_eq!(ChangeGame::snapshot(&play.backend).map_game, Some(MapGame::Skate2));
+            assert_eq!(play.backend.current(), Some(&native));
+        }
     }
 
     #[test]
