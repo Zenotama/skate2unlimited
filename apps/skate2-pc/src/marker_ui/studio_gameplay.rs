@@ -8,7 +8,7 @@ pub(in crate::marker_ui) fn score(
     out: &mut Vec<Batch>,
     movie: &ui::score_movie::ScoreMovie,
 ) -> RenderResult<()> {
-    let Some((data, switch, fakie, active)) = movie.studio() else {
+    let Some((data, switch, fakie, trick, age, fade, points)) = movie.studio() else {
         return Ok(());
     };
     let mut c = canvas(a, size, out)?;
@@ -19,57 +19,86 @@ pub(in crate::marker_ui) fn score(
     } else {
         ""
     };
-    let trick = active
-        .and_then(|index| {
-            part(
-                &movie.root,
-                &[
-                    &format!("mcTrickAnim{index}"),
-                    "mcTrickName",
-                    "mcText",
-                    "labelText",
-                ],
-            )
-        })
-        .and_then(|clip| clip.text.as_deref())
-        .map(String::from_utf16_lossy)
-        .unwrap_or_default();
-    let name = format!("{stance}  {trick}");
-    let name = name.trim();
-    let mut detail = String::new();
-    if active.is_some() {
-        detail = format!("{}   x{}", data.sequence_score, data.multiplier.max(1.));
-    }
-    if data.line_score > 0 {
-        detail.push_str(&format!("    Line  {}", data.line_score));
-    }
-    let detail = detail.trim();
-    let width = (c.measure(name, 21.).max(c.measure(detail, 16.)) + 38.).clamp(108., 480.);
-    let h = if name.is_empty() || detail.is_empty() {
-        48.
-    } else {
-        75.
-    };
-    let x = 28.;
-    let y = 692. - h;
-    c.rect(x, y, width, h, paper());
-    c.rect(x, y, 4., h, accent());
-    if !name.is_empty() {
-        c.text(name, x + 17., y + 12., 21., width - 32., WHITE);
-    }
-    if !detail.is_empty() {
-        c.text(detail, x + 17., y + h - 31., 16., width - 32., accent());
-    }
-    if data.line_seconds > 0. {
-        c.rect(
-            x,
-            y + h - 3.,
-            width * (data.line_seconds / 5.).min(1.),
-            3.,
-            accent(),
+    let (x, y) = (30., 615.);
+    if !stance.is_empty() {
+        c.rect(x, y, 30., 74., paper());
+        let first = c.out.len();
+        let width = c.measure(stance, 13.);
+        c.text(stance, x, y, 13., 68., WHITE);
+        // Rotate the glyphs together in screen pixels, preserving their aspect.
+        let origin = ui::vertex(ui::IDENTITY, [x, y], [0.; 2], WHITE, size, true);
+        let dest = ui::vertex(
+            ui::IDENTITY,
+            [x + 8., y + 37. + width * 0.5],
+            [0.; 2],
+            WHITE,
+            size,
+            true,
         );
+        let aspect = size.0 as f32 / size.1.max(1) as f32;
+        for v in c.out[first..].iter_mut().flat_map(|batch| &mut batch.vertices) {
+            let dx = v[0] - origin[0];
+            v[0] = dest[0] - (v[1] - origin[1]) / aspect;
+            v[1] = dest[1] + dx * aspect;
+        }
+    }
+    let x = x + 34.;
+    let w = (c.measure(trick, 24.) + 34.).clamp(196., 450.);
+    if fade > 0. {
+        let tint = |mut color: [f32; 4]| {
+            color[3] *= fade;
+            color
+        };
+        let grow = 1. - (1. - age / 0.18).clamp(0., 1.).powi(3);
+        let h = (16. + 8. * grow).min(24. * (w - 32.) / c.measure(trick, 24.).max(1.));
+        c.rect(x, y, w, 74., tint(paper()));
+        c.text(trick, x + 14., y + 33. - h, h, w - 26., tint(WHITE));
+        c.text(&points.to_string(), x + 14., y + 44., 19., w - 26., tint(WHITE));
+        let mult = format!("x{}", data.multiplier.max(1.));
+        let mw = c.measure(&mult, 24.) + 32.;
+        c.rect(x + w + 3., y, mw, 74., tint(paper()));
+        c.text(&mult, x + w + 19., y + 25., 24., mw - 28., tint(accent()));
+    }
+    if data.line_score > 0 || data.line_seconds > 0. {
+        let line = format!("Line   {}", data.line_score);
+        let top = if fade > 0. { y - 40. } else { y + 34. };
+        let width = (c.measure(&line, 16.) + 30.).max(174.);
+        c.rect(x, top, width, 36., paper());
+        c.text(&line, x + 14., top + 9., 16., width - 25., WHITE);
+        let left = if data.line_max_points > 0 {
+            data.line_points as f32 / data.line_max_points as f32
+        } else {
+            data.line_seconds / 5.
+        };
+        let track = if fade > 0. { w } else { width };
+        c.rect(x, y + 71., track, 3., PANEL);
+        c.rect(x, y + 71., track * left.clamp(0., 1.), 3., accent());
     }
     Ok(())
+}
+
+fn merge_targets(rows: &mut Vec<String>) {
+    rows.retain(|s| !matches!(s.replace(' ', "").as_str(), "0/0" | "0/0.0"));
+    let mut i = 1;
+    while i + 1 < rows.len() {
+        if rows[i] == "/" {
+            let value = format!("{}/{}", rows[i - 1], rows[i + 1]);
+            rows.splice(i - 1..=i + 1, [value.clone()]);
+            if value == "0/0" {
+                rows.remove(i - 1);
+                i = i.saturating_sub(1).max(1);
+            }
+        } else {
+            i += 1;
+        }
+    }
+}
+
+#[test]
+fn challenge_target_is_one_row() {
+    let mut rows = ["0/0", "Target", "0", "/", "7,261"].map(String::from).to_vec();
+    merge_targets(&mut rows);
+    assert_eq!(rows, ["Target", "0/7,261"]);
 }
 
 // Read the same live localized captions as the original movies. Never
@@ -113,6 +142,8 @@ pub(in crate::marker_ui) fn captions(
     for clip in movies {
         collect(clip, &mut rows);
     }
+    let objective=matches!(anchor,Anchor::Objectives);
+    if objective {merge_targets(&mut rows);}
     if rows.is_empty() {
         return Ok(());
     }
@@ -147,14 +178,14 @@ pub(in crate::marker_ui) fn captions(
     let (x, y) = match anchor {
         Anchor::Events => (28., 230.),
         Anchor::Center => (640. - w * 0.5, 180.),
-        Anchor::Objectives => (1252. - w, 234.),
+        Anchor::Objectives => (1252. - w, 692.-h),
     };
     c.rect(x, y, w, h, paper());
-    c.rect(x, y, 3., h, accent());
+    if !objective {c.rect(x, y, 3., h, accent());}
     for (i, row) in lines.iter().take(16).enumerate() {
         c.text(
             row,
-            x + 16.,
+            if objective {x+(w-c.measure(row,16.))*0.5}else{x+16.},
             y + 10. + i as f32 * 22.,
             16.,
             w - 30.,
@@ -198,50 +229,38 @@ pub(in crate::marker_ui) fn monitor(
     size: (u32, u32),
     out: &mut Vec<Batch>,
     score: u32,
-    fatal: bool,
-    injury: u32,
+    flat: f32,
     t: f32,
-) -> RenderResult<()> {
+) -> RenderResult<usize> {
     let mut c = canvas(a, size, out)?;
-    let (x, y) = (505., 84.);
-    let ink = if fatal {
-        [0.93, 0.18, 0.22, 1.]
-    } else {
-        [0.51, 0.88, 0.79, 1.]
-    };
-    c.rect(x, y, 270., 89., [0.013, 0.018, 0.025, paper()[3]]);
-    c.text(&score.to_string(), x + 14., y + 10., 25., 115., WHITE);
-    // Illustrative condition indicator driven by damage, not a random roll.
-    let health = if fatal {
-        0.
-    } else {
-        1. / (1. + injury as f32 * 0.07)
-    };
+    let value = score.to_string();
+    let width = (c.measure(&value, 25.) + 32.).max(88.);
+    c.rect(28., 636., width, 56., paper());
     c.text(
-        if fatal { "FLATLINE" } else { "VITALS" },
-        x + 160.,
-        y + 11.,
-        13.,
-        92.,
-        ink,
+        &value,
+        28. + (width - c.measure(&value, 25.)) / 2.,
+        651.,
+        25.,
+        width,
+        WHITE,
     );
-    c.rect(x + 160., y + 31., 96., 3., PANEL);
-    c.rect(x + 160., y + 31., 96. * health, 3., ink);
+    let split = c.out.len();
+    let (x, y) = (982., 636.);
+    c.rect(x, y, 270., 56., [0.013, 0.018, 0.025, paper()[3]]);
     let mut prev = 0.;
     for i in 0..242 {
-        let value = if fatal {
-            0.
-        } else {
-            pulse((i as f32 / 89. + t * 1.3).fract())
-        };
+        let f = (flat * 1.6 - (241 - i) as f32 / 241. * 0.6).clamp(0., 1.);
+        let f = f * f * (3. - 2. * f);
+        let ink = [0.51 + 0.42 * f, 0.88 - 0.70 * f, 0.79 - 0.57 * f, 1.];
+        let value = pulse((i as f32 / 89. + t * 1.3).fract()) * (1. - f);
         c.rect(
             x + 14. + i as f32,
-            y + 63. + value.min(prev),
+            y + 29. + value.min(prev),
             1.,
             (value - prev).abs() + 1.5,
             ink,
         );
         prev = value;
     }
-    Ok(())
+    Ok(split)
 }

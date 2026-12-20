@@ -1553,7 +1553,7 @@ impl LiveSkatingClient {
             nis_fade_amount: self.session.audio_nis_fade_amount(),
             sfx_volume: self.session.profile_settings().sfx_volume,
             speech_volume: self.session.profile_settings().dialogue_volume,
-            music_volume: self.session.profile_settings().music_volume,
+            music_volume: if skate2_core::phone_music::custom() || skate2_core::phone_music::paused(){0.}else{self.session.profile_settings().music_volume},
             music_mode: self.session.music_mode(),
             new_profile: self.session.new_profile(),
             challenge_type,

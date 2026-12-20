@@ -41,7 +41,15 @@ LB commands in the upper left and a clock in the upper right.
 **Clock Format** switches the Sidekick time between **24-hour** (default)
 and **12-hour AM/PM**. It leaves the elapsed session timer unchanged.
 Remastered uses game time. Vanilla shows the computer's local time.
-Minimized alerts and the actual controller bindings are unchanged.
+Music Player opens on Ambient, Playlist or Custom. Windows Media in
+Custom uses the system's selected media session. Turning it off restores
+the in-game source. With the Studio Sidekick, hold LB and press X for
+music. Left and Right request previous and next, Down toggles playback
+and Up toggles the cover close-up. X goes back and releasing LB exits.
+Playback commands depend on the media app's support. The handset fits
+the thumbnail inside the screen with black margins. A note appears if
+no thumbnail is provided, including for game tracks without artwork.
+The Windows session reader keeps its thumbnail in memory only.
 
 In Studio, **Theme Settings → Minimap Style** offers three choices.
 
@@ -62,19 +70,26 @@ menus retain the original minimap.
 With **HUD at Screen Edges** on, the compass touches the top and the
 session bar touches the bottom. Quick controls sit at the upper left.
 The Studio clock shows only the time. On the square map it sits inside
-the top edge. **Map Location** places a district label along the bottom.
+the top edge. **Map Location** shows the nearest named travel point at
+the bottom. This approximates the location between landmarks. Original
+keeps the separate district notification.
 The arrow uses motion when moving and skater heading at low speed. The final placement
 uses the screen bounds after UI scaling. Turn it off to keep the inset
 layout. World markers and central notifications keep their own positions.
 
 ### Gameplay and controls
 
-Studio presents the score, stance, current trick and line in one panel.
-Challenge and activity captions use live movie text. The Revert Pop cue
-follows the theme. With Hall of Meat scoring visible, the main score sits
-above a pulse trace. The trace goes flat during the existing passive bail
-state. Vitals reflects accumulated in-game injuries and has no effect on
-the outcome.
+**Theme Settings** offers nine positions plus the default for each of
+ten HUD elements. The square map and its clock move together. The clock
+position applies when it appears separately. Panels at the same anchor
+stack inwards from the top or bottom.
+
+Studio animates the trick name and score from live scoring frames. The
+stance sits vertically at the left and the multiplier has its own box.
+The line total and timer have separate space. Challenge captions use the
+live movie text, with the target ratio on one line. The Revert Pop cue
+follows the theme. Hall of Meat defaults to a score at bottom left and
+a monitor at bottom right. A fatal bail flattens the trace over 0.9 seconds.
 
 **Unlimited Settings → Camera Settings** controls off-board auto-centering,
 camera-only right stick, Sidekick Zoom, and an idle view with a delay.
@@ -83,16 +98,14 @@ and input overrides are local to single-player gameplay. The Sidekick pose
 uses the local skater and checks the palette identity. No remote animation
 events are transmitted. A button press flexes the thumb during the pose.
 
-**Gore → Persistent Limb Loss** requires dismemberment and defaults to off.
-A lost limb stays absent through the next respawn and returns on the
-following one. Missing hands block their grab triggers. Missing legs
-block their individual pushes and reduce off-board movement. These are
-control restrictions and visual cuts. The physics skeleton is unchanged.
+Sidekick Zoom engages only at rest. Cover view overrides that preference
+until you close it or release LB. Persistent Limb Loss has been removed.
+Old preferences cannot carry injuries or control restrictions into a respawn.
 
 **Theme Settings** adds sentence case for list labels, Keycap and Minimal
 buttons, Condensed and Wide type, and four accent palettes. Long focused
 rows scroll after a pause. Blog entries request a saved career photo when
-available. The music screen uses RT for playlists and LT for Ambient.
+available.
 
 ### Challenge Map
 
@@ -117,15 +130,12 @@ filename depends on the map recipe version, city stream manifests and
 available source archive metadata. A change to lighting, theme or view
 does not affect it. If manually editing a tile in place without changing
 those identifiers, remove the generated `studio-map-*.png` for that city
-to refresh it. The original image is available during initial generation
-and when the visual stream cannot be used. Additional worlds with their
-own map images keep their existing texture and viewport. The local image
-is derived from mounted data and is excluded from the source repository.
-
-The square map uses a separate locally generated texture per imported
-world. The worker projects mounted presentation geometry and diffuse
-materials into the same coordinate system as the live radar crop. Each
-image is cached as a 2048-square PNG. Skate 1 uses a larger extent for
+to refresh it. The challenge map uses the same 4096 × 4096 sheet as the
+square map. Each imported world has its own cache entry. The highlighted
+game or destination changes the preview before travel. When loading a
+sheet for the first time, allow several seconds for local generation.
+North stays up. The needle shows the skater's heading on the current
+map and the ruler changes with zoom. Skate 1 uses a larger extent for
 the remote parks. San Van and Port Carverton are original icon treatments
 using the shared symbol atlas. Neither game archive is redistributed.
 
@@ -336,8 +346,8 @@ Captures showed Parkade travel with the square map, the clock and district
 inside its frame, a close Sidekick view, the right-hand compact map over
 the paused world, the full map, Party Play's location photo, and both
 Playlist and Edit Playlist in the Music Player. Manual follow-up still
-includes a full throwdown spectator turn, saved blog images, the fatal
-bail monitor and a complete two-respawn injury sequence.
+includes a full throwdown spectator turn, saved blog images and the fatal
+bail monitor.
 
 On the final build the compact picker and map shared their top and bottom
 edges and the prompt strip spanned both outside edges. Captures covered a
@@ -348,3 +358,29 @@ Skate 3 data and the Skate 1 pack absent, live setup reached Skate 2 Spot
 Battle, Skate 3 Campus SKATE and Skate 3 Meat Chute. The photo changes
 after the native half-second request delay. Cycling continuously can leave
 the last loaded photo visible until the selection settles.
+
+
+## Map, HUD and media validation
+
+The v3 map cache retains the 4096-pixel bake. The first visit to each
+sheet can take several seconds. No generated city texture ships with the
+executable. Map probes found painted pixels within four texels of every
+menu destination tested in San Vanelona (20), University (10), Downtown
+(14) and Industrial (12). This checks the projection at travel points,
+not the accuracy of every building or district boundary.
+
+The settings controller test covers returning to the previous playlist
+and locking out in-game sources during Custom playback. The phone input
+test checks that cover commands consume the marker shortcut and release
+cleanly. Other checks cover both handset texture sizes, HUD anchors,
+challenge ratios and the full waveform transition.
+
+Muted Windows runs covered the imported city picker, the full map zoom,
+a kickflip, an Own the Spot target, a quit confirmation and the Studio
+Sidekick. Traveling via Downloaded returned to gameplay with the correct
+local map and label at Oliver Elementary in Skate 1 and The Carvatron
+in Skate 3. A read-only Windows session supplied a title and thumbnail.
+Up displayed the thumbnail on the phone with normal zoom disabled.
+Playback commands were not sent to the live media app. The waveform
+test sampled 55 frames through the transition without inducing a fatal
+bail during gameplay.

@@ -16,8 +16,7 @@ enum Material {
     Bevel,
     Black,
     Pearl,
-    Blue,
-    Accent,
+    Accent = 7,
     Display,
     Keys,
     SkateBody,
@@ -60,6 +59,13 @@ impl Mesh {
         index
     }
 
+    fn vertex_from_edge(&mut self,index:u32,uv:[f32;2])->u32{
+        self.positions.push(self.positions[index as usize]);
+        self.uv.push(uv);
+        self.joints.push([self.joint,0,0,0]);
+        (self.positions.len()-1) as u32
+    }
+
     /// Rounded corners and bevels are geometry. Each ring faces the same way.
     fn rounded(
         &mut self,
@@ -99,10 +105,16 @@ impl Mesh {
                     let px = cx + (radius - inset) * t.cos();
                     let py = cy + (radius - inset) * t.sin();
                     let tex = if j == 3 { face } else { edge };
-                    let uv = tex.uv((px - x) / w + 0.5, (py - y) / h + 0.5, self.donor);
+                    // Map the entire inset face to its atlas rectangle. Keep
+                    // the bevel separate so it cannot sample adjacent tiles.
+                    let uv=tex.uv((px-x)/(w-2.*inset)+0.5,(py-y)/(h-2.*inset)+0.5,self.donor);
                     rings[j][corner * 5 + step] = self.vertex([px, py, z], uv);
                 }
             }
+        }
+        let face_ring=rings[3];
+        for (i,&v) in face_ring.iter().enumerate(){
+            rings[3][i]=self.vertex_from_edge(v,edge.uv(0.5,0.5,self.donor));
         }
         for j in 0..3 {
             for i in 0..points {
@@ -116,6 +128,7 @@ impl Mesh {
                 self.indices.extend([a, b, c, a, c, d]);
             }
         }
+        rings[3]=face_ring;
         for ring in [0, 3] {
             for i in 1..points - 1 {
                 let [a, b, c] = [rings[ring][0], rings[ring][i], rings[ring][i + 1]];
@@ -247,7 +260,7 @@ pub fn geometry(donor: bool) -> NativeMeshGeometry {
         );
     }
     mesh.rounded(
-        0., 0.032, 0.069, 0.033, 0.0008, 0.0115, 0.0124, 0.0003, Blue, Display,
+        0., 0.032, 0.069, 0.033, 0.0008, 0.0115, 0.0124, 0.0003, Black, Display,
     );
     mesh.finish()
 }

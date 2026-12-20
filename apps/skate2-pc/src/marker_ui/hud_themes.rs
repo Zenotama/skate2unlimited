@@ -55,47 +55,105 @@ pub(super) struct Dock {
     pub events: std::ops::Range<usize>,
     pub score: std::ops::Range<usize>,
     pub objectives: std::ops::Range<usize>,
+    pub pulse: std::ops::Range<usize>,
+    pub bail: std::ops::Range<usize>,
     pub compass: bool,
 }
 
 impl Dock {
     pub fn apply(self, batches: &mut [Batch]) {
-        if !skate2_core::hud_theme::current().screen_edges() {return;}
-        let phone=snap(&mut batches[self.phone],-1.,1.,0.);
-        snap(&mut batches[self.events],-1.,1.,phone);
-        let clock = snap(&mut batches[self.clock],1.,1.,0.);
-        let map = if self.compass {
-            snap(&mut batches[self.navigation],0.,1.,0.);
-            0.
-        } else {
-            snap(&mut batches[self.navigation],1.,1.,clock)
-        };
-        let session=snap(&mut batches[self.session],0.,-1.,0.);
-        snap(&mut batches[self.pop],0.,-1.,session);
-        snap(&mut batches[self.score],-1.,-1.,0.);
-        snap(&mut batches[self.objectives],1.,1.,map+clock);
+        use skate2_core::hud_theme::{Setting::*, current};
+        let prefs = current();
+        if !prefs.menus() {
+            if !prefs.screen_edges() {
+                return;
+            }
+            let phone = snap(&mut batches[self.phone], -1., 1., 0.);
+            snap(&mut batches[self.events], -1., 1., phone);
+            let clock = snap(&mut batches[self.clock], 1., 1., 0.);
+            let map = snap(&mut batches[self.navigation], 1., 1., clock);
+            let bar = snap(&mut batches[self.session], 0., -1., 0.);
+            snap(&mut batches[self.pop], 0., -1., bar);
+            snap(&mut batches[self.score], -1., -1., 0.);
+            snap(&mut batches[self.objectives], 1., 1., map + clock);
+            return;
+        }
+        let edge = if prefs.screen_edges() { 0. } else { 0.055 };
+        let mut heights = [edge; 9];
+        for (range, key, default) in [
+            (self.phone, PhonePosition, 1),
+            (self.clock, ClockPosition, 3),
+            (self.navigation, RadarPosition, if self.compass { 2 } else { 3 }),
+            (self.session, BarPosition, 8),
+            (self.pop, HelperPosition, 8),
+            (self.bail, BailScorePosition, 7),
+            (self.pulse, PulsePosition, 9),
+            (self.score, TrickPosition, 7),
+            (self.objectives, GoalPosition, 9),
+            (self.events, EventsPosition, 1),
+        ] {
+            if range.is_empty() {
+                continue;
+            }
+            let slot = match prefs.index(key) {
+                0 => default,
+                n => n,
+            } - 1;
+            let dx = (slot % 3) as f32 - 1.;
+            let dy = 1. - (slot / 3) as f32;
+            let height = snap(&mut batches[range.clone()], dx, dy, heights[slot]);
+            if height > 0. {
+                heights[slot] += height + 0.012;
+                for v in batches[range].iter_mut().flat_map(|b| &mut b.vertices) {
+                    v[0] -= dx * edge * 0.56 * v[3];
+                }
+            }
+        }
     }
 }
 
-fn snap(batches:&mut [Batch], horizontal:f32, vertical:f32, inset:f32)->f32 {
-    let mut low=[f32::INFINITY;2];
-    let mut high=[f32::NEG_INFINITY;2];
-    for v in batches.iter().flat_map(|b|&b.vertices) {
-        if v[3]<=0. {return 0.;}
-        if v[9]<=0. {continue;}
+fn snap(batches: &mut [Batch], horizontal: f32, vertical: f32, inset: f32) -> f32 {
+    let mut low = [f32::INFINITY; 2];
+    let mut high = [f32::NEG_INFINITY; 2];
+    for v in batches.iter().flat_map(|b| &b.vertices) {
+        if v[3] <= 0. {
+            return 0.;
+        }
+        if v[9] <= 0. {
+            continue;
+        }
         for i in 0..2 {
-            let p=v[i]/v[3];
-            low[i]=low[i].min(p);
-            high[i]=high[i].max(p);
+            let p = v[i] / v[3];
+            low[i] = low[i].min(p);
+            high[i] = high[i].max(p);
         }
     }
-    let height=high[1]-low[1];
-    if !(0.0..=2.).contains(&height) || high[0]-low[0]>2. {return 0.;}
-    let x=if horizontal<0. {-1.-low[0]} else if horizontal>0. {1.-high[0]} else {-(low[0]+high[0])*0.5};
-    let y=if vertical>0. {1.-high[1]-inset} else {-1.-low[1]+inset};
-    for v in batches.iter_mut().flat_map(|b|&mut b.vertices) {
-        v[0]+=x*v[3];
-        v[1]+=y*v[3];
+    let height = high[1] - low[1];
+    if !(0.0..=2.).contains(&height) || high[0] - low[0] > 2. {
+        return 0.;
+    }
+    let x = if horizontal < 0. {
+        -1. - low[0]
+    } else if horizontal > 0. {
+        1. - high[0]
+    } else {
+        -(low[0] + high[0]) * 0.5
+    };
+    let y = if vertical > 0. {
+        1. - high[1] - inset
+    } else if vertical < 0. {
+        -1. - low[1] + inset
+    } else {
+        -(high[1] + low[1]) * 0.5 - inset
+            + if skate2_core::hud_theme::current().screen_edges() {
+                0.
+            } else {
+                0.055
+            }
+    };
+    for v in batches.iter_mut().flat_map(|b| &mut b.vertices) {
+        v[0] += x * v[3];
+        v[1] += y * v[3];
     }
     height
 }

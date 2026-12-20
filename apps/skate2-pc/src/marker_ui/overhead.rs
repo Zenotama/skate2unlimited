@@ -379,15 +379,17 @@ pub(crate) fn start(mounts: Arc<MountSet>) {
                 let _ = ATLAS.set(image);
             })
         {
+            let _ = ATLAS.set(None);
             eprintln!("Studio overhead map unavailable: {error}");
         }
     });
 }
+pub(super) fn pending() -> bool { ATLAS.get().is_none() }
 pub(super) fn ready() -> Option<&'static NativeTexture> {
     ATLAS.get()?.as_ref()
 }
 
-// Average the one-metre samples before upload. Two metres per texel at
+// Preserve the full-resolution samples at
 // maximum zoom, then successively smaller levels for the overview.
 fn downsample(pixels: &[u8], size: usize) -> Vec<u8> {
     let mut next = Vec::with_capacity(size * size);
@@ -406,8 +408,8 @@ fn downsample(pixels: &[u8], size: usize) -> Vec<u8> {
 fn texture(mut pixels: Vec<u8>) -> NativeTexture {
     use skate2_formats::material::*;
     let mut linear_levels = Vec::new();
-    let mut size = SIZE / 2;
-    for level in 0..4 {
+    let mut size = SIZE;
+    for level in 0..5 {
         let width = size as u32;
 
         linear_levels.push(LinearTextureLevel {
@@ -421,7 +423,7 @@ fn texture(mut pixels: Vec<u8>) -> NativeTexture {
             row_pitch: width * 4,
             data: pixels,
         });
-        if level == 3 {
+        if level == 4 {
             break;
         }
         pixels = downsample(&linear_levels[level as usize].data, size);
@@ -452,7 +454,7 @@ use std::path::{Path, PathBuf};
 fn cache_file(mounts: &MountSet,world:&str) -> Option<PathBuf> {
     use std::hash::{DefaultHasher, Hash, Hasher};
     let mut key = DefaultHasher::new();
-    "studio-map-v2".hash(&mut key);
+    "studio-map-v3-full".hash(&mut key);
     if world!="BAM" {world.hash(&mut key);}
     if world.eq_ignore_ascii_case("S1_BAM") {"skate1-materials-5100".hash(&mut key);}
     let dlc = mounts.dlc_archives();
@@ -495,14 +497,14 @@ fn cache_file(mounts: &MountSet,world:&str) -> Option<PathBuf> {
 fn read_image(path: &Path) -> Option<Vec<u8>> {
     use image::{ImageDecoder, codecs::png::PngDecoder};
     let file = std::fs::File::open(path).ok()?;
-    if file.metadata().ok()?.len() > 24 * 1024 * 1024 {
+    if file.metadata().ok()?.len() > 72 * 1024 * 1024 {
         return None;
     }
     let decoder = PngDecoder::new(std::io::BufReader::new(file)).ok()?;
-    if decoder.dimensions() != (2048, 2048) || decoder.color_type() != image::ColorType::Rgba8 {
+    if decoder.dimensions() != (SIZE as u32, SIZE as u32) || decoder.color_type() != image::ColorType::Rgba8 {
         return None;
     }
-    let mut data = vec![0; 2048 * 2048 * 4];
+    let mut data = vec![0; SIZE * SIZE * 4];
     decoder.read_image(&mut data).ok()?;
     for p in data.chunks_exact_mut(4) {
         p.swap(0, 2);
@@ -520,7 +522,7 @@ fn store_image(path: &Path, mut pixels: Vec<u8>) -> std::io::Result<()> {
         p.swap(0, 2);
     }
     let result = image::codecs::png::PngEncoder::new(&mut file)
-        .write_image(&pixels, 2048, 2048, image::ExtendedColorType::Rgba8)
+        .write_image(&pixels, SIZE as u32, SIZE as u32, image::ExtendedColorType::Rgba8)
         .map_err(std::io::Error::other);
     drop(file);
     if let Err(e) = result.and_then(|_| std::fs::rename(&temp, path)) {
@@ -537,7 +539,7 @@ pub(crate) fn load(mounts: &MountSet,world:&str,layout:Layout) -> Option<NativeT
         eprintln!("Studio overhead map: loaded {}", path.display());
         return Some(texture(pixels));
     }
-    let data = downsample(&bake(mounts,world,layout)?, SIZE);
+    let data = bake(mounts,world,layout)?;
     if let Some(path) = &cache {
         if let Err(err) = store_image(path, data.clone()) {
             eprintln!("Cannot cache {}: {err}", path.display());
@@ -556,6 +558,9 @@ pub(super) struct LocalAtlas {
     completed:Option<(String,Option<Layout>)>,
 }
 impl LocalAtlas {
+    pub fn unavailable(&self, world: &str) -> bool {
+        self.completed.as_ref().is_some_and(|(name,layout)|name == world && layout.is_none())
+    }
     pub fn update(&mut self,mounts:&Arc<MountSet>,world:&str)->Option<NativeTexture>{
         if self.worker.as_ref().is_some_and(|t| t.is_finished()) {
             if let Ok((name,result))=self.worker.take()?.join() && name==world {
@@ -579,5 +584,97 @@ impl LocalAtlas {
     }
     pub fn layout(&self,world:&str)->Option<Layout>{
         self.completed.as_ref().filter(|r|r.0==world)?.1
+    }
+}
+
+use skate2_core::ui::map_menu::{MapCategory, MapLocation, MapMenuSnapshot};
+
+#[derive(Default)]
+pub(super) struct Preview {
+    pub unavailable: bool,
+    pub active: String,
+    pub world: String,
+    pub key: Option<u64>,
+    pub layout: Option<Layout>,
+    pub points: Vec<MapLocation>,
+    pub mounts: Option<Arc<MountSet>>,
+}
+impl Preview {
+    pub fn select(&mut self, snapshot: &MapMenuSnapshot, locations: &[MapLocation]) {
+        let linked = skate2_core::skate3::linked();
+        let stream = |world: &str| {
+            linked
+                .as_ref()?
+                .districts
+                .iter()
+                .find(|d| {
+                    d.spec.world.eq_ignore_ascii_case(world) || d.spec.stream.eq_ignore_ascii_case(world)
+                })
+                .map(|d| d.spec.stream)
+        };
+        if let Some(name) = stream(&self.active)
+            && self.active != name
+        {
+            self.active = name.into();
+        }
+        let mut next = self.active.as_str();
+        self.key = None;
+        if snapshot.visible {
+            if let Some(career) = &snapshot.career {
+                if !matches!(&career.title, skate2_core::challenge::stuff_menu::MenuText::Copied(title) if title == skate2_core::challenge::stuff_menu::ROOT_HAL)
+                {
+                    next = career.preview_world.as_deref().unwrap_or(next);
+                }
+                self.key = career.preview_key;
+            } else {
+                let rows = snapshot.rows(locations);
+                let row = rows.get(snapshot.selected);
+                self.key = snapshot
+                    .info_location
+                    .or_else(|| row.and_then(|r| r.location_key));
+                let category = row.map_or(snapshot.category, |r| r.category);
+                if category == MapCategory::Skate1 {
+                    next = skate2_core::skate1_city::WORLD;
+                } else if let Some(i) = category.skate3_area()
+                    && let Some(d) = linked.as_ref().and_then(|data| data.districts.get(i))
+                {
+                    next = d.spec.stream;
+                } else if snapshot.category != MapCategory::Root && category != MapCategory::Downloaded {
+                    next = "BAM";
+                }
+            }
+        }
+        next = stream(next).unwrap_or(next);
+        if self.world != next {
+            self.world = next.into();
+            self.points = if skate2_core::skate1_city::is_world(next) {
+                skate2_core::ui::map_menu::skate1_locations().collect()
+            } else if let Some(d) = linked.as_ref().and_then(|data| data.district(next)) {
+                skate2_core::ui::map_menu::skate3_locations()
+                    .into_iter()
+                    .filter(|p| d.spots.iter().any(|s| s.key == p.key))
+                    .collect()
+            } else {
+                Vec::new()
+            };
+        }
+    }
+    pub fn nearest(&self, position: [f32; 2], locations: &[MapLocation]) -> Option<String> {
+        let main = self.active == "BAM";
+        if self.world != self.active {
+            return None;
+        }
+        let points = if main { locations } else { &self.points };
+        let distance = |p: &MapLocation| {
+            let [x, z] = p.world_position;
+            (x - position[0]).hypot(z - position[1])
+        };
+        points
+            .iter()
+            .filter(|p| {
+                (!main || !p.icon.is_empty()) && p.world_position != [0.; 2] && !p.localization_key.is_empty()
+            })
+            .min_by(|a, b| distance(a).total_cmp(&distance(b)))
+            .map(|p| p.localization_key.clone())
     }
 }

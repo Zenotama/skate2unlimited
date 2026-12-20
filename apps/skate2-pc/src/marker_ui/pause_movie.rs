@@ -89,7 +89,7 @@ impl ChallengeLayout {
 pub(super) struct PauseMovie {
     pub root: Clip,
     pub popup: Option<Clip>,
-    popup_selection: Option<(HubPopup, usize)>,
+    pub(super) popup_selection: Option<(HubPopup, usize)>,
     pub(super) requested_visible: bool,
     /// `OnEnter`'s `OpenScreen(11)` waits for the screen manager to link the screen.
     pending: bool,

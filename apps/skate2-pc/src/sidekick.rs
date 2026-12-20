@@ -88,6 +88,9 @@ pub(crate) struct Sidekick {
     tap:u32,
     board_hand: pose::BoardHand,
     screen_open: bool,
+    idle_ticks:u32,
+    cover:Option<Arc<image::RgbaImage>>,
+    art_view:bool,
     skater: Option<CharacterPaletteIdentity>,
 }
 
@@ -98,7 +101,7 @@ impl Default for Sidekick {
             last_tick: None,
             held: false, buttons:0,tap:0,
             board_hand: pose::BoardHand::Neither,
-            screen_open: false,
+            screen_open: false, idle_ticks:0, cover:None, art_view:false,
             skater: None,
         }
     }
@@ -144,7 +147,7 @@ fn handset_grips(mounts: &MountSet) -> Option<&'static [pose::HandGrip; 2]> {
 }
 
 impl Sidekick {
-    pub fn tick(&mut self, tick: u32, skater: CharacterPaletteIdentity, held: bool, buttons:u16) {
+    pub fn tick(&mut self, tick: u32, skater: CharacterPaletteIdentity, held: bool, buttons:u16, idle:bool) {
         if self.skater.as_ref() != Some(&skater) {
             *self = Self {
                 skater: Some(skater),
@@ -159,6 +162,7 @@ impl Sidekick {
             .last_tick
             .replace(tick)
             .map_or(1, |last| tick.saturating_sub(last));
+        self.idle_ticks=if held && idle {self.idle_ticks.saturating_add(elapsed)}else{0};
         self.tap=self.tap.saturating_sub(elapsed);
         if held && buttons & !self.buttons & 0xf00f != 0 { self.tap=12; }
         self.buttons=buttons;
@@ -236,7 +240,7 @@ impl Sidekick {
                 _ => None,
             }
         });
-        let angle=angle.or_else(||(skate2_core::hud_theme::current().index(skate2_core::hud_theme::Setting::PhoneZoom)!=0).then_some(pose::InspectionAngle::Shoulder));
+        let angle=angle.or_else(||(self.held && (skate2_core::phone_music::art() || self.idle_ticks>=12 && skate2_core::hud_theme::current().index(skate2_core::hud_theme::Setting::PhoneZoom)!=0)).then_some(pose::InspectionAngle::Shoulder));
         if self.phase < 0.9 || self.skater != Some(palette.identity()) {
             return None;
         }
@@ -292,11 +296,23 @@ impl Sidekick {
             ghost,
         };
         let assets = Assets::get();
+        // Replace the texture only when the media session changes artwork.
+        let art=self.held && skate2_core::phone_music::art();
+        let cover=if art {crate::studio_media::current().cover}else{None};
+        if self.art_view!=art || self.cover.as_ref().map(Arc::as_ptr)!=cover.as_ref().map(Arc::as_ptr){
+            self.art_view=art;
+            self.cover=cover;
+            *object=None;
+        }
         if let Some(object) = object {
             renderer.update_character_object(object, &draw)?;
             object.hidden = false;
         } else {
-            let texture = renderer.upload_native_texture(&atlas(assets.artwork.as_deref()))?;
+            let mut phone=atlas(assets.artwork.as_deref());
+            if art {
+                paint_cover(&mut phone,self.cover.as_deref());
+            }
+            let texture = renderer.upload_native_texture(&phone)?;
             *object = Some(renderer.create_character_object(
                 &model::geometry(assets.artwork.is_some()),
                 2,
@@ -351,5 +367,73 @@ fn atlas(donor: Option<&[u8]>) -> NativeTexture {
             row_pitch: width * 4,
             data: pixels.to_vec(),
         }],
+    }
+}
+
+// Display UVs cover 160 x 80 pixels, doubled in the donor atlas.
+// The physical LCD is 69 x 33 mm. Fit in physical space, then sample
+// the matching atlas rectangle, keeping transparent pixels black.
+fn paint_cover(phone: &mut NativeTexture, cover: Option<&image::RgbaImage>) {
+    let stride = phone.width as usize;
+    let scale = if stride == model::DONOR_ATLAS_SIDE { 2 } else { 1 };
+    let pixels = &mut phone.linear_levels[0].data;
+    let w = 160 * scale;
+    let h = 80 * scale;
+    let aspect = cover.map_or(1., |img| img.width() as f32 / img.height() as f32);
+    let ratio = aspect * 33. / 69.;
+    let width = (w as f32 * ratio.min(1.)).round().max(1.) as usize;
+    let height = (h as f32 / ratio.max(1.)).round().max(1.) as usize;
+    for y in 0..h {
+        for x in 0..w {
+            let off = 4 * ((40 * scale + y) * stride + 8 * scale + x);
+            let dx = x.wrapping_sub((w - width) / 2);
+            let dy = y.wrapping_sub((h - height) / 2);
+            let color = if let Some(img) = cover
+                && dx < width
+                && dy < height
+            {
+                let [r, g, b, a] = img
+                    .get_pixel(
+                        (dx * img.width() as usize / width) as u32,
+                        (dy * img.height() as usize / height) as u32,
+                    )
+                    .0;
+                let blend = |v: u8| (u16::from(v) * u16::from(a) / 255) as u8;
+                [blend(b), blend(g), blend(r), 255]
+            } else if cover.is_none()
+                && ((x.abs_diff(w / 2) < 2 * scale && y.abs_diff(h / 2) < 14 * scale)
+                    || (x.abs_diff(w / 2 - 5 * scale).pow(2) + y.abs_diff(h / 2 + 14 * scale).pow(2)
+                        < 40 * scale * scale)
+                    || (x >= w / 2 && x < w / 2 + 12 * scale && y.abs_diff(h / 2 - 12 * scale) < 3 * scale))
+            {
+                [210, 220, 230, 255]
+            } else {
+                [0, 0, 0, 255]
+            };
+            pixels[off..off + 4].copy_from_slice(&color);
+        }
+    }
+}
+
+#[test]
+fn square_cover_has_black_sides_in_both_atlases() {
+    for donor in [None, Some(vec![0; DONOR_ATLAS_BYTES])] {
+        let mut tex = atlas(donor.as_deref());
+        let scale = if donor.is_some() { 2 } else { 1 };
+        paint_cover(
+            &mut tex,
+            Some(&image::RgbaImage::from_pixel(
+                20,
+                20,
+                image::Rgba([250, 10, 20, 255]),
+            )),
+        );
+        let color = |x: usize| {
+            let i = (80 * tex.width as usize + x) * 4 * scale;
+            &tex.linear_levels[0].data[i..i + 4]
+        };
+        assert_eq!(color(18), [0, 0, 0, 255]);
+        assert_eq!(color(88), [20, 10, 250, 255]);
+        assert_eq!(color(150), [0, 0, 0, 255]);
     }
 }

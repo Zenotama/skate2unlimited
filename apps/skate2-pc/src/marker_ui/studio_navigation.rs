@@ -214,6 +214,13 @@ pub(in crate::marker_ui) fn sidekick(
     if let Some(action) = ui::quick_menu_b_row(facts) {
         rows.push(("B", action, true));
     }
+    let music=skate2_core::phone_music::open();
+    if hud_theme::current().menus(){
+        if music {
+            rows=vec![("LEFT","Previous song",true),("RIGHT","Next song",true),("DOWN","Pause / Play",true),
+                ("UP",if skate2_core::phone_music::art(){"Hide cover art"}else{"View cover art"},true),("X","Back",true)];
+        } else {rows.push(("X","Music",true));}
+    }
     let x = 32.;
     let y = 16.;
     let width = 246.;
@@ -221,7 +228,7 @@ pub(in crate::marker_ui) fn sidekick(
     c.rect(x, y, 4., 40., accent());
     c.prompt("LB", x + 17., y + 15., accent());
     c.text(
-        &localized(a, "ID_PHONELIST_TITLE"),
+        &if music {"Music".to_string()}else{localized(a, "ID_PHONELIST_TITLE")},
         x + 57.,
         y + 12.,
         16.,
@@ -233,10 +240,20 @@ pub(in crate::marker_ui) fn sidekick(
         let mid = y + 61. + 34. * i as f32;
         let muted = [0.61, 0.68, 0.74, 0.78];
         let color = if *active { accent() } else { muted };
-        if matches!(*button, "UP" | "DOWN") {
+        if matches!(*button, "LEFT" | "RIGHT" | "UP" | "DOWN") {
             let cx = x + 26.;
             let (key, uv) = ui::studio_pins::direction(*button == "DOWN");
             c.paint([cx - 12., mid - 12., cx + 12., mid + 12.], uv, color, Some(key));
+            if matches!(*button, "LEFT" | "RIGHT") {
+                // Rotate only this quad inside the same antialiased arrow cell.
+                let [u0, v0, u1, v1] = uv;
+                for v in c.out.last_mut().unwrap().vertices.iter_mut().rev().take(6) {
+                    let (x, y) = ((v[4] - u0) / (u1 - u0), (v[5] - v0) / (v1 - v0));
+                    let (u, w) = if *button == "RIGHT" { (y, 1. - x) } else { (1. - y, x) };
+                    v[4] = u0 + u * (u1 - u0);
+                    v[5] = v0 + w * (v1 - v0);
+                }
+            }
         } else {
             c.prompt(button, x + 17., mid - 6., color);
         }

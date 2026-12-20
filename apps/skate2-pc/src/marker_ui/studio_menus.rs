@@ -650,6 +650,17 @@ pub(in crate::marker_ui) fn music(
     if !s.visible {
         return Ok(());
     }
+    if let Some(source)=s.source {
+        let active=skate2_core::phone_music::custom();
+        let (title,rows,selected,help)=if s.custom_page {
+            ("Custom",vec![Line::option("Windows Media", toggle(active))],0,"Use the current Windows media session. Off restores game music.")
+        } else {
+            ("Music Player",["Ambient","Playlist","Custom"].into_iter().enumerate().map(|(i,label)|Line{
+                disabled:active && i!=2,..Line::link(label.into())
+            }).collect(),source,if active {"Turn Custom off to use game music."}else{"Choose a music source."})
+        };
+        return panel(assets,size,out,"AUDIO",title,&rows,selected,help,true,true);
+    }
     let track = |song| {
         let (artist, title) = super::super::music_player_movie::track(assets, song);
         format!(
@@ -677,8 +688,8 @@ pub(in crate::marker_ui) fn music(
         if s.state == AptState::Player {
             rows.push(Line::option("Playlist", s.playlist_number.to_string()));
             rows.push(Line::option("Shuffle", toggle(s.shuffle)));
-            help = "LT  Ambient    A  Edit playlist    X  Add song".into();
-        } else { help = "RT  Open music and playlists".into(); }
+            help = "A  Edit playlist    X  Add song".into();
+        } else { help = "Adjust ambient music volume".into(); }
         rows.push(Line::option("Volume", format!("{}%", s.volume * 10)));
         if s.state == AptState::Player {
             for (i, &song) in s.play_items.iter().enumerate() {

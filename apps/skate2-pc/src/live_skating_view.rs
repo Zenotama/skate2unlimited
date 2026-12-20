@@ -921,7 +921,9 @@ impl LiveSkatingView {
         {
             self.sidekick.tick(visual.simulation_tick, skater.palette.identity(),
                 phone.bumper_held && phone.visible && !phone.phone_hidden && !phone.spectate
-                    && (phone.permissions.is_some() || phone.instant_restart), visual.phone_buttons);
+                    && (phone.permissions.is_some() || phone.instant_restart), visual.phone_buttons,
+                visual.phone_idle && visual.minimap.velocity[0].hypot(visual.minimap.velocity[2])<0.55
+                    && !visual.scoring_hud_frames.iter().any(|f|f.aerial || f.begun.is_some() || f.grind_distance>0. || f.manual_length>0.));
         } else {
             self.sidekick = sidekick::Sidekick::default();
         }
@@ -1025,7 +1027,7 @@ impl LiveSkatingView {
             .ok_or("marker UI not initialized")?
             .update(renderer, scene, now, visual.marker_hud,
                 &visual.scoring_hud_frames, visual.scoring_hud_tuning, pause, map, locations, player_pose,
-                &visual.minimap, visual.minimap_icons, self.map.additional_world_selected(), &self.mounts, visual.fatal_bail, visual.injuries,
+                &visual.minimap, visual.minimap_icons, self.map.additional_world_selected(), &self.mounts, visual.fatal_bail,
                 &visual.provisional_clip_from_world, career)
     }
 

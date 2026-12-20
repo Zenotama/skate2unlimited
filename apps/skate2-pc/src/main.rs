@@ -18,6 +18,7 @@ mod subtitle_manager;
 mod juice_platform;
 #[cfg(windows)]
 mod windows_pad_platform;
+mod studio_media;
 mod local_calendar;
 mod sdl_pads;
 mod pad_sticks;

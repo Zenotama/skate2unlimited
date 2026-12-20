@@ -61,6 +61,7 @@ pub(super) struct OnlineHubMovie {
     intro_complete: bool,
     pub popup: Option<Clip>,
     popup_shown: Option<Popup>,
+    pub(super) studio_dialog: Option<(String, String, Vec<String>, usize, bool)>,
 }
 
 impl OnlineHubMovie {
@@ -70,7 +71,7 @@ impl OnlineHubMovie {
         root.visible = false;
         let mut calls = Vec::new();
         root.take_calls(&mut calls);
-        Ok(Self { root, open: false, menus: Default::default(), current: None, intro_complete: false, popup: None, popup_shown: None })
+        Ok(Self { root, open: false, menus: Default::default(), current: None, intro_complete: false, popup: None, popup_shown: None, studio_dialog: None })
     }
 
     pub fn current_menu(&self) -> Option<&MenuView> {
@@ -414,7 +415,9 @@ impl OnlineHubMovie {
                     }
                 }
                 let clip = self.popup.as_mut().ok_or("hub popup absent")?;
-                super::edit_skater_movie::configure_popup(clip, assets, selected, title, &description, options, matches!(shown, Popup::SigningIn | Popup::RoundLock(_)))?;
+                let cancel = matches!(shown, Popup::SigningIn | Popup::RoundLock(_));
+                super::edit_skater_movie::configure_popup(clip, assets, selected, title, &description, options, cancel)?;
+                self.studio_dialog = Some((title.into(), description, options.iter().map(|s| (*s).to_owned()).collect(), selected, cancel));
             }
             None => {
                 if let Some(clip) = self.popup.as_mut() {
@@ -422,6 +425,7 @@ impl OnlineHubMovie {
                 }
             }
         }
+        if popup.is_none() { self.studio_dialog = None; }
         self.popup_shown = popup.cloned();
         Ok(())
     }

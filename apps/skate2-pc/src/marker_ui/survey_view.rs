@@ -67,6 +67,10 @@ impl SurveyView {
             },
         }
     }
+    pub fn sheet(center:[f32;2],bounds:[f32;4],origin:[f32;2],span:f32,focus:Option<[f32;2]>)->Self{
+        let fit=((bounds[2]-bounds[0]).min(bounds[3]-bounds[1])-28.)/span;
+        Self {center,bounds,focus:focus.unwrap_or(origin),scale:if focus.is_some(){fit*2.5}else{fit}}
+    }
     pub fn pin(self, world: [f32; 2]) -> Option<[f32; 2]> {
         let p = std::array::from_fn(|i| self.center[i] + (world[i] - self.focus[i]) * self.scale);
         (0..2)

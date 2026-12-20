@@ -990,6 +990,7 @@ impl GameAudio {
     /// The profile's current playlist, then the front end's `MusicSystem` calls in order.
     pub(crate) fn music_player(&self, playlist: (&[u32], i32), requests: Vec<MusicRequest>) {
         let mut system = lock(&self.system);
+        system.pause_for_phone(skate2_core::phone_music::custom() || skate2_core::phone_music::paused());
         system.set_music_player_playlist(playlist.0, playlist.1);
         for request in requests {
             match request {

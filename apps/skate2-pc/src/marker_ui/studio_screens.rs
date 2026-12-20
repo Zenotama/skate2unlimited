@@ -380,6 +380,7 @@ pub(in crate::marker_ui) fn atlas(
     map: &ui::map_movie::MapMovie,
     facts: &ui::MapRenderFacts,
     ready: bool,
+    preview:&ui::overhead::Preview,
 ) -> RenderResult<PageKey> {
     use ui::overhead::IMAGE;
     let mut c = canvas(a, size, out)?;
@@ -414,7 +415,9 @@ pub(in crate::marker_ui) fn atlas(
     };
     c.rect(l-rim, t-rim, r-l+2.*rim, b-t+2.*rim, paper());
     c.rect(l, t, r - l, b - t, [22. / 255., 34. / 255., 38. / 255., 1.]);
-    if ready && facts.snapshot.map.is_none() {
+    let main=preview.world=="BAM";
+    let here=preview.world==preview.active;
+    if main && ready || preview.layout.is_some() {
         let selected = if let Some(career) = facts.snapshot.career.as_deref() {
             career
                 .icons
@@ -430,21 +433,59 @@ pub(in crate::marker_ui) fn atlas(
                 .and_then(|key| facts.locations.iter().find(|l| l.key == key))
                 .map(|l| l.world_position)
         };
-        let view = SurveyView::new(center, bounds, full, selected);
-        let (rect, uv) = view.crop();
-        c.paint(rect, uv, WHITE, Some(IMAGE));
-        let nx = if right { l + 22. } else { r - 37. };
-        let north = if full { 45. } else { t };
-        c.text("N", nx, north + 24., 12., 14., WHITE);
-        c.rect(nx + 5., north + 8., 2., 11., accent());
-        ui::draw_map_icons(a, facts, center, 1., size, c.out, true, Some(view))?;
-        let meters = if view.scale > 0.3 { 100. } else { 500. };
+        let target=preview.points.iter().find(|p|Some(p.key)==preview.key).map(|p|p.world_position);
+        let view = if let Some(sheet)=preview.layout {
+            SurveyView::sheet(center,bounds,sheet.center,sheet.span,if full {target}else{None})
+        }else{SurveyView::new(center,bounds,full,selected)};
+        let (rect,uv) = preview.layout.map_or_else(||view.crop(),|sheet|view.crop_sheet(sheet.center,sheet.span));
+        c.paint(rect,uv,WHITE,Some(if main{IMAGE}else{ui::overhead::LOCAL}));
+        if main {
+            if here {ui::draw_map_icons(a,facts,center,1.,size,c.out,true,Some(view))?;}
+            else {
+                let mut other=facts.clone();
+                other.player=None;
+                ui::draw_map_icons(a,&other,center,1.,size,c.out,true,Some(view))?;
+            }
+        } else {
+            for highlight in [false,true] {
+                for spot in &preview.points {
+                    if (Some(spot.key)==preview.key)==highlight && let Some(point)=view.pin(spot.world_position){
+                        ui::studio_pins::draw(c.out,size,"mini_landmark.Texture",point,highlight,None,0.85,1.);
+                    }
+                }
+            }
+            if here && let Some((pos,angle))=facts.player && let Some(point)=view.pin(pos){
+                ui::studio_pins::draw(c.out,size,&a.local_player_icon,point,false,Some(angle),0.8,1.);
+            }
+        }
+        // Sheets are north-up. The needle shows the skater relative to north.
+        let nx=if right {l+32.} else {r-32.};
+        let north=if full{45.}else{t+10.};
+        c.rect(nx-21.,north,42.,61.,paper());
+        c.text("N",nx-5.,north+6.,12.,16.,WHITE);
+        if here && let Some((_,angle))=facts.player {
+            ui::studio_pins::draw(c.out,size,&a.local_player_icon,[nx,north+39.],false,Some(angle),0.63,1.);
+        } else {
+            for i in 0..10 {let d=i as f32;c.rect(nx-d,north+28.+d,1.+2.*d,1.,accent());}
+            c.rect(nx-1.,north+37.,3.,13.,accent());
+        }
+        let meters=[1.,2.,5.,10.,20.,50.,100.,200.,500.,1000.,2000.].into_iter()
+            .rev().find(|m|m*view.scale<=108.).unwrap_or(1.);
         let len = meters * view.scale;
         let sx = if right { l + 22. } else { r - len - 22. };
-        let sy = if full { 620. } else { 612. };
+        let sy = if full { 620. } else { b-13. };
         c.rect(sx - 8., sy - 27., len + 16., 35., paper());
         c.text(&format!("{meters} m"), sx, sy - 19., 10., len, WHITE);
         c.rect(sx, sy, len, 2., accent());
+        for at in [sx,sx+len-2.] { c.rect(at,sy-5.,2.,7.,accent()); }
+    } else if !main || ui::overhead::pending() {
+        let status = if !main && preview.unavailable { "Map unavailable" } else { "Loading map" };
+        let world = if main { "Skate 2".into() }
+            else if skate2_core::skate1_city::is_world(&preview.world) { "Skate 1".into() }
+            else if let Some(spec) = skate2_core::skate3::district_spec(&preview.world) { spec.title.to_owned() }
+            else { preview.world.trim_start_matches("DLC_").replace('_', " ") };
+        let title = format!("{status}   {world}");
+        c.text(&title,center[0]-c.measure(&title,15.)/2.,center[1],15.,390.,DIM);
     } else {
         let info = a.map(facts.snapshot.map.as_ref());
         let [w, h] = info.pixels.map(|v| v.max(1) as f32);
@@ -588,7 +629,8 @@ pub(in crate::marker_ui) fn dialog(
     c.rect(-1500., -550., 4280., 1850., [0.01, 0.02, 0.035, 0.7]);
     let count = options.len().min(7);
     let start = selected.saturating_sub(3).min(options.len() - count);
-    let lines = wrap(&localized(a, description), 62);
+    // The original popup template encodes a forced line break with a caret.
+    let lines = wrap(&localized(a, description).replace('^', "\n"), 62);
     let pitch = ((448. - count as f32 * 38.) / lines.len().max(1) as f32).min(22.);
     let h = 157. + pitch * lines.len() as f32 + 38. * count as f32;
     let y = 360. - h / 2.;
@@ -614,13 +656,9 @@ pub(in crate::marker_ui) fn dialog(
         top += 38.;
     }
     let buttons = [("A", "Select"), ("B", "Back")];
-    prompts(
-        &mut c,
-        366.,
-        y + h - 31.,
-        548.,
-        &buttons[..if cancel { 2 } else { 1 }],
-    );
+    let begin = usize::from(options.is_empty());
+    let end = 1 + usize::from(cancel);
+    prompts(&mut c, 366., y + h - 31., 548., &buttons[begin..end]);
     Ok(())
 }
 pub(in crate::marker_ui) fn popup(

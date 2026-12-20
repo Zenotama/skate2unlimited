@@ -15,6 +15,10 @@ use skate2_core::ui::{
 pub(super) struct ScoreMovie {
     pub root: Clip,
     backend: TricksBackend,
+    studio_name:String,
+    studio_age:f32,
+    studio_tail:f32,
+    studio_score:u32,
     display: TrickDisplay,
     hud: TrickDisplayHud,
     force_show: bool,
@@ -37,10 +41,11 @@ pub(super) struct ScoreMovie {
     landing: landing::LandingLabel,
 }
 impl ScoreMovie {
-    pub(super) fn studio(&self)->Option<(&TricksBackend, bool, bool, Option<usize>)> {
-        let trick = (self.open && !self.outro && self.displayed>0).then_some(self.target_index);
-        (self.force_show && self.hud.visible() && (trick.is_some() || self.backend.line_score>0 || self.last_switch || self.last_fakie))
-            .then_some((&self.backend,self.last_switch,self.last_fakie,trick))
+    pub(super) fn studio(&self)->Option<(&TricksBackend,bool,bool,&str,f32,f32,u32)> {
+        let live=self.studio_tail>0.;
+        (self.force_show && self.hud.visible() && (live || self.backend.line_score>0 || self.last_switch || self.last_fakie))
+            .then_some((&self.backend,self.last_switch,self.last_fakie,if live {&self.studio_name}else{""},
+                self.studio_age,(self.studio_tail/0.32).min(1.),self.studio_score))
     }
     pub fn take_jacked_request(&mut self)->bool{
         if !self.backend.is_jacked||!self.backend.can_show_jacked_overlay{return false;}
@@ -59,7 +64,7 @@ impl ScoreMovie {
         root.goto(assets, "empty")?;
         root.defer_frame_actions();
         Ok(Self {
-            root, backend: Default::default(), display: Default::default(), hud: Default::default(),
+            root, studio_name:String::new(),studio_age:0.,studio_tail:0.,studio_score:0, backend: Default::default(), display: Default::default(), hud: Default::default(),
             force_show: true, open: false, stance_initted: false, stance_dirty: false,
             last_switch: false, last_fakie: false, active_index: 0, target_index: 0,
             displayed: 0, outro: false, sounds: Vec::new(), jolt: None,
@@ -101,7 +106,27 @@ impl ScoreMovie {
             self.context_millisecond_remainder = milliseconds.fract();
             self.context.update(milliseconds as u32);
             let mut events = Vec::new();
+            // APT can clear the name during an outro while physics already
+            // reports the next trick. Track its lifetime on simulation time.
+            self.studio_age+=frame.simulation_rate;
+            self.studio_tail=(self.studio_tail-frame.simulation_rate).max(0.);
+            if frame.sequence_begun || frame.begun.is_some() {
+                self.studio_age=0.;
+                self.studio_name.clear();
+                self.studio_score=0;
+            }
+            if let Some(label)=frame.begun.as_ref().or(frame.converted.as_ref()).and_then(|t|t.label.as_deref()){
+                self.studio_name=assets.localize(label)?;
+            }
             self.backend.consume(frame, &mut events)?;
+            if self.backend.sequence_on || frame.aerial || self.backend.trick_started || frame.sequence_completed {
+                self.studio_score=if frame.sequence_completed {frame.finished_sequence_score.max(frame.hud_score)}else{frame.hud_score};
+                self.studio_tail=1.1;
+                if self.studio_name.is_empty() && frame.aerial {
+                    self.studio_name=assets.localize("ID_TRICK_AIR")?;
+                }
+            }
+            if frame.just_wiped_out || frame.interrupted { self.studio_tail=0.; }
             self.backend.update_timers(frame.simulation_rate, false);
             for event in events { self.display.event(&mut self.backend, event, tuning, &mut commands); }
         }
@@ -140,6 +165,7 @@ impl ScoreMovie {
         for command in commands {
             match command {
                 MovieCommand::RefreshTrick { text, new_trick } => {
+                    if !text.is_empty() { self.studio_name.clone_from(&text); }
                     if new_trick { self.refresh_name(assets, &text)?; }
                     else { self.modify_name(assets, &text)?; }
                 }

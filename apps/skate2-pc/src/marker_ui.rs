@@ -325,11 +325,11 @@ pub(crate) struct MarkerUi {
     minimap_frame: skate2_core::ui::minimap::Frame,
     minimap_icons: Vec<skate2_core::ui::minimap::Icon>,
     studio_bearing: studio_screens::Bearing,
+    preview: overhead::Preview,
     studio_radar: bool,
     local_atlas: overhead::LocalAtlas,
     district_sheet: Option<overhead::Layout>,
-    fatal:bool,
-    injury_load:u32,
+    flat_since: Option<Instant>,
     minimap_heading: f32,
     district_key: Option<u64>,
     /// `FrontEndManager::mZoneKey` (+0x25E0): the default key from the constructor, then the
@@ -1205,7 +1205,7 @@ impl MarkerUi {
             minimap_frame: Default::default(),
             minimap_icons: Vec::new(),
             studio_bearing: Default::default(),
-            studio_radar: false, local_atlas:Default::default(),district_sheet:None,fatal:false,injury_load:0,
+            preview: Default::default(), studio_radar: false, local_atlas:Default::default(),district_sheet:None,flat_since:None,
             minimap_heading: 0.,
             district_key: None,
             zone_key: DEFAULT_ZONE,
@@ -1253,7 +1253,7 @@ impl MarkerUi {
         player_pose: Option<([f32; 2], [f32; 2])>,
         minimap_frame: &skate2_core::ui::minimap::Frame,
         minimap_icons: &[skate2_core::ui::minimap::Icon],
-        world:Option<String>, mounts:&std::sync::Arc<skate2_formats::mount::MountSet>,fatal:bool, injuries:[u8;25],
+        world:Option<String>, mounts:&std::sync::Arc<skate2_formats::mount::MountSet>,fatal:bool,
         clip_from_world: &[f32;16],
         career: Option<&skate2_core::CareerHud>,
     ) -> RenderResult<()> {
@@ -1319,6 +1319,8 @@ impl MarkerUi {
             }
         }
         self.apply_pause(pause, map.visible)?;
+        self.preview.active=world.clone().unwrap_or_else(||"BAM".into());
+        self.preview.mounts=Some(std::sync::Arc::clone(mounts));
         self.apply_map(renderer, map, locations, player_pose)?;
         self.sync_dimmer()?;
         // Original FrontEndManager.Update82640130 advances these counters
@@ -1351,23 +1353,13 @@ impl MarkerUi {
         self.minimap.show(&self.assets,facts.visible && !pause.visible && minimap_shown)?;
         self.minimap.no_skate_zone(&self.assets,minimap_frame.no_skate_zone)?;
         self.minimap_heading=self.minimap_direction.update(minimap_frame);
-        self.fatal=fatal;
-        self.injury_load=injuries.into_iter().map(u32::from).sum();
-        self.district_sheet=None;
-        if let Some(world)=world.as_deref() {
-            self.studio_radar=false;
-            let style=skate2_core::hud_theme::current();
-            if style.menus() && style.index(skate2_core::hud_theme::Setting::MinimapStyle)==0 {
-                if let Some(texture)=self.local_atlas.update(mounts,world) {
-                    self.textures.extend(renderer.upload_ui_textures(std::iter::once(&texture))?);
-                }
-                self.district_sheet=self.local_atlas.layout(world);
-                self.studio_radar=self.district_sheet.is_some();
-            }
-        }
+        if fatal {self.flat_since.get_or_insert(now);}else{self.flat_since=None;}
         self.studio_bearing.update(clip_from_world);
         self.minimap_frame=minimap_frame.clone();
-        if let Some(name)=world.as_deref() && self.minimap_frame.district_name.is_none(){
+        if skate2_core::hud_theme::current().menus() && let Some(label)=self.preview.nearest(minimap_frame.position,locations) {
+            self.minimap_frame.district_name=Some(label);
+        }
+        if let Some(name)=world.as_deref() && self.preview.points.is_empty(){
             self.minimap_frame.district_name=Some(if skate2_core::skate1_city::is_world(name) {"San Vanelona".into()}
             else if let Some(spec)=skate2_core::skate3::district_spec(name){spec.title.into()}
             else {name.trim_start_matches("DLC_").trim_start_matches("DIST_").replace('_'," ")});
@@ -1388,7 +1380,7 @@ impl MarkerUi {
                 self.zone_key=key;
                 if key!=DEFAULT_ZONE {
                     if minimap_frame.main_challenge {self.zone_key=u64::MAX;}
-                    else if let Some(name)=&minimap_frame.district_name {self.central.district(&self.assets,name)?;}
+                    else if !skate2_core::hud_theme::current().menus() && let Some(name)=&minimap_frame.district_name {self.central.district(&self.assets,name)?;}
                 }
             }
         }
@@ -1900,12 +1892,31 @@ impl MarkerUi {
     ) -> RenderResult<()> {
         // GetCategoryHAL8261cb48 formats the authored category count after
         // localization; destination names are direct original HAL strings.
-        if skate2_core::hud_theme::current().menus() && snapshot.map.is_none()
-            && !self.textures.contains_key(overhead::IMAGE) && let Some(texture)=overhead::ready()
-        {
-            self.textures.extend(renderer.upload_ui_textures(std::iter::once(texture))?);
+        let style=skate2_core::hud_theme::current();
+        self.studio_radar=false;
+        self.district_sheet=None;
+        self.preview.layout=None;
+        if style.menus() {
+            self.preview.select(snapshot,locations);
+            if self.preview.world=="BAM" {
+                if !self.textures.contains_key(overhead::IMAGE) && let Some(texture)=overhead::ready() {
+                    self.textures.extend(renderer.upload_ui_textures(std::iter::once(texture))?);
+                }
+                self.studio_radar=self.preview.active=="BAM" && self.textures.contains_key(overhead::IMAGE);
+            } else if (snapshot.visible || style.index(skate2_core::hud_theme::Setting::MinimapStyle)==0)
+                && let Some(mounts)=&self.preview.mounts {
+                let world=&self.preview.world;
+                if let Some(texture)=self.local_atlas.update(mounts,world) {
+                    self.textures.extend(renderer.upload_ui_textures(std::iter::once(&texture))?);
+                }
+                self.preview.layout=self.local_atlas.layout(world);
+                self.preview.unavailable=self.local_atlas.unavailable(world);
+                if self.preview.active==*world {
+                    self.district_sheet=self.preview.layout;
+                    self.studio_radar=self.district_sheet.is_some();
+                }
+            }
         }
-        self.studio_radar = snapshot.map.is_none() && self.textures.contains_key(overhead::IMAGE);
         if !snapshot.visible && !self.map_facts.snapshot.visible { return Ok(()); }
         if !snapshot.visible {
             self.map.update(&self.assets, false, &[], 0, "", None)?;
@@ -2629,7 +2640,7 @@ impl MarkerUi {
         if studio {
             if self.map_facts.snapshot.visible && self.map_facts.snapshot.cursor.is_none_or(|c| c.classic) {
                 let first = batches.len();
-                let key = studio_screens::atlas(&self.assets,size,&mut batches,&self.map,&self.map_facts,self.textures.contains_key(overhead::IMAGE))?;
+                let key = studio_screens::atlas(&self.assets,size,&mut batches,&self.map,&self.map_facts,self.textures.contains_key(overhead::IMAGE), &self.preview)?;
                 presented = Some((key,first,batches.len()));
             }
         } else {
@@ -2661,10 +2672,11 @@ impl MarkerUi {
         if modern_settings {
             studio::menus::settings(&self.assets,renderer.dimensions(),&mut batches,&self.settings.state,self.settings.stick_raw)?;
         }
-        if studio {
+        let music_studio=studio || self.music_player.target.source.is_some();
+        if music_studio {
             studio::menus::music(&self.assets,renderer.dimensions(),&mut batches,&self.music_player.target)?;
         }
-        let mut screens = vec![(Screen::Options, (!modern_settings).then_some(&self.settings.root)), (Screen::MusicPlayer, (!studio).then_some(&self.music_player.root)),
+        let mut screens = vec![(Screen::Options, (!modern_settings).then_some(&self.settings.root)), (Screen::MusicPlayer, (!music_studio).then_some(&self.music_player.root)),
             (Screen::SkateProfile, projected_profile.as_ref().or(self.skate_profile.root.as_ref()))];
         screens.sort_by(|(a, _), (b, _)| if self.screens.over(*a, *b) {std::cmp::Ordering::Greater}
             else if self.screens.over(*b, *a) {std::cmp::Ordering::Less} else {std::cmp::Ordering::Equal});
@@ -2691,7 +2703,8 @@ impl MarkerUi {
             let metrics = renderer.show_metrics().then(|| (renderer.render_fps(), self.memory.sample(renderer)));
             let start=batches.len();
             let mut bar=Vec::new();
-            studio_screens::session_bar(&self.assets, size, &mut bar, self.chyron.track(),
+            let media=skate2_core::phone_music::custom().then(||crate::studio_media::current().label());
+            studio_screens::session_bar(&self.assets, size, &mut bar, media.as_deref().unwrap_or_else(||self.chyron.track()),
                 metrics, self.session_started.elapsed())?;
             batches.extend(bar);
             dock.session=start..batches.len();
@@ -2702,7 +2715,13 @@ impl MarkerUi {
             && matches!(self.hud_binding.hom_scoring,skate2_core::challenge::hud::Binding::Main
                 | skate2_core::challenge::hud::Binding::Group(true)) {
             if studio {
-                if self.hom.root.visible {studio_screens::gameplay::monitor(&self.assets,size,&mut batches,self.hom.score,self.fatal,self.injury_load,self.session_started.elapsed().as_secs_f32())?;}
+                if self.hom.root.visible {
+                    let first=batches.len();
+                    let flat=self.flat_since.map_or(0.,|at|(at.elapsed().as_secs_f32()/0.9).min(1.));
+                    let split=studio_screens::gameplay::monitor(&self.assets,size,&mut batches,self.hom.score,flat,self.session_started.elapsed().as_secs_f32())?;
+                    dock.bail=first..split;
+                    dock.pulse=split..batches.len();
+                }
         } else {
         flatten(&self.assets, &self.hom.root, IDENTITY, Colour::default(),
                 renderer.dimensions(), &mut batches)?;
@@ -2847,10 +2866,18 @@ impl MarkerUi {
         } else {
             self.studio_pages.reset();
         }
-        if let Some(popup)=&self.pause.popup {
+        if studio {
+            if let Some((popup,index))=self.pause.popup_selection {
+                studio_screens::dialog(&self.assets,size,&mut batches,"ID_COMMON_WARNING_TITLE",popup.message(),&["ID_COMMON_NO","ID_COMMON_YES"],index,false)?;
+            }
+        } else if let Some(popup)=&self.pause.popup {
             flatten_projected(&self.assets,popup,IDENTITY,Colour::default(),renderer.dimensions(),&mut batches,true,None)?;
         }
-        if let Some(popup)=&self.online_hub.popup {
+        if studio {
+            if let Some((title, text, options, index, cancel)) = &self.online_hub.studio_dialog {
+                studio_screens::dialog(&self.assets, size, &mut batches, title, text, options, *index, *cancel)?;
+            }
+        } else if let Some(popup)=&self.online_hub.popup {
             flatten_projected(&self.assets,popup,IDENTITY,Colour::default(),renderer.dimensions(),&mut batches,true,None)?;
         }
         studio_screens::popup(&self.assets,size,&mut batches,&self.progression_popup)?;
@@ -2878,7 +2905,7 @@ impl MarkerUi {
             }
         }
         // Scale each widget around its own bounds before edge docking.
-        let mut spans=[&dock.navigation,&dock.phone,&dock.clock,&dock.session,&dock.pop,&dock.events,&dock.score,&dock.objectives];
+        let mut spans=[&dock.navigation,&dock.phone,&dock.clock,&dock.session,&dock.pop,&dock.events,&dock.score,&dock.objectives,&dock.pulse,&dock.bail];
         spans.sort_by_key(|r|r.start);
         let mut end=0;
         for span in spans {
