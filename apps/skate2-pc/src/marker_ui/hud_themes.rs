@@ -108,7 +108,8 @@ impl Dock {
             } - 1;
             let dx = (slot % 3) as f32 - 1.;
             let dy = 1. - (slot / 3) as f32;
-            let height = snap_group(&mut batches[range.clone()], dx, dy, heights[slot], range == score);
+            let fixed = range == score || (key == RadarPosition && matches!(prefs.index(MinimapStyle), 3|4));
+            let height = snap_group(&mut batches[range.clone()], dx, dy, heights[slot], fixed);
             if height > 0. {
                 heights[slot] += height + 0.012;
                 for v in batches[range].iter_mut().flat_map(|b| &mut b.vertices) {
@@ -123,14 +124,14 @@ fn snap(batches: &mut [Batch], horizontal: f32, vertical: f32, inset: f32) -> f3
     snap_group(batches, horizontal, vertical, inset, false)
 }
 
-fn snap_group(batches: &mut [Batch], horizontal: f32, vertical: f32, inset: f32, reserve_stance: bool) -> f32 {
+fn snap_group(batches: &mut [Batch], horizontal: f32, vertical: f32, inset: f32, include_transparent: bool) -> f32 {
     let mut low = [f32::INFINITY; 2];
     let mut high = [f32::NEG_INFINITY; 2];
     for v in batches.iter().flat_map(|b| &b.vertices) {
         if v[3] <= 0. {
             return 0.;
         }
-        if !reserve_stance && v[9] <= 0. {
+        if !include_transparent && v[9] <= 0. {
             continue;
         }
         for i in 0..2 {

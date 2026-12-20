@@ -59,7 +59,7 @@ impl ui::MarkerUi {
             MinimapStyle | CompassStyle | Location | RadarPosition => {
                 target = Some(if prefs.index(MinimapStyle) == 1 { 2 } else { 3 });
                 match prefs.index(MinimapStyle) {
-                    0 | 3 | 4 if self.studio_radar => radar(
+                    0 | 3 | 4 if self.studio_radar || prefs.index(MinimapStyle)==4 => radar(
                         a,
                         size,
                         &mut sample,
@@ -70,9 +70,11 @@ impl ui::MarkerUi {
                             &self.minimap_icons
                         },
                         self.district_sheet,
+                        self.minimap_heading,
+                        self.studio_radar,
                         prefs.studio_sidekick(),
                     )?,
-                    0 if self.textures.contains_key(ui::overhead::IMAGE) => {
+                    s @ (0 | 3) if s == 3 || self.textures.contains_key(ui::overhead::IMAGE) => {
                         let frame = skate2_core::ui::minimap::Frame {
                             position: [915.84, 19.41],
                             look: [0.63, -0.777],
@@ -86,6 +88,8 @@ impl ui::MarkerUi {
                             &frame,
                             &[],
                             None,
+                            -0.68,
+                            self.textures.contains_key(ui::overhead::IMAGE),
                             prefs.studio_sidekick(),
                         )?;
                     }
@@ -123,6 +127,7 @@ impl ui::MarkerUi {
                     true,
                     false,
                     "Varial Kickflip",
+                    ["Manual", "Ollie"],
                     t % 3.,
                     1.,
                     200,

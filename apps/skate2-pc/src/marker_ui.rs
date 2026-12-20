@@ -2590,7 +2590,7 @@ impl MarkerUi {
         let start = batches.len();
         if self.hud.active() && self.hud.visible() && skate2_core::hud_theme::current().studio_sidekick() {
             let mut phone=Vec::new();
-            let split=studio_screens::sidekick(&self.assets, size, &mut phone, &self.previous, self.can_show_phone_options, self.studio_radar && studio && self.minimap.root.visible && matches!(skate2_core::hud_theme::current().index(skate2_core::hud_theme::Setting::MinimapStyle),0|3|4))?;
+            let split=studio_screens::sidekick(&self.assets, size, &mut phone, &self.previous, self.can_show_phone_options, studio && self.minimap.root.visible && match skate2_core::hud_theme::current().index(skate2_core::hud_theme::Setting::MinimapStyle) { 3|4=>true, 0=>self.studio_radar, _=>false })?;
             batches.extend(phone);
             dock.phone=start..start+split;
             dock.clock=start+split..batches.len();

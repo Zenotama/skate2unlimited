@@ -1,6 +1,8 @@
 //! Studio presentations fed by the live front-end models. Native movies still
 //! tick for controller acknowledgements, input, audio and scripted transitions.
 use super::*;
+#[path = "classic_hud.rs"]
+mod classic;
 #[path = "studio_gameplay.rs"]
 pub(in crate::marker_ui) mod gameplay;
 use crate::marker_ui::{self as ui, localizer as loc, replay_editor_movie as replay, results_list};
@@ -1735,6 +1737,8 @@ pub(in crate::marker_ui) fn blog(
 }
 
 /// Keep diagnostics independent of panel size, scrolling and animation.
+#[path = "classic_radar.rs"]
+mod classic_radar;
 #[path = "studio_navigation.rs"]
 mod navigation;
 #[path="studio_preview.rs"]

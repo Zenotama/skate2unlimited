@@ -16,6 +16,9 @@ pub(super) struct ScoreMovie {
     pub root: Clip,
     backend: TricksBackend,
     studio_name:String,
+    // Retain the last three authored name slots independently of the score.
+    // A spin correction replaces slot zero without advancing the stack.
+    names: [String; 3],
     studio_age:f32,
     studio_tail:f32,
     studio_score:u32,
@@ -47,6 +50,9 @@ impl ScoreMovie {
             .then_some((&self.backend,self.last_switch,self.last_fakie,if live {&self.studio_name}else{""},
                 self.studio_age,(self.studio_tail/0.32).min(1.),self.studio_score))
     }
+    pub(super) fn previous_names(&self) -> [&str;2] {
+        [&self.names[1], &self.names[2]]
+    }
     pub fn take_jacked_request(&mut self)->bool{
         if !self.backend.is_jacked||!self.backend.can_show_jacked_overlay{return false;}
         self.backend.is_jacked=false;self.backend.can_show_jacked_overlay=false;true
@@ -64,7 +70,7 @@ impl ScoreMovie {
         root.goto(assets, "empty")?;
         root.defer_frame_actions();
         Ok(Self {
-            root, studio_name:String::new(),studio_age:0.,studio_tail:0.,studio_score:0, backend: Default::default(), display: Default::default(), hud: Default::default(),
+            root, names: Default::default(), studio_name:String::new(),studio_age:0.,studio_tail:0.,studio_score:0, backend: Default::default(), display: Default::default(), hud: Default::default(),
             force_show: true, open: false, stance_initted: false, stance_dirty: false,
             last_switch: false, last_fakie: false, active_index: 0, target_index: 0,
             displayed: 0, outro: false, sounds: Vec::new(), jolt: None,
@@ -110,6 +116,9 @@ impl ScoreMovie {
             // reports the next trick. Track its lifetime on simulation time.
             self.studio_age+=frame.simulation_rate;
             self.studio_tail=(self.studio_tail-frame.simulation_rate).max(0.);
+            if frame.sequence_begun || frame.just_wiped_out || frame.interrupted || self.studio_tail == 0. {
+                for name in &mut self.names { name.clear(); }
+            }
             if frame.sequence_begun || frame.begun.is_some() {
                 self.studio_age=0.;
                 self.studio_name.clear();
@@ -169,7 +178,14 @@ impl ScoreMovie {
         for command in commands {
             match command {
                 MovieCommand::RefreshTrick { text, new_trick } => {
-                    if !text.trim().is_empty() { self.studio_name.clone_from(&text); }
+                    if !text.trim().is_empty() {
+                        if new_trick {
+                            self.names.rotate_right(1);
+                            self.studio_age=0.;
+                        }
+                        self.names[0].clone_from(&text);
+                        self.studio_name.clone_from(&text);
+                    }
                     if new_trick { self.refresh_name(assets, &text)?; }
                     else { self.modify_name(assets, &text)?; }
                 }

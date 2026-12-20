@@ -2,7 +2,7 @@
 use super::*;
 use skate2_core::ui::minimap::{Frame, Icon};
 
-fn marker(
+pub(super) fn marker(
     c: &mut Canvas<'_>,
     a: &Assets,
     size: (u32, u32),
@@ -25,7 +25,7 @@ fn marker(
     }
 }
 
-fn other(pin: &Icon, a: &Assets) -> bool {
+pub(super) fn other(pin: &Icon, a: &Assets) -> bool {
     pin.visible && !pin.texture.eq_ignore_ascii_case(&a.local_player_icon)
 }
 
@@ -34,9 +34,14 @@ pub(in crate::marker_ui) fn radar(
     size: (u32, u32),
     out: &mut Vec<Batch>,
     frame: &Frame,
-    icons: &[Icon], layout:Option<ui::overhead::Layout>,show_clock:bool,
+    icons: &[Icon], layout:Option<ui::overhead::Layout>,heading:f32,atlas_ready:bool,show_clock:bool,
 ) -> RenderResult<()> {
     let mut c = canvas(a, size, out)?;
+    let style=hud_theme::current().index(Setting::MinimapStyle);
+    if matches!(style,3|4) {
+        classic_radar::draw(&mut c,frame,icons,layout,heading,atlas_ready,show_clock,style==3);
+        return Ok(());
+    }
     let [x, y] = [1124., 141.];
     let bounds = [x - 82., y - 82., x + 82., y + 82.];
     let view = SurveyView::local([x, y], bounds, frame.position);
@@ -60,21 +65,6 @@ pub(in crate::marker_ui) fn radar(
         [22. / 255., 34. / 255., 38. / 255., 1.],
     );
     c.paint(rect, uv, WHITE, Some(if layout.is_some(){ui::overhead::LOCAL}else{ui::overhead::IMAGE}));
-    let radar_style = hud_theme::current().index(Setting::MinimapStyle);
-    if radar_style == 3 {
-        c.rect(x-85.,y-85.,170.,3.,[0.78,0.94,0.13,1.]);
-        c.image(if frame.no_skate_zone {"s1-radar-6"} else {"s1-radar-1"},x-78.,y-78.,36.,36.);
-        c.image("s1-trick-44",x-85.,y+71.,170.,16.);
-    } else if radar_style == 4 {
-        for (dx,u) in [(-82.,[1.,0.]),(0.,[0.,1.])] {
-            for (dy,v) in [(-82.,[0.,1.]),(0.,[1.,0.])] {
-                if a.textures.contains_key("s3-radar-1"){
-                    c.paint([x+dx,y+dy,x+dx+82.,y+dy+82.],[u[0],v[0],u[1],v[1]],[1.,1.,1.,0.52],Some("s3-radar-1"));
-                }
-            }
-        }
-        c.rect(x-85.,y-85.,170.,3.,[0.18,0.65,1.,1.]);
-    }
     for pin in icons
         .iter()
         .chain(&frame.dynamic_icons)

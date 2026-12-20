@@ -44,16 +44,24 @@ fn font(
     images.insert(t.name.clone(), t);
 }
 
-// Trade Bold FntG stores 12-byte big-endian glyphs with signed bearings
-// and a paletted 512x256 coverage plane in 8x4 tiles.
-fn trade(data: &[u8]) -> Option<(BitmapFont, NativeTexture)> {
+// FntG glyphs use 12-byte big-endian records. Plain faces have an 8x4
+// coverage tile. Stroked faces (including score digits) use 4x4 RGB5A3.
+fn skate_font(data: &[u8]) -> Option<(BitmapFont, NativeTexture)> {
     let word = |d: &[u8]| u16::from_be_bytes([d[0], d[1]]);
-    if data.get(..4)? != b"FntG" || data.get(0xab4..0xab8)? != [2, 0, 1, 0] {
+    if data.get(..4)? != b"FntG" || data.len() < 40 {
         return None;
     }
+    let offset = u32::from_be_bytes(data[28..32].try_into().ok()?) as usize;
+    let header = data.get(offset..)?.get(..16)?;
+    let outlined = match &header[..8] {
+        [25, 2, 0, 64, 2, 0, 1, 0] => false,
+        [21, 8, 0, 32, 2, 0, 2, 0] => true,
+        _ => return None,
+    };
+    let height = if outlined { 512 } else { 256 };
     let mut metrics = BitmapFont {
-        ascent: 38.,
-        line_height: 48.,
+        ascent: data[18] as f32,
+        line_height: data[39] as f32,
         glyphs: BTreeMap::new(),
         character_map: BTreeMap::new(),
     };
@@ -78,21 +86,38 @@ fn trade(data: &[u8]) -> Option<(BitmapFont, NativeTexture)> {
             },
         );
     }
-    let tiles = data.get(0xac0..0x20ac0)?;
-    let mut rgba = Vec::with_capacity(512 * 256 * 4);
-    for y in 0..256 {
+    let tiles = data
+        .get(offset + 16..)?
+        .get(..512 * height * if outlined { 2 } else { 1 })?;
+    let mut rgba = Vec::with_capacity(512 * height * 4);
+    for y in 0..height {
         for x in 0..512 {
-            let value = tiles[(y / 4 * 64 + x / 8) * 32 + y % 4 * 8 + x % 8];
-            rgba.extend_from_slice(&[255, 255, 255, (u16::from(value) * 255 / 125).min(255) as u8]);
+            if outlined {
+                let pixel = word(&tiles[2 * ((y / 4 * 128 + x / 4) * 16 + y % 4 * 4 + x % 4)..]);
+                let (v, a) = if pixel & 0x8000 != 0 {
+                    ((pixel & 31) * 255 / 31, 255)
+                } else {
+                    ((pixel & 15) * 17, ((pixel >> 12) & 7) * 255 / 7)
+                };
+                rgba.extend_from_slice(&[v as u8, v as u8, v as u8, a as u8]);
+            } else {
+                let value = tiles[(y / 4 * 64 + x / 8) * 32 + y % 4 * 8 + x % 8];
+                rgba.extend_from_slice(&[
+                    255,
+                    255,
+                    255,
+                    (u16::from(value) * 255 / 125).min(255) as u8,
+                ]);
+            }
         }
     }
     let level = LinearTextureLevel {
         level: 0,
         face: 0,
         width: 512,
-        height: 256,
+        height: height as _,
         width_in_blocks: 512,
-        height_in_blocks: 256,
+        height_in_blocks: height as _,
         bytes_per_block: 4,
         row_pitch: 2048,
         data: rgba,
@@ -106,7 +131,7 @@ fn trade(data: &[u8]) -> Option<(BitmapFont, NativeTexture)> {
             texture_type: TextureType::TwoDimensional,
             endian: TextureEndian::None,
             width: 512,
-            height: 256,
+            height: height as _,
             depth: 1,
             mip_levels: 1,
             pixel_format: PIXEL_FORMAT_A8R8G8B8,
@@ -132,25 +157,41 @@ pub(super) fn load(root: &Path, fonts: &mut BTreeMap<String, Font>, images: &mut
     }
     if let Some(b) = archive(root, 1, "data/big/miscboot.big") {
         import(&b, r"data\maps\minimap.rx2", "s1-map", images);
-        if let Some((metrics, t)) = b
-            .read_path(r"data\fonts\tradebld.gfn")
-            .ok()
-            .and_then(|d| trade(&d))
-        {
-            font("tradebld", metrics, t, fonts, images);
+        for face in [
+            "tradebld",
+            "indytype_stroke",
+            "skatemonospaced",
+            "tradebldstroke",
+        ] {
+            if let Some((metrics, t)) = b
+                .read_path(&format!(r"data\fonts\{face}.gfn"))
+                .ok()
+                .and_then(|d| skate_font(&d))
+            {
+                font(face, metrics, t, fonts, images);
+            }
+        }
+    }
+    if let Some(b) = archive(root, 3, "data/big/miscload.big") {
+        let mut radar = Images::new();
+        import(&b, r"data\maps\minimap.rx2", "s3-map", &mut radar);
+        if let Some(t) = radar.remove("s3-map-mini_icon_arrow") {
+            images.insert(t.name.clone(), t);
         }
     }
     if let Some(b) = archive(root, 3, "data/big/miscboot.big") {
-        let metrics = b
-            .read_path(r"data\fe\fonts\futuraheavy.bmpfont")
-            .ok()
-            .and_then(|d| BitmapFont::parse(&d).ok());
-        let t = b
-            .read_path(r"data\fe\fonts\futuraheavy.rx2")
-            .ok()
-            .and_then(|d| textures(&d).ok()?.pop());
-        if let (Some(metrics), Some(t)) = (metrics, t) {
-            font("futuraheavy", metrics, t, fonts, images);
+        for face in ["futuraheavy", "futurashadow"] {
+            let metrics = b
+                .read_path(&format!(r"data\fe\fonts\{face}.bmpfont"))
+                .ok()
+                .and_then(|d| BitmapFont::parse(&d).ok());
+            let t = b
+                .read_path(&format!(r"data\fe\fonts\{face}.rx2"))
+                .ok()
+                .and_then(|d| textures(&d).ok()?.pop());
+            if let (Some(metrics), Some(t)) = (metrics, t) {
+                font(face, metrics, t, fonts, images);
+            }
         }
     }
     if let Some(b) = archive(root, 3, "data/big/fedynamic.big") {

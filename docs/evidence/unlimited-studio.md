@@ -545,3 +545,49 @@ mission event 4004 with normal gain, the mute enabled and a zero-gain
 control. The muted peak matched the control (0.00012015 versus
 0.87446 unmuted) and each run sent the ended event at block 798.
 These tests require the original data roots described above.
+
+## Skate 1 and Skate 3 HUD layouts
+
+The two themes use their own stage geometry in gameplay and in Theme Settings.
+They read the same Skate 2 trick events, score, line fraction, minimap heading,
+world coordinates and visibility flags as the rest of Unlimited. The user's
+position and scale still apply to each group.
+
+- Skate 1 `screens.big`, `hudcomponents/trickdisplay` places mcLinebar at
+  (193, -111.5). The nested strip begins at (103, 586.5), with a 249-pixel
+  mask. The badges are separate clips. The authored name transitions at
+  frames 20, 32 and 44 move older names above the current name.
+  `hud/hud_minimap` supplies an external district label. The local port's
+  `fe_minimap.cpp` uses a 128-unit tile scaled by 1.0562, a five-pixel feather,
+  a north marker 46 pixels from the centre and eased speed zoom from
+  2.8 to 7.5 m/s. Unlimited samples its own district sheet through the
+  inverse heading and applies the forward transform to pins.
+- Skate 3 `fedynamic.big`, `hud2/trickdisplay2` has a multiplier pivot at
+  (164, 604), the stance at (163.9, 604), a score at (230, 562) and a
+  separate line holder at (232, 614). The name clips use a 0.8 parent
+  scale. The timer masks off quadrants clockwise. `hud2/hudminimap` puts
+  a 128 by 128 radar at (1063, 46) with rotating north and stationary
+  glass. This style can display without the city atlas.
+- The APT and GEO controls were inspected in the mounted game data. The
+  code translates the layouts into PC batches and uses mounted fonts and
+  images when available. No source game files are packaged. The timing,
+  glow, ink, and transitions are approximations. The PC clock and optional
+  location label sit outside the radar. Native Skate 2 remains selectable.
+
+Focused validation used a 1920 by 1080 capture with each theme on the
+Waterfront. The daylight sequence pushed, popped an Ollie and entered a
+Manual, then repeated into a Nose Manual. Both displays retained the prior
+Ollie above the current trick. Night runs began a Manual directly. The
+Skate 1 map kept its pin layer while the street sheet was being prepared.
+The Skate 3 radar showed its compass, player arrow and pins without tiles.
+A fifth run opened Theme Settings at Lighthouse Perch and switched both
+selectors from Skate 1 to Skate 3. The trick preview showed the changing
+timer, Switch marker and 1.5 multiplier, and the map preview changed
+shape and content while paused.
+
+A separate local Rust probe exercised both layouts with the mounted fonts
+and textures, three stance states, three multiplier tiers and six remaining
+line fractions. It checked badge selection, timer visibility and finite
+geometry for 108 combinations. The heading, zoom limits and docking tests
+passed. This sampled the PC rendering paths without running the original
+console scripts or comparing per-frame captures on console hardware.
