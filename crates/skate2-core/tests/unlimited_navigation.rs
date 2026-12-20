@@ -75,3 +75,18 @@ fn preview_browsing_clears_on_back_and_reopens_on_the_slot() {
         }
     }
 }
+
+#[test]
+fn expanding_the_map_preserves_navigation_and_reopens_compact() {
+    let mut menu = MapMenuController::default();
+    menu.open();
+    let before = menu.snapshot();
+    menu.toggle_view();
+    assert!(menu.snapshot().expanded);
+    menu.toggle_view();
+    assert_eq!(menu.snapshot(), before);
+    menu.toggle_view();
+    menu.close();
+    menu.open();
+    assert!(!menu.snapshot().expanded);
+}

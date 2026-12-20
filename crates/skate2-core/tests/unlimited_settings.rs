@@ -268,6 +268,21 @@ fn theme_visibility_and_scale_follow_menu_style() {
         assert!((prefs.scale() - 1.2).abs() < 1e-6);
         assert_eq!(prefs.opacity(), 0.5);
         assert_eq!(prefs.label(Setting::Symbols), "Original");
+        assert_eq!(prefs.label(Setting::MinimapStyle), if studio { "Compass" } else { "Square" });
+        assert_eq!(prefs.label(Setting::CompassStyle), if studio { "Thin" } else { "Standard" });
+        assert_eq!(prefs.studio_sidekick(), studio);
+        if studio {
+            assert_eq!(prefs.clock_hour(0), (12, Some("AM")));
+            assert_eq!(prefs.clock_hour(11), (11, Some("AM")));
+            assert_eq!(prefs.clock_hour(12), (12, Some("PM")));
+            assert_eq!(prefs.clock_hour(23), (11, Some("PM")));
+            assert_eq!(prefs.clock_hour(24), (12, Some("AM")));
+        } else {
+            assert_eq!(prefs.clock_hour(0), (0, None));
+            assert_eq!(prefs.clock_hour(23), (23, None));
+        }
+        assert_eq!(prefs.label(Setting::SongOrder), if studio { "Song - Artist" } else { "Artist - Song" });
+        assert_eq!(prefs.label(Setting::MapIcons), if studio { "Original" } else { "Studio" });
         for in_game in [false, true] {
             let theme = Snapshot {
                 page: Page::Theme,
@@ -276,6 +291,9 @@ fn theme_visibility_and_scale_follow_menu_style() {
                 ..Default::default()
             };
             assert!(theme.rows().contains(&Row::Theme(Setting::Scale)));
+            for key in [Setting::SongOrder, Setting::Sidekick, Setting::ClockFormat] {
+                assert_eq!(theme.rows().iter().filter(|&&row| row == Row::Theme(key)).count(), 1);
+            }
             assert_eq!(theme.rows().contains(&Row::Hud), in_game);
             for key in [
                 Setting::Anchor,
@@ -284,6 +302,9 @@ fn theme_visibility_and_scale_follow_menu_style() {
                 Setting::Backdrop,
                 Setting::Palette,
                 Setting::Symbols,
+                Setting::MapIcons,
+                Setting::MinimapStyle,
+                Setting::CompassStyle,
             ] {
                 assert_eq!(theme.rows().contains(&Row::Theme(key)), studio);
             }
@@ -302,6 +323,14 @@ fn theme_visibility_and_scale_follow_menu_style() {
     }
     for style in ["original", "studio"] {
         std::fs::write(root.join("skate2-menu-menus.txt"), style).unwrap();
+        if style == "studio" {
+            std::fs::write(root.join("skate2-menu-compass.txt"), "thin").unwrap();
+            std::fs::write(root.join("skate2-menu-clock-format.txt"), "12").unwrap();
+            std::fs::write(root.join("skate2-menu-sidekick.txt"), "studio").unwrap();
+            std::fs::write(root.join("skate2-menu-song-order.txt"), "song").unwrap();
+            std::fs::write(root.join("skate2-menu-minimap.txt"), "compass").unwrap();
+            std::fs::write(root.join("skate2-menu-map-icons.txt"), "original").unwrap();
+        }
         let status = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "theme_visibility_and_scale_follow_menu_style"])
             .env("UNLIMITED_TEST_MENU_STYLE", style)

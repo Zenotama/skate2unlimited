@@ -118,6 +118,7 @@ pub struct MapImage {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MapMenuSnapshot {
+    pub expanded: bool,
     pub cursor: Option<super::city_map::Cursor>,
     pub visible: bool,
     pub category: MapCategory,
@@ -216,6 +217,12 @@ pub struct MapMenuController {
 }
 
 impl MapMenuController {
+    pub fn toggle_view(&mut self) {
+        if self.state.visible {
+            self.state.expanded = !self.state.expanded;
+        }
+    }
+
     #[must_use]
     pub fn snapshot(&self) -> MapMenuSnapshot {
         self.state.clone()

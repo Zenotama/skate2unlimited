@@ -394,22 +394,26 @@ const CONTROL: &[Row] = &[
 ];
 /// PC port addition: when a tick's poll reads the pads, and how long before it.
 use crate::hud_theme::Setting as Theme;
-const COMMON_THEME: &[Row] = &[
-    Row::Theme(Theme::Menus), Row::Theme(Theme::Scale),
-    Row::Theme(Theme::ScreenEdges), Row::Theme(Theme::RevertPop),
-];
-const ORIGINAL_THEME_IN_GAME: &[Row] = &[
-    Row::Hud, Row::MiniMap, COMMON_THEME[0], COMMON_THEME[1], COMMON_THEME[2], COMMON_THEME[3],
-];
-const THEME: &[Row] = &[
-    COMMON_THEME[0], COMMON_THEME[1], Row::Theme(Theme::Anchor), Row::Theme(Theme::Opacity),
-    Row::Theme(Theme::Backdrop), Row::Theme(Theme::Palette), Row::Theme(Theme::Type),
-    Row::Theme(Theme::Symbols), COMMON_THEME[2], COMMON_THEME[3],
-];
-const THEME_IN_GAME: &[Row] = &[
-    Row::Hud, Row::MiniMap, THEME[0], THEME[1], THEME[2], THEME[3], THEME[4], THEME[5],
-    THEME[6], THEME[7], THEME[8], THEME[9],
-];
+fn theme_rows(prefs: crate::hud_theme::Preferences, in_game: bool) -> &'static [Row] {
+    // The same order in game and at home. Only Compass has a second layout.
+    static PAGES: std::sync::LazyLock<[Vec<Row>; 8]> = std::sync::LazyLock::new(||
+        std::array::from_fn(|mask| {
+            let mut rows = Vec::new();
+            if mask & 1 != 0 { rows.extend([Row::Hud, Row::MiniMap]); }
+            rows.extend([Theme::Menus, Theme::Scale].map(Row::Theme));
+            if mask & 2 != 0 {
+                rows.extend([Theme::Anchor, Theme::Opacity, Theme::Backdrop, Theme::Palette,
+                    Theme::Type, Theme::Symbols, Theme::MapIcons, Theme::MinimapStyle].map(Row::Theme));
+                if mask & 4 != 0 { rows.push(Row::Theme(Theme::CompassStyle)); }
+            }
+            rows.extend([Theme::Sidekick, Theme::ClockFormat, Theme::SongOrder,
+                Theme::ScreenEdges, Theme::RevertPop].map(Row::Theme));
+            rows
+        })
+    );
+    &PAGES[usize::from(in_game) + 2 * usize::from(prefs.menus())
+        + 4 * usize::from(prefs.index(Theme::MinimapStyle) == 1)]
+}
 const CITY_MAP: &[Row] = &[
     Row::CityMap(crate::skate1_city::settings::Setting::Pedestrians),
     Row::CityMap(crate::skate1_city::settings::Setting::Traffic),
@@ -592,9 +596,7 @@ impl Snapshot {
                 VideoScreen::FreeSkate => VIDEO_FREESKATE,
             },
             Page::Travel => &[Row::Travel(0),Row::Travel(1),Row::Travel(2)],
-            Page::Theme if !self.hud_theme.menus() => if self.in_game {ORIGINAL_THEME_IN_GAME} else {COMMON_THEME},
-            Page::Theme if self.in_game => THEME_IN_GAME,
-            Page::Theme => THEME,
+            Page::Theme => theme_rows(self.hud_theme, self.in_game),
             Page::CityMap => CITY_MAP,
             Page::Control => CONTROL,
             Page::Display if self.lighting.is_some() => &LIGHTING_DISPLAY,

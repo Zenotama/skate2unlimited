@@ -14,7 +14,12 @@ pub enum Setting {
     Anchor,
     Opacity,
     Scale,
-
+    MapIcons,
+    MinimapStyle,
+    SongOrder,
+    Sidekick,
+    ClockFormat,
+    CompassStyle,
 }
 
 impl Setting {
@@ -23,6 +28,12 @@ impl Setting {
             Self::ScreenEdges => "HUD at Screen Edges",
             Self::RevertPop => "Revert Pop Helper",
             Self::Studio => "Backdrop",
+            Self::MinimapStyle => "Minimap Style",
+            Self::SongOrder => "Song Order",
+            Self::Sidekick => "Sidekick Style",
+            Self::ClockFormat => "Clock Format",
+            Self::CompassStyle => "Compass Style",
+            Self::MapIcons => "Map Icons",
             Self::Symbols => "Button Icons",
             Self::Type => "Menu Font",
             Self::Palette => "Menu Palette",
@@ -38,6 +49,12 @@ impl Setting {
         match self {
             Self::ScreenEdges => &[("off", "Off"), ("on", "On")],
             Self::Studio => &[("room", "Pete's"), ("studio", "Studio")],
+            Self::MinimapStyle => &[("square","Square"),("compass","Compass"),("original","Original")],
+            Self::CompassStyle => &[("standard","Standard"),("thin","Thin")],
+            Self::ClockFormat => &[("24","24-hour"),("12","12-hour AM/PM")],
+            Self::Sidekick => &[("original","Original"),("studio","Studio")],
+            Self::SongOrder => &[("artist","Artist - Song"),("song","Song - Artist")],
+            Self::MapIcons => &[("studio","Studio"),("original","Original")],
             Self::Symbols => &[("round","Round"),("square","Square"),("original","Original")],
             Self::Type => &[("clean","Clean"),("bold","Bold")],
             Self::Palette => &[("lime","Lime"),("ice","Ice"),("ember","Ember"),("mono","Mono")],
@@ -55,6 +72,12 @@ impl Setting {
             Self::ScreenEdges => "skate2-hud-screen-edges.txt",
             Self::RevertPop => "skate2-revert-pop.txt",
             Self::Studio => "skate2-studio.txt",
+            Self::MinimapStyle => "skate2-menu-minimap.txt",
+            Self::MapIcons => "skate2-menu-map-icons.txt",
+            Self::SongOrder => "skate2-menu-song-order.txt",
+            Self::Sidekick => "skate2-menu-sidekick.txt",
+            Self::ClockFormat => "skate2-menu-clock-format.txt",
+            Self::CompassStyle => "skate2-menu-compass.txt",
             Self::Symbols => "skate2-menu-symbols.txt",
             Self::Type => "skate2-menu-type.txt",
             Self::Palette => "skate2-menu-palette.txt",
@@ -68,10 +91,19 @@ impl Setting {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Preferences([usize; 11]);
+pub struct Preferences([usize; 17]);
 
 impl Preferences {
     pub fn index(self,s:Setting)->usize{self.0[s as usize]}
+    pub fn clock_hour(self, hour: u16) -> (u16, Option<&'static str>) {
+        let hour = hour % 24;
+        if self.index(Setting::ClockFormat) == 0 {
+            (hour, None)
+        } else {
+            ((hour + 11) % 12 + 1, Some(if hour < 12 { "AM" } else { "PM" }))
+        }
+    }
+    pub fn studio_sidekick(self) -> bool { self.index(Setting::Sidekick) == 1 }
     pub fn menus(self)->bool{self.index(Setting::Menus)==0}
     pub fn right(self) -> bool {self.menus() && self.index(Setting::Anchor)==1}
     fn percent(self, setting: Setting) -> f32 {
@@ -102,7 +134,7 @@ fn preferences() -> &'static RwLock<Preferences> {
     static CURRENT: OnceLock<RwLock<Preferences>> = OnceLock::new();
     CURRENT.get_or_init(|| {
         let root = save_root();
-        let settings = [Setting::ScreenEdges, Setting::RevertPop, Setting::Studio, Setting::Menus, Setting::Backdrop, Setting::Palette, Setting::Type, Setting::Symbols, Setting::Anchor, Setting::Opacity, Setting::Scale];
+        let settings = [Setting::ScreenEdges, Setting::RevertPop, Setting::Studio, Setting::Menus, Setting::Backdrop, Setting::Palette, Setting::Type, Setting::Symbols, Setting::Anchor, Setting::Opacity, Setting::Scale, Setting::MapIcons, Setting::MinimapStyle, Setting::SongOrder, Setting::Sidekick, Setting::ClockFormat, Setting::CompassStyle];
         RwLock::new(Preferences(settings.map(|setting| {
             std::fs::read_to_string(root.join(setting.file())).ok()
                 .and_then(|saved| {

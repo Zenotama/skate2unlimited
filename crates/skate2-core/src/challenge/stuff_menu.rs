@@ -1163,6 +1163,7 @@ pub struct MapInput {
 /// What `RenderIconOnScreenMap` (`0x8262e350`) draws of a map icon.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MapIconView {
+    pub highlighted: bool,
     pub texture: String,
     /// World X/Z.
     pub position: [f32; 2],
@@ -1665,6 +1666,7 @@ fn map_icons_view(icons: &[MapIcon]) -> Vec<MapIconView> {
         .map(|icon| MapIconView {
             texture: icon.texture.clone(),
             position: icon.position,
+            highlighted: icon.map_scale > 1.0,
             size: MAP_EVENT_ICON_SIZE * icon.map_scale * icon.scale,
         })
         .collect()

@@ -2622,6 +2622,11 @@ impl<T, C> SelectedLiveSession<T, C> {
         }
         let input = self.inner.bound_input.as_mut().expect("ready input");
         if self.map_menu.snapshot().visible {
+            if policy.has_focus && frontend_input.option && crate::hud_theme::current().menus()
+                && self.career.as_ref().and_then(|career| career.challenge_map_view()).is_none_or(|view| view.popup.is_none())
+            {
+                self.map_menu.toggle_view();
+            }
             // The career's map is FrontEndState_ChallengeMap: OnUpdate each front-end update,
             // ReceiveInput while it has focus.
             if let Some(career) = self.career.as_mut() {
