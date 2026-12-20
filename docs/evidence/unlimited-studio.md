@@ -2,21 +2,33 @@
 
 ## Menus
 
-The main menu, regular pause list and settings pages start in Studio. Under
-**Options → Unlimited Settings → Theme Settings**, switch Menu Style to
-Original to return to the native panels. The choice persists. The live
-backdrop selection affects the main menu. Waterfront, Skyline and Plaza use
-different camera positions and slow sweeps. Changing scenes can pause while
-the city assets load. Only one Studio shot is cached alongside the original
-front end.
+Open **Options → Unlimited Settings → Theme Settings** to switch between
+Studio and Original. Both styles offer **UI Scale** from 75% to 120%.
+Display lists scale together, with enlargement limited by available space.
+Full-screen fades and backgrounds keep their coverage. The skating HUD keeps
+its own artwork and layout. Its size follows UI Scale.
 
-Choose a Lime, Ice, Ember or Mono accent, Clean or Bold type and Round or
-Square button prompts. Studio draws its own translucent panels and scrolls
-long lists around the selected row. It uses fonts already mounted by the
-game. The main screen skips the original picker when Studio is selected.
-The native controller still owns navigation. Confirmation dialogs, stick
-diagrams, the music player, specialist screens and the skating HUD keep
-their original rendering.
+Studio adds **Menu Anchor**, **Panel Opacity**, **Main Menu Scene**, palette,
+type and button icons. Original hides these choices and retains their values.
+Opacity affects the panel backing independently of HDR. Round and Square
+draw lettered buttons. Original uses the mounted game button textures.
+Moving Studio to the right also reframes the Edit Skater room.
+
+Studio covers the main menu, pause and challenge lists, settings including
+stick previews, Edit Skater, Free Skate, Party Play, Mods, downloads, Extras,
+online lists, contacts, music and the local footage browser. Movies still
+handle controller events, timing and confirmations. Specialized views such
+as the replay timeline, full-screen photos, classic map, sign-up and results
+screens retain their own artwork.
+
+**Random** samples a mounted world, then one of its destinations.
+**Skate 2** limits the pool to the base city. **Imported & DLC** uses
+installed extras, including Skate 1, linked Skate 3 districts and Skate 2
+DLC with usable location data. The picker tries up to four worlds and
+falls back to Waterfront. One Studio shot is cached alongside the original
+front end. Switching pools can pause while a scene loads. For a repeatable
+world choice in diagnostic runs, set `SKATE2_DIAGNOSTIC_STUDIO_WORLD` to a
+mounted stream name and use Random. The spawn within that world varies.
 
 ## Skater Slots
 
@@ -38,15 +50,15 @@ on disk and are ignored. RB favorites and the X filter in clothing grids remain.
 ## Travel Camera
 
 Set **Map Travel** and **Time Travel** separately in Unlimited Settings →
-Travel Camera. Full Flight and Quick Flight take an aerial route. Launch
-sends the skater out of the stationary view first and drops them into the
-destination after the camera descends. Dust dissolves the skater and reverses
-the effect on arrival. These are presentation effects. They leave the
-simulation and destination transform in charge of the landing.
+Travel Camera. Full Flight and Quick Flight take an aerial route.
+Dust dissolves the skater, hides the held Sidekick and rebuilds the skater
+at the destination. Off keeps the original travel transition.
 
-Loading Screen selects Night Sky, Contours or Black during the covered
-part of animated trips. Off keeps the original transition. A legacy
-one-line choice initializes both modes, including Original Fade as Off.
+**Loading Screen** offers Blur, Pixelate, Black or None. Pixelate gradually
+increases and decreases the block size. None leaves the underlying scene
+visible through loading. Legacy Launch choices fall back to Full Flight,
+old decorative covers to Blur and Original Fade to Off.
+
 The camera only engages for eligible offline jumps with a live departure
 frame. Replay, online and party sessions keep their existing behavior.
 
@@ -60,7 +72,42 @@ restores the stored values. The additional controls require the lighting pack.
 Beta Audio has been removed. Remove the obsolete Beta Audio.big archive
 from custom when updating manually. Keep other audio packs and preferences.
 
-## Release checks
+## Expanded Studio release checks
+
+Built the native Windows release and ran 18 focused checks. These included
+menu navigation, hiding Studio-only settings, loading scale and opacity
+under both styles, independent travel settings, camera handoff, graphics
+isolation and HDR. The theme tests use isolated save directories.
+
+The release ran against mounted game data with scratch saves and sound
+redirected to NUL. Checks included the following.
+
+- Loaded a live Skate 3 Downtown backdrop under a right-aligned HDR page.
+  Checked the original button textures, 50% backing and a single panel
+  with HDR Output off. A static district needs both the district material
+  family and its own loose world assets since it has no active city streamer.
+- Saved and previewed a skater with Studio on the right at 120% scale.
+  The preview and room move left together. Checked the Original theme
+  page at 85% scale and the Free Skate picker with its location image
+  after loading the Community Center DLC scene.
+- Used Dust and Pixelate for a map jump to Mini Mega followed by LB+B
+  Time Travel into Skate 1. The held device disappeared during dissolution.
+  Both transitions returned to the live camera. Quick Flight to Top of
+  the E exercised Blur and None on separate runs.
+- Opened the right-hand pause list and completed a main-menu round trip.
+  Switched HDR from Auto to Off using both Original and Translucent HUD
+  Blend. The display returned to the SDR surface and the Studio background
+  retained its separate opacity.
+
+Earlier development captures covered the base city, a Skate 1 backdrop
+and the Mods list. No exhaustive map, multiplayer, specialty dialog,
+controller or resolution sweep was performed. Validation was focused
+on these changes and did not include the full workspace suite.
+
+Tested executable SHA-256
+`3BDF9183C48944D682F86842C6113AE4D37DDC6D344E6D235D67A564C9288E6F`.
+
+## Previous release checks
 
 The Windows release was built with build-release.bat. The navigation and
 settings tests were run against the release core. A separate focused probe

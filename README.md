@@ -23,12 +23,12 @@ Some mods require companion `.big` files that I can’t host directly on GitHub.
 | Mod | What it adds |
 | --- | --- |
 | **Skate 1 San Vanelona** | The first game's city with its Own the Spot challenges, Party Play, map settings and selectable Skate 1, Skate 2 or mixed pedestrians and traffic. In supported areas, **Time Travel** in the cell phone swaps cities without a loading screen and keeps you on or off the board. |
-| **Studio menus** | Main, pause and settings menus use compact scrolling panels. In Unlimited Settings → Theme Settings, choose Original or customize the Studio scene, palette, type and buttons. [Guide](docs/evidence/unlimited-studio.md) |
+| **Studio menus** | Choose Studio or Original and set UI Scale in Unlimited Settings → Theme Settings. Studio adds left or right panels, opacity, random live map scenes, palette, type and game button icons. [Guide](docs/evidence/unlimited-studio.md) |
 | **HUD** | Optional widescreen HUD placement at the edges of the display. |
 | **Graphics Mod** | Switches on Remastered lighting, Lighting Settings and Advanced Graphics. Choose Performance, Balanced or Quality, or customize individual effects. Vanilla restores the game's PostFX controls. Turn on the PostFX master to edit or apply custom effects. |
 | **Graphics Improvements** | Independent switch for view and shadow distances, sun shadow resolution, filtering, mipmaps and bloom. Works with either lighting mode. |
 | **HDR Settings** | Independent HDR output, calibration, HUD blending and captures. Works with either lighting mode. |
-| **Travel Camera** | Pick Full Flight, Quick Flight, Dust, Launch or Off separately for map jumps and Time Travel. Choose a Night Sky, Contours or Black loading screen for animated trips. |
+| **Travel Camera** | Pick Full Flight, Quick Flight, Dust or Off separately for map jumps and Time Travel. Choose Blur, Pixelate, Black or None for animated trips. |
 | **Skater Slots** | Preview, save and load six complete skaters across models. Back cancels a preview. In pooled clothing grids press RB to mark a favorite and cycle X to Favorites. |
 | **Custom Graphics** | Eight local image slots for compatible decks, apparel and tattoos. **Graphic Adjust** moves, scales and rotates logos. Compatible clothing can carry one graphic per placement. Skate 2 logos, Skate 3 logos and custom graphics have separate lists. |
 | **Tattoos** | A Body Mods editor with move, scale and rotate controls, one design per placement, and separate face, neck and hand slots. Design pools include Skate 2 and Skate 3 art, logos and custom graphics. |
