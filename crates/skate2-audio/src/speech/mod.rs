@@ -312,6 +312,7 @@ pub struct SpeechObjects {
 
 /// `Sk8::Audio::Sk8SpeechSystem` (0x6718 bytes).
 pub struct Sk8SpeechSystem {
+    pub(crate) mute_reda: bool,
     spch: Spch,
     instances: [SpeechInstance; INSTANCES],
     /// The mixes the instances' voices send to.
@@ -378,6 +379,7 @@ impl Sk8SpeechSystem {
         let sub_mixes = instance::SubMixes { speech_master: speech_master_sub_mix, master: master_sub_mix, reverb: reverb_sub_mix };
         let instances = [0, 1, 2].map(|index| SpeechInstance::new(index, &sub_mixes, core));
         Self {
+            mute_reda: false,
             spch: Spch::new(game_seed, DATA_RATE),
             instances,
             sub_mixes,

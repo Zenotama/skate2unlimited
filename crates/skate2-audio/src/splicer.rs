@@ -16,7 +16,9 @@ use crate::rwac::{AudioCore, PluginRef, VoiceId, VoiceState};
 use std::sync::Arc;
 
 /// `mSplicesContainers[30]`: one loaded bank per splice type.
-pub const SPLICE_TYPES: usize = 30;
+pub const MENU_ONE: usize = 30;
+pub const MENU_THREE: usize = 31;
+pub const SPLICE_TYPES: usize = 32;
 const MAX_QUEUED: usize = 40;
 const MAX_ACTIVE: usize = 60;
 /// `Splice::mSampleRefs[20]`.
@@ -307,6 +309,47 @@ impl SpliceManager {
     /// Drops a bank whose asset was unloaded.
     pub fn unload_bank(&mut self, splice_type: usize) {
         self.containers[splice_type] = None;
+    }
+
+    // The first game stores its pause sounds as resident S10A samples rather
+    // than SPLC. Reuse a single-layer menu voice and its mixer routing.
+    pub fn load_pause_samples(&mut self, bytes: Arc<[u8]>) -> Option<()> {
+        use crate::formats::splc::TocEntry;
+        let word = |i:usize| Some(u32::from_be_bytes(bytes.get(i..i+4)?.try_into().ok()?) as usize);
+        if bytes.get(..4)? != b"ABKC" {return None}
+        let base = word(24)?;
+        if bytes.get(base..base+4)? != b"S10A" {return None}
+        let count = word(base+8)?;
+        let template = self.bank(crate::system::SPLICE_MENU)?.splices.iter()
+            .find(|s| s.clusters.len()==1 && s.clusters[0].refs.len()==1)?;
+        let mut splices = Vec::new();
+        let mut toc = Vec::new();
+        for index in [12, 13, 15, 24, 28, 29] {
+            if index >= count {return None}
+            let offset = word(base+12+4*index)?;
+            let header = bytes.get(base+offset..base+offset+8)?;
+            if header[0]!=3 || header[4]!=0 {return None}
+            let hz = u16::from_be_bytes([header[2],header[3]]);
+            if hz == 0 || base+offset+8+word(base+offset+8)? > bytes.len() {return None}
+            let mut s = template.clone();
+            s.splice_type = MENU_ONE as i8;
+            s.splice_index = splices.len() as u16;
+            s.duration = word(base+offset+4)? as f32 * 1000.0 / f32::from(hz);
+            s.pitch = 1.0;
+            s.volume = 1.0;
+            let sample = &mut s.clusters[0].refs[0];
+            sample.splice_type = s.splice_type;
+            sample.sample_index = s.splice_index;
+            sample.duration = s.duration;
+            sample.pitch = 1.0;
+            sample.volume = 1.0;
+            sample.offset = 0.0;
+            sample.seek_point = 0.0;
+            toc.push(TocEntry{sample_data:offset as i32,seek_table:0,hash:0});
+            splices.push(s);
+        }
+        self.containers[MENU_ONE]=Some(SpliceBank{identifier:"Pause".into(),splices,clusters:vec![],toc,bytes,sample_base:base});
+        Some(())
     }
 
     pub fn bank(&self, splice_type: usize) -> Option<&SpliceBank> {

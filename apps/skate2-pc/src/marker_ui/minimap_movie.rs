@@ -56,7 +56,7 @@ impl super::MarkerUi {
         let style = hud_theme::current();
         if style.menus() {
             match style.index(Setting::MinimapStyle) {
-                0 if self.studio_radar => {
+                0 | 3 | 4 if self.studio_radar => {
                     let start = batches.len();
                     super::studio_screens::radar(&self.assets,size,batches,&self.minimap_frame,
                         if self.district_sheet.is_some(){&[]}else{&self.minimap_icons}, self.district_sheet,

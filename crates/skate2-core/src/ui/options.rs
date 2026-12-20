@@ -372,7 +372,7 @@ const VANILLA_LIGHTING: &[Row] = &[Row::DayCycle, Row::Weather];
 const REMASTERED_LIGHTING: &[Row] =
     &[Row::ClockHour, Row::Timecycle, Row::Timescale];
 
-const AUDIO: &[Row] = &[Row::SfxVolume, Row::DialogueVolume, Row::MusicVolume];
+const AUDIO: &[Row] = &[Row::SfxVolume, Row::DialogueVolume, Row::MusicVolume, Row::Theme(Theme::MuteReda)];
 /// `gGameOptionsScreens` rows 7, 3 and 5 without `eSk8FEGameOption_VideoCalibration`, whose
 /// FE state 0 calibration screen is not ported. The PC Field of View row is last, in a game only.
 const VIDEO_MAIN_MENU: &[Row] = &[Row::Subtitles, Row::OnlineSpeed];
@@ -407,7 +407,7 @@ fn theme_rows(prefs: crate::hud_theme::Preferences, in_game: bool) -> &'static [
             if mask & 2 != 0 {
                 rows.extend([Theme::Windows].map(Row::Theme));
                 if mask & 16 != 0 { rows.push(Row::Theme(Theme::WindowWidth)); }
-                rows.extend([Theme::Anchor, Theme::Opacity, Theme::RowStyle, Theme::Animation, Theme::MotionSpeed, Theme::RoundFade, Theme::HudScale, Theme::TrickStyle, Theme::Backdrop, Theme::Palette,
+                rows.extend([Theme::Anchor, Theme::Opacity, Theme::RowStyle, Theme::Animation, Theme::MotionSpeed, Theme::RoundFade, Theme::HudScale, Theme::TrickStyle, Theme::TrickAccent, Theme::MenuSounds, Theme::Backdrop, Theme::Palette,
                     Theme::Type, Theme::Case, Theme::Symbols, Theme::MapIcons, Theme::MinimapStyle].map(Row::Theme));
                 if mask & 4 != 0 { rows.push(Row::Theme(Theme::CompassStyle)); }
                 rows.extend([Theme::TrickPosition, Theme::GoalPosition, Theme::TimerPosition, Theme::PulsePosition, Theme::BailScorePosition, Theme::RadarPosition, Theme::PhonePosition, Theme::BarPosition, Theme::HelperPosition, Theme::EventsPosition, Theme::ClockPosition].map(Row::Theme));

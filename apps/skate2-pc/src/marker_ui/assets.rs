@@ -934,7 +934,7 @@ impl Assets {
         // InitializeFontDetails8282b930 / default region0 group. Use full
         // native 64-bit keys, inheritance and pointer fixups of the same
         // Vault reader used by world materials; no substituted host fonts.
-        let (fonts, font_fallback) = with_vault(mounts, |v| {
+        let (mut fonts, font_fallback) = with_vault(mounts, |v| {
             let group = 0x4e432e4cbff3aeca;
             let collection = 0x14df58a3f395690f;
             let refs = 0x5a6eb4d57b7f4ea3;
@@ -988,6 +988,7 @@ impl Assets {
             }
             Ok((fonts, fallback.ok_or("font group has no Apt font")?))
         })?;
+        studio_imports::load(root, &mut fonts, &mut texture_map);
         let lang = "data\\fe\\languages\\english\\LANGUAGE_English";
         let histogram =
             Histogram::parse(&mounts.read_path(&format!("{lang}_HISTOGRAM_skate2ng.BIN"))?)?;
@@ -1145,3 +1146,6 @@ impl Assets {
         }
     }
 }
+
+#[path = "studio_imports.rs"]
+mod studio_imports;

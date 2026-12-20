@@ -248,6 +248,7 @@ pub(super) fn enabled() -> bool {
 }
 
 pub(super) fn draw(
+    assets: &Assets,
     out: &mut Vec<Batch>,
     size: (u32, u32),
     name: &str,
@@ -258,6 +259,44 @@ pub(super) fn draw(
     opacity: f32,
 ) {
     let accent = super::studio::menus::accent();
+    let style = hud_theme::current().index(Setting::MapIcons);
+    if heading.is_none() && matches!(style, 5 | 6) {
+        let icon = match (style, symbol(name)) {
+            (5, Mark::Check | Mark::Double) => "mini_icon_spotowned",
+            (5, Mark::Spot) => "mini_icon_spot",
+            (5, Mark::Film | Mark::Camera) => "mini_icon_chal_photo_smag",
+            (5, Mark::Star) => "mini_icon_chal_pro_smag",
+            (5, Mark::Trophy) => "mini_icon_chal_skate_nopath",
+            (5, Mark::Skull | Mark::Flag | Mark::Finish) => "mini_icon_chal_deathrace_smag",
+            (5, Mark::Group) => "mini_icon_chal_jam_nopath",
+            (5, Mark::Stop) => "mini_icon_security",
+            (5, Mark::Play) => "mini_icon_chal_demo_smag",
+            (5, _) => "mini_icon_waypoint",
+            (_, Mark::Double) => "mini_spotkilled",
+            (_, Mark::Check) => "mini_spotowned",
+            (_, Mark::Spot) => "mini_spotfound",
+            (_, Mark::Camera) => "mini_photographer",
+            (_, Mark::Film) => "mini_spotfilm",
+            (_, Mark::Star) => "mini_pro",
+            (_, Mark::Flag | Mark::Finish) => "mini_deathrace",
+            (_, Mark::Trophy) => "mini_skate",
+            (_, Mark::Skull) => "mini_hom",
+            (_, Mark::Ramp) => "mini_vert",
+            (_, Mark::Book) => "mini_tutorial",
+            (_, Mark::Play) => "mini_demo",
+            (_, Mark::Bolt) => "mini_street",
+            _ => "mini_landmark",
+        };
+        let key = format!("s{}-map-{icon}", if style == 5 {1} else {3});
+        if assets.textures.contains_key(&key) {
+            let [x,y] = point;
+            let r = scale * if selected {24.} else {17.};
+            let mut vertices = Vec::new();
+            vertices.extend(quad(IDENTITY, [x-r,y-r,x+r,y+r], [0.,0.,1.,1.], [1.,1.,1.,opacity],size,true));
+            out.push(Batch {texture:Some(key),wrapped:false,vertices});
+            return;
+        }
+    }
     let dark = [0.03, 0.05, 0.07, 1.];
     let light = [0.96, 0.98, 1., 1.];
     if out

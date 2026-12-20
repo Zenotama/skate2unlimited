@@ -962,6 +962,19 @@ impl AudioSystem {
     }
 
     /// `FE::GlobalFEPlaySound` 0x826150b0: plays only keys whose `fe` collection names a sound.
+    pub fn mute_reda(&mut self, muted: bool) {
+        self.speech.mute_reda = muted;
+    }
+
+    pub fn menu_cue(&mut self, key: u64, bank: usize, index: i32) -> bool {
+        if self.splicer.bank(bank).and_then(|b| b.splices.get(index as usize)).is_none() {
+            return false;
+        }
+        let volume = self.fe_sound(key).map_or(1.0, |sound| sound.volume);
+        self.play_fe_hud_splice(key, bank as i32, index, volume, false, false);
+        true
+    }
+
     pub fn global_fe_play_sound(&mut self, key: u64, looping: bool) {
         if !looping && (self.frontend_pcm_enabled)() && self.frontend_pcm.contains_key(&key) {
             self.play_menu_sound(key, false);
@@ -1351,7 +1364,7 @@ impl AudioSystem {
     }
 
     fn fe_volume(&self, bank: i32) -> f32 {
-        let volume = if bank == SPLICE_MENU as i32 || bank == SPLICE_HOM as i32 { self.master.menu_vol } else { self.master.fe_sfx_vol };
+        let volume = if bank >= crate::splicer::MENU_ONE as i32 || bank == SPLICE_MENU as i32 || bank == SPLICE_HOM as i32 { self.master.menu_vol } else { self.master.fe_sfx_vol };
         volume as f32 * Q15_SCALE
     }
 

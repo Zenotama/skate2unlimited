@@ -68,6 +68,19 @@ pub(super) fn trick(
         color
     };
     let grow = 1. - (1. - age / 0.18).clamp(0., 1.).powi(3);
+    let ink = match prefs.index(Setting::TrickAccent) {
+        2 if multiplier>=3. => [1.,0.31,0.18,1.],
+        2 if multiplier>=2. => [1.,0.71,0.08,1.],
+        2 => [0.27,0.92,0.81,1.],
+        0 if style==5 => [0.82,0.96,0.15,1.],
+        0 if style==6 => [0.26,0.72,1.,1.],
+        _ => accent(),
+    };
+    let art = |c:&mut Canvas<'_>,key:&str,[x,y,w,h]:[f32;4],color| {
+        if a.textures.contains_key(key){
+            c.paint([x,y,x+w,y+h],[0.,0.,1.,1.],color,Some(key));
+        }
+    };
     if style == 3 {
         if fade > 0. {
             c.rect(x, y, w, 40., tint(paper()));
@@ -80,7 +93,9 @@ pub(super) fn trick(
     if !stance.is_empty() || fade > 0. || has_line {
         c.rect(x, y, 30., 74., if stance.is_empty() { [0.; 4] } else { paper() });
     }
-    if !stance.is_empty() {
+    if !stance.is_empty() && style == 6 && a.textures.contains_key("s3-trick-27") {
+        c.image(if fakie { "s3-trick-30" } else { "s3-trick-27" },x,y+5.,32.,64.);
+    } else if !stance.is_empty() {
         let first = c.out.len();
         let width = c.measure(stance, 13.);
         c.text(stance, x, y, 13., 68., WHITE);
@@ -110,7 +125,19 @@ pub(super) fn trick(
         let mult = format!("x{}", multiplier.max(1.));
         let h = (16. + 8. * grow).min(24. * (w - 32.) / c.measure(trick, 24.).max(1.));
         let mw = prefs.window(c.measure(&mult, 24.) + 32., 78., 90., 108.);
-        if style == 1 {
+        if style == 5 || style == 6 {
+            let film = style == 5;
+            c.rect(x,y,w,74.,tint(paper()));
+            if film {
+                art(&mut c,"s1-trick-79",[x,y,w,74.],tint(WHITE));
+                art(&mut c,"s1-trick-44",[x,y+57.,w,15.],tint(WHITE));
+            } else {
+                c.rect(x,y,w,3.,tint(ink));
+                art(&mut c,"s3-trick-79",[x,y+3.,w,68.],tint([1.,1.,1.,0.48]));
+            }
+            c.text(trick,x+12.,y+32.-h,h,w-23.,tint(WHITE));
+            c.text(&points.to_string(),x+12.,y+38.,18.,w-24.,tint(ink));
+        } else if style == 1 {
             // Ticket: points lead, with the trick printed on a contrasting stub.
             c.rect(x, y, w, 43., tint(paper()));
             c.text(
@@ -121,7 +148,7 @@ pub(super) fn trick(
                 w - 24.,
                 tint(WHITE),
             );
-            c.rect(x, y + 43., w, 28., tint(accent()));
+            c.rect(x, y + 43., w, 28., tint(ink));
             c.text(
                 trick,
                 x + 12.,
@@ -143,22 +170,28 @@ pub(super) fn trick(
             );
         }
         let mx = x + w + 3.;
-        c.rect(
-            mx,
-            y,
-            mw,
-            74.,
-            tint(if style == 2 { accent() } else { paper() }),
-        );
-        let mh = 24. * ((mw - 12.) / c.measure(&mult, 24.).max(1.)).min(1.);
-        c.text(
-            &mult,
-            mx + (mw - c.measure(&mult, mh)) * 0.5,
-            y + 37. - mh / 2.,
-            mh,
-            mw - 10.,
-            tint(if style == 2 { DARK } else { accent() }),
-        );
+        let badge = match (style,multiplier) {
+            (5,1.5)=>"s1-trick-56", (5,2.)=>"s1-trick-51", (5,3.)=>"s1-trick-47",
+            (6,2.)=>"s3-trick-71", (6,3.)=>"s3-trick-67", _=>"",
+        };
+        let mid = mx+mw*0.5;
+        if style == 6 && a.textures.contains_key("s3-trick-39") {
+            for (dx,u) in [(-37.,[1.,0.]),(0.,[0.,1.])] {
+                for (dy,v) in [(0.,[0.,1.]),(37.,[1.,0.])] {
+                    c.paint([mid+dx,y+dy,mid+dx+37.,y+dy+37.],[u[0],v[0],u[1],v[1]],tint(WHITE),Some("s3-trick-39"));
+                }
+            }
+        } else {
+            c.rect(mx,y,mw,74.,tint(if style==2 {ink} else {paper()}));
+        }
+        if a.textures.contains_key(badge) {
+            let r = if style==5 {36.} else {29.};
+            let ry = if multiplier==1.5 {r*0.5} else {r};
+            art(&mut c,badge,[mid-r,y+37.-ry,2.*r,2.*ry],tint(WHITE));
+        } else {
+            let mh = 24. * ((mw - 12.) / c.measure(&mult, 24.).max(1.)).min(1.);
+            c.text(&mult,mid-c.measure(&mult,mh)*0.5,y+37.-mh/2.,mh,mw-10.,tint(if style==2 {DARK} else {ink}));
+        }
     }
     if has_line {
         let line = format!("Line   {total}");
@@ -185,7 +218,7 @@ pub(super) fn trick(
                     seg - 2.,
                     16.,
                     if (i as f32) < left * 12. {
-                        accent()
+                        ink
                     } else {
                         PANEL
                     },
@@ -195,7 +228,10 @@ pub(super) fn trick(
         }
         let track = if fade > 0. { w } else { width };
         c.rect(x, y + 71., track, 3., PANEL);
-        c.rect(x, y + 71., track * left.clamp(0., 1.), 3., accent());
+        c.rect(x, y + 71., track * left.clamp(0., 1.), 3., ink);
+        if style==5 && left>0. {
+            art(&mut c,"s1-trick-32",[x,y+68.,track*left.clamp(0.,1.),7.],WHITE);
+        }
     }
     Ok(())
 }

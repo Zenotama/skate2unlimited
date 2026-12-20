@@ -239,6 +239,7 @@ mod live_injuries;
 mod movie_playback;
 mod edit_skater_room;
 mod game_audio;
+mod studio_donors;
 mod marker_ui;
 mod memory_meter;
 #[path = "proxy_kind0_resident_builder_draft_20260923.rs"]

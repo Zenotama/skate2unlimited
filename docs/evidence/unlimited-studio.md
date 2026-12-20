@@ -167,17 +167,45 @@ on disk and are ignored. RB favorites and the X filter in clothing grids remain.
 
 ### Randomizing the equipped skater
 
-The three actions below Load Skater always work from the equipped record.
-Select the same action again for another roll.
+Press **RB** on Body, Clothing or Board in Edit Skater to roll the
+whole category. Enter one of those menus and highlight a row to roll
+only that row. The footer shows Randomize where it is available.
 
-- **Randomize Body** changes proportions, face sliders and available hair.
-  Paired limbs share a scale. The character model stays selected.
-- **Randomize Outfit** mixes a top, pants, socks and shoes.
-- **Randomize Board** changes the deck, trucks and wheels.
+- Body covers Skin through Piercings. Gender stays selected.
+- Clothing covers Hats through Accessories. A whole outfit gets one
+  top selected from all the compatible shirt, hoodie, jacket and
+  sweater entries because they share one equipment slot.
+- Board covers Decks through Board Width, including tuning and dimensions.
 
-Each roll uses the current catalog and unlock setting. A slot with no
-eligible alternative stays as it was. No purchase or preset save is made.
-Use Save Current if you want to keep a separate copy.
+Opening a row ends the randomize shortcut. RB still handles favorites
+in the item browser. Eligible installed parts follow the editor's
+availability and unlock rules, including linked and modded items. An
+empty pool leaves that item alone. Rolls do not purchase items or
+overwrite slots. Skater Slots is the last item on the main page.
+
+## Studio game assets and sound
+
+In Theme Settings choose Skate 1 or Skate 3 separately for Menu Font,
+Button Icons, Map Icons, Minimap Style, Trick HUD Style and Menu Sounds.
+Trick Accent can follow the palette or change with the multiplier.
+Menu Sounds also offers the regular Skate 2 effects and Silent for core
+navigation, buttons and tabs. Audio Settings has a separate Mute Reda
+toggle. His cameraman cues still run for mission timing. Other speakers
+and audio baked into movies are unaffected.
+
+The PC port reads the original console archives locally at launch.
+Set `SKATE1_GAME_ROOT` or `SKATE3_DATA` to an image or extracted root,
+or use the linked Skate 3 installation. The loader also looks for
+`Skate1/Skate_1_English.iso` and `Skate3/Skate_3.iso` next to the
+game folders. It never writes to those archives. No game data is
+included with the executable.
+
+These layouts fit Trade Bold and Futura Heavy, original prompts, icons,
+HUD art and selected menu samples to Studio's controls and live map.
+The first game's pause samples use the existing menu mixer. The cues
+are mapped by action and do not replay the original UI scripts.
+Unavailable graphics use Studio or native fallbacks, and missing audio
+banks leave the usual effects in place.
 
 ## Travel Camera
 
@@ -499,3 +527,21 @@ history and earned letters still need a successful match.
 In a separate 125-image sweep from the challenge map to pause and back
 to skating, five fixed points in the sky retained their blue color across
 the two handoffs. Captures were spaced about 75 milliseconds apart.
+
+### Catalog shortcuts, imported themes and speech checks
+
+An Edit Skater controller sweep on a scratch profile exercised RB
+on all 32 targets (3 categories, 8 Body rows, 11 Clothing rows and
+10 Board rows). It opened Skin to check that Randomize disappeared,
+then returned through Board Width to the editor root. The test
+included the beta wardrobe, tattoos and linked collections. It checks
+routing and sample changes, not every compatible asset combination.
+The real-data editor tests check both genders and unchanged receipts.
+
+The media probe read 230 textures including the two font atlases.
+The menu mixer test exercises all twelve cues and checks malformed
+input without an audio device. The cameraman reminder test plays
+mission event 4004 with normal gain, the mute enabled and a zero-gain
+control. The muted peak matched the control (0.00012015 versus
+0.87446 unmuted) and each run sent the ended event at block 798.
+These tests require the original data roots described above.

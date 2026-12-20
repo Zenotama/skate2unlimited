@@ -91,14 +91,41 @@ impl Canvas<'_> {
     fn prompt(&mut self,button:&str,bx:f32,base:f32,fill:Color) {
         use skate2_core::hud_theme::{current, Setting};
         let symbols=current().index(Setting::Symbols);
-        if symbols==2 {
-            let key=format!("button_{button}.Texture");
+        let button_id=match button {
+            "RB"=>"R_Bumper","LB"=>"L_Bumper","RT"=>"R_Trigger","LT"=>"L_Trigger",
+            _=>button,
+        };
+        let imported=match symbols {
+            5=>match button {
+                "A"=>Some("s1-pad-174".to_string()), "B"=>Some("s1-pad-171".into()),
+                "X"=>Some("s1-pad-168".into()), "Y"=>Some("s1-pad-165".into()),
+                "START"=>Some("s1-pad-133".into()), _=>None,
+            },
+            6=>Some(format!("s3-pad-button_{}",button_id.to_ascii_lowercase())),
+            _=>None,
+        };
+        if matches!(symbols,2|5|6) {
+            let key=imported.filter(|k|self.assets.textures.contains_key(k))
+                .unwrap_or_else(||format!("button_{button_id}.Texture"));
             if self.assets.texture(&key).is_ok(){
-                self.image(&key,bx+if button.len()>1 {-2.}else{-8.},base-11.,34.,34.);
+                let (center,w,h)=match button {
+                    "RB"|"LB"=>(15.,40.,22.),
+                    "START"=>(18.,44.,44.),
+                    _=>(9.,34.,34.),
+                };
+                // The Skate 3 prompt atlas has a wider transparent margin.
+                let (w,h,cy) = if key.starts_with("s3-pad-") {
+                    match button {
+                        "RB" | "LB" => (56.,36.,10.),
+                        "START" => (48.,48.,11.),
+                        _ => (46.,46.,10.),
+                    }
+                } else { (w,h,6.) };
+                self.image(&key,bx+center-w*0.5,base+cy-h*0.5,w,h);
                 return;
             }
         }
-        let w=if button.len()>1 {30.}else{18.};
+        let w=match button { "START" => 40., _ if button.len()>1 => 30., _ => 18. };
         let ink=match symbols {
             0|3=>{
                 let (key,uv)=super::studio_pins::button(symbols==3 || w>18.);
@@ -108,8 +135,9 @@ impl Canvas<'_> {
             4=>fill,
             _=>{self.rect(bx,base-3.,w,18.,fill);DARK}
         };
-        let tw=self.measure(button,10.);
-        self.text(button,bx+(w-tw)*0.5,base+1.,10.,tw+1.,ink);
+        let h = 10. * ((w-4.)/self.measure(button,10.).max(1.)).min(1.);
+        let tw=self.measure(button,h);
+        self.text(button,bx+(w-tw)*0.5,base+6.-h*0.5,h,tw+1.,ink);
     }
     fn bar(&mut self, x: f32, y: f32, width: f32, t: f32) {
         self.rect(x, y, width, 3., DIM);

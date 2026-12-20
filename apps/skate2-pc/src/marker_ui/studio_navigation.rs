@@ -12,7 +12,7 @@ fn marker(
     alpha: f32,
 ) {
     if ui::studio_pins::enabled() {
-        ui::studio_pins::draw(c.out, size, &pin.texture, point, false, None, scale, alpha);
+        ui::studio_pins::draw(a, c.out, size, &pin.texture, point, false, None, scale, alpha);
     } else if let Ok(tex) = a.texture(&pin.texture) {
         let [x, y] = point;
         let r = 15. * scale;
@@ -60,6 +60,21 @@ pub(in crate::marker_ui) fn radar(
         [22. / 255., 34. / 255., 38. / 255., 1.],
     );
     c.paint(rect, uv, WHITE, Some(if layout.is_some(){ui::overhead::LOCAL}else{ui::overhead::IMAGE}));
+    let radar_style = hud_theme::current().index(Setting::MinimapStyle);
+    if radar_style == 3 {
+        c.rect(x-85.,y-85.,170.,3.,[0.78,0.94,0.13,1.]);
+        c.image(if frame.no_skate_zone {"s1-radar-6"} else {"s1-radar-1"},x-78.,y-78.,36.,36.);
+        c.image("s1-trick-44",x-85.,y+71.,170.,16.);
+    } else if radar_style == 4 {
+        for (dx,u) in [(-82.,[1.,0.]),(0.,[0.,1.])] {
+            for (dy,v) in [(-82.,[0.,1.]),(0.,[1.,0.])] {
+                if a.textures.contains_key("s3-radar-1"){
+                    c.paint([x+dx,y+dy,x+dx+82.,y+dy+82.],[u[0],v[0],u[1],v[1]],[1.,1.,1.,0.52],Some("s3-radar-1"));
+                }
+            }
+        }
+        c.rect(x-85.,y-85.,170.,3.,[0.18,0.65,1.,1.]);
+    }
     for pin in icons
         .iter()
         .chain(&frame.dynamic_icons)
@@ -76,7 +91,7 @@ pub(in crate::marker_ui) fn radar(
     }
     let [vx,_,vz]=frame.velocity;
     let heading=if vx.hypot(vz)>1. {vx.atan2(vz)} else {frame.look[0].atan2(frame.look[1])};
-    ui::studio_pins::draw(
+    ui::studio_pins::draw(a,
         c.out,
         size,
         &a.local_player_icon,

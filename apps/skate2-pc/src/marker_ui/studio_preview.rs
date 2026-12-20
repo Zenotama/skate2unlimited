@@ -59,7 +59,7 @@ impl ui::MarkerUi {
             MinimapStyle | CompassStyle | Location | RadarPosition => {
                 target = Some(if prefs.index(MinimapStyle) == 1 { 2 } else { 3 });
                 match prefs.index(MinimapStyle) {
-                    0 if self.studio_radar => radar(
+                    0 | 3 | 4 if self.studio_radar => radar(
                         a,
                         size,
                         &mut sample,
@@ -114,7 +114,7 @@ impl ui::MarkerUi {
                     _ => {}
                 }
             }
-            TrickStyle | TrickPosition | Windows | WindowWidth | HudScale | Scale | ScreenEdges => {
+            TrickStyle | TrickAccent | TrickPosition | Windows | WindowWidth | HudScale | Scale | ScreenEdges => {
                 target = Some(7);
                 gameplay::trick(
                     a,
@@ -228,7 +228,7 @@ impl ui::MarkerUi {
                 {
                     let x = 28. + i as f32 * 49.;
                     if ui::studio_pins::enabled() {
-                        ui::studio_pins::draw(c.out, size, key, [x, 30.], false, None, 1., 1.);
+                        ui::studio_pins::draw(a, c.out, size, key, [x, 30.], false, None, 1., 1.);
                     } else if let Some(icon) = self
                         .minimap_icons
                         .iter()

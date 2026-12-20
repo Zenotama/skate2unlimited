@@ -357,7 +357,7 @@ fn load_system(mounts: &MountSet) -> Result<(AudioSystem, HashMap<String, u64>, 
     // `rw::core::filesys` for the streamed ambience beds and `ambienceresident.big`; with Skate 3
     // data linked, its own ambience data for its districts.
     let skate3 = skate2_core::skate3::linked();
-    let files = Arc::new(GameStreamFiles::new(root)
+    let files = Arc::new(GameStreamFiles::new(root.clone())
         .with_skate3(skate3.as_ref().map(|data| data.root.clone())).with_skate1(city_archive));
     system.set_stream_files(files.clone());
     system.set_skate3_attributes(skate3.as_deref().map(skate3_vault));
@@ -366,6 +366,7 @@ fn load_system(mounts: &MountSet) -> Result<(AudioSystem, HashMap<String, u64>, 
         system.set_skate1_emitters(volumes, Vault::new(Some(Box::new(VaultSource(Arc::clone(&db))))));
     }
     system.enter_world(Vault::new(Some(Box::new(VaultSource(db)))), fe_bank, menu_bank, world_banks, mix_map, sounds, grains, aems)?;
+    crate::studio_donors::menu_banks(&root, &mut system);
     Ok((system, globals, files))
 }
 
@@ -951,7 +952,13 @@ impl GameAudio {
     /// globals exist, and other names are no-ops natively.
     pub(crate) fn request(&self, request: FeSoundRequest) {
         match request {
-            FeSoundRequest::PlayKey(key)=>{lock(&self.system).global_fe_play_sound(key,false);return;},
+            FeSoundRequest::PlayKey(key)=>{
+                let mut system=lock(&self.system);
+                if !self.globals.iter().any(|(name,&id)|id==key && crate::studio_donors::cue(&mut system,name,key)){
+                    system.global_fe_play_sound(key,false);
+                }
+                return;
+            },
             FeSoundRequest::LoopKey(key)=>{lock(&self.system).global_fe_play_sound(key,true);return;},
             FeSoundRequest::StopKey(key)=>{lock(&self.system).global_fe_stop_sound(key);return;},
             _=>{}
@@ -970,6 +977,7 @@ impl GameAudio {
             let mut system = lock(&self.system);
             match request {
                 FeSoundRequest::PlayKey(_)|FeSoundRequest::LoopKey(_)|FeSoundRequest::StopKey(_)=>unreachable!(),
+                FeSoundRequest::Play(_) if crate::studio_donors::cue(&mut system, global, key) => {},
                 FeSoundRequest::Play(_) => system.global_fe_play_sound(key, false),
                 FeSoundRequest::Loop(_) => system.global_fe_play_sound(key, true),
                 FeSoundRequest::Stop(_) => system.global_fe_stop_sound(key),
@@ -1031,6 +1039,7 @@ impl GameAudio {
             }
         }
         let mut system = lock(&self.system);
+        system.mute_reda(skate2_core::hud_theme::current().index(skate2_core::hud_theme::Setting::MuteReda) != 0);
         system.state = state;
         let world = world.map(|world| {
             let [x, y, z] = world.camera_at;

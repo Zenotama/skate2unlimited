@@ -238,7 +238,7 @@ pub(in crate::marker_ui) fn accent() -> Color {
 }
 pub(super) fn font(assets: &Assets) -> Option<&super::Font> {
     let family=match hud_theme::current().index(Setting::Type) {
-        1=>"helvetica_bold",2=>"helvetica_monospace",3=>"markerstreak",_=>"helvetica_presto"
+        1=>"helvetica_bold",2=>"helvetica_monospace",3=>"markerstreak",4=>"tradebld",5=>"futuraheavy",_=>"helvetica_presto"
     };
     assets
         .fonts

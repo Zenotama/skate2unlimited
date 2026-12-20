@@ -47,6 +47,9 @@ pub enum Setting {
     RoundFade,
     RowStyle,
     TimerPosition,
+    MenuSounds,
+    MuteReda,
+    TrickAccent,
 }
 
 impl Setting {
@@ -85,6 +88,9 @@ impl Setting {
             Self::MotionSpeed => "Animation Speed",
             Self::RoundFade => "Game Transition",
             Self::RowStyle => "List Dividers",
+            Self::MenuSounds => "Menu Sounds",
+            Self::MuteReda => "Mute Reda",
+            Self::TrickAccent => "Trick Accent",
             Self::TimerPosition => "Timer Position",
             Self::WindowsMusic => "Custom Music",
             Self::MapIcons => "Map Icons",
@@ -103,7 +109,7 @@ impl Setting {
         match self {
             Self::ScreenEdges => &[("off", "Off"), ("on", "On")],
             Self::Studio => &[("room", "Pete's"), ("studio", "Studio")],
-            Self::MinimapStyle => &[("square","Square"),("compass","Compass"),("original","Original")],
+            Self::MinimapStyle => &[("square","Square"),("compass","Compass"),("original","Original"),("skate1","Skate 1"),("skate3","Skate 3")],
             Self::Location => &[("on","On"),("off","Off")],
             Self::Case => &[("caps","Uppercase"),("sentence","Sentence case")],
             Self::AutoCenter => &[("on","On"),("off","Off")],
@@ -111,6 +117,9 @@ impl Setting {
             Self::IdleView => &[("off","Off"),("head","First person"),("scenic","Scenic")],
             Self::IdleDelay => &[("30","30 seconds"),("60","1 minute"),("120","2 minutes"),("10","10 seconds")],
             Self::PhoneZoom => &[("off","Off"),("on","On")],
+            Self::MenuSounds => &[("original","Skate 2"),("skate1","Skate 1"),("skate3","Skate 3"),("silent","Silent")],
+            Self::MuteReda => &[("off","Off"),("on","On")],
+            Self::TrickAccent => &[("default","Default"),("palette","Palette"),("heat","Multiplier")],
             Self::TimerPosition | Self::TrickPosition | Self::GoalPosition | Self::PulsePosition | Self::BailScorePosition | Self::RadarPosition | Self::PhonePosition | Self::BarPosition | Self::HelperPosition | Self::EventsPosition | Self::ClockPosition =>
                 &[("auto","Default"),("tl","Top left"),("tc","Top middle"),("tr","Top right"),
                   ("ml","Middle left"),("mc","Center"),("mr","Middle right"),
@@ -118,7 +127,7 @@ impl Setting {
             Self::Windows => &[("off","Off"),("max","Always largest"),("min","Always smallest"),("custom","Custom set size"),("fit","Fit content")],
             Self::WindowWidth => &[("100","100%"),("105","105%"),("110","110%"),("115","115%"),("120","120%"),("80","80%"),("85","85%"),("90","90%"),("95","95%")],
             Self::HudScale => &[("100","100%"),("105","105%"),("110","110%"),("115","115%"),("120","120%"),("70","70%"),("75","75%"),("80","80%"),("85","85%"),("90","90%"),("95","95%")],
-            Self::TrickStyle => &[("stack","Stack"),("ticket","Ticket"),("rail","Rail"),("name","Name only"),("off","Off")],
+            Self::TrickStyle => &[("stack","Stack"),("ticket","Ticket"),("rail","Rail"),("name","Name only"),("off","Off"),("skate1","Skate 1"),("skate3","Skate 3")],
             Self::Animation => &[("slide","Slide"),("fade","Fade"),("rise","Rise"),("pop","Zoom"),("off","Off")],
             Self::MotionSpeed => &[("normal","Normal"),("quick","Quick"),("slow","Slow")],
             Self::RoundFade => &[("white","Original white"),("blur","Blur"),("pixel","Pixelate"),("black","Black"),("none","None")],
@@ -128,9 +137,9 @@ impl Setting {
             Self::ClockFormat => &[("24","24-hour"),("12","12-hour AM/PM")],
             Self::Sidekick => &[("original","Original"),("studio","Studio")],
             Self::SongOrder => &[("artist","Artist - Song"),("song","Song - Artist")],
-            Self::MapIcons => &[("studio","Studio"),("original","Original"),("sv","San Van"),("pc","Port Carverton"),("line","Outline")],
-            Self::Symbols => &[("round","Round"),("square","Square"),("original","Original"),("key","Keycap"),("plain","Minimal")],
-            Self::Type => &[("clean","Clean"),("bold","Bold"),("narrow","Condensed"),("wide","Wide")],
+            Self::MapIcons => &[("studio","Studio"),("original","Original"),("sv","San Van"),("pc","Port Carverton"),("line","Outline"),("skate1","Skate 1"),("skate3","Skate 3")],
+            Self::Symbols => &[("round","Round"),("square","Square"),("original","Original"),("key","Keycap"),("plain","Minimal"),("skate1","Skate 1"),("skate3","Skate 3")],
+            Self::Type => &[("clean","Clean"),("bold","Bold"),("narrow","Condensed"),("wide","Wide"),("skate1","Skate 1"),("skate3","Skate 3")],
             Self::Palette => &[("lime","Lime"),("ice","Ice"),("ember","Ember"),("mono","Mono"),("rose","Rose"),("mint","Mint"),("iris","Iris"),("gold","Gold")],
             Self::Backdrop => &[("random","Random"),("base","Skate 2"),("extra","Imported & DLC")],
             Self::Anchor => &[("left","Middle left"),("right","Middle right"),("tl","Top left"),("tc","Top middle"),("tr","Top right"),("center","Center"),("bl","Bottom left"),("bc","Bottom middle"),("br","Bottom right")],
@@ -177,6 +186,9 @@ impl Setting {
             Self::MotionSpeed => "skate2-menu-speed.txt",
             Self::RoundFade => "skate2-menu-round.txt",
             Self::RowStyle => "skate2-menu-dividers.txt",
+            Self::MenuSounds => "skate2-menu-sounds.txt",
+            Self::MuteReda => "skate2-mute-reda.txt",
+            Self::TrickAccent => "skate2-menu-trick-accent.txt",
             Self::TimerPosition => "skate2-menu-timer-position.txt",
             Self::WindowsMusic => "skate2-windows-music.txt",
             Self::Symbols => "skate2-menu-symbols.txt",
@@ -192,10 +204,10 @@ impl Setting {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Preferences([usize; 44]);
+pub struct Preferences([usize; 47]);
 
 impl Default for Preferences {
-    fn default()->Self{Self([0;44])}
+    fn default()->Self{Self([0;47])}
 }
 impl Preferences {
     pub fn index(self,s:Setting)->usize{self.0[s as usize]}
@@ -251,7 +263,7 @@ fn preferences() -> &'static RwLock<Preferences> {
         let root = save_root();
         let settings = [Setting::ScreenEdges, Setting::RevertPop, Setting::Studio, Setting::Menus, Setting::Backdrop, Setting::Palette, Setting::Type, Setting::Symbols, Setting::Anchor, Setting::Opacity, Setting::Scale, Setting::MapIcons, Setting::MinimapStyle, Setting::SongOrder, Setting::Sidekick, Setting::ClockFormat, Setting::CompassStyle,
             Setting::Location, Setting::Case, Setting::AutoCenter, Setting::LookOnly, Setting::IdleView, Setting::IdleDelay, Setting::PhoneZoom,
-            Setting::TrickPosition, Setting::GoalPosition, Setting::PulsePosition, Setting::BailScorePosition, Setting::RadarPosition, Setting::PhonePosition, Setting::BarPosition, Setting::HelperPosition, Setting::EventsPosition, Setting::ClockPosition, Setting::WindowsMusic, Setting::Windows, Setting::WindowWidth, Setting::HudScale, Setting::TrickStyle, Setting::Animation, Setting::MotionSpeed, Setting::RoundFade, Setting::RowStyle, Setting::TimerPosition];
+            Setting::TrickPosition, Setting::GoalPosition, Setting::PulsePosition, Setting::BailScorePosition, Setting::RadarPosition, Setting::PhonePosition, Setting::BarPosition, Setting::HelperPosition, Setting::EventsPosition, Setting::ClockPosition, Setting::WindowsMusic, Setting::Windows, Setting::WindowWidth, Setting::HudScale, Setting::TrickStyle, Setting::Animation, Setting::MotionSpeed, Setting::RoundFade, Setting::RowStyle, Setting::TimerPosition, Setting::MenuSounds, Setting::MuteReda, Setting::TrickAccent];
         RwLock::new(Preferences(settings.map(|setting| {
             std::fs::read_to_string(root.join(setting.file())).ok()
                 .and_then(|saved| {

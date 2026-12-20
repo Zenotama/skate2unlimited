@@ -463,12 +463,12 @@ pub(in crate::marker_ui) fn atlas(
             for highlight in [false,true] {
                 for spot in &preview.points {
                     if (Some(spot.key)==preview.key)==highlight && let Some(point)=view.pin(spot.world_position){
-                        ui::studio_pins::draw(c.out,size,"mini_landmark.Texture",point,highlight,None,0.85,1.);
+                        ui::studio_pins::draw(a, c.out,size,"mini_landmark.Texture",point,highlight,None,0.85,1.);
                     }
                 }
             }
             if here && let Some((pos,angle))=facts.player && let Some(point)=view.pin(pos){
-                ui::studio_pins::draw(c.out,size,&a.local_player_icon,point,false,Some(angle),0.8,1.);
+                ui::studio_pins::draw(a, c.out,size,&a.local_player_icon,point,false,Some(angle),0.8,1.);
             }
         }
         // Sheets are north-up. The needle shows the skater relative to north.
@@ -477,7 +477,7 @@ pub(in crate::marker_ui) fn atlas(
         c.rect(nx-21.,north,42.,61.,paper());
         c.text("N",nx-5.,north+6.,12.,16.,WHITE);
         if here && let Some((_,angle))=facts.player {
-            ui::studio_pins::draw(c.out,size,&a.local_player_icon,[nx,north+39.],false,Some(angle),0.63,1.);
+            ui::studio_pins::draw(a, c.out,size,&a.local_player_icon,[nx,north+39.],false,Some(angle),0.63,1.);
         } else {
             for i in 0..10 {let d=i as f32;c.rect(nx-d,north+28.+d,1.+2.*d,1.,accent());}
             c.rect(nx-1.,north+37.,3.,13.,accent());

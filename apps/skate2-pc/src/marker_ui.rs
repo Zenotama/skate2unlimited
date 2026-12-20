@@ -1917,7 +1917,7 @@ impl MarkerUi {
                     self.textures.extend(renderer.upload_ui_textures(std::iter::once(texture))?);
                 }
                 self.studio_radar=self.preview.active=="BAM" && self.textures.contains_key(overhead::IMAGE);
-            } else if (snapshot.visible || style.index(skate2_core::hud_theme::Setting::MinimapStyle)==0)
+            } else if (snapshot.visible || matches!(style.index(skate2_core::hud_theme::Setting::MinimapStyle),0|3|4))
                 && let Some(mounts)=&self.preview.mounts {
                 let world=&self.preview.world;
                 if let Some(texture)=self.local_atlas.update(mounts,world) {
@@ -2590,7 +2590,7 @@ impl MarkerUi {
         let start = batches.len();
         if self.hud.active() && self.hud.visible() && skate2_core::hud_theme::current().studio_sidekick() {
             let mut phone=Vec::new();
-            let split=studio_screens::sidekick(&self.assets, size, &mut phone, &self.previous, self.can_show_phone_options, self.studio_radar && studio && self.minimap.root.visible && skate2_core::hud_theme::current().index(skate2_core::hud_theme::Setting::MinimapStyle)==0)?;
+            let split=studio_screens::sidekick(&self.assets, size, &mut phone, &self.previous, self.can_show_phone_options, self.studio_radar && studio && self.minimap.root.visible && matches!(skate2_core::hud_theme::current().index(skate2_core::hud_theme::Setting::MinimapStyle),0|3|4))?;
             batches.extend(phone);
             dock.phone=start..start+split;
             dock.clock=start+split..batches.len();
@@ -4060,7 +4060,7 @@ fn draw_map_icons(assets: &Assets, facts: &MapRenderFacts, center: [f32; 2], sca
             || offset[1] > info.pixels[1] as f32 * 0.5 { return Ok(()); }
         if custom {
             let point = [center[0]+scale*offset[0], center[1]+scale*offset[1]];
-            studio_pins::draw(out, size, name, point, focus, heading, 1., 1.);
+            studio_pins::draw(assets, out, size, name, point, focus, heading, 1., 1.);
             return Ok(());
         }
         let t = assets.texture(name)?;

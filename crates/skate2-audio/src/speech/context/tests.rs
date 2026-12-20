@@ -126,6 +126,24 @@ fn training_contexts_hold_offline_in_single_player() {
 #[test]
 #[ignore = "requires original external game data via SKATE2_GAME_ROOT"]
 fn the_cameramans_reminder_plays_and_ends() {
+    let audible = reminder_peak(false, true);
+    let muted = reminder_peak(true, true);
+    let zero = reminder_peak(false, false);
+    assert!(audible > 0.1);
+    assert!(muted < audible * 0.001);
+    assert_eq!(muted, zero);
+}
+
+fn reminder_peak(muted: bool, gain: bool) -> f32 {
+    // Vault::default() has zero gain, which would make the control silent too.
+    struct CameraGain;
+    impl crate::vault::AttribSource for CameraGain {
+        fn attribute(&self, _: u64, _: u64, key: u64, _: u32) -> Option<Vec<u8>> {
+            (key == crate::speech::CAMERA_MAN_VOL).then(|| 1f32.to_be_bytes().to_vec())
+        }
+        fn layout_word(&self, _: u64, _: u64, _: u32) -> u32 { 0 }
+        fn has_collection(&self, _: u64, _: u64) -> bool { true }
+    }
     let files = game_files();
     let mut core = AudioCore::new();
     let master = core
@@ -147,7 +165,9 @@ fn the_cameramans_reminder_plays_and_ends() {
     speech.set_files(Some(files));
     speech.create_context_systems(1, game_time(core.system_time));
     speech.load_projects("english");
-    let vault = Vault::default();
+    speech.mute_reda = muted;
+    let mut peak = 0f32;
+    let vault = if gain { Vault::new(Some(Box::new(CameraGain))) } else { Vault::default() };
     let mut rng = RwRandom::new(1);
     let values = career_values();
     let objects = SpeechObjects { camera_man: Some(SpeakerObject { vol: 0x7FFF, pitch: 4096, low_pass: 96000, ..SpeakerObject::default() }), ..SpeechObjects::default() };
@@ -162,7 +182,9 @@ fn the_cameramans_reminder_plays_and_ends() {
             speech.update(&mut ctx, SpeechGameState { presentation_live: true, ..SpeechGameState::default() }, &objects);
             speech.update_contexts(&mut ctx, &values);
         }
-        let _ = core.render_frame();
+        for sample in core.render_frame() {
+            peak = peak.max(sample.abs());
+        }
         std::thread::sleep(std::time::Duration::from_millis(1));
         if spoke_at.is_none() && speech.voices_speaking_on_channel(CHANNEL_CAMERA_MAN) {
             spoke_at = Some(frame);
@@ -172,9 +194,10 @@ fn the_cameramans_reminder_plays_and_ends() {
             break;
         }
     }
-    eprintln!("spoke at block {spoke_at:?}, ended at block {ended_at:?}");
+    eprintln!("spoke at block {spoke_at:?}, ended at block {ended_at:?}, muted {muted}, peak {peak}");
     assert!(spoke_at.is_some(), "the cameraman never spoke");
     assert!(ended_at > spoke_at, "the line never ended after it spoke");
+    peak
 }
 
 /// The output speech projects' event databases, through which an emit adds its event.

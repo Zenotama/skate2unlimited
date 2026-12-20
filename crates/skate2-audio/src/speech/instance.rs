@@ -568,19 +568,23 @@ impl Sk8SpeechSystem {
                     info.is_queueing = queueing;
                     *info
                 };
-                set(core, gain, 0, if disable_volume { 0.0 } else { info.vol as f32 * VOLUME_SCALE });
+                // Keep speech events, ducking and mission completion callbacks intact.
+                let muted = disable_volume || (self.mute_reda && matches!(at, VoiceInfoRef::CameraMan)
+                    && info.character != super::nis::CHARACTER_DYRDEK
+                    && self.game.challenge_host != Some(super::nis::CHARACTER_DYRDEK));
+                set(core, gain, 0, if muted { 0.0 } else { info.vol as f32 * VOLUME_SCALE });
                 set(core, pan, 0, info.azimuth as f32 * AZIMUTH_SCALE);
                 set(core, resample, 0, if info.pitch == 256 { 0.0 } else { info.pitch as f32 * PITCH_SCALE });
                 set(core, high_pass, 0, info.high_pass as f32);
                 set(core, low_pass, 0, info.low_pass as u32 as f32);
-                set(core, wet, 0, info.wet_vol as f32 * VOLUME_SCALE);
+                set(core, wet, 0, if muted { 0.0 } else { info.wet_vol as f32 * VOLUME_SCALE });
                 if notch.is_some() {
                     set(core, notch, 0, info.notch_freq);
                     set(core, notch, 1, info.notch_gain);
                     set(core, notch, 2, info.notch_q);
                 }
                 if let Some(delay) = delay_voice {
-                    set(core, send_delay, 0, info.delay_vol as f32 * VOLUME_SCALE);
+                    set(core, send_delay, 0, if muted { 0.0 } else { info.delay_vol as f32 * VOLUME_SCALE });
                     core.set_attribute(PluginRef { voice: delay, index: DELAY_HIGH_PASS }, 0, info.delay_high_pass as f32);
                     core.set_attribute(PluginRef { voice: delay, index: DELAY_LOW_PASS }, 0, info.delay_low_pass as u32 as f32);
                     if info.delay != last_delay {
