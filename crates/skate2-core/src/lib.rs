@@ -17,7 +17,7 @@ pub mod challenge;
 pub mod dlc;
 pub mod beta_wardrobe;
 pub mod npc_accessories;
-pub mod beta_audio;
+
 pub mod beta_trick_callouts;
 pub mod beta_skate_profile;
 pub mod cut_activities;

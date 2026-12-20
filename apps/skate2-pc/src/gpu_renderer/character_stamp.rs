@@ -1013,7 +1013,18 @@ struct PlainOutput { @builtin(position) @invariant position:vec4<f32>,
     return PlainOutput(object.world_to_clip*world,uv,world.xyz,
         palette.living_world[3]*amount+vec4<f32>(0.,0.,0.,1.));
 }
+// The skater's otherwise white RGB modulation carries the local travel
+// phase and the camera-relative pelvis height. The threshold moves upwards.
+fn dust_cut(relative:vec3<f32>){
+    if object.color.x>=0. {return;}
+    let phase=-object.color.x;
+    let p=floor((relative+stamp.camera_lod.xyz)*86.);
+    let grain=fract(sin(dot(p,vec3(17.13,81.57,31.7)))*24901.3);
+    let edge=(relative.y-object.color.y+1.08)*.30+.14*grain;
+    if phase>=.86 || phase>edge {discard;}
+}
 fn plain_colour(input:PlainOutput)->vec4<f32>{
+    dust_cut(input.relative);
     let sampled=albedo_sample(diffuse,diffuse_sampler,input.uv).xyz;
     var colour=sampled;
     if colour.y<.001225 {colour=colour.x*palette.living_world[0].xyz+colour.z*palette.living_world[1].xyz;}
@@ -1044,6 +1055,7 @@ fn irradiance(n:vec3<f32>)->vec3<f32>{
     return max(value,vec3<f32>(.036,.040,.042));
 }
 fn stamp_colour(input:Output)->vec4<f32>{
+    dust_cut(input.relative);
     let sample=albedo_sample(diffuse,diffuse_sampler,input.uv.xy);
     var colour=sample.xyz;
     if colour.y<.001225 {colour=colour.x*palette.living_world[0].xyz+colour.z*palette.living_world[1].xyz;}

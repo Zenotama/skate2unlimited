@@ -679,6 +679,7 @@ impl ShadowMaps {
 
     fn draw_skinned<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, object: &'a GpuObject) {
         let Some(character) = &object.character else {return};
+        if character.dust[0] > 0.44 {return;}
         let hair = if character.stamp.as_ref().is_some_and(|s|s.cas){3}else{match character.family {
             CharacterShaderFamily::Hair | CharacterShaderFamily::HairRopa if character.stamp.is_some()=>3,
             CharacterShaderFamily::Character | CharacterShaderFamily::Ropa

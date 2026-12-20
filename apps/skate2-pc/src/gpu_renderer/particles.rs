@@ -171,7 +171,9 @@ impl GpuRenderer {
     /// Uploads the particle textures and binds each under its asset ID.
     pub(crate) fn particle_textures(&self, textures: &[NativeTexture]) -> RenderResult<Textures> {
         let mut bindings = BTreeMap::new();
-        for texture in textures {
+        let mut grain = crate::unlimited_lighting::solid_texture("Travel grain",[255;4]);
+        grain.guid=u64::MAX;
+        for texture in textures.iter().chain([&grain]) {
             let uploaded = self.upload_native_texture(texture)?;
             let binding = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some(&texture.name),
@@ -192,11 +194,13 @@ impl GpuRenderer {
         &self,
         quads: &[Vec<ParticleVertex>; EFFECT_TYPES],
         textures: &[Option<u64>; EFFECT_TYPES],
+        dust: &[ParticleVertex],
         bound: &Textures,
         camera: &CameraRelativeClip,
     ) -> Option<Frame> {
         let mut lists = Vec::new();
-        for (vertices, texture) in quads.iter().zip(textures) {
+        for (vertices, texture) in quads.iter().map(Vec::as_slice).zip(textures.iter().copied())
+            .chain([(dust,Some(u64::MAX))]) {
             let Some(texture) = texture.and_then(|id| bound.bindings.get(&id)) else { continue };
             if vertices.is_empty() {
                 continue;

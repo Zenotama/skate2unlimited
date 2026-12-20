@@ -75,7 +75,6 @@ impl<T, C> SelectedLiveSession<T, C> {
                 "Use the October skate profile and skater portrait.", "Beta Skate Profile.big"),
             (crate::skate1_city::installed(), crate::skate1_city::TITLE,
                 "Skate San Vanelona in Free Skate and Party Play and travel between cities.", "Skate 1 San Vanelona.big"),
-            (crate::beta_audio::installed(), "Beta Audio", "Switch to the October beta menu, challenge, and city sounds.", "Beta Audio.big"),
         ];
         for pack in &mut packs {
             pack.title.insert_str(0, "[X] ");

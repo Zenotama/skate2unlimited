@@ -35,7 +35,7 @@ pub(super) struct HubRow {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct HubLayout {
     /// The wallet (`EnableCash`): `FEUnlock.Cash_GetFormattedCashString` of the cash.
-    cash: Option<Vec<u16>>,
+    pub(super) cash: Option<Vec<u16>>,
     /// The challenge mode's texts, for a screen in state 1.
     challenge: Option<ChallengeLayout>,
 }
@@ -90,12 +90,12 @@ pub(super) struct PauseMovie {
     pub root: Clip,
     pub popup: Option<Clip>,
     popup_selection: Option<(HubPopup, usize)>,
-    requested_visible: bool,
+    pub(super) requested_visible: bool,
     /// `OnEnter`'s `OpenScreen(11)` waits for the screen manager to link the screen.
     pending: bool,
     /// The hub's rows and its row, which a linked screen takes.
-    rows: Vec<HubRow>,
-    target: usize,
+    pub(super) rows: Vec<HubRow>,
+    pub(super) target: usize,
     selected: Option<usize>,
     /// `OnIntroDone`'s `SetScreenState` set the linked screen up.
     configured: bool,
@@ -107,7 +107,7 @@ pub(super) struct PauseMovie {
     outro_complete: bool,
     pub sounds: Vec<&'static str>,
     /// What `SetScreenState` sets up besides the rows.
-    layout: HubLayout,
+    pub(super) layout: HubLayout,
 }
 
 impl PauseMovie {

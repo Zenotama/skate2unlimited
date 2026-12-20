@@ -146,6 +146,7 @@ pub(super) struct CharacterBinding {
     pub(super) draw_order: u8,
     pub(super) chain_swing: [f32;2],
     pub(super) injuries: Option<Box<crate::live_injuries::Rows>>,
+    pub(super) dust: [f32;2],
     pub(super) deck_break: skate2_core::deck_break::Pose,
 }
 
@@ -390,6 +391,7 @@ impl GpuRenderer {
             draw_order: 0,
             chain_swing: [0.;2],
             injuries: None,
+            dust: [0.;2],
             deck_break: Default::default(),
         });
         if !matches!(family,CharacterShaderFamily::LivingWorld|CharacterShaderFamily::LivingWorldStamp) { eprintln!(
@@ -420,7 +422,12 @@ impl GpuRenderer {
         character.living_exposure.supplied(pose.living_world.map_or(1., |p| p[4][1]));
         character.generation = pose.source_generation;
         character.ghosted = pose.ghost.ghosted;
-        self.update_object(object, pose.world_to_clip, &object_color(pose));
+        let mut color = object_color(pose);
+        if character.dust[0]>0. {
+            color[0] = -character.dust[0];
+            color[1] = character.dust[1];
+        }
+        self.update_object(object, pose.world_to_clip, &color);
         Ok(())
     }
 }

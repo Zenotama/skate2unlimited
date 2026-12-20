@@ -43,6 +43,7 @@ pub(super) const SHADER:&str=r"
     result.uv=vec4<f32>(uv,alpha_uv);return result;
 }
 fn surface_colour(input:Output,hair:bool,hair_ropa:bool)->vec4<f32>{
+    dust_cut(input.relative);
     let sample=albedo_sample(diffuse,diffuse_sampler,grip_uv(input.uv.xy,input.bind_position));
     var colour=vec4(sample.rgb,sample.a*sample.a);
     // PC port: Edit Griptape's colour over a deck's top face, as `cas_colour` lays it.

@@ -74,6 +74,7 @@ impl ParticleView {
         dt: f32,
         local: Option<[f32; 3]>,
         waypoints: &[Arc<EmitterWaypointData>],
+        dust: Option<([f32;3],f32)>,
     ) -> Option<Frame> {
         if self.loaded.is_none() {
             let loaded = self.load(renderer, mounts);
@@ -103,6 +104,40 @@ impl ParticleView {
                 );
             }
         }
-        renderer.particle_frame(&quads, &self.texture_ids, &self.textures, relative)
+        let grains=dust.map_or_else(Vec::new,|(hips,phase)|travel_grains(&camera,hips,phase));
+        renderer.particle_frame(&quads, &self.texture_ids, &grains, &self.textures, relative)
     }
+}
+
+// A deterministic, reversible burst. Each layer sheds grains when the same
+// height disappears in the material shader. The native particle pass depth
+// tests the grains against the world and the remaining skater.
+fn travel_grains(camera:&ParticleCamera,hips:[f32;3],phase:f32)->Vec<skate2_core::world_particles::ParticleVertex>{
+    use skate2_core::world_particles::ParticleVertex;
+    let mut vertices=Vec::with_capacity(5600);
+    let mut seed=451u32;
+    let mut unit=||{
+        seed=seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        (seed>>8) as f32/16777216.
+    };
+    for _ in 0..1400 {
+        let y=unit()*1.84-0.94;
+        let age=phase-(y+1.08)*0.30-unit()*0.14;
+        let side=unit()*2.-1.;
+        let depth=unit()*2.-1.;
+        let wind=unit();
+        let brightness=unit();
+        let size=0.003+unit()*0.009;
+        if !(0.0..0.46).contains(&age){continue;}
+        let r=if y>0.61{0.11}else if y<0.{0.16}else{0.25};
+        let center=[hips[0]+side*(r+age*1.3)+age*age*2.,
+            hips[1]+y+age*(0.6+wind*1.8)-1.85*age*age,
+            hips[2]+depth*(0.14+age*1.1)];
+        let color=[0.54+0.45*brightness,0.40+0.48*brightness,0.21+0.62*brightness,(1.-age/0.46)*0.96];
+        for [x,h] in [[-1.,-1.],[1.,-1.],[1.,1.],[-1.,1.]] {
+            let position=std::array::from_fn(|i|center[i]+size*(x*camera.right[i]+h*camera.up[i]));
+            vertices.push(ParticleVertex{position,color,uv:[0.5;2]});
+        }
+    }
+    vertices
 }

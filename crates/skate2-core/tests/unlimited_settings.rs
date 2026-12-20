@@ -56,6 +56,8 @@ fn unlimited_pages_return_to_their_parent() {
                 Row::GraphicsGroup(Group::Improvements),
                 Page::GraphicsGroup(Group::Improvements),
             ),
+            (Row::ThemeSettings, Page::Theme),
+            (Row::TravelStyle, Page::Travel),
             (Row::GoreSettings, Page::Gore),
         ] {
             let s = c.snapshot();
@@ -217,4 +219,40 @@ fn independent_graphics_switches() {
     assert_eq!(graphics::active().anisotropy(), 1);
     assert!(!graphics::active().linear());
     assert!(graphics::current().linear());
+}
+
+#[test]
+fn postfx_master_precedes_and_gates_every_child() {
+    let mut s = Snapshot {
+        page: Page::PostFx,
+        ..Default::default()
+    };
+    s.clock = Default::default();
+    s.values.postfx = false;
+    assert_eq!(s.rows()[0], Row::PostFx);
+    for &row in &s.rows()[1..] {
+        let Row::LightingPage(section) = row else {
+            panic!("not a lighting group")
+        };
+        assert!(s.disabled_reason(row).is_some());
+        let inner = Snapshot {
+            page: Page::Lighting(section),
+            ..s
+        };
+        for &control in inner.rows() {
+            assert!(inner.disabled_reason(control).is_some());
+        }
+    }
+}
+#[test]
+fn travel_camera_has_independent_rows() {
+    let page = Snapshot {
+        page: Page::Travel,
+        ..Default::default()
+    };
+    assert_eq!(
+        page.rows(),
+        &[Row::Travel(0), Row::Travel(1), Row::Travel(2)]
+    );
+    assert_eq!(Row::TravelStyle.kind(), "option");
 }

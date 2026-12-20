@@ -28,6 +28,8 @@ mod trick_guide_room;
 mod sidekick;
 #[path = "travel_camera.rs"]
 mod travel_camera;
+#[path="studio_camera.rs"]
+mod studio_camera;
 
 /// Keeps the inspection map in the scene's retained map draw list, the
 /// selected character objects in its object list and spawned DMOs/vehicles in
@@ -61,6 +63,8 @@ pub(crate) struct LiveSkatingView {
     retained_trick_guide_scene:Option<GpuScene>,
     retained_world_scene: Option<GpuScene>,
     main_menu: Option<Inspection>,
+    studio_scene: Option<(usize,Inspection,GpuScene,Instant)>,
+    studio_active: bool,
     retained_main_scene: Option<GpuScene>,
     /// The FreeSkate viewer's skater in the front end scene's objects, and the last front end
     /// frame's time for its lighting.
@@ -125,21 +129,27 @@ impl LiveSkatingView {
     pub(crate) fn take_screen_events(&mut self) -> crate::marker_ui::ScreenEvents {
         self.marker_ui.as_mut().map_or_else(Default::default, crate::marker_ui::MarkerUi::take_screen_events)
     }
-    pub(crate) fn step_flight(&mut self, target: Option<[f32; 3]>, dt: f32, scene: &mut GpuScene) -> bool {
+    pub(crate) fn step_flight(&mut self, target: Option<[f32; 3]>, time_travel: bool, dt: f32, scene: &mut GpuScene) -> bool {
         scene.travel = [0.; 4];
         if !self.draws_between_ticks() || self.retained.as_ref().is_some_and(|r| r.in_replay) {
             self.flight = None;
             return false;
         }
+        // A second trip can start before the previous camera has landed.
+        // Select its own style instead of replaying the previous midpoint.
+        if target.is_some() && self.flight.as_ref().is_some_and(travel_camera::Flight::arriving) {
+            self.flight = None;
+        }
         if let Some(goal) = target && self.flight.is_none() {
             use skate2_core::ui::travel_style::{self, Style};
-            let style = travel_style::current();
+            let prefs = travel_style::current();
+            let style = prefs.mode(time_travel);
             let frame = self.retained.as_ref().unwrap();
             if style == Style::Fade || !goal.into_iter().chain(frame.local.hips_position).all(f32::is_finite) {
                 return false;
             }
-            self.flight = Some(travel_camera::Flight::new(frame.camera, frame.local.hips_position, goal, style == Style::Quick));
-            eprintln!("Map flight departing {:?} for {goal:?}", frame.local.hips_position);
+            self.flight = Some(travel_camera::Flight::new(frame.camera, frame.local.hips_position, goal, style, prefs.cover()));
+            eprintln!("Map flight departing {:?} for {goal:?} style={style:?} time_travel={time_travel}", frame.local.hips_position);
         }
         if let Some(flight) = &mut self.flight {
             let rising = flight.holding();
@@ -378,6 +388,8 @@ impl LiveSkatingView {
             retained_trick_guide_scene:None,
             retained_world_scene: None,
             main_menu:None,
+            studio_scene:None,
+            studio_active:false,
             retained_main_scene:None,
             viewer: None,
             frontend_ai: Vec::new(),
@@ -472,6 +484,8 @@ impl LiveSkatingView {
             return;
         }
         self.graphics_generation = renderer.graphics_generation;
+        self.leave_studio(scene);
+        self.studio_scene=None;
         for view in std::iter::once(scene)
             .chain(&mut self.retained_main_scene)
             .chain(&mut self.retained_world_scene)
@@ -547,9 +561,19 @@ impl LiveSkatingView {
         if let Some(world)=self.retained_world_scene.take(){*scene=world;}
         self.editor=None;
     }
+    fn leave_studio(&mut self, scene:&mut GpuScene) {
+        if std::mem::take(&mut self.studio_active)
+            && let Some((_,standby,previous,_))=self.studio_scene.as_mut()
+            && let Some(shot)=self.main_menu.as_mut() {
+            std::mem::swap(scene,previous);
+            std::mem::swap(shot,standby);
+        }
+    }
     pub(crate) fn close_main_menu(&mut self,scene:&mut GpuScene)->RenderResult<()>{
         if let Some(world)=self.retained_main_scene.take(){*scene=world;}
         self.main_menu=None;
+        self.studio_active=false;
+        self.studio_scene=None;
         self.viewer=None;
         self.frontend_ai.clear();
         self.main_menu_previous=None;
@@ -573,6 +597,43 @@ impl LiveSkatingView {
             next.final_blit=Some((parameters,vignette));
             self.retained_main_scene=Some(std::mem::replace(scene,next));
             self.main_menu=Some(menu);
+        }
+        let style=skate2_core::hud_theme::current();
+        if self.studio_active && (!style.menus() || !frame.menu_visible || self.studio_scene.as_ref().is_some_and(|s|s.0!=style.index(skate2_core::hud_theme::Setting::Backdrop))) {self.leave_studio(scene);}
+        if style.menus() && frame.menu_visible {
+            let index=style.index(skate2_core::hud_theme::Setting::Backdrop);
+            let focus=studio_camera::focus(index);
+            if self.studio_scene.as_ref().is_none_or(|s|s.0!=index) {
+                // One active city shot. The original front-end stays separate for
+                // its authored transitions to Free Skate and Party Play.
+                self.studio_scene=None;
+                let presentation=crate::load_runtime_presentation_scene_at(&self.mounts,"frontend",focus)?;
+                let textures=crate::load_runtime_texture_scene_at(&self.mounts,"frontend",focus)?;
+                let mut shot=Inspection::from_assets(&self.mounts,presentation,textures,
+                    crate::render_environment::EnvironmentLighting::load(&self.mounts)?)?;
+                let mut target=shot.initialize(renderer)?;
+                target.postfx_overlay=Some(shot.xray_texture(renderer)?);
+                target.final_blit=Some((crate::gpu_renderer::final_pass::FisheyeParameters::load(&self.mounts)?,shot.vignette_texture(renderer)?));
+                self.studio_scene=Some((index,shot,target,now));
+            }
+            let (_,standby,previous,start)=self.studio_scene.as_mut().unwrap();
+            let shot=self.main_menu.as_mut().unwrap();
+            if !self.studio_active {
+                std::mem::swap(scene,previous);
+                std::mem::swap(shot,standby);
+                self.studio_active=true;
+            }
+            let (camera,clip)=studio_camera::view(index,now.saturating_duration_since(*start).as_secs_f32(),frame);
+            let eye=[camera[12],camera[13],camera[14]];
+            let dt=self.main_menu_previous.map_or(0.,|last|now.saturating_duration_since(last).as_secs_f32().min(0.05));
+            self.main_menu_previous=Some(now);
+            let clip=window_clip_from_world(clip,renderer.dimensions());
+            shot.set_frontend_world_view(clip,eye,std::array::from_fn(|j|std::array::from_fn(|i|camera[j*4+i])),dt);
+            shot.set_frontend_shadow_casters(crate::render_shadows::ShadowCasterInputs{
+                camera_position:eye,camera_forward:[camera[8],camera[9],camera[10]],skater_hips:focus,skater_bounds:[focus;2]});
+            shot.frame(renderer,scene,now)?;
+            let result=self.marker_ui.as_mut().ok_or("frontend UI absent")?.update_main_menu(renderer,scene,now,frame,freeskate_states,party_play_states)?;
+            return Ok(result);
         }
         let camera=frame.camera;
         let clip=window_clip_from_world(frame.clip,renderer.dimensions());
@@ -599,7 +660,7 @@ impl LiveSkatingView {
         let relative = CameraRelativeClip::new(&clip, position);
         let delta = menu.animation_delta();
         scene.particles =
-            self.particles.frame(renderer, &self.mounts, particle_camera, &relative, delta, None, menu.emitter_waypoints());
+            self.particles.frame(renderer, &self.mounts, particle_camera, &relative, delta, None, menu.emitter_waypoints(), None);
         if let Some((_,postfx)) = scene.postfx.as_mut() {
             // MainMenuOnlineOptions holds the exposure from OnEnter to OnLeave, which the Skate.Reel
             // pages and FE states 68 and 69 run.
@@ -1011,6 +1072,19 @@ impl LiveSkatingView {
         if local.ghost.ghosted && local.ghost.opacity >= 0.90 && !retained.in_replay {
             local.ghost = CharacterGhostState { opacity: 1., ghosted: false };
         }
+        let dust = self.flight.as_ref().map_or(0., travel_camera::Flight::dust);
+        let height = self.flight.as_ref().map_or(0., travel_camera::Flight::launch);
+        let mut airborne;
+        if height > 0. && let Some(mut world) = local.palette.world_transform() {
+            world[13] += height;
+            airborne = local.palette.clone();
+            airborne.repack_for_upload(world).map_err(|err| format!("Launch pose {err:?}"))?;
+            local.palette = &airborne;
+            local.hips_position[1] += height;
+        }
+        if dust > 0. || height > 0. {
+            local.ghost = CharacterGhostState {opacity: 1.,ghosted:false};
+        }
         let broken = retained.deck_break.broken;
         if broken && !self.snapped && !retained.in_replay && let Some(audio)=&self.audio {
             audio.play_gameplay_one_shot(deck_crack());
@@ -1228,6 +1302,7 @@ impl LiveSkatingView {
                         let rows=local.palette.mesh_rows(index,mesh).map_err(|e|format!("chain palette {e:?}"))?;
                         object.set_chain_swing(self.chain.advance(retained.simulation_tick,rows.rows));
                     }
+                    object.set_travel_dust(dust,local.hips_position[1]-camera.camera[1]);
                     object.set_injuries(wounds);
                     object.set_deck_break(if matches!(name.as_str(),"SkateBoard"|"SkateTruck"|"SkateWheel") {
                         retained.deck_break
@@ -1280,7 +1355,7 @@ impl LiveSkatingView {
             .filter(|skater| !skater.lobby_ghost && drawn(skater.entity_type, 0, skater.players_recipe))
             .filter_map(|skater| crate::gpu_renderer::deck_ao::deck_box(&skater.palette.deck_world()?, &clip_from_world, camera_rows))
             .collect();
-        if !local.lobby_ghost && drawn(local.entity_type, 0, local.players_recipe) {
+        if dust < 0.18 && !local.lobby_ghost && drawn(local.entity_type, 0, local.players_recipe) {
             use crate::gpu_renderer::deck_ao::{deck_box, piece_matrix};
             if broken {
                 deck_boxes.extend((0..2).filter_map(|i| {
@@ -1384,6 +1459,7 @@ impl LiveSkatingView {
             self.map.animation_delta(),
             Some([hips[0], hips[1] + 1.0, hips[2]]),
             self.map.emitter_waypoints(),
+            (dust>0.).then_some((hips,dust)),
         );
         scene.visual_indicators = match retained.visual_indicators.as_ref() {
             Some(indicators) => self.visual_indicators.frame(

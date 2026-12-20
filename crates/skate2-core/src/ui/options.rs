@@ -73,6 +73,7 @@ pub enum Page {
     Hdr,
     Audio,
     Video,
+    Travel,
     Theme,
     CityMap,
     /// `eSk8FEGameOptionsScreen_ControlSettings`.
@@ -122,6 +123,7 @@ pub enum Row {
     GraphicsPreset,
     Improvements,
     TravelStyle,
+    Travel(usize),
     GraphicsGroup(super::graphics::Group),
     Graphics(super::graphics::Control),
     HdrCalibration,
@@ -141,8 +143,6 @@ pub enum Row {
     SfxVolume,
     DialogueVolume,
     MusicVolume,
-    BetaMenuAudio,
-    BetaWorldAudio,
     PostFx,
     PostFxMenu,
     LightingPage(crate::skate_lighting::Section),
@@ -231,7 +231,7 @@ impl Row {
             Self::MusicPlayer | Self::AudioSettings | Self::VideoSettings | Self::ControlSettings | Self::DisplaySettings
             | Self::OnlineSettings | Self::StickSettings | Self::LeftStick | Self::RightStick | Self::ResetSticks
             | Self::PhysicsSettings | Self::WeatherSettings | Self::PollingDelay
-            | Self::GraphicsSettings | Self::GraphicsGroup(_) | Self::HdrCalibration | Self::PostFxMenu | Self::LightingPage(_) | Self::UnlimitedSettings | Self::GoreSettings | Self::ThemeSettings | Self::CityMapSettings => "option",
+            | Self::GraphicsSettings | Self::GraphicsGroup(_) | Self::HdrCalibration | Self::PostFxMenu | Self::LightingPage(_) | Self::UnlimitedSettings | Self::GoreSettings | Self::TravelStyle | Self::ThemeSettings | Self::CityMapSettings => "option",
             Self::SfxVolume | Self::DialogueVolume | Self::MusicVolume | Self::RainVolume => "slider",
             Self::StickDeadzone | Self::StickAntiDeadzone | Self::TriggerThreshold | Self::InputDelay
             | Self::FieldOfView | Self::Brightness => "morph",
@@ -240,7 +240,7 @@ impl Row {
             | Self::MiniMap | Self::Hud | Self::OffboardYAxis | Self::Vibration | Self::ShowLobbyChat
             | Self::ShowGhostPlayers | Self::SkateDuringTurnWait | Self::StickMultiplier | Self::PhysicsMode | Self::Difficulty
             | Self::DayCycle | Self::Timecycle | Self::Timescale | Self::ClockHour | Self::Weather | Self::SnowCover | Self::PuddlePhysics | Self::OnlineSpeed | Self::ShuvBounce | Self::PollingRate
-            | Self::BackgroundInput | Self::BetaMenuAudio | Self::BetaWorldAudio | Self::Improvements | Self::GraphicsPreset | Self::TravelStyle | Self::Graphics(_) | Self::Hdr(_) | Self::Lighting(_) | Self::Theme(_) | Self::Gore(_) | Self::CityMap(_) => "selector",
+            | Self::BackgroundInput | Self::Improvements | Self::GraphicsPreset | Self::Travel(_) | Self::Graphics(_) | Self::Hdr(_) | Self::Lighting(_) | Self::Theme(_) | Self::Gore(_) | Self::CityMap(_) => "selector",
         }
     }
     /// `gGameOptionsItems`' title id; the PC rows carry literal text.
@@ -255,6 +255,7 @@ impl Row {
             Self::Improvements => "Improvements",
             Self::GraphicsPreset => "Quality Preset",
             Self::TravelStyle => "Travel Camera",
+            Self::Travel(i) => ["Map Travel","Time Travel","Loading Screen"][i],
             Self::GraphicsGroup(group) => group.title(),
             Self::Graphics(control) => control.title(),
             Self::HdrCalibration => "HDR Settings",
@@ -271,8 +272,6 @@ impl Row {
             Self::SfxVolume => "ID_GAMESETTINGS_SFXVOLUME",
             Self::DialogueVolume => "ID_GAMESETTINGS_DIALOGVOLUME",
             Self::MusicVolume => "ID_GAMESETTINGS_MUSICVOLUME",
-            Self::BetaMenuAudio => "Beta Menu & Challenge",
-            Self::BetaWorldAudio => "Beta World Sounds (Restart)",
             Self::PostFx | Self::PostFxMenu => "PostFX",
             Self::LightingPage(page) => page.title(),
             Self::Lighting(setting) => setting.label(),
@@ -371,9 +370,6 @@ const REMASTERED_LIGHTING: &[Row] =
     &[Row::ClockHour, Row::Timecycle, Row::Timescale];
 
 const AUDIO: &[Row] = &[Row::SfxVolume, Row::DialogueVolume, Row::MusicVolume];
-const BETA_AUDIO: &[Row] = &[
-    Row::SfxVolume, Row::DialogueVolume, Row::MusicVolume, Row::BetaMenuAudio, Row::BetaWorldAudio,
-];
 /// `gGameOptionsScreens` rows 7, 3 and 5 without `eSk8FEGameOption_VideoCalibration`, whose
 /// FE state 0 calibration screen is not ported. The PC Field of View row is last, in a game only.
 const VIDEO_MAIN_MENU: &[Row] = &[Row::Subtitles, Row::OnlineSpeed];
@@ -398,11 +394,17 @@ const CONTROL: &[Row] = &[
 ];
 /// PC port addition: when a tick's poll reads the pads, and how long before it.
 const THEME: &[Row] = &[
+    Row::Theme(crate::hud_theme::Setting::Menus),
+    Row::Theme(crate::hud_theme::Setting::Backdrop),
+    Row::Theme(crate::hud_theme::Setting::Palette),
+    Row::Theme(crate::hud_theme::Setting::Type),
+    Row::Theme(crate::hud_theme::Setting::Symbols),
+
     Row::Theme(crate::hud_theme::Setting::ScreenEdges),
     Row::Theme(crate::hud_theme::Setting::RevertPop),
 ];
 const THEME_IN_GAME: &[Row] = &[
-    Row::Hud, Row::MiniMap, THEME[0], THEME[1],
+    Row::Hud, Row::MiniMap, THEME[0], THEME[1], THEME[2], THEME[3], THEME[4], THEME[5], THEME[6],
 ];
 const CITY_MAP: &[Row] = &[
     Row::CityMap(crate::skate1_city::settings::Setting::Pedestrians),
@@ -435,10 +437,10 @@ const fn display(postfx: Row) -> [Row; 9] { [
 const DISPLAY: [Row;9] = display(Row::PostFx);
 const LIGHTING_DISPLAY: [Row;9] = display(Row::PostFxMenu);
 const POSTFX: &[Row] = &[
+    Row::PostFx,
     Row::LightingPage(LightingSection::Lighting), Row::LightingPage(LightingSection::Atmosphere),
     Row::LightingPage(LightingSection::Exposure), Row::LightingPage(LightingSection::Bloom),
     Row::LightingPage(LightingSection::Grade), Row::LightingPage(LightingSection::Lens),
-    Row::PostFx,
 ];
 
 use crate::skate_lighting::{Section as LightingSection, Setting as Light};
@@ -497,12 +499,11 @@ pub struct Snapshot {
     pub modes: PcGameplayModes,
     /// Skate 3 data is linked, so Physics Settings shows.
     pub skate3_linked: bool,
-    pub beta_audio: Option<[bool; 2]>,
     pub lighting: Option<crate::skate_lighting::Preferences>,
     pub graphics: super::graphics::Settings,
     pub improvements: bool,
     pub preview_preset: Option<super::graphics::Preset>,
-    pub travel_style: super::travel_style::Style,
+    pub travel_style: super::travel_style::Settings,
     pub hdr: super::hdr::Settings,
     pub detected_peak: u16,
     pub gore: crate::gore::Preferences,
@@ -517,6 +518,7 @@ impl Snapshot {
             Row::Weather => Some("Vanilla"),
             Row::PostFx | Row::PostFxMenu | Row::LightingPage(_) | Row::Lighting(_)
                 if self.clock.dynamic() => Some("Vanilla Lighting only"),
+            Row::LightingPage(_) | Row::Lighting(_) if !self.values.postfx => Some("PostFX off"),
             Row::Hdr(super::hdr::Control::Output) => None,
             Row::Hdr(_) if !self.hdr.enabled => Some("HDR off"),
             Row::GraphicsGroup(super::graphics::Group::Improvements) => None,
@@ -579,13 +581,13 @@ impl Snapshot {
             Page::Options if self.in_game => IN_GAME,
             Page::Options if self.skate3_linked => FRONT_END_LINKED,
             Page::Options => FRONT_END,
-            Page::Audio if self.beta_audio.is_some() => BETA_AUDIO,
             Page::Audio => AUDIO,
             Page::Video => match self.video {
                 VideoScreen::MainMenu => VIDEO_MAIN_MENU,
                 VideoScreen::Game => VIDEO_GAME,
                 VideoScreen::FreeSkate => VIDEO_FREESKATE,
             },
+            Page::Travel => &[Row::Travel(0),Row::Travel(1),Row::Travel(2)],
             Page::Theme if self.in_game => THEME_IN_GAME,
             Page::Theme => THEME,
             Page::CityMap => CITY_MAP,
@@ -626,6 +628,7 @@ impl Snapshot {
         match self.page {
             Page::Audio => "ID_GAMESETTINGS_AUDIO_SETTINGS",
             Page::Video => "Gameplay Settings",
+            Page::Travel => "Travel Camera",
             Page::Theme => "Theme Settings",
             Page::CityMap => "Map Settings",
             Page::Control => "ID_GAMESETTINGS_CONTROL_SETTINGS",
@@ -982,10 +985,11 @@ impl Controller {
                     (Page::Unlimited, rows.iter().position(|&r| r == row).unwrap_or(0))
                 }
                 Page::GraphicsGroup(group) => (Page::Graphics, 1 + group as usize),
-                Page::Graphics | Page::Gore | Page::Theme | Page::CityMap | Page::Weather => {
+                Page::Graphics | Page::Gore | Page::Travel | Page::Theme | Page::CityMap | Page::Weather => {
                     let row = match self.state.page {
                         Page::Graphics => Row::GraphicsSettings,
                         Page::Gore => Row::GoreSettings,
+                        Page::Travel => Row::TravelStyle,
                         Page::Theme => Row::ThemeSettings,
                         Page::CityMap => Row::CityMapSettings,
                         _ => Row::WeatherSettings,
@@ -994,7 +998,7 @@ impl Controller {
                     (Page::Unlimited, rows.iter().position(|&entry| entry == row).unwrap_or(0))
                 }
                 Page::PostFx => (Page::Display, 0),
-                Page::Lighting(section) => (Page::PostFx, crate::skate_lighting::Section::ALL.iter().position(|&page| page == section).unwrap_or(0)),
+                Page::Lighting(section) => (Page::PostFx, 1 + crate::skate_lighting::Section::ALL.iter().position(|&page| page == section).unwrap_or(0)),
                 Page::Unlimited | Page::Physics => {
                     let row = if self.state.page == Page::Unlimited { Row::UnlimitedSettings } else { Row::PhysicsSettings };
                     let rows = Snapshot { page: Page::Options, ..self.state }.rows();
@@ -1036,7 +1040,6 @@ impl Controller {
             match row {
                 Row::MusicPlayer => return Action::MusicPlayer,
                 Row::AudioSettings => {
-                    self.state.beta_audio = crate::beta_audio::installed().then(crate::beta_audio::choices);
                     self.state.page = Page::Audio;
                 }
                 Row::UnlimitedSettings => self.state.page = Page::Unlimited,
@@ -1044,6 +1047,7 @@ impl Controller {
                 Row::GraphicsGroup(group) => self.state.page = Page::GraphicsGroup(group),
                 Row::HdrCalibration => self.state.page = Page::Hdr,
                 Row::GoreSettings => self.state.page = Page::Gore,
+                Row::TravelStyle => self.state.page = Page::Travel,
                 Row::ThemeSettings => self.state.page = Page::Theme,
                 Row::CityMapSettings => {
                     self.state.city_map = crate::skate1_city::settings::current();
@@ -1088,9 +1092,9 @@ impl Controller {
             }
             return Action::None;
         }
-        if row == Row::TravelStyle {
+        if let Row::Travel(index) = row {
             if input.left != input.right || input.select {
-                match super::travel_style::adjust(!input.left) {
+                match super::travel_style::adjust(index,!input.left) {
                     Ok(style) => self.state.travel_style = style,
                     Err(error) => eprintln!("Travel camera save failed {error}"),
                 }
@@ -1185,18 +1189,6 @@ impl Controller {
                 crate::skate_lighting::reset(section.settings().iter().copied());
             }
             self.state.lighting = Some(crate::skate_lighting::current());
-            return Action::None;
-        }
-        if matches!(row, Row::BetaMenuAudio | Row::BetaWorldAudio) {
-            if input.select || input.left != input.right {
-                match crate::beta_audio::toggle(row == Row::BetaWorldAudio) {
-                    Ok(choices) => {
-                        self.state.beta_audio = Some(choices);
-                        self.sounds.push(if input.left { "FE_SOUND_CORE_NAV_LEFT" } else { "FE_SOUND_CORE_NAV_RIGHT" });
-                    }
-                    Err(error) => eprintln!("Beta Audio: cannot save preferences: {error}"),
-                }
-            }
             return Action::None;
         }
         if input.left == input.right {

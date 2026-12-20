@@ -188,6 +188,7 @@ fn boxer_tailoring(base:vec3<f32>,p:vec3<f32>,u:f32,depth:f32,style:f32,px:f32)-
     return clamp(mix(cloth,elastic,1.-smoothstep(.029,.031,depth)),vec3<f32>(0.),vec3<f32>(1.));
 }
 fn cas_colour(input:Output)->vec4<f32>{
+ dust_cut(input.relative);
  let mode=stamp.custom[4].x;
  let uv=input.uv.zw;
  let decal_sample=textureSample(cas_decal,normal_sampler,uv);

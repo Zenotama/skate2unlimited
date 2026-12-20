@@ -494,6 +494,7 @@ impl GpuRenderer {
         self.display_settings.get().fullscreen
     }
     pub(crate) fn set_display_settings(&self, settings: skate2_core::ui::options::PcDisplaySettings) {
+        crate::unlimited_lighting::enable_postfx(settings.postfx);
         self.display_settings.set(settings);
     }
     pub(crate) fn set_lighting_preview(&self, page: skate2_core::ui::options::Page) {
@@ -3520,6 +3521,10 @@ impl GpuObject {
                 (value, _) => c.injuries = value.map(Box::new),
             }
         }
+    }
+
+    pub(crate) fn set_travel_dust(&mut self, phase:f32, hips:f32) {
+        if let Some(c)=&mut self.character { c.dust=[phase,hips]; }
     }
 
     pub(crate) fn set_deck_break(&mut self, mut pose:skate2_core::deck_break::Pose, eye:[f32;3]) {

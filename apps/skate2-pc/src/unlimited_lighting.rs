@@ -139,7 +139,13 @@ pub(crate) fn lens(parameters: &mut crate::gpu_renderer::final_pass::FisheyePara
     parameters.warp[1] = (parameters.warp[1] - 1.).mul_add(strength, 1.);
 }
 
+static POSTFX: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+pub(crate) fn enable_postfx(enabled: bool) {
+    POSTFX.store(enabled, std::sync::atomic::Ordering::Relaxed);
+}
+
 pub(crate) fn settings() -> Option<Preferences> {
+    if !POSTFX.load(std::sync::atomic::Ordering::Relaxed) {return None;}
     if skate2_core::ui::world_clock::current().dynamic() {return None;}
     data().map(|_| skate_lighting::current())
 }

@@ -627,3 +627,6 @@ pub(super) fn clock(m: super::Matrix, size: (u32,u32), out: &mut Vec<Batch>, hou
     bar(393.,[0.,11.,2.5,13.5]);
     out.push(Batch{texture:None,wrapped:false,vertices});
 }
+
+#[path = "studio_menus.rs"]
+pub(super) mod menus;

@@ -225,7 +225,7 @@ impl SettingsMovie {
         // visible APT selector clips. A new window needs a fresh highlight.
         let window = |s: &Snapshot| {
             let count = s.rows().len();
-            if matches!(s.page, Page::Unlimited | Page::Hdr | Page::Graphics | Page::GraphicsGroup(_) | Page::Gore | Page::Display) {
+            if matches!(s.page, Page::Theme | Page::Unlimited | Page::Hdr | Page::Graphics | Page::GraphicsGroup(_) | Page::Gore | Page::Display) {
                 selector_window(count, s.selected)
             } else {
                 0..count
@@ -268,7 +268,7 @@ impl SettingsMovie {
                 &[("B", "ID_COMMON_BACK"), ("A", "#Toggle Improvements")]
             } else if selected_item == Some(Row::GraphicsPreset) {
                 &[("B", "ID_COMMON_BACK"), ("A", "#Apply Preset")]
-            } else if selected_item == Some(Row::TravelStyle) {
+            } else if matches!(selected_item, Some(Row::Travel(_))) {
                 &[("B", "ID_COMMON_BACK"), ("A", "#Change for next trip")]
             } else if selected_item == Some(Row::HdrCalibration) {
                 &[("B", "ID_COMMON_BACK"), ("A", "ID_COMMON_SELECT")]
@@ -432,7 +432,7 @@ impl SettingsMovie {
 /// `CreateOptions`/`UpdateItemValue`: the row's title, then a slider's `ID_COMMON_PERCENT` of
 /// `GetIntegerValue * 10` or a selector's ON/OFF, or the PC Frame Rate Cap's or Resolution
 /// Scale's value.
-fn options_row(assets: &Assets, state: &Snapshot, row: Row) -> RenderResult<EditSkaterRow> {
+pub(super) fn options_row(assets: &Assets, state: &Snapshot, row: Row) -> RenderResult<EditSkaterRow> {
     let title = row.title();
     let title = if title.starts_with("ID_") { assets.localize(title)? } else { title.into() };
     // Read-only rows carry no selector arrows or A prompt.
@@ -491,8 +491,8 @@ fn options_row(assets: &Assets, state: &Snapshot, row: Row) -> RenderResult<Edit
         (if state.clock.dynamic() { "On - Remastered" } else { "Off - Vanilla" }.into(), 0)
     } else if row == Row::Improvements {
         (if state.improvements { "On" } else { "Off" }.into(), 0)
-    } else if row == Row::TravelStyle {
-        (state.travel_style.label().to_owned(), 0)
+    } else if let Row::Travel(index) = row {
+        (state.travel_style.label(index).to_owned(), 0)
     } else if row == Row::GraphicsPreset {
         (state.preview_preset.map_or_else(
             || state.graphics.preset().map_or("Custom", |p| p.label()).to_owned(),
@@ -538,8 +538,6 @@ fn options_row(assets: &Assets, state: &Snapshot, row: Row) -> RenderResult<Edit
             Row::SnowCover => if state.modes.instant_snow_cover { "Instant" } else { "Gradual" },
             Row::OnlineSpeed => on_off(state.modes.online_speed),
             Row::ShuvBounce => on_off(state.modes.shuv_bounce),
-            Row::BetaMenuAudio => on_off(state.beta_audio.is_some_and(|choices| choices[0])),
-            Row::BetaWorldAudio => on_off(state.beta_audio.is_some_and(|choices| choices[1])),
             Row::Msaa => match state.values.msaa {
                 skate2_core::ui::options::Msaa::Off => "ID_COMMON_OFF",
                 skate2_core::ui::options::Msaa::X2 => "2x",

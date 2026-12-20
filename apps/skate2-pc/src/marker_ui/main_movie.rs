@@ -10,6 +10,7 @@ pub(super) struct MainMovie {
     pub letterbox: LetterBox,
     pub intro_complete: bool,
     visible: bool,
+    studio: bool,
     /// OnEnter's screen 8 request, until the screen manager links it.
     pending: bool,
     /// OutroComplete queues destruction for the next APT tick.
@@ -28,6 +29,7 @@ impl MainMovie {
             letterbox: LetterBox::new(assets)?,
             intro_complete: false,
             visible: false,
+            studio: false,
             pending: false,
             destroy: false,
             outro_complete: false,
@@ -50,6 +52,11 @@ impl MainMovie {
         let changed = self.selected != selected || self.new_profile != new_profile;
         self.selected = selected;
         self.new_profile = new_profile;
+        let studio=skate2_core::hud_theme::current().menus();
+        if visible && self.visible && studio != self.studio && !self.pending {
+            self.pending=true;
+            self.root.visible=false;
+        }
         if visible && !self.visible {
             // OnEnter82659fd8 requests screen8. Its constructor runs on link,
             // after ProcessOpenScreens and the original async loading stages.
@@ -60,11 +67,14 @@ impl MainMovie {
             // OnLeave8265a0b8's CloseScreen plays the outro.
             self.visible = false;
             self.intro_complete = false;
-            if !std::mem::take(&mut self.pending) {
+            if self.studio {
+                self.pending=false;
+                self.outro_complete=true;
+            } else if !std::mem::take(&mut self.pending) {
                 self.root.goto(assets, "outro")?;
             }
         }
-        if visible && !self.pending && changed {
+        if visible && !self.pending && !self.studio && changed {
             self.update_picker(assets)?;
         }
         self.callbacks(assets)
@@ -72,6 +82,15 @@ impl MainMovie {
     /// ScreenManager.OnLoaded calls InitialStandardScreenReady (APT b30).
     pub fn link(&mut self, assets: &Assets) -> RenderResult<()> {
         if !std::mem::take(&mut self.pending) {
+            return Ok(());
+        }
+        self.studio=skate2_core::hud_theme::current().menus();
+        if self.studio {
+            // No APT picker, intro or panel is started behind the Studio list.
+            self.root.visible=false;
+            self.intro_complete=true;
+            self.outro_complete=false;
+            self.destroy=false;
             return Ok(());
         }
         self.root = Clip::new(assets, 27, 0)?;

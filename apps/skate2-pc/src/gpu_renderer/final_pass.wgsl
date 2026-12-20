@@ -217,11 +217,24 @@ fn scene_colour(uv:vec2<f32>,step:vec2<f32>)->vec4<f32>{
     let cover=parameters.travel.z;
     if cover<=0. {return source;}
     let hour=parameters.display_adjustment.w;
-    let day=select(smoothstep(-.2,.32,cos((hour-13.)*.26179939)),1.,hour<=0.);
-    let mist=mix(vec3(.029,.048,.1),vec3(.44,.57,.7),day);
-    let drift=uv+vec2(.11,.04)*parameters.travel.w;
-    let cloud=.91+.06*sin(drift.x*14.+sin(drift.y*9.))+.035*cos(17.*drift.y-6.*drift.x);
-    return mix(source,vec4(mist*cloud,1.),cover);
+    let p=(uv-.5)*vec2(1.78,1.);
+    let time=parameters.travel.w;
+    let drift=p+vec2(.11,.04)*time;
+    let ridge=sin(drift.x*6.+sin(drift.y*7.))+.6*cos(drift.y*10.-drift.x*3.);
+    var art=vec3<f32>(0.);
+    if parameters.travel.x<1.5 {
+        let cell=(p+time*vec2(.014,.006))*96.;
+        let seed=fract(sin(dot(floor(cell),vec2(12.9898,78.233)))*43758.54);
+        let star=(1.-smoothstep(.025,.18,length(fract(cell)-.5)))*smoothstep(.965,1.,seed);
+        let ribbon=exp(-abs(p.y+.23*p.x+.09*ridge)*7.);
+        art=vec3(.015,.027,.075)+vec3(.08,.26,.32)*ribbon+vec3(.6,.78,.94)*star;
+    } else if parameters.travel.x<2.5 {
+        let field=length(p*vec2(.84,1.2))+.055*ridge+.016*sin(drift.y*21.);
+        let line=1.-smoothstep(.008,.043,abs(fract(field*21.-time*.7)-.5));
+        art=vec3(.022,.041,.052)+vec3(.27,.43,.39)*line*(.58+.42*cos(field*21.));
+    }
+    art*=1.-.52*smoothstep(.26,1.1,length(p));
+    return mix(source,vec4(art,1.),cover);
 }
 fn quarter_pixel(uv: vec2<f32>) -> vec2<f32> {
     return vec2<f32>(dpdx(uv.x), dpdy(uv.y)) * 0.25;

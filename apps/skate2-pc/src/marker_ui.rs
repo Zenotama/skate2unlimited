@@ -854,6 +854,10 @@ impl MarkerUi {
         let freeskate_intro=self.freeskate.take_intro_complete();
         let party_play_intro=self.party_play.take_intro_complete();
         let mut batches=Vec::new();
+        let studio = skate2_core::hud_theme::current().menus();
+        let settings_studio = studio && self.settings.on_stack() && !self.settings.state.music_player
+            && self.settings.state.stick().is_none();
+        let main_studio = studio && frame.menu_visible && !self.settings.on_stack();
         // Options' push keeps the main menu (mbKeepPrevious) hidden: ExecutePushState's Show(false)
         // hides its screen, the pop's Show(true) shows it at once under Options' outro.
         if !self.settings.on_stack() {
@@ -862,7 +866,8 @@ impl MarkerUi {
             // above the old main menu when entering it.
             let mut menus=[(Screen::MainMenu,&main.root),(Screen::Extras,&self.extras.root),(Screen::OnlineOptions,&self.skate_reel[0].root)];
             menus.sort_by(|(a,_),(b,_)|if self.screens.over(*a,*b) {std::cmp::Ordering::Greater} else if self.screens.over(*b,*a) {std::cmp::Ordering::Less} else {std::cmp::Ordering::Equal});
-            for (_,clip) in menus {
+            for (screen,clip) in menus {
+                if studio && screen == Screen::MainMenu {continue;}
                 flatten_projected(&self.assets,clip,IDENTITY,Colour::default(),(1280,720),&mut batches,true,None)?;
             }
             flatten_projected(&self.assets,&self.freeskate.root,IDENTITY,Colour::default(),(1280,720),&mut batches,true,None)?;
@@ -901,7 +906,13 @@ impl MarkerUi {
         } else if !self.settings.state.page.lighting_preview() {
             flatten_projected(&self.assets,&self.dimmer.clip,IDENTITY,Colour::default(),renderer.dimensions(),&mut overlay,true,None)?;
         }
-        for clip in [&self.settings.root,&self.dlc.root] {
+        if main_studio {
+            studio::menus::main(&self.assets,renderer.dimensions(),&mut overlay,frame)?;
+        }
+        if settings_studio {
+            studio::menus::settings(&self.assets,renderer.dimensions(),&mut overlay,&self.settings.state)?;
+        }
+        for clip in [(!studio || self.settings.state.stick().is_some()).then_some(&self.settings.root),Some(&self.dlc.root)].into_iter().flatten() {
             flatten_projected(&self.assets,clip,IDENTITY,Colour::default(),renderer.dimensions(),&mut overlay,true,None)?;
         }
         let mut reel_screens=[(Screen::SkateReelGeneral,&self.skate_reel[1].root,&self.skate_reel[1].popup),
@@ -922,7 +933,9 @@ impl MarkerUi {
         // The main menu keeps its original APT placement, including the button bar.
         let mut main_mask=MaskDepth::default();
         main_mask.frontend=true;
-        flatten_masked(&self.assets,&main.letterbox.clip,IDENTITY,Colour::default(),renderer.dimensions(),&mut overlay,true,None,&mut main_mask)?;
+        if !main_studio && !settings_studio {
+            flatten_masked(&self.assets,&main.letterbox.clip,IDENTITY,Colour::default(),renderer.dimensions(),&mut overlay,true,None,&mut main_mask)?;
+        }
         flatten_projected(&self.assets,&self.chyron.root,IDENTITY,Colour::default(),renderer.dimensions(),&mut overlay,true,None)?;
         flatten_projected(&self.assets,&self.extras.credits.root,IDENTITY,Colour::default(),renderer.dimensions(),&mut overlay,true,None)?;
         if let Some(tutorial) = &self.fmv.tutorial {
@@ -1609,7 +1622,11 @@ impl MarkerUi {
     fn sync_dimmer(&mut self) -> RenderResult<()> {
         let map_popup = self.map_facts.snapshot.career.as_ref().is_some_and(|career| career.popup.is_some());
         // Slappy's blog, its articles and covers (61 to 63) and skate.Profile (45) have mbDimmer.
-        let on = self.settings.on_stack() || (self.map_facts.snapshot.visible && !map_popup) || self.change_game.open
+        // Studio provides its own contrast. Avoid the opaque stock wash over
+        // its live camera, but keep it behind the original specialty screens.
+        let dim_settings = self.settings.on_stack() && (!skate2_core::hud_theme::current().menus()
+            || self.settings.state.stick().is_some() || self.settings.state.music_player);
+        let on = dim_settings || (self.map_facts.snapshot.visible && !map_popup) || self.change_game.open
             || self.extras.text_entry() || (self.pause_state.visible && self.pause_state.jacked) || self.slappys.open() || self.hom_annals.open
             || self.skate_profile.open()
             || self.replay_footage.dimming() || self.skate_reel[1].dimming()
@@ -2420,7 +2437,12 @@ impl MarkerUi {
         // StartHub layer2 uses the same FocusLeft matrix as HUD layer5; main.swf's _level0
         // screens draw over it.
         // FrontEndManager::ShowScreen(false) hides the hub's screen during its quit's save.
-        if !self.pause_state.screen_hidden {
+        let studio = skate2_core::hud_theme::current().menus();
+        let modern_settings = studio && self.settings.state.stick().is_none();
+        // Challenge hubs carry objective panels alongside the picker.
+        if studio && self.pause_state.screen_state()!=1 && !self.pause_state.screen_hidden {
+            studio::menus::pause(&self.assets,renderer.dimensions(),&mut batches,&self.pause)?;
+        } else if !self.pause_state.screen_hidden {
             flatten(&self.assets, &self.pause.root, hud_matrix, Colour::default(),
                 renderer.dimensions(), &mut batches)?;
         }
@@ -2467,7 +2489,10 @@ impl MarkerUi {
         if self.settings.state.page == skate2_core::ui::options::Page::Hdr {
             batches.push(calibration_panel(renderer.dimensions()));
         }
-        let mut screens = vec![(Screen::Options, Some(&self.settings.root)), (Screen::MusicPlayer, Some(&self.music_player.root)),
+        if modern_settings {
+            studio::menus::settings(&self.assets,renderer.dimensions(),&mut batches,&self.settings.state)?;
+        }
+        let mut screens = vec![(Screen::Options, (!modern_settings).then_some(&self.settings.root)), (Screen::MusicPlayer, Some(&self.music_player.root)),
             (Screen::SkateProfile, projected_profile.as_ref().or(self.skate_profile.root.as_ref()))];
         screens.sort_by(|(a, _), (b, _)| if self.screens.over(*a, *b) {std::cmp::Ordering::Greater}
             else if self.screens.over(*b, *a) {std::cmp::Ordering::Less} else {std::cmp::Ordering::Equal});
@@ -2477,7 +2502,7 @@ impl MarkerUi {
         }
         flatten(&self.assets, &self.map.letterbox, IDENTITY, Colour::default(),
             renderer.dimensions(), &mut batches)?;
-        if !self.settings.in_front_end() {
+        if !self.settings.in_front_end() && (!modern_settings || self.settings.state.music_player) {
             flatten_projected(&self.assets, &self.settings.letterbox.clip, IDENTITY, Colour::default(),
                 renderer.dimensions(), &mut batches, true, None)?;
         }
