@@ -72,7 +72,7 @@ impl ui::MarkerUi {
                         self.district_sheet,
                         self.minimap_heading,
                         self.studio_radar,
-                        prefs.studio_sidekick(),
+                        prefs.studio_sidekick(), if t%4.<3.8 {(true,t%4.)}else{(false,t%4.-3.8)},
                     )?,
                     s @ (0 | 3) if s == 3 || self.textures.contains_key(ui::overhead::IMAGE) => {
                         let frame = skate2_core::ui::minimap::Frame {
@@ -90,7 +90,7 @@ impl ui::MarkerUi {
                             None,
                             -0.68,
                             self.textures.contains_key(ui::overhead::IMAGE),
-                            prefs.studio_sidekick(),
+                            prefs.studio_sidekick(), if t%4.<3.8 {(true,t%4.)}else{(false,t%4.-3.8)},
                         )?;
                     }
                     1 => compass(
@@ -118,7 +118,12 @@ impl ui::MarkerUi {
                     _ => {}
                 }
             }
-            TrickStyle | TrickAccent | TrickPosition | Windows | WindowWidth | HudScale | Scale | ScreenEdges => {
+            Preset | TrickStyle | TrickAccent | TrickPosition | Windows | WindowWidth | HudScale | Scale | ScreenEdges if prefs.index(TrickStyle)==7 => {
+                target=Some(7);
+                let movie=ui::score_movie::ScoreMovie::preview(a,t)?;
+                gameplay::score(a,size,&mut sample,&movie)?;
+            }
+            Preset | TrickStyle | TrickAccent | TrickPosition | Windows | WindowWidth | HudScale | Scale | ScreenEdges => {
                 target = Some(7);
                 gameplay::trick(
                     a,
@@ -140,9 +145,9 @@ impl ui::MarkerUi {
                     true,
                 )?;
             }
-            PulsePosition | BailScorePosition => {
+            MeatStyle | PulsePosition | BailScorePosition => {
                 let split = gameplay::monitor(a, size, &mut sample, 18630, 0., t)?;
-                if setting == PulsePosition {
+                if setting != BailScorePosition {
                     sample.drain(..split);
                     target = Some(9);
                 } else {
@@ -150,32 +155,32 @@ impl ui::MarkerUi {
                     target = Some(7);
                 }
             }
-            GoalPosition => {
+            ChallengeStyle | GoalPosition => {
                 let mut c = canvas(a, size, &mut sample)?;
-                c.rect(0., 0., 234., 71., paper());
-                c.text("Target", 91., 10., 14., 90., accent());
-                c.rect(12., 32., 210., 1., DIM);
-                c.text("0 / 7,261", 72., 41., 19., 140., WHITE);
+                let style=panels::panel(&mut c,ChallengeStyle,[0.,0.,234.,71.]);
+                panels::heading(&mut c,style,[0.,0.,234.,32.]);
+                c.text("Target",117.-c.measure("Target",14.)*0.5,10.,14.,90.,panels::highlight(style));
+                c.text("0 / 7,261",117.-c.measure("0 / 7,261",19.)*0.5,41.,19.,140.,WHITE);
                 target = Some(9);
             }
-            TimerPosition => {
+            TimerStyle | TimerPosition => {
                 gameplay::timer(&mut canvas(a, size, &mut sample)?, "00:28");
-                target = Some(2);
+                target = Some(if prefs.index(TimerStyle)==0 {2} else {8});
             }
-            HelperPosition | RevertPop if prefs.revert_pop() => {
+            HelperStyle | HelperPosition | RevertPop if setting==HelperStyle || prefs.revert_pop() => {
                 gameplay::pop(a, size, &mut sample, "Revert", t.fract());
                 target = Some(8);
             }
-            ClockFormat | ClockPosition => {
+            ClockStyle | ClockFormat | ClockPosition => {
                 navigation::clock(&mut canvas(a, size, &mut sample)?, 100., 30.);
                 target = Some(3);
             }
-            PhonePosition | Sidekick if prefs.studio_sidekick() || setting == PhonePosition => {
+            PhoneStyle | PhonePosition | Sidekick if prefs.studio_sidekick() || setting != Sidekick => {
                 let split = sidekick(a, size, &mut sample, &self.previous, true, true)?;
                 sample.truncate(split);
                 target = Some(1);
             }
-            BarPosition | SongOrder => {
+            BarStyle | BarPosition | SongOrder => {
                 let track = if prefs.index(SongOrder) == 0 {
                     "Artist - Song"
                 } else {
@@ -216,9 +221,10 @@ impl ui::MarkerUi {
             }
             Symbols => {
                 let mut c = canvas(a, size, &mut sample)?;
-                c.rect(0., 0., 320., 78., paper());
-                for (i, button) in ["A", "B", "X", "Y", "LB", "UP", "DOWN"].iter().enumerate() {
-                    c.prompt(button, 20. + i as f32 * 43., 31., accent());
+                c.rect(0.,0.,326.,134.,paper());
+                for (i,button) in ["A","B","X","Y","BACK","START","LB","RB","LT","RT","LS","RS",
+                    "LEFT","RIGHT","UP","DOWN","L3","R3"].iter().enumerate() {
+                    c.prompt(button,16.+(i%6) as f32*51.,20.+(i/6) as f32*40.,accent());
                 }
             }
             MapIcons => {
@@ -254,7 +260,7 @@ impl ui::MarkerUi {
         let mut c = canvas(&self.assets, size, &mut sample)?;
         if sample_empty(c.out) {
             let label = match setting {
-                EventsPosition => {
+                EventsStyle | EventsPosition => {
                     target = Some(1);
                     "Player joined the session"
                 }
@@ -263,7 +269,9 @@ impl ui::MarkerUi {
                 Backdrop => "Main menu scenery",
                 _ => setting.title(),
             };
-            c.rect(0., 0., 314., 100., paper());
+            if matches!(setting,EventsPosition|EventsStyle) {
+                panels::panel(&mut c,EventsStyle,[0.,0.,314.,100.]);
+            }else{c.rect(0., 0., 314., 100., paper());}
             let example = match setting {
                 Case | Type if prefs.index(Case) == 1 => "Dueling snakes   360",
                 Case | Type => "DUELING SNAKES   360",

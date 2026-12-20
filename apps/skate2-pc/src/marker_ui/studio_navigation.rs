@@ -34,12 +34,12 @@ pub(in crate::marker_ui) fn radar(
     size: (u32, u32),
     out: &mut Vec<Batch>,
     frame: &Frame,
-    icons: &[Icon], layout:Option<ui::overhead::Layout>,heading:f32,atlas_ready:bool,show_clock:bool,
+    icons: &[Icon], layout:Option<ui::overhead::Layout>,heading:f32,atlas_ready:bool,show_clock:bool,phase:(bool,f32),
 ) -> RenderResult<()> {
     let mut c = canvas(a, size, out)?;
     let style=hud_theme::current().index(Setting::MinimapStyle);
     if matches!(style,3|4) {
-        classic_radar::draw(&mut c,frame,icons,layout,heading,atlas_ready,show_clock,style==3);
+        classic_radar::draw(&mut c,frame,icons,layout,heading,atlas_ready,show_clock,style==3,phase);
         return Ok(());
     }
     let [x, y] = [1124., 141.];
@@ -229,8 +229,9 @@ pub(in crate::marker_ui) fn sidekick(
     let x = 32.;
     let y = 16.;
     let width = 246.;
-    c.rect(x, y, width, 50. + rows.len() as f32 * 34., paper());
-    c.rect(x, y, 4., 40., accent());
+    let style=panels::panel(&mut c,Setting::PhoneStyle,[x,y,width,50.+rows.len() as f32*34.]);
+    if style==0 {c.rect(x,y,4.,40.,accent());}
+    else {panels::heading(&mut c,style,[x,y,width,40.]);}
     c.prompt("LB", x + 17., y + 15., accent());
     c.text(
         &if music {"Music".to_string()}else{localized(a, "ID_PHONELIST_TITLE")},
@@ -245,7 +246,7 @@ pub(in crate::marker_ui) fn sidekick(
         let mid = y + 61. + 34. * i as f32;
         let muted = [0.61, 0.68, 0.74, 0.78];
         let color = if *active { accent() } else { muted };
-        if matches!(*button, "LEFT" | "RIGHT" | "UP" | "DOWN") {
+        if matches!(*button, "LEFT" | "RIGHT" | "UP" | "DOWN") && !matches!(hud_theme::current().index(Setting::Symbols),2|5|6) {
             let cx = x + 26.;
             let (key, uv) = ui::studio_pins::direction(*button == "DOWN");
             c.paint([cx - 12., mid - 12., cx + 12., mid + 12.], uv, color, Some(key));
@@ -289,7 +290,8 @@ pub(super) fn clock(c:&mut Canvas<'_>,mid:f32,y:f32) {
     };
     let (h,period)=hud_theme::current().clock_hour(hour);
     let time=period.map_or_else(||format!("{h:02}:{minute:02}"),|suffix|format!("{h}:{minute:02} {suffix}"));
+    panels::face(c,Setting::ClockStyle);
     let w=c.measure(&time,14.);
-    c.rect(mid-w*0.5-9.,y,w+18.,26.,paper());
+    panels::panel(c,Setting::ClockStyle,[mid-w*0.5-9.,y,w+18.,26.]);
     c.text(&time,mid-w*0.5,y+6.,14.,w+1.,WHITE);
 }

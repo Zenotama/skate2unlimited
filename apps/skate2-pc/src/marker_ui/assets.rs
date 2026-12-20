@@ -77,7 +77,9 @@ pub(super) struct Assets {
     /// The Flash name of the first font group entry whose file is not
     /// `debug`: `GetFontByAptName`'s answer to an unknown name.
     pub font_fallback: String,
+    pub radar_motion: [Option<super::classic_motion::Movie>;2],
     pub trick_motion: [Option<super::classic_motion::Movie>;2],
+    pub prompt_bounds: BTreeMap<String,[f32;4]>,
     pub textures: BTreeMap<String, NativeTexture>,
     /// [`Assets::texture`]'s answers by the suffix as asked; adding a texture clears them.
     texture_suffixes: std::sync::Mutex<std::collections::HashMap<String, SuffixMatch>>,
@@ -989,7 +991,8 @@ impl Assets {
             }
             Ok((fonts, fallback.ok_or("font group has no Apt font")?))
         })?;
-        let trick_motion=studio_imports::load(root, &mut fonts, &mut texture_map);
+        let mut radar_motion = [None,None];
+        let trick_motion=studio_imports::load(root, &mut fonts, &mut texture_map, &mut radar_motion);
         let lang = "data\\fe\\languages\\english\\LANGUAGE_English";
         let histogram =
             Histogram::parse(&mounts.read_path(&format!("{lang}_HISTOGRAM_skate2ng.BIN"))?)?;
@@ -1051,7 +1054,9 @@ impl Assets {
             credits_source: mounts.read_path("data\\credits\\credits.txt")?.into_iter().map(char::from).collect(),
             fonts,
             font_fallback,
+            radar_motion,
             trick_motion,
+            prompt_bounds: studio_imports::prompt_bounds(&texture_map),
             textures: texture_map,
             texture_suffixes: std::sync::Mutex::default(),
             strings,

@@ -88,43 +88,57 @@ impl Canvas<'_> {
         }
         width.min(max)
     }
+    fn game_prompt(&mut self,game:usize,button:&str,bx:f32,base:f32,fill:Color)->bool {
+        let (id,num)=match button {
+            "A"=>("a",174),"B"=>("b",171),"X"=>("x",168),"Y"=>("y",165),
+            "START"=>("start",133),"BACK"=>("back",80),
+            "RB"=>("r_bumper",127),"LB"=>("l_bumper",119),
+            "RT"=>("r_trigger",115),"LT"=>("l_trigger",123),
+            "RS"=>("stick_right",14),"LS"=>("stick_left",31),
+            "L3"=>("l3_click",31),"R3"=>("r3_click",14),
+            "UP"=>("dpad_up",102),"DOWN"=>("dpad_down",86),
+            "LEFT"=>("dpad_left",92),"RIGHT"=>("dpad_right",97),"DPAD"=>("dpad",87),
+            "UPDOWN"=>("dpad_updown",87),"LEFTRIGHT"=>("dpad_arrows",87),
+            _=>return false,
+        };
+        let key=match game {
+            5=>format!("s1-pad-{num}"),6=>format!("s3-pad-button_{id}"),
+            _=>format!("button_{id}.texture"),
+        };
+        let Ok(t)=self.assets.texture(&key) else{return false};
+        let Some(&[l,top,r,b])=self.assets.prompt_bounds.get(&t.name) else{return false};
+        let name=t.name.clone();
+        let uv=[l/t.width as f32,top/t.height as f32,r/t.width as f32,b/t.height as f32];
+        let wide=matches!(button,"LB"|"RB"|"LT"|"RT"|"LEFTRIGHT");
+        let mut center=bx+match button {"START"=>20.,_ if wide=>15.,_=>9.};
+        let mut cy=base+6.;
+        let pad=game==5 && matches!(button,"LEFT"|"RIGHT"|"UP"|"DOWN");
+        if pad {
+            // button_item shapes 88/93/98/103 combine the cross and arrow.
+            let (dx,dy)=match button {"UP"=>(0.,-1.),"DOWN"=>(0.,1.),"LEFT"=>(-1.,0.),_=>(1.,0.)};
+            self.image("s1-pad-87",center-10.-dx*2.,cy-10.-dy*2.,20.,20.);
+            center+=8.*dx;
+            cy+=8.*dy;
+        }
+        let max_w=if wide {31.}else{21.};
+        let scale=if pad {8./(r-l).max(b-top)}else{(20./(b-top)).min(max_w/(r-l))};
+        let (w,h)=(scale*(r-l),scale*(b-top));
+        self.paint([center-w*0.5,cy-h*0.5,center+w*0.5,cy+h*0.5],uv,
+            [1.,1.,1.,fill[3]],Some(&name));
+        if game==5 && matches!(button,"LS"|"RS"|"L3"|"R3") {
+            self.text(button,center-self.measure(button,8.).min(17.)*0.5,cy-4.,8.,17.,WHITE);
+        }
+        if game==5 && wide && button!="LEFTRIGHT" {
+            let size=8.;
+            self.text(button,center-self.measure(button,size).min(w-2.)*0.5,cy-4.,size,w-2.,DARK);
+        }
+        true
+    }
     fn prompt(&mut self,button:&str,bx:f32,base:f32,fill:Color) {
         use skate2_core::hud_theme::{current, Setting};
         let symbols=current().index(Setting::Symbols);
-        let button_id=match button {
-            "RB"=>"R_Bumper","LB"=>"L_Bumper","RT"=>"R_Trigger","LT"=>"L_Trigger",
-            _=>button,
-        };
-        let imported=match symbols {
-            5=>match button {
-                "A"=>Some("s1-pad-174".to_string()), "B"=>Some("s1-pad-171".into()),
-                "X"=>Some("s1-pad-168".into()), "Y"=>Some("s1-pad-165".into()),
-                "START"=>Some("s1-pad-133".into()), _=>None,
-            },
-            6=>Some(format!("s3-pad-button_{}",button_id.to_ascii_lowercase())),
-            _=>None,
-        };
-        if matches!(symbols,2|5|6) {
-            let key=imported.filter(|k|self.assets.textures.contains_key(k))
-                .unwrap_or_else(||format!("button_{button_id}.Texture"));
-            if self.assets.texture(&key).is_ok(){
-                let (center,w,h)=match button {
-                    "RB"|"LB"=>(15.,40.,22.),
-                    "START"=>(18.,44.,44.),
-                    _=>(9.,34.,34.),
-                };
-                // The Skate 3 prompt atlas has a wider transparent margin.
-                let (w,h,cy) = if key.starts_with("s3-pad-") {
-                    match button {
-                        "RB" | "LB" => (56.,36.,10.),
-                        "START" => (48.,48.,11.),
-                        _ => (46.,46.,10.),
-                    }
-                } else { (w,h,6.) };
-                self.image(&key,bx+center-w*0.5,base+cy-h*0.5,w,h);
-                return;
-            }
-        }
+        let button=match button {"Start"=>"START","Back"=>"BACK",_=>button};
+        if matches!(symbols,2|5|6) && self.game_prompt(symbols,button,bx,base,fill) {return;}
         let w=match button { "START" => 40., _ if button.len()>1 => 30., _ => 18. };
         let ink=match symbols {
             0|3=>{
@@ -300,16 +314,8 @@ pub(super) fn draw(
                 &row.title
             };
             if adjusting {
-                if let Some(button) = [
-                    "button_stick_right.texture",
-                    "button_stick_left.texture",
-                    "button_l_bumper.texture",
-                    "button_r_bumper.texture",
-                    "button_y.texture",
-                ]
-                .get(k)
-                {
-                    c.image(button, 54., y + 1., 34., 34.);
+                if let Some(button)=["RS","LS","LB","RB","Y"].get(k) {
+                    c.prompt(button,54.,y+12.,WHITE);
                 }
                 c.text(name, 102., y + 11., 15., 285., WHITE);
                 continue;

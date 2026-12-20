@@ -3635,6 +3635,15 @@ fn flatten_masked(
                 continue;
             }
         }
+        // The native trick timer parks unused wedges beyond the stage. Moving
+        // its whole display list to a Studio dock would bring them back on screen.
+        if clip.asset==2 && clip.character==56 && (7..=17).contains(&depth)
+            && (child.entry.matrix.tx < -100. || child.entry.matrix.ty > 180.)
+            && skate2_core::hud_theme::current().menus()
+        {
+            index+=1;
+            continue;
+        }
         let mut m = concatenate(m, child.entry.matrix);
         let shift = if flat { letterbox_edge_shift(clip, depth, size) } else { 0. };
         m.ty += shift;

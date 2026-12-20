@@ -72,6 +72,7 @@ impl Trick<'_> {
                 c.assets, value,
             )?)?)
         };
+        // labelText uses GetFormattedCurrentSequenceScore, including on landing.
         let points = score(self.points)?;
         let movie = motion(c.assets, if film { 5 } else { 6 });
         let total = score(if movie.is_some() && !self.has_line {
@@ -201,7 +202,7 @@ impl Trick<'_> {
         if alpha <= 0. {
             return;
         }
-        // mcLinebar, 249px sliding mask, three independently lit badges.
+        // mcLinebar, 249px sliding mask, one active multiplier badge.
         let mult = self.multiplier;
         let (fill, length) = if mult >= 3. {
             ("s1-trick-32", 249.)
@@ -212,7 +213,7 @@ impl Trick<'_> {
         } else {
             ("s1-trick-26", 128.)
         };
-        let remaining = length * self.left;
+        let remaining = (249. * self.left).min(length);
         let mut color = if custom { self.ink } else { WHITE };
         color[3] = alpha;
         let frame = art(c, "s1-trick-19", [103., 586.5, 256., 64.], alpha);
@@ -245,7 +246,7 @@ impl Trick<'_> {
             (2., "s1-trick-51", [228., 585.5, 64., 64.]),
             (3., "s1-trick-47", [266., 551.5, 128., 128.]),
         ] {
-            let on = mult >= level;
+            let on = mult == level;
             if (on && !art(c, key, rect, alpha)) || (!on && !frame) {
                 label(
                     c,

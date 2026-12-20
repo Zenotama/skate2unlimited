@@ -639,3 +639,76 @@ run switched themes and showed the filmstrip, timer, multiplier change,
 history fade and Clean layers. The Skate 1 Switch label sits close to the
 first history line in the three-name preview. A separate probe disabled
 both motion slots and repeated the 108 layout cases on the fallback path.
+
+## Studio game presets and module skins
+
+The PC addition **HUD Preset** sits below Minimap Style in Theme Settings.
+Skate 1, Skate 2, Skate 3 and Studio write individual preferences for the
+trick display, accent, map, icons, font, sound bank, Sidekick, objectives
+and standings, timer, phone, Hall of Meat, session bar, clock, events and
+helper. The UI derives Custom when these choices no longer match a preset.
+Existing per-module settings, visibility, anchor overrides and scale still
+work. The clock and phone skins use the Studio Sidekick path. Choosing one
+of those skins enables that path. The Skate 2 preset selects the original
+button, map, pin and sound choices and the Clean Helvetica Presto face.
+
+### Mounted data and bindings
+
+The optional local sources are the same as for the two trick movies.
+No new archives or loose textures are distributed. The existing Timeline
+reads the APT and CONST display lists, and GEO supplies triangle positions
+and UV transforms. The PC implementation selects named tracks itself.
+
+* Skate 1 uses `hud/hud_minimap` at 16 ms per frame. The intro and outro
+  spans have 9 and 10 frames. Depth 9 fades the map, depth 11 moves and
+  fades the district name, and depth 1 carries symbol 10. Its smag, thrash
+  and both states contain the magazine indicators. Skate 2 supplies visible
+  magazine pins and their pinch-point flags as a proxy for GetHUDFilmState.
+  Symbols 4 and 9 pulse for 40 frames, reaching 1.5 times their hold size.
+* Skate 3 uses `hud2/hudminimap` at 16 ms per frame. The hudintro and
+  hudoutro spans have 10 and 9 frames. Background 2, compass 10 and glass
+  7 use the original geometry. Depths 1, 6, 11 and 13 control opacity.
+  Heading, player position, available challenges and pins remain live.
+* In Skate 1 trickdisplay, UpdateMultiplier hides inactive badges.
+  Only one of 61, 55 or 50 plays on. The score field uses the movie's
+  four sequence colours. The mask approaches its target by one fifth of
+  the difference per 60 Hz update, with tier floors at 27, 50 and 75
+  percent. The x3 bar repeats after its lead-in. This maps Skate 2's
+  line meter onto the filmstrip, without a separate Skate 1 momentum meter.
+* Skate 3 trickdisplay2 keeps the authored x1, x1.5, x2 and x3 spans of
+  fill 41, top 48, glow 66 and background 77. UpdateLineDisplay converts
+  remaining seconds to frames at 60 Hz, subtracts 30 and clamps at 500.
+* Skate 2 trick style renders the live ScoreMovie inside the Studio dock.
+  Timer symbol 56 places unused pieces outside the original viewport.
+  Those placements are excluded before repositioning the meter. Preview
+  playback uses a separate movie so it cannot change live scores or audio.
+* The button crop measures alpha in the decoded DXT5 base level. The
+  normal Studio slots now fit the visible art. Skate 1 button_item uses
+  numbered shapes, including a D-pad base and separate directional art.
+  Skate 2 and 3 use named Xbox button textures.
+* The split panels adapt the original fonts and local artwork to the live
+  Studio data and anchors. These include Skate 1's inkbottomright,
+  leaderboard, timerhud and medicalbill, and Skate 3's leaderboardhud,
+  hudobjective2, hudphonelist and homscoring. The six Skate 3 SKATE
+  lettering states use frames from the mounted atlas. Non-Studio timer
+  styles default to bottom center, corresponding to the source timer
+  symbols at stage y 633. The PC session bar and helper have no console
+  equivalent. Styling them here leaves their logic unchanged.
+
+### Validation
+
+Two preference tests covered cycling, persistence, mixed state and
+preservation of scale and placement. Local data checks loaded both radar
+and trick movies. A renderer probe covered 108 trick combinations with
+exclusive badge assertions and 496 radar samples across four headings,
+including exit fades and both magazine pulses. Console timing, exact pixel
+matching and every challenge type remain unverified.
+
+Seven Windows release runs with scratch saves exited successfully. The
+1920x1080 captures covered three gameplay HUDs, two Theme Settings runs
+and two Spot Battles. Preview checks included the three 18-button sets,
+the transition to Custom, x2 and x3, and the native meter without its
+offstage pieces. Both Spot Battles showed a separate countdown below the
+skater and aligned score and standings at bottom right. These checks
+cover the start of play, not a full match. Confidence is high for the
+sampled movie tracks and medium for the PC bindings and panel adaptations.

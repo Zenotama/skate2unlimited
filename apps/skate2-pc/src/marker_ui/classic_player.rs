@@ -182,21 +182,29 @@ impl Player<'_> {
             }
             (true, 43) => {
                 if tier == 3 {
-                    looping("3", t.tier)
+                    let frames = track.span("3")?;
+                    // The last action jumps back to frame 32 (two lead-in frames).
+                    let i = frame(t.tier);
+                    let pos = if i < frames.len() || frames.len() <= 2 {
+                        i
+                    } else {
+                        2 + (i - 2) % (frames.len() - 2)
+                    };
+                    frames.get(pos).map(Vec::as_slice)
                 } else {
                     at(["1", "1.5", "2"][tier], 0.)
                 }
             }
+            (true, 60) => at("dot", 0.),
             (true, 50 | 55 | 61) => {
                 let threshold = match id {
                     50 => 3.,
                     55 => 2.,
                     _ => 1.5,
                 };
-                if h.multiplier >= threshold {
-                    at("on", if t.prior >= threshold { t.line } else { t.tier })
-                } else if t.prior >= threshold {
-                    once("off", t.tier)
+                // UpdateMultiplier explicitly hides both inactive clips.
+                if h.multiplier == threshold {
+                    at("on", t.tier)
                 } else {
                     None
                 }
@@ -429,6 +437,18 @@ impl Player<'_> {
         let sx = sy * f.scale[0] / f.scale[1] * crate::marker_ui::studio::type_width();
         let units: Vec<_> = text.encode_utf16().collect();
         let origin = [x, y - (g.y_offset + f.metrics.ascent) * sy];
+        // The original script replaces the score field colour at each tier.
+        let base = if self.film && id == 76 && !self.custom {
+            0xff00_0000
+                | match self.h.multiplier {
+                    1.5 => 14314497,
+                    2. => 14331392,
+                    3. => 10267444,
+                    _ => 13684409,
+                }
+        } else {
+            base
+        };
         let colour = p.colour.apply(ui::rgba(base).map(|v| v as f32 / 255.));
         let mut layer = |font: &ui::assets::Font, tint: Color| {
             let mut vertices = Vec::new();

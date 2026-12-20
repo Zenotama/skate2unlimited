@@ -147,14 +147,22 @@ pub(super) fn load(
     root: &Path,
     fonts: &mut BTreeMap<String, Font>,
     images: &mut Images,
+    radar_motion: &mut [Option<crate::marker_ui::classic_motion::Movie>;2],
 ) -> [Option<crate::marker_ui::classic_motion::Movie>; 2] {
     use crate::marker_ui::classic_motion::Movie;
     let mut motion = [None, None];
     use crate::studio_donors::archive;
     let before = images.len();
     if let Some(b) = archive(root, 1, "data/fe/screens.big") {
+        radar_motion[0] = Movie::load(&b, r"hud\hud_minimap", true);
         motion[0] = Movie::load(&b, r"hudcomponents\trickdisplay", true);
         for (key, file) in [
+            ("s1-event", r"screens\hud\hud_online_eventlog"),
+            ("s1-corner", r"screens\hudcomponents\inkbottomright"),
+            ("s1-time", r"screens\hudcomponents\timerhud"),
+            ("s1-goal", r"screens\hudcomponents\objectivehud"),
+            ("s1-board", r"screens\hudcomponents\leaderboard"),
+            ("s1-hom", r"screens\hudcomponents\medicalbill"),
             ("s1-pad", r"controls\button_item"),
             ("s1-trick", r"screens\hudcomponents\trickdisplay"),
             ("s1-radar", r"screens\hud\hud_minimap"),
@@ -202,10 +210,16 @@ pub(super) fn load(
         }
     }
     if let Some(b) = archive(root, 3, "data/big/fedynamic.big") {
+        radar_motion[1] = Movie::load(&b, r"hud2\hudminimap", false);
         motion[1] = Movie::load(&b, r"hud2\trickdisplay2", false);
         for (key, file) in [
             ("s3-pad", r"images\buttons\xbox360\buttons"),
             ("s3-trick", r"screens\hud2\trickdisplay2"),
+            ("s3-board", r"screens\hud2\leaderboardhud"),
+            ("s3-event", r"screens\hud2\hud_online_eventlog2"),
+            ("s3-goal", r"screens\hud2\hudobjective2"),
+            ("s3-phone", r"screens\hud2\hudphonelist"),
+            ("s3-hom", r"screens\hud2\homscoring"),
             ("s3-radar", r"screens\hud2\hudminimap"),
         ] {
             import(&b, &format!(r"data\fe\source\{file}.rx2"), key, images);
@@ -227,5 +241,24 @@ pub(super) fn load(
         motion[0].is_some(),
         motion[1].is_some()
     );
+    eprintln!("Studio radar timelines: Skate 1={} Skate 3={}",radar_motion[0].is_some(),radar_motion[1].is_some());
     motion
+}
+
+// The Xbox atlases have different amounts of asymmetric transparent padding.
+// Measure the visible glyph once, while the compressed texture is on the CPU.
+pub(super) fn prompt_bounds(images:&Images)->BTreeMap<String,[f32;4]> {
+    images.iter().filter_map(|(key,t)|{
+        let name=key.rsplit(['/', '\\']).next()?;
+        if !(name.starts_with("button_") || name.starts_with("s1-pad-") || name.starts_with("s3-pad-"))
+            || !matches!(t.pixel_format,PIXEL_FORMAT_DXT5|PIXEL_FORMAT_LIN_DXT5) {return None;}
+        let rgba=crate::gpu_renderer::texture_bc::expand(t.linear_levels.first()?,true).ok()?;
+        let w=t.width as usize;
+        let (mut l, mut r, mut top, mut b)=(w,0,t.height as usize,0);
+        for (i,v) in rgba.chunks_exact(4).enumerate() {
+            if v[3] < 50 {continue;}
+            l=l.min(i%w); r=r.max(i%w+1); top=top.min(i/w); b=b.max(i/w+1);
+        }
+        (r>l && b>top).then(||(t.name.clone(),[l as f32,top as f32,r as f32,b as f32]))
+    }).collect()
 }

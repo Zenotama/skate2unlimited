@@ -96,7 +96,7 @@ impl Dock {
             (self.history, TrickPosition, 7),
             (self.board, GoalPosition, 9),
             (self.objectives, GoalPosition, 9),
-            (self.timer, TimerPosition, 2),
+            (self.timer, TimerPosition, if prefs.index(TimerStyle)==0 {2} else {8}),
             (self.events, EventsPosition, 1),
         ] {
             if range.is_empty() {
@@ -129,7 +129,8 @@ fn snap(batches: &mut [Batch], horizontal: f32, vertical: f32, inset: f32) -> f3
 pub(super) fn bounds(batches: &[Batch]) -> &[Batch] {
     use skate2_core::hud_theme::{current,Setting};
     if batches.first().is_some_and(|b| b.texture.is_none() && b.vertices.len()==6
-        && b.vertices.iter().all(|v|v[9]==0.)) && matches!(current().index(Setting::TrickStyle),5|6) {
+        && b.vertices.iter().all(|v|v[9]==0.)) && (matches!(current().index(Setting::TrickStyle),5..=7)
+            || matches!(current().index(Setting::MinimapStyle),3|4)) {
         &batches[..1]
     }else{batches}
 }

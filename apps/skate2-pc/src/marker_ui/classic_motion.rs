@@ -1,4 +1,4 @@
-//! Optional local trick movies. Compile only placement data, never execute
+//! Optional local trick and radar movies. Compile only placement data, never execute
 //! imported bytecode. Unsupported symbol tables keep the standalone layout.
 use skate2_core::ui::{
     apt_timeline::Timeline,
@@ -81,6 +81,32 @@ impl Movie {
             }
             tracks.push(track);
         }
+        if path.ends_with("minimap") {
+            let (intro, outro) = if film {
+                ("intro", "outro")
+            } else {
+                ("hudintro", "hudoutro")
+            };
+            let root = tracks.first()?;
+            for label in [intro, outro] {
+                let frames = root.span(label)?;
+                if frames.is_empty()
+                    || !frames
+                        .iter()
+                        .all(|entries| entries.iter().any(|e| e.depth == if film { 9 } else { 11 }))
+                {
+                    return None;
+                }
+            }
+            return Some(Self {
+                geometry,
+                tracks,
+                colours,
+                fps: 1000. / a.milliseconds_per_frame as f32,
+                score_seconds: 0.,
+                exit_seconds: 0.,
+            });
+        }
         let required: &[(usize, &str)] = if film {
             &[
                 (0, "bail"),
@@ -143,7 +169,7 @@ pub(super) struct Clock {
     pub set: Option<f32>,
     pub exit: Option<f32>,
     pub bail: bool,
-    pub prior: f32,
+    pub film_fill: f32,
     pub last_total: u32,
     pub closing_score: bool,
     scoring: bool,
@@ -185,6 +211,19 @@ impl Clock {
             }
         }
         let line = b.line_score > 0 || b.line_seconds > 0.;
+        // mcBarmask eases one fifth of the remaining distance per update.
+        let target = if line {
+            let floor = match b.multiplier {
+                3. => 0.75,
+                2. => 0.5,
+                1.5 => 0.27,
+                _ => 0.,
+            };
+            (b.line_points as f32 / b.line_max_points.max(1) as f32).clamp(floor, 1.)
+        } else {
+            0.
+        };
+        self.film_fill += (target - self.film_fill) * (1. - 0.8_f32.powf(dt * 60.));
         if line != self.with_line {
             self.with_line = line;
             self.line = 0.;
@@ -193,7 +232,6 @@ impl Clock {
             self.last_total = b.line_score as u32;
         }
         if self.multiplier != b.multiplier {
-            self.prior = self.multiplier;
             self.multiplier = b.multiplier;
             self.tier = 0.;
         }
@@ -236,6 +274,7 @@ impl Clock {
     pub fn preview(t: f32) -> Self {
         let phase = t % 6.;
         Self {
+            film_fill: (1. - phase % 2. / 2.).max([0.27, 0.5, 0.75][(phase / 2.) as usize]),
             group: phase,
             line: phase,
             stance: phase,
@@ -267,6 +306,27 @@ mod tests {
         assert_eq!(t.span("start").unwrap().len(), 5);
         assert_eq!(t.span("exit").unwrap().len(), 4);
         assert!(t.span("absent").is_none());
+    }
+    #[test]
+    fn film_mask_eases_to_the_active_tier_floor() {
+        let f = PhysicsFrame {
+            simulation_rate: 1. / 60.,
+            ..Default::default()
+        };
+        let mut b = TricksBackend::default();
+        b.line_score = 400;
+        b.line_max_points = 400;
+        b.line_points = 10;
+        for (mult, target) in [(1.5, 0.27), (2., 0.5), (3., 0.75)] {
+            let mut t = Clock::default();
+            b.multiplier = mult;
+            t.tick(&f, &b, 1.);
+            assert!((t.film_fill - target / 5.).abs() < 0.0001);
+            for _ in 0..60 {
+                t.tick(&f, &b, 1.);
+            }
+            assert!((t.film_fill - target).abs() < 0.0001);
+        }
     }
     #[test]
     fn new_score_and_multiplier_keep_the_line_running() {

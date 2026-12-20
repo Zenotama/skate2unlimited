@@ -206,6 +206,22 @@ impl ScoreMovie {
         }
         self.callbacks(assets)
     }
+    // Isolate preview callbacks, sounds and playback from the gameplay movie.
+    pub(super) fn preview(assets:&Assets, t:f32) -> RenderResult<Self> {
+        let mut movie=Self::new(assets)?;
+        movie.force_show=true;
+        movie.root.visible=true;
+        movie.backend.multiplier=[1.5,2.,3.][((t%6.)/2.) as usize];
+        movie.backend.line_score=1424;
+        movie.backend.line_seconds=6.;
+        movie.backend.sequence_score=200;
+        movie.refresh_name(assets,"ID_TRICK_AIR")?;
+        movie.update_line(assets)?;
+        movie.update_multiplier(assets)?;
+        movie.update_score(assets)?;
+        for _ in 0..12+((t%2.)*30.) as usize { movie.tick(assets)?; }
+        Ok(movie)
+    }
     fn update_multiplier(&mut self, assets: &Assets) -> RenderResult<()> {
         if !self.force_show { return Ok(()); }
         let (label, sound) = match self.backend.multiplier {

@@ -8,6 +8,17 @@ pub(in crate::marker_ui) fn score(
     out: &mut Vec<Batch>,
     movie: &ui::score_movie::ScoreMovie,
 ) -> RenderResult<()> {
+    if hud_theme::current().index(Setting::TrickStyle)==7 {
+        let first=out.len();
+        ui::flatten_hud(a, &movie.root, ui::IDENTITY, ui::Colour::default(),size,out)?;
+        if out[first..].iter().any(|b|b.vertices.iter().any(|v|v[9]>0.)) {
+            // Keep the authored left-camera tilt and a stable pivot across name
+            // lengths, stance switches and the native ink/glow animations.
+            out.insert(first,Batch {texture:None,wrapped:false,vertices:ui::quad(
+                ui::IDENTITY,[96.,365.,500.,680.],[0.,0.,1.,1.],[0.;4],size,false)});
+        } else {out.truncate(first);}
+        return Ok(());
+    }
     let Some((data, switch, fakie, trick, age, fade, points)) = movie.studio(
         super::classic::motion(a, hud_theme::current().index(Setting::TrickStyle))
     ) else {
@@ -27,7 +38,10 @@ pub(in crate::marker_ui) fn score(
         points,
         data.multiplier,
         data.line_score as u32,
-        if data.line_max_points > 0 {
+        if hud_theme::current().index(Setting::TrickStyle)==6 {
+            // trickdisplay2.UpdateLineDisplay seeks on a 500-frame timebase.
+            ((data.line_seconds*60.).floor()-30.).clamp(0.,500.)/500.
+        } else if data.line_max_points > 0 {
             data.line_points as f32 / data.line_max_points as f32
         } else {
             data.line_seconds / 5.
@@ -83,7 +97,7 @@ pub(super) fn trick(
     if matches!(style,5|6) {
         let hud = super::classic::Trick {
             stance, trick, previous, motion, age, fade, points, multiplier, total,
-            left:left.clamp(0.,1.),has_line,ink,
+            left:if style==5 {motion.film_fill} else {left.clamp(0.,1.)},has_line,ink,
         };
         return hud.draw(&mut c,style==5);
     }
@@ -315,6 +329,8 @@ pub(in crate::marker_ui) fn captions(
     }
     let mut c = canvas(a, size, out)?;
     let prefs = hud_theme::current();
+    let setting=if matches!(anchor,Anchor::Events){Setting::EventsStyle}else{Setting::ChallengeStyle};
+    let style=panels::face(&mut c,setting);
     let max_width = if paired { standings_width() } else { prefs.window(392., 256., 330., 392.) } - 34.;
     let mut lines = Vec::new();
     let mut last = String::new();
@@ -350,11 +366,8 @@ pub(in crate::marker_ui) fn captions(
         Anchor::Timer => unreachable!(),
         Anchor::Objectives { .. } => (1252. - w, 692. - h),
     };
-    c.rect(x, y, w, h, paper());
-    if lines.len() > 1 {
-        c.rect(x, y, w, 31., [0., 0., 0., 0.32]);
-        c.rect(x + 10., y + 31., w - 20., 1., [0.8, 0.88, 1., 0.28]);
-    }
+    panels::panel(&mut c,setting,[x,y,w,h]);
+    if lines.len()>1 {panels::heading(&mut c,style,[x,y,w,31.]);}
     for (i, row) in lines.iter().take(16).enumerate() {
         c.text(
             row,
@@ -369,7 +382,7 @@ pub(in crate::marker_ui) fn captions(
                 else { 41. + (i - 1) as f32 * 22. },
             16.,
             w - 30.,
-            if i == 0 { accent() } else { WHITE },
+            if i == 0 { panels::highlight(style) } else { WHITE },
         );
     }
     Ok(())
@@ -385,9 +398,10 @@ pub(in crate::marker_ui) fn pop(
     let Ok(mut c) = canvas(a, size, out) else {
         return;
     };
+    panels::face(&mut c,Setting::HelperStyle);
     let text = c.measure(label, 16.);
     let w = (text + 42.).max(164.);
-    c.rect(640. - w * 0.5, 598., w, 44., paper());
+    panels::panel(&mut c,Setting::HelperStyle,[640.-w*0.5,598.,w,44.]);
     c.text(label, 640. - text * 0.5, 610., 16., w, WHITE);
     c.rect(640. - w * 0.5, 639., w, 3., PANEL);
     c.rect(
@@ -413,9 +427,10 @@ pub(in crate::marker_ui) fn monitor(
     t: f32,
 ) -> RenderResult<usize> {
     let mut c = canvas(a, size, out)?;
+    panels::face(&mut c,Setting::MeatStyle);
     let value = score.to_string();
     let width = hud_theme::current().window(c.measure(&value, 25.) + 32., 106., 164., 220.);
-    c.rect(28., 636., width, 56., paper());
+    let style=panels::panel(&mut c,Setting::MeatStyle,[28.,636.,width,56.]);
     c.text(
         &value,
         28. + (width - c.measure(&value, 25.).min(width - 10.)) / 2.,
@@ -426,12 +441,14 @@ pub(in crate::marker_ui) fn monitor(
     );
     let split = c.out.len();
     let (x, y) = (982., 636.);
-    c.rect(x, y, 270., 56., [0.013, 0.018, 0.025, paper()[3]]);
+    if style==0 {c.rect(x, y, 270., 56., [0.013, 0.018, 0.025, paper()[3]]);}
+    else {panels::panel(&mut c,Setting::MeatStyle,[x,y,270.,56.]);}
     let mut prev = 0.;
     for i in 0..242 {
         let f = (flat * 1.6 - (241 - i) as f32 / 241. * 0.6).clamp(0., 1.);
         let f = f * f * (3. - 2. * f);
-        let ink = [0.51 + 0.42 * f, 0.88 - 0.70 * f, 0.79 - 0.57 * f, 1.];
+        let base=if style==0 {[0.51,0.88,0.79,1.]}else{panels::highlight(style)};
+        let ink=std::array::from_fn(|k|base[k]*(1.-f)+[0.93,0.18,0.22,1.][k]*f);
         let value = pulse((i as f32 / 89. + t * 1.3).fract()) * (1. - f);
         c.rect(
             x + 14. + i as f32,
@@ -446,6 +463,7 @@ pub(in crate::marker_ui) fn monitor(
 }
 
 pub(super) fn timer(c: &mut Canvas<'_>, time: &str) {
+    if panels::timer(c,time) {return;}
     let w = 148.;
     c.rect(566., 40., w, 46., paper());
     c.rect(566., 84., w, 2., accent());
@@ -477,27 +495,42 @@ pub(in crate::marker_ui) fn board(
     let w = standings_width();
     let x = 1240. - w;
     let y = 680. - 40. - rows.len() as f32 * 34.;
-    c.rect(x, y, w, 38., paper());
+    let style=panels::panel(&mut c,Setting::ChallengeStyle,[x,y,w,38.]);
     c.text(
         &movie.studio_title,
         x + 14.,
         y + 11.,
         16.,
         w - 28.,
-        accent(),
+        panels::highlight(style),
     );
     for (i, row) in rows.iter().enumerate() {
         let top = y + 40. + 34. * i as f32;
         let focus = row.active || row.highlight;
         let fg = if focus { DARK } else { WHITE };
-        c.rect(x, top, w, 32., if focus { accent() } else { paper() });
+        if focus {
+            if style==1 && a.textures.contains_key("s1-board-131") {
+                c.image("s1-board-131",x,top,w,32.);
+            }else{
+                c.rect(x,top,w,32.,panels::highlight(style));
+            }
+        }else{
+            panels::panel(&mut c,Setting::ChallengeStyle,[x,top,w,32.]);
+        }
         if row.letters.is_none() {
             c.text(&row.rank.to_string(), x + 10., top + 9., 14., 26., fg);
         } else if row.active {
-            c.text(">", x + 9., top + 7., 17., 19., fg);
+            if style==3 && a.textures.contains_key("s3-board-128") {
+                c.image("s3-board-128",x+2.,top+1.,30.,30.);
+            }else{c.text(">", x + 9., top + 7., 17., 19., fg);}
         }
         c.text(&row.name, x + 34., top + 9., 14., w - 166., fg);
         if let Some(n) = row.letters {
+            let key=format!("s3-board-{}",[140,143,146,148,150,152][n.min(5)]);
+            if style==3 && a.textures.contains_key(&key) {
+                c.image(&key,x+w-99.,top-6.,88.,44.);
+                continue;
+            }
             for (idx, letter) in ["S", "K", "A", "T", "E"].iter().enumerate() {
                 let lx = x + w - 123. + 23. * idx as f32;
                 c.rect(lx, top + 4., 21., 24., if idx < n { WHITE } else { DARK });
@@ -572,7 +605,7 @@ pub(in crate::marker_ui) fn history(
         let attempt = label(&["mcTrick_copy", "mcTrick", "labeltext"]);
         let h = 39. + 26. * (usize::from(target.is_some()) + usize::from(attempt.is_some())) as f32;
         y -= h;
-        c.rect(30., y, w, h, paper());
+        panels::panel(&mut c,Setting::ChallengeStyle,[30.,y,w,h]);
         c.text(&title, 44., y + 10., 16., w - 28., accent());
         let mut line = y + 36.;
         for (tag, text) in [("SET", target), ("TRY", attempt)] {
@@ -599,7 +632,7 @@ pub(in crate::marker_ui) fn history(
     if !tricks.is_empty() {
         let count = tricks.len().min(10);
         y -= 36. + count as f32 * 25.;
-        c.rect(30., y, w, 33., paper());
+        panels::panel(&mut c,Setting::ChallengeStyle,[30.,y,w,33.]);
         let mut heading = Vec::new();
         if let Some(panel) = visible_child(root, &["mcABD", "mPositionHolder"]) {
             collect(panel, &mut heading);
@@ -611,7 +644,7 @@ pub(in crate::marker_ui) fn history(
         c.text(heading, 44., y + 9., 14., w - 26., accent());
         for (i, row) in tricks.iter().take(count).enumerate() {
             let top = y + 35. + 25. * i as f32;
-            c.rect(30., top, w, 24., paper());
+            panels::panel(&mut c,Setting::ChallengeStyle,[30.,top,w,24.]);
             c.text(row, 44., top + 5., 14., w - 26., WHITE);
         }
     }

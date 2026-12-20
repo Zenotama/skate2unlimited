@@ -3,6 +3,109 @@ use super::navigation::{clock, marker, other};
 use super::*;
 use skate2_core::ui::minimap::{Frame, Icon};
 
+use skate2_core::ui::apt_timeline::concatenate;
+use ui::classic_motion::{Entry, Movie};
+
+// Transform the original indexed triangles, including mirrored UVs. Custom
+// controls (live world sheet and pins) are composited between these layers.
+fn geometry(
+    c: &mut Canvas<'_>,
+    movie: &Movie,
+    game: u8,
+    id: i32,
+    matrix: skate2_formats::apt::Matrix,
+    tint: Color,
+) -> bool {
+    let Some(shape) = movie.geometry.shape(id) else {
+        return false;
+    };
+    let first = c.out.len();
+    for element in &shape.elements {
+        let key = format!("s{game}-radar-{}", element.texture_id);
+        let Some(t) = c.assets.textures.get(&key) else {
+            continue;
+        };
+        let color = std::array::from_fn(|i| element.colour[i] * tint[i]);
+        let vertices = element
+            .positions
+            .iter()
+            .map(|&p| {
+                let [u, v] = ui::point(element.texture_matrix, p);
+                ui::vertex(
+                    matrix,
+                    p,
+                    [u / t.width as f32, v / t.height as f32],
+                    color,
+                    c.size,
+                    true,
+                )
+            })
+            .collect();
+        c.out.push(Batch {
+            texture: Some(key),
+            wrapped: false,
+            vertices,
+        });
+    }
+    c.out.len() != first
+}
+
+fn frame_at<'a>(
+    movie: &'a Movie,
+    id: usize,
+    label: &str,
+    time: f32,
+    repeat: bool,
+) -> Option<&'a [Entry]> {
+    let frames = movie.tracks.get(id)?.span(label)?;
+    let i = (time * movie.fps) as usize;
+    Some(
+        &frames[if repeat {
+            i % frames.len()
+        } else {
+            i.min(frames.len() - 1)
+        }],
+    )
+}
+
+// Skate 2 exposes activity pins instead of GetHUDFilmState. Only show
+// magazines represented by visible pins. Pinch points select the pulse clip.
+fn magazines(c: &mut Canvas<'_>, movie: &Movie, root: &Entry, states: [u8; 2], elapsed: f32) {
+    let label = match states {
+        [0, 0] => return,
+        [0, _] => "thrash",
+        [_, 0] => "smag",
+        _ => "both",
+    };
+    let Some(icons) = frame_at(movie, 10, label, elapsed, false) else {
+        return;
+    };
+    for icon in icons {
+        let (state, shape) = match icon.child {
+            4 => (states[1], 2),
+            9 => (states[0], 7),
+            _ => continue,
+        };
+        if state == 0 {
+            continue;
+        }
+        let pulse = state == 2;
+        let Some(child) = frame_at(
+            movie,
+            icon.child,
+            if pulse { "pulse" } else { "hold" },
+            elapsed,
+            pulse,
+        )
+        .and_then(|e| e.first()) else {
+            continue;
+        };
+        let matrix = concatenate(concatenate(root.matrix, icon.matrix), child.matrix);
+        let alpha = (icon.scale >> 24) as f32 * (child.scale >> 24) as f32 / (255. * 255.);
+        geometry(c, movie, 1, shape, matrix, [1., 1., 1., alpha]);
+    }
+}
+
 fn rotate([x, y]: [f32; 2], angle: f32) -> [f32; 2] {
     let (s, c) = angle.sin_cos();
     [c * x - s * y, s * x + c * y]
@@ -108,17 +211,41 @@ pub(super) fn draw(
     atlas_ready: bool,
     show_clock: bool,
     film: bool,
+    (show, elapsed): (bool, f32),
 ) {
-    let center = if film { [1088.3, 144.4] } else { [1127., 110.] };
+    let movie = c.assets.radar_motion[usize::from(!film)].as_ref();
+    let layer = |depth| {
+        let movie = movie?;
+        let label = match (film, show) {
+            (true, true) => "intro",
+            (true, false) => "outro",
+            (false, true) => "hudintro",
+            (false, false) => "hudoutro",
+        };
+        let frame = frame_at(movie, 0, label, elapsed, false)?;
+        frame.iter().find(|e| e.depth == depth)
+    };
+    let fade = |c: &mut Canvas<'_>, first: usize, depth| {
+        if let Some(entry) = layer(depth) {
+            let alpha = (entry.scale >> 24) as f32 / 255.;
+            for vertex in c.out[first..].iter_mut().flat_map(|b| &mut b.vertices) {
+                vertex[9] *= alpha;
+            }
+        }
+    };
+
+    let fallback = if film { [1088.3, 144.4] } else { [1127., 110.] };
+    let center = layer(if film { 9 } else { 6 }).map_or(fallback, |e| [e.matrix.tx, e.matrix.ty]);
     let [x, y] = center;
     // Keep the pivot stationary even when the district name changes width.
     c.rect(
         x - 90.,
         y - if show_clock { 99. } else { 71. },
         180.,
-        if show_clock { 195. } else { 167. },
+        if show_clock { 195. } else { 167. } + if film { 60. } else { 0. },
         [0.; 4],
     );
+    let first = c.out.len();
     let scale = if film {
         zoom(frame.velocity[0].hypot(frame.velocity[2]))
     } else {
@@ -130,23 +257,24 @@ pub(super) fn draw(
         tiles(c, center, frame.position, layout, angle, scale);
     } else {
         // hud2/hudminimap uses a radar with no overhead street tiles.
-        if c.assets.textures.contains_key("s3-radar-1") {
-            classic::quadrant(
-                c,
-                center,
-                "s3-radar-1",
-                0.,
-                if frame.no_skate_zone {
-                    [1., 0.46, 0.38, 1.]
-                } else {
-                    WHITE
-                },
-            );
+        let tint = if frame.no_skate_zone {
+            [1., 0.46, 0.38, 1.]
         } else {
+            WHITE
+        };
+        let drawn = movie
+            .zip(layer(1))
+            .is_some_and(|(m, e)| geometry(c, m, 3, 2, e.matrix, tint));
+        if !drawn && c.assets.textures.contains_key("s3-radar-1") {
+            classic::quadrant(c, center, "s3-radar-1", 0., tint);
+        } else if !drawn {
             classic::arc(c, center, 0., [0.01, 0.06, 0.12, 0.6], None, 0., 55.);
             classic::arc(c, center, 0., [0.38, 0.72, 1., 0.75], None, 54., 55.);
         }
     }
+    fade(c, first, if film { 9 } else { 1 });
+    let first = c.out.len();
+    let mut states = [0; 2];
     for pin in icons
         .iter()
         .chain(&frame.dynamic_icons)
@@ -156,6 +284,15 @@ pub(super) fn draw(
         else {
             continue;
         };
+        if film {
+            let key = pin.texture.to_ascii_lowercase();
+            if let Some(i) = ["mini_smag.", "mini_thrash"]
+                .iter()
+                .position(|s| key.contains(*s))
+            {
+                states[i] = states[i].max(1 + u8::from(pin.pinch_point));
+            }
+        }
         let d = rotate(
             [
                 pin.position[0] - frame.position[0],
@@ -178,6 +315,8 @@ pub(super) fn draw(
             alpha,
         );
     }
+    fade(c, first, if film { 9 } else { 11 });
+    let first = c.out.len();
     let north = rotate([0., if film { -46. } else { -51. }], angle);
     let at = [x + north[0], y + north[1]];
     if film {
@@ -192,13 +331,21 @@ pub(super) fn draw(
             classic::label(c, "N", [at[0] - 5., at[1] - 6., 11., 14.], WHITE);
         }
     } else if c.assets.textures.contains_key("s3-radar-8") {
-        for (l, r, flip) in [(-8., 0., true), (0., 8., false)] {
-            symbol(c, "s3-radar-8", center, angle, [l, -64., r, 0.], flip);
-            symbol(c, "s3-radar-9", center, angle, [l, 0., r, 64.], flip);
+        let drawn = movie.zip(layer(6)).is_some_and(|(m, e)| {
+            let matrix = concatenate(e.matrix, symbol_transform([0., 0.], angle));
+            geometry(c, m, 3, 10, matrix, WHITE)
+        });
+        if !drawn {
+            for (l, r, flip) in [(-8., 0., true), (0., 8., false)] {
+                symbol(c, "s3-radar-8", center, angle, [l, -64., r, 0.], flip);
+                symbol(c, "s3-radar-9", center, angle, [l, 0., r, 64.], flip);
+            }
         }
     } else {
         classic::label(c, "N", [at[0] - 5., at[1] - 6., 11., 14.], WHITE);
     }
+    fade(c, first, if film { 9 } else { 6 });
+    let first = c.out.len();
     let arrow = if film {
         "s1-map-mini_icon_arrow"
     } else {
@@ -218,7 +365,24 @@ pub(super) fn draw(
         );
     }
     if !film {
-        c.image("s3-radar-6", x - 64., y - 64., 128., 128.);
+        fade(c, first, 11);
+        if let Some((m, glass)) = movie.zip(layer(13)) {
+            geometry(
+                c,
+                m,
+                3,
+                7,
+                glass.matrix,
+                [1., 1., 1., (glass.scale >> 24) as f32 / 255.],
+            );
+        } else {
+            c.image("s3-radar-6", x - 64., y - 64., 128., 128.);
+        }
+    } else {
+        if let Some((m, root)) = movie.zip(layer(1)) {
+            magazines(c, m, root, states, elapsed);
+        }
+        fade(c, first, 9);
     }
     if show_clock {
         clock(c, x, y - 99.);
@@ -235,14 +399,16 @@ pub(super) fn draw(
             },
         );
         let label = localized(c.assets, key);
+        let first = c.out.len();
+        let top = if film {
+            layer(11).map_or(y + 134., |e| e.matrix.ty - 1.)
+        } else {
+            y + 65.
+        };
         let h = if film { 15. } else { 12. };
         let w = c.measure(&label, h).min(174.);
-        classic::label(
-            c,
-            &label,
-            [x - w * 0.5, y + if film { 74. } else { 65. }, h, 174.],
-            WHITE,
-        );
+        classic::label(c, &label, [x - w * 0.5, top, h, 174.], WHITE);
+        fade(c, first, 11);
     }
 }
 

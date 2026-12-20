@@ -3,6 +3,8 @@
 use super::*;
 #[path = "classic_hud.rs"]
 mod classic;
+#[path="classic_panels.rs"]
+mod panels;
 #[path = "studio_gameplay.rs"]
 pub(in crate::marker_ui) mod gameplay;
 use crate::marker_ui::{self as ui, localizer as loc, replay_editor_movie as replay, results_list};
@@ -1526,6 +1528,7 @@ pub(in crate::marker_ui) fn session_bar(
     elapsed: std::time::Duration,
 ) -> RenderResult<()> {
     let mut c = canvas(a, size, out)?;
+    panels::face(&mut c,Setting::BarStyle);
     let font = c.font;
     let Some(cap) = font.metrics.mapped_glyph(u16::from(b'H')) else {
         return Ok(());
@@ -1564,7 +1567,7 @@ pub(in crate::marker_ui) fn session_bar(
     let width = music + stats;
     let y = 661.;
     let mut x = 640. - width / 2.;
-    c.rect(x, y - 20., width, 40., paper());
+    panels::panel(&mut c,Setting::BarStyle,[x,y-20.,width,40.]);
     if music > 0. {
         for at in [x + 13., x + music - 33.] {
             c.paint(

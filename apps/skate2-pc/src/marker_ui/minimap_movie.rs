@@ -5,16 +5,18 @@ use crate::gpu_renderer::RenderResult;
 pub(super) struct MiniMapMovie {
     pub root: Clip,
     visible: bool,
+    elapsed: f32,
     no_skate: bool,
     pub sounds: Vec<&'static str>,
 }
 impl MiniMapMovie {
     pub fn new(assets: &Assets) -> RenderResult<Self> {
-        Ok(Self {root:Clip::new(assets,26,0)?,visible:false,no_skate:false,sounds:Vec::new()})
+        Ok(Self {root:Clip::new(assets,26,0)?,visible:false,elapsed:0.,no_skate:false,sounds:Vec::new()})
     }
     pub fn show(&mut self, assets: &Assets, visible: bool) -> RenderResult<()> {
         if self.visible != visible {
             self.visible=visible;
+            self.elapsed=0.;
             self.root.goto(assets,if visible {"hudintro"} else {"hudoutro"})?;
         }
         Ok(())
@@ -27,6 +29,7 @@ impl MiniMapMovie {
         Ok(())
     }
     pub fn tick(&mut self, assets:&Assets)->RenderResult<()> {
+        self.elapsed+=0.016;
         self.root.tick(assets)?;
         self.root.take_calls(&mut self.sounds);
         Ok(())
@@ -60,7 +63,7 @@ impl super::MarkerUi {
                     let start = batches.len();
                     super::studio_screens::radar(&self.assets,size,batches,&self.minimap_frame,
                         if self.district_sheet.is_some(){&[]}else{&self.minimap_icons}, self.district_sheet,self.minimap_heading,self.studio_radar,
-                        self.hud.active() && self.hud.visible() && style.studio_sidekick())?;
+                        self.hud.active() && self.hud.visible() && style.studio_sidekick(),(self.minimap.visible,self.minimap.elapsed))?;
                     super::hud_themes::edge(&mut batches[start..], size, 1.);
                     return Ok(());
                 }
