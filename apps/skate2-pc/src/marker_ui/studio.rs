@@ -20,6 +20,11 @@ struct Canvas<'a> {
     size: (u32, u32),
     out: &'a mut Vec<Batch>,
 }
+fn type_width()->f32 {
+    match skate2_core::hud_theme::current().index(skate2_core::hud_theme::Setting::Type){
+        2=>0.86,3=>1.10,_=>1.
+    }
+}
 impl Canvas<'_> {
     fn paint(&mut self, mut b: [f32; 4], uv: [f32; 4], c: Color, key: Option<&str>) {
         b[0] += self.offset;
@@ -47,50 +52,64 @@ impl Canvas<'_> {
             self.paint([x, y, x + w, y + h], [0., 0., 1., 1.], WHITE, Some(&name));
         }
     }
-    fn text(&mut self, s: &str, x: f32, y: f32, h: f32, max: f32, c: Color) -> f32 {
-        let font = self.font;
-        let atlas = &self.assets.textures[&font.texture];
-        let Some(cap) = font.metrics.mapped_glyph(u16::from(b'H')) else {
-            return 0.;
-        };
-        let units: Vec<_> = s.trim_start_matches('#').encode_utf16().collect();
-        let width: f32 = units
-            .iter()
-            .filter_map(|&u| font.metrics.mapped_glyph(u))
-            .map(|g| g.advance)
-            .sum();
-        let sy = h / cap.height;
-        let sx = (sy * font.scale[0] / font.scale[1]).min(max / width.max(1.));
-        let origin = [x, y - (cap.y_offset + font.metrics.ascent) * sy];
-        for (bounds, uv) in glyph_quads(font, atlas, &units, [sx, sy], origin) {
-            self.paint(bounds, uv, c, Some(&atlas.name));
-        }
-        width * sx
+    fn measure(&self,s:&str,h:f32)->f32 {
+        let f=self.font;
+        let Some(cap)=f.metrics.mapped_glyph(72) else{return 0.};
+        s.trim_start_matches('#').encode_utf16().filter_map(|u|f.metrics.mapped_glyph(u)).map(|g|g.advance).sum::<f32>()*h/cap.height*f.scale[0]/f.scale[1]*type_width()
     }
-    fn prompt(&mut self, button: &str, bx: f32, base: f32, fill: Color) {
+    fn text(&mut self,s:&str,x:f32,y:f32,h:f32,max:f32,c:Color)->f32 {
+        self.row_text(s,x,y,h,max,c,false)
+    }
+    fn row_text(&mut self,s:&str,x:f32,y:f32,h:f32,max:f32,c:Color,active:bool)->f32 {
+        let font=self.font;
+        let atlas=&self.assets.textures[&font.texture];
+        let Some(cap)=font.metrics.mapped_glyph(72) else{return 0.};
+        let width=self.measure(s,h);
+        let sy=h/cap.height;
+        let sx=sy*font.scale[0]/font.scale[1]*type_width();
+        let units:Vec<_>=s.trim_start_matches('#').encode_utf16().collect();
+        let shift=if active {
+            thread_local! {static SCROLL:std::cell::RefCell<(String,std::time::Instant)>=std::cell::RefCell::new((String::new(),std::time::Instant::now()));}
+            SCROLL.with(|state|{
+                let mut state=state.borrow_mut();
+                if state.0!=s { *state=(s.into(),std::time::Instant::now()); }
+                let distance=(width-max).max(0.);
+                let phase=state.1.elapsed().as_secs_f32()%(distance/36.+3.);
+                ((phase-1.)*36.).clamp(0.,distance)
+            })
+        }else{0.};
+        let origin=[x-shift,y-(cap.y_offset+font.metrics.ascent)*sy];
+        for (mut b,mut uv) in glyph_quads(font,atlas,&units,[sx,sy],origin) {
+            if b[2]<=x || b[0]>=x+max || b[2]<=b[0] {continue;}
+            let du=(uv[2]-uv[0])/(b[2]-b[0]);
+            if b[0]<x {uv[0]+=(x-b[0])*du;b[0]=x;}
+            if b[2]>x+max {uv[2]-=(b[2]-x-max)*du;b[2]=x+max;}
+            self.paint(b,uv,c,Some(&atlas.name));
+        }
+        width.min(max)
+    }
+    fn prompt(&mut self,button:&str,bx:f32,base:f32,fill:Color) {
         use skate2_core::hud_theme::{current, Setting};
-        let symbols = current().index(Setting::Symbols);
-        if symbols == 2 {
-            let key = format!("button_{button}.Texture");
-            if self.assets.texture(&key).is_ok() {
-                self.image(&key, bx - 11., base - 14., 40., 40.);
+        let symbols=current().index(Setting::Symbols);
+        if symbols==2 {
+            let key=format!("button_{button}.Texture");
+            if self.assets.texture(&key).is_ok(){
+                self.image(&key,bx+if button.len()>1 {-2.}else{-8.},base-11.,34.,34.);
                 return;
             }
         }
-        if button.len() > 1 {
-            self.text(button, bx, base, 11., 38., fill);
-            return;
-        }
-        if symbols == 0 {
-            for slice in 0..9 {
-                let dy = (slice as f32 - 4.) * 2.;
-                let span = (81. - dy * dy).sqrt();
-                self.rect(bx + 9. - span, base + dy + 5., span * 2., 2., fill);
+        let w=if button.len()>1 {30.}else{18.};
+        let ink=match symbols {
+            0|3=>{
+                let (key,uv)=super::studio_pins::button(symbols==3 || w>18.);
+                self.paint([bx-1.,base-4.,bx+w+1.,base+16.],uv,fill,Some(key));
+                DARK
             }
-        } else {
-            self.rect(bx, base - 3., 18., 18., fill);
-        }
-        self.text(button, bx + 5., base + 1., 10., 9., DARK);
+            4=>fill,
+            _=>{self.rect(bx,base-3.,w,18.,fill);DARK}
+        };
+        let tw=self.measure(button,10.);
+        self.text(button,bx+(w-tw)*0.5,base+1.,10.,tw+1.,ink);
     }
     fn bar(&mut self, x: f32, y: f32, width: f32, t: f32) {
         self.rect(x, y, width, 3., DIM);

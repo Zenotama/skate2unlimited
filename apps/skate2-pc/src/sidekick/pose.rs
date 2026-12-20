@@ -328,6 +328,7 @@ pub fn gesture(
     phase: f32,
     previous: BoardHand,
     grips: Option<&[HandGrip; 2]>,
+    tap:f32,
 ) -> Option<PhonePose> {
     let mut bones =
         std::array::from_fn(|index| multiply(&skin[index], &inverse(&inverse_bind[index])));
@@ -416,6 +417,13 @@ pub fn gesture(
             }
         }
     }
+    if tap>0. && board_hand!=BoardHand::Both {
+        let joint=primary.thumb;
+        let pivot=origin(&bones[joint]);
+        let tip=origin(&bones[joint+2]);
+        let press=align(tip-pivot,tip-pivot-phone_z*0.013,pivot,pivot,tap*lifted,phone_x);
+        for i in joint..=joint+2 {apply(skin,&mut bones,i,&press);}
+    }
     let base = matrix(
         phone_x * HANDSET_SCALE,
         phone_y * HANDSET_SCALE,
@@ -446,6 +454,7 @@ pub fn gesture(
 pub enum InspectionAngle {
     Front,
     Keypad,
+    Shoulder,
 }
 
 pub fn inspection_camera(
@@ -469,6 +478,10 @@ pub fn inspection_camera(
         InspectionAngle::Front => {
             let focus = chest + forward * 0.15 - up * 0.10;
             (focus, focus + forward * 1.35 - right * 0.16 + up * 0.12)
+        }
+        InspectionAngle::Shoulder => {
+            let focus=chest+forward*0.34-up*0.10;
+            (focus,focus-forward*0.42+right*0.51+up*0.32)
         }
         InspectionAngle::Keypad => {
             let focus = chest + forward * 0.32 - up * 0.13;
@@ -553,7 +566,7 @@ mod tests {
         ] {
             stock[25] = translated(board_x, if board_x == 0. { -0.9 } else { -0.12 }, 0.06);
             let mut pose = stock;
-            let phone = gesture(&mut pose, &bind, 1., BoardHand::Neither, None).unwrap();
+            let phone = gesture(&mut pose, &bind, 1., BoardHand::Neither, None,0.).unwrap();
             assert_eq!(phone.board_hand, deck_hand);
             assert!(phone.visible);
             assert_eq!(&pose[..6], &stock[..6]);

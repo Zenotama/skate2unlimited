@@ -40,6 +40,7 @@ enum Mark {
     Film,
     Target,
     Next,
+    Keycap, Diamond, Ring,
 }
 fn symbol(name: &str) -> Mark {
     use Mark::*;
@@ -92,6 +93,9 @@ fn mask(mark: Mark, x: f32, y: f32) -> bool {
     let path = |p: &[(f32, f32)]| p.windows(2).any(|w| line(w[0].0, w[0].1, w[1].0, w[1].1));
     match mark {
         Disc => r <= 11.,
+        Keycap => (u-7.).max(0.).hypot((v-7.).max(0.))<=4.,
+        Diamond => u+v<=11.,
+        Ring => (9.8..=11.).contains(&r),
         Spot => path(&[
             (1., -7.),
             (-5., 1.),
@@ -172,7 +176,7 @@ pub(super) fn register(assets: &mut Assets) {
         for mark in [
             Disc, Spot, Check, Double, Flag, Camera, Play, Home, Park, Landmark, Plaza, Trophy,
             Skull, Star, Clock, Pool, Book, Pin, Arrow, Ramp, Bolt, Sale, Stop, Group, Medal,
-            Finish, Film, Target, Next,
+            Finish, Film, Target, Next, Keycap, Diamond, Ring,
         ] {
             let id = mark as usize;
             let start = (id / COLS * width as usize + id % COLS) * cell;
@@ -222,9 +226,25 @@ pub(super) fn register(assets: &mut Assets) {
     );
 }
 
+pub(super) fn button(key:bool)->(&'static str,[f32;4]){
+    cell(if key { Mark::Keycap } else { Mark::Disc })
+}
+
+pub(super) fn direction(down: bool) -> (&'static str, [f32; 4]) {
+    let (key, mut uv) = cell(Mark::Arrow);
+    if down { uv.swap(1, 3); }
+    (key, uv)
+}
+
+fn cell(mark: Mark) -> (&'static str, [f32; 4]) {
+    let id = mark as usize;
+    let u=(id%COLS)as f32/COLS as f32;
+    let v=(id/COLS)as f32/ROWS as f32;
+    (KEY,[u,v,u+1./COLS as f32,v+1./ROWS as f32])
+}
 pub(super) fn enabled() -> bool {
     let theme = hud_theme::current();
-    theme.menus() && theme.index(Setting::MapIcons) == 0
+    theme.menus() && theme.index(Setting::MapIcons) != 1
 }
 
 pub(super) fn draw(
@@ -286,6 +306,19 @@ pub(super) fn draw(
         paint(Mark::Arrow, 40., dark);
         paint(Mark::Arrow, 30., light);
         paint(Mark::Arrow, 23., accent);
+    } else if hud_theme::current().index(Setting::MapIcons)==2 {
+        paint(Mark::Diamond,if selected{48.}else{37.},if selected{accent}else{[1.,0.64,0.14,1.]});
+        paint(Mark::Diamond,if selected{41.}else{32.},dark);
+        paint(symbol(name),if selected{28.}else{22.},light);
+    } else if hud_theme::current().index(Setting::MapIcons)==3 {
+        let color=match symbol(name) {Mark::Film|Mark::Camera=>[0.95,0.39,0.18,1.],Mark::Spot|Mark::Check|Mark::Double=>[0.29,0.84,0.51,1.],_=>[0.25,0.65,1.,1.]};
+        paint(Mark::Keycap,if selected{40.}else{30.},if selected{accent}else{light});
+        paint(Mark::Keycap,if selected{35.}else{26.},color);
+        paint(symbol(name),if selected{31.}else{23.},dark);
+    } else if hud_theme::current().index(Setting::MapIcons)==4 {
+        paint(Mark::Disc,32.,[0.,0.,0.,0.55]);
+        paint(Mark::Ring,32.,if selected{accent}else{light});
+        paint(symbol(name),24.,if selected{accent}else{light});
     } else if selected {
         paint(Mark::Disc, 42., dark);
         paint(Mark::Disc, 37., accent);

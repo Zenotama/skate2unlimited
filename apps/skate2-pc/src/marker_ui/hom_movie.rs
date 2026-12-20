@@ -6,6 +6,7 @@ use skate2_core::ui::hom_scoring::{HomFrame, HomHudData, ScreenState};
 pub(super) struct HomMovie {
     pub root: Clip,
     visible: bool,
+    pub score:u32,
     animating: bool,
     metrics: [Option<usize>; 5],
     next_metric: usize,
@@ -19,7 +20,7 @@ impl HomMovie {
         root.named(&["mScore"])?.goto(assets, "endanim")?;
         root.named(&["mScore"])?.playback.stop();
         let mut this = Self {
-            root, visible: true, animating: false, metrics: [None; 5], next_metric: 0,
+            root, score:0, visible: true, animating: false, metrics: [None; 5], next_metric: 0,
             sounds: Vec::new(),
         };
         this.show(assets, false)?;
@@ -48,6 +49,7 @@ impl HomMovie {
     pub fn update(&mut self, assets: &Assets, frames: &[HomFrame], random: &mut AptRandom) -> RenderResult<()> {
         self.sounds.clear();
         for frame in frames {
+            self.score=frame.data.score as u32;
             for state in &frame.commands {
                 match state {
                     ScreenState::Show => self.show(assets, true)?,

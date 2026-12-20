@@ -58,7 +58,9 @@ impl super::MarkerUi {
             match style.index(Setting::MinimapStyle) {
                 0 if self.studio_radar => {
                     let start = batches.len();
-                    super::studio_screens::radar(&self.assets,size,batches,&self.minimap_frame,&self.minimap_icons)?;
+                    super::studio_screens::radar(&self.assets,size,batches,&self.minimap_frame,
+                        if self.district_sheet.is_some(){&[]}else{&self.minimap_icons}, self.district_sheet,
+                        self.hud.active() && self.hud.visible() && style.studio_sidekick())?;
                     super::hud_themes::edge(&mut batches[start..], size, 1.);
                     return Ok(());
                 }

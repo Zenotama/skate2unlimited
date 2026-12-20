@@ -84,6 +84,8 @@ pub(crate) struct Sidekick {
     phase: f32,
     last_tick: Option<u32>,
     held: bool,
+    buttons:u16,
+    tap:u32,
     board_hand: pose::BoardHand,
     screen_open: bool,
     skater: Option<CharacterPaletteIdentity>,
@@ -94,7 +96,7 @@ impl Default for Sidekick {
         Self {
             phase: 0.,
             last_tick: None,
-            held: false,
+            held: false, buttons:0,tap:0,
             board_hand: pose::BoardHand::Neither,
             screen_open: false,
             skater: None,
@@ -142,7 +144,7 @@ fn handset_grips(mounts: &MountSet) -> Option<&'static [pose::HandGrip; 2]> {
 }
 
 impl Sidekick {
-    pub fn tick(&mut self, tick: u32, skater: CharacterPaletteIdentity, held: bool) {
+    pub fn tick(&mut self, tick: u32, skater: CharacterPaletteIdentity, held: bool, buttons:u16) {
         if self.skater.as_ref() != Some(&skater) {
             *self = Self {
                 skater: Some(skater),
@@ -157,6 +159,9 @@ impl Sidekick {
             .last_tick
             .replace(tick)
             .map_or(1, |last| tick.saturating_sub(last));
+        self.tap=self.tap.saturating_sub(elapsed);
+        if held && buttons & !self.buttons & 0xf00f != 0 { self.tap=12; }
+        self.buttons=buttons;
         for _ in 0..elapsed.min(17) {
             self.phase = if held {
                 (self.phase + 1. / 17.).min(1.)
@@ -171,7 +176,7 @@ impl Sidekick {
         palette: &CharacterPalette,
         mounts: &MountSet,
     ) -> RenderResult<Option<Frame>> {
-        if self.phase <= 0. {
+        if self.phase <= 0. || self.skater != Some(palette.identity()) {
             return Ok(None);
         }
         let Some((skin, world)) = palette.skater_pose().zip(palette.world_transform()) else {
@@ -194,6 +199,7 @@ impl Sidekick {
             self.phase,
             self.board_hand,
             handset_grips(mounts),
+            (std::f32::consts::PI*self.tap as f32/12.).sin(),
         ) else {
             return Ok(None);
         };
@@ -230,7 +236,8 @@ impl Sidekick {
                 _ => None,
             }
         });
-        if self.phase < 0.9 {
+        let angle=angle.or_else(||(skate2_core::hud_theme::current().index(skate2_core::hud_theme::Setting::PhoneZoom)!=0).then_some(pose::InspectionAngle::Shoulder));
+        if self.phase < 0.9 || self.skater != Some(palette.identity()) {
             return None;
         }
         let (clip, [position, right, up, forward]) = pose::inspection_camera(

@@ -28,6 +28,10 @@ impl Line {
     }
 }
 
+fn sentence(s:&str)->String {
+    let mut chars=s.chars();
+    chars.next().map_or_else(String::new,|first|first.to_uppercase().collect::<String>()+&chars.as_str().to_lowercase())
+}
 fn localized(assets: &Assets, key: &str) -> String {
     if key.starts_with("ID_") || key.starts_with('#') {
         assets.localize(key).unwrap_or_else(|_| key.to_owned())
@@ -220,17 +224,20 @@ pub(in crate::marker_ui) fn accent() -> Color {
         [0.39, 0.89, 1., 1.],
         [1., 0.52, 0.33, 1.],
         [0.96, 0.97, 0.98, 1.],
+        [1.,0.48,0.64,1.],[0.38,0.96,0.76,1.],[0.76,0.65,1.,1.],[1.,0.79,0.27,1.],
     ][prefs.index(Setting::Palette)];
     accent
 }
 pub(super) fn font(assets: &Assets) -> Option<&super::Font> {
-    let bold = hud_theme::current().index(Setting::Type) == 1;
+    let family=match hud_theme::current().index(Setting::Type) {
+        1=>"helvetica_bold",2=>"helvetica_monospace",3=>"markerstreak",_=>"helvetica_presto"
+    };
     assets
         .fonts
         .values()
         .find(|f| {
-            bold && f.file.to_ascii_lowercase().contains("bold")
-                && f.metrics.mapped_glyph(72).is_some()
+            f.file.eq_ignore_ascii_case(family)
+                && b"AaH0".iter().all(|&v|f.metrics.mapped_glyph(u16::from(v)).is_some())
         })
         .or_else(|| {
             assets
@@ -290,17 +297,22 @@ fn sheet(
     };
     let n = rows.len().min(10);
     let start = selected.saturating_sub(5).min(rows.len() - n);
-    let width = if wide { 490. } else { 370. };
-    let x = if prefs.right() { 1226. - width } else { 54. };
+    let limit=if wide {490.}else{370.};
+    let needed=rows.iter().map(|r|c.measure(&r.text,15.)+if r.value.is_empty(){76.}else{112.+c.measure(&r.value,15.)})
+        .fold(c.measure(title,26.)+118.,f32::max);
+    let width=needed.max(c.measure(help,12.)+50.).max(prompts.map_or(310.,|p|140.*p.len() as f32+48.)).min(limit);
+    let phone=tag=="CONTACTS";
+    let x=if phone {32.} else if prefs.right(){1226.-width}else{54.};
     let pitch = 41.;
     let height = 148. + pitch * n as f32 + if help.is_empty() { 0. } else { 29. };
-    let y = (720. - height) * 0.5;
+    let y=if phone {16.}else{(720.-height)*0.5};
     let left = x + 24.;
     let right = x + width - 24.;
     c.rect(x, y, width, height, [0.022, 0.034, 0.055, prefs.opacity()]);
     c.rect(x, y, 5., 37., accent);
     c.text(tag, left, y + 19., 10., 210., accent);
-    c.text(title, left, y + 44., 26., width - 117., WHITE);
+    let title_h=26.*((width-117.)/c.measure(title,26.).max(1.)).clamp(0.68,1.);
+    c.text(title,left,y+70.-title_h,title_h,width-116.,WHITE);
     c.text(
         &format!("{:02} / {:02}", selected + 1, rows.len()),
         right - 60.,
@@ -334,30 +346,39 @@ fn sheet(
                 color = DARK;
             }
         }
-        let w = if row.value.is_empty() {
-            0.
-        } else {
-            (row.value.len() as f32 * 10. + 30.).clamp(92., 205.)
-        };
-        let label = if bold {
+        let label = if prefs.index(Setting::Case)==1 {
+            sentence(&row.text)
+        } else if bold {
             row.text.to_uppercase()
         } else {
             row.text.clone()
         };
-        c.text(&label, left, line_y + 11., 15., width - 66. - w, color);
+        // A short name such as Location leaves more room for a long value.
+        // Scroll only the column with overflow so the two clocks never compete.
+        let available = width - 66.;
+        let label_width = c.measure(&label, 15.);
+        let w = if row.value.is_empty() {
+            0.
+        } else {
+            let desired = c.measure(&row.value, 15.) + c.measure("<  >", 15.) + 10.;
+            desired.max(92.).min((available - label_width - 3.).max(available * 0.48))
+        };
+        let scroll_value = active && w > 0. && label_width <= available - w;
+        c.row_text(&label, left, line_y + 11., 15., available - w, color, active && !scroll_value);
         if w > 0. {
             let value = if active && !row.disabled {
                 format!("< {} >", row.value)
             } else {
                 row.value.clone()
             };
-            c.text(
+            c.row_text(
                 &value,
                 right - w + 6.,
-                line_y + 12.,
-                13.,
+                line_y + 11.,
+                15.,
                 w - 6.,
                 if active || row.disabled { color } else { DIM },
+                scroll_value,
             );
         } else if row.child && active {
             c.text(">", right - 14., line_y + 12., 13., 14., color);
@@ -516,6 +537,7 @@ pub(in crate::marker_ui) fn front(
                 s.active + 1
             }
             party::SETUP_GAME | party::SETUP_SELECT_LOCATION => {
+                if step == party::SETUP_SELECT_LOCATION { image = preview; }
                 rows.push(Line::option(
                     "Game",
                     match s.game {
@@ -528,7 +550,7 @@ pub(in crate::marker_ui) fn front(
                     1
                 } else {
                     if let Some(area) = s.map_game {
-                        rows.push(Line::option("Area", loc(area.label())));
+                        rows.push(Line::option("Map Source", loc(area.label())));
                     }
                     rows.push(Line::option("Location", loc(&s.location)));
                     rows.len() - 1 - usize::from(s.map_game_selected)
@@ -637,7 +659,7 @@ pub(in crate::marker_ui) fn music(
         )
     };
     let mut rows = Vec::new();
-    let mut help = String::new();
+    let help;
     if s.state == AptState::Edit {
         for &(song, on) in s.edit_items.iter().flatten() {
             rows.push(Line::option(&track(song), toggle(on)));
@@ -655,8 +677,8 @@ pub(in crate::marker_ui) fn music(
         if s.state == AptState::Player {
             rows.push(Line::option("Playlist", s.playlist_number.to_string()));
             rows.push(Line::option("Shuffle", toggle(s.shuffle)));
-            help = "A   Edit playlist     X   Add song".into();
-        }
+            help = "LT  Ambient    A  Edit playlist    X  Add song".into();
+        } else { help = "RT  Open music and playlists".into(); }
         rows.push(Line::option("Volume", format!("{}%", s.volume * 10)));
         if s.state == AptState::Player {
             for (i, &song) in s.play_items.iter().enumerate() {
@@ -676,8 +698,8 @@ pub(in crate::marker_ui) fn music(
         assets,
         size,
         out,
-        "AUDIO",
-        "Music Player",
+        "MUSIC PLAYER",
+        match s.state { AptState::Edit=>"Edit Playlist", AptState::Player=>"Playlist",_=>"Ambient" },
         &rows,
         s.selected,
         &help,
@@ -923,7 +945,7 @@ pub(in crate::marker_ui) fn party_change(
         },
     )];
     if let Some(map) = s.map_game {
-        rows.push(Line::option("Area", localized(assets, map.label())));
+        rows.push(Line::option("Map Source", localized(assets, map.label())));
     }
     rows.push(Line::option("Location", localized(assets, &s.location)));
     let index = match selection {

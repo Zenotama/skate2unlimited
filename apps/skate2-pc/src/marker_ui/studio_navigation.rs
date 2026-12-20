@@ -34,13 +34,13 @@ pub(in crate::marker_ui) fn radar(
     size: (u32, u32),
     out: &mut Vec<Batch>,
     frame: &Frame,
-    icons: &[Icon],
+    icons: &[Icon], layout:Option<ui::overhead::Layout>,show_clock:bool,
 ) -> RenderResult<()> {
     let mut c = canvas(a, size, out)?;
     let [x, y] = [1124., 141.];
     let bounds = [x - 82., y - 82., x + 82., y + 82.];
     let view = SurveyView::local([x, y], bounds, frame.position);
-    let (rect, uv) = view.crop();
+    let (rect, uv) = layout.map_or_else(||view.crop(),|l|view.crop_sheet(l.center,l.span));
     c.rect(
         x - 85.,
         y - 85.,
@@ -59,7 +59,7 @@ pub(in crate::marker_ui) fn radar(
         164.,
         [22. / 255., 34. / 255., 38. / 255., 1.],
     );
-    c.paint(rect, uv, WHITE, Some(ui::overhead::IMAGE));
+    c.paint(rect, uv, WHITE, Some(if layout.is_some(){ui::overhead::LOCAL}else{ui::overhead::IMAGE}));
     for pin in icons
         .iter()
         .chain(&frame.dynamic_icons)
@@ -74,7 +74,8 @@ pub(in crate::marker_ui) fn radar(
         }
         marker(&mut c, a, size, pin, [x + dx, y + dy], 0.65, alpha);
     }
-    let heading = frame.look[0].atan2(frame.look[1]);
+    let [vx,_,vz]=frame.velocity;
+    let heading=if vx.hypot(vz)>1. {vx.atan2(vz)} else {frame.look[0].atan2(frame.look[1])};
     ui::studio_pins::draw(
         c.out,
         size,
@@ -82,9 +83,16 @@ pub(in crate::marker_ui) fn radar(
         [x, y],
         false,
         Some(heading),
-        0.95,
+        0.43,
         1.,
     );
+    if show_clock {clock(&mut c,x,y-82.);}
+    if hud_theme::current().index(Setting::Location)==0 && let Some(key)=&frame.district_name {
+        let label=localized(a,key);
+        let w=c.measure(&label,11.).min(150.);
+        c.rect(x-82.,y+59.,164.,23.,paper());
+        c.text(&label,x-w*0.5,y+65.,11.,150.,WHITE);
+    }
     Ok(())
 }
 
@@ -179,10 +187,8 @@ pub(in crate::marker_ui) fn compass(
         };
         c.rect(x - 0.75, 47. - h, 1.5, h, DIM);
     }
-    for i in 0..6 {
-        let w = (6 - i) as f32;
-        c.rect(640. - w, 46. + i as f32, 2. * w, 1., ink);
-    }
+    let (key, uv) = ui::studio_pins::direction(true);
+    c.paint([632., 42., 648., 53.], uv, ink, Some(key));
     Ok(())
 }
 
@@ -193,7 +199,7 @@ pub(in crate::marker_ui) fn sidekick(
     size: (u32, u32),
     out: &mut Vec<Batch>,
     facts: &skate2_core::ui::phonelist::MarkerHudSnapshot,
-    contacts: bool,
+    contacts: bool, overlay:bool,
 ) -> RenderResult<usize> {
     let start = out.len();
     let mut c = canvas(a, size, out)?;
@@ -229,20 +235,8 @@ pub(in crate::marker_ui) fn sidekick(
         let color = if *active { accent() } else { muted };
         if matches!(*button, "UP" | "DOWN") {
             let cx = x + 26.;
-            let base = [0.53, 0.62, 0.7, 0.52];
-            c.rect(cx - 9., mid - 3., 18., 6., base);
-            c.rect(cx - 3., mid - 9., 6., 18., base);
-            let sign = if *button == "UP" { -1. } else { 1. };
-            for j in 0..5 {
-                let w = 5. - j as f32;
-                c.rect(
-                    cx - w,
-                    mid + sign * (6. + j as f32) - 0.5,
-                    w * 2.,
-                    1.,
-                    color,
-                );
-            }
+            let (key, uv) = ui::studio_pins::direction(*button == "DOWN");
+            c.paint([cx - 12., mid - 12., cx + 12., mid + 12.], uv, color, Some(key));
         } else {
             c.prompt(button, x + 17., mid - 6., color);
         }
@@ -257,31 +251,23 @@ pub(in crate::marker_ui) fn sidekick(
     }
     ui::hud_themes::edge(&mut c.out[start..], size, -1.);
 
-    // Align the clock with the square minimap. Vanilla has no running world
-    // clock, so mark the host time explicitly instead of inventing a game hour.
-    let start = c.out.len();
-    let (source, hour, minute) = if let Some(h) = crate::weather::hour() {
-        let minutes = (h.rem_euclid(24.) * 60.) as u16;
-        ("GAME TIME", minutes / 60, minutes % 60)
-    } else {
-        let [_, _, _, hour, minute, _] = crate::local_calendar::now();
-        ("LOCAL", hour, minute)
-    };
-    let (hour, period) = hud_theme::current().clock_hour(hour);
-    let extra = if period.is_some() { 30. } else { 0. };
-    c.rect(1039. - extra, 16., 170. + extra, 34., paper());
-    c.text(source, 1050. - extra, 28., 10., 67., accent());
-    c.rect(1122. - extra, 24., 1., 18., [0.68, 0.77, 0.84, 0.35]);
-    let time = if period.is_some() {
-        format!("{hour}:{minute:02}")
-    } else {
-        format!("{hour:02}:{minute:02}")
-    };
-    let at = 1132. - extra;
-    let width = c.text(&time, at, 24., 18., 68., WHITE);
-    if let Some(period) = period {
-        c.text(period, at + width + 6., 30., 11., 26., accent());
-    }
+    let start=c.out.len();
+    if !overlay {clock(&mut c,1160.,16.);}
     ui::hud_themes::edge(&mut c.out[start..], size, 1.);
     Ok(start)
+}
+
+fn clock(c:&mut Canvas<'_>,mid:f32,y:f32) {
+    let (hour,minute)=if let Some(h)=crate::weather::hour(){
+        let m=(h.rem_euclid(24.)*60.) as u16;
+        (m/60,m%60)
+    } else {
+        let [_,_,_,hour,minute,_]=crate::local_calendar::now();
+        (hour,minute)
+    };
+    let (h,period)=hud_theme::current().clock_hour(hour);
+    let time=period.map_or_else(||format!("{h:02}:{minute:02}"),|suffix|format!("{h}:{minute:02} {suffix}"));
+    let w=c.measure(&time,14.);
+    c.rect(mid-w*0.5-9.,y,w+18.,26.,paper());
+    c.text(&time,mid-w*0.5,y+6.,14.,w+1.,WHITE);
 }

@@ -1,5 +1,41 @@
 //! Orthographic atlas. One pixel per metre, with world zero at the centre
 //! of texel (2048,2048). Pins and cropped image edges use inverse transforms.
+/// Compact map and picker share an outside edge with the prompt strip.
+pub(crate) struct CompactMap {
+    pub bounds: [f32; 4],
+    pub footer: [f32; 4],
+}
+
+impl CompactMap {
+    pub const BORDER: f32 = 8.;
+    pub const PICKER: f32 = 312.;
+    pub fn beside(x: f32, right: bool) -> Self {
+        let gap = 8.;
+        let width = 540.;
+        let rim = Self::BORDER;
+        let l = if right { x - gap - rim - width } else { x + Self::PICKER + gap + rim };
+        let r = l + width;
+        Self {
+            bounds: [l, 32., r, 632.],
+            footer: [x.min(l - rim), 632. + rim + gap, (x + Self::PICKER).max(r + rim), 48.],
+        }
+    }
+}
+
+#[test]
+fn compact_map_and_picker_share_the_footer_edges() {
+    for (x, right) in [(54., false), (914., true)] {
+        let frame = CompactMap::beside(x, right);
+        let [l,t,r,b] = frame.bounds;
+        let [start,y,end,_] = frame.footer;
+        assert_eq!(start, if right { l - 8. } else { x });
+        assert_eq!(end, if right { x + 312. } else { r + 8. });
+        assert_eq!(end - start, 312. + 8. + 556.);
+        assert_eq!(y - (b + 8.), 8.);
+        assert_eq!((t - 8., b + 8.), (24., 640.));
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct SurveyView {
     center: [f32; 2],
@@ -38,12 +74,16 @@ impl SurveyView {
             .then_some(p)
     }
     pub fn crop(self) -> ([f32; 4], [f32; 4]) {
+        self.crop_sheet([0.;2],4096.)
+    }
+    pub fn crop_sheet(self,origin:[f32;2],span:f32)->([f32;4],[f32;4]) {
+        let ratio=4096./span;
         let mut rect = self.bounds;
         let uv = std::array::from_fn(|j| {
             let i = j % 2;
             let pixel =
-                (2048.5 + self.focus[i] + (rect[j] - self.center[i]) / self.scale).clamp(0., 4096.);
-            rect[j] = self.center[i] + (pixel - 2048.5 - self.focus[i]) * self.scale;
+                (2048.5 + (self.focus[i]-origin[i] + (rect[j] - self.center[i]) / self.scale)*ratio).clamp(0., 4096.);
+            rect[j] = self.center[i] + ((pixel - 2048.5)/ratio + origin[i]- self.focus[i]) * self.scale;
             pixel / 4096.
         });
         (rect, uv)
@@ -120,6 +160,17 @@ mod tests {
         }
     }
 
+    #[test]
+    fn imported_sheet_has_the_same_world_scale_at_offset_origins() {
+        let origin=[2200.,1700.];
+        let view=SurveyView::local([85.,85.],[3.,3.,167.,167.],[2300.,1680.]);
+        let (rect,uv)=view.crop_sheet(origin,1680.);
+        for i in 0..2 {
+            let mid=(uv[i]+uv[i+2])*0.5;
+            assert!(((mid-2048.5/4096.)*1680.+origin[i]-view.focus[i]).abs()<0.001);
+            assert!(((uv[i+2]-uv[i])*1680.-(rect[i+2]-rect[i])).abs()<0.001);
+        }
+    }
     #[test]
     fn square_keeps_the_player_at_the_center() {
         for p in [[954., 921.], [-120., -2010.], [0., 0.]] {

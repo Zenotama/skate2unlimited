@@ -1,6 +1,8 @@
 //! Studio presentations fed by the live front-end models. Native movies still
 //! tick for controller acknowledgements, input, audio and scripted transitions.
 use super::*;
+#[path = "studio_gameplay.rs"]
+pub(in crate::marker_ui) mod gameplay;
 use crate::marker_ui::{self as ui, localizer as loc, replay_editor_movie as replay, results_list};
 use skate2_core::ui::replay_editor::Mode;
 
@@ -120,7 +122,8 @@ fn heading(c: &mut Canvas<'_>, x: f32, y: f32, w: f32, h: f32, tag: &str, title:
     c.rect(x, y, w, h, paper());
     c.rect(x, y, 5., 36., accent());
     c.text(tag, x + 24., y + 18., 11., w - 48., accent());
-    c.text(title, x + 24., y + 43., 25., w - 48., WHITE);
+    let title_h=25.*((w-48.)/c.measure(title,25.).max(1.)).clamp(0.68,1.);
+    c.text(title,x+24.,y+68.-title_h,title_h,w-47.,WHITE);
     c.rect(x + 24., y + 81., w - 48., 1., [0.72, 0.82, 0.91, 0.24]);
 }
 fn summary(
@@ -131,7 +134,8 @@ fn summary(
     lines: &[String],
     buttons: &[(&str, &str)],
 ) {
-    let width = if other { 604. } else { 656. };
+    let width=lines.iter().map(|s|c.measure(s,15.)+54.).fold(c.measure(title,26.)+54.,f32::max)
+        .max(c.measure(tag,10.)+54.).max(buttons.len() as f32*145.).clamp(320.,if other {604.}else{656.});
     let x = side(width, other);
     let pitch = (490. / lines.len().max(1) as f32).min(26.);
     let h = 116. + lines.len() as f32 * pitch + if buttons.is_empty() { 0. } else { 36. };
@@ -380,10 +384,11 @@ pub(in crate::marker_ui) fn atlas(
     use ui::overhead::IMAGE;
     let mut c = canvas(a, size, out)?;
     let right = hud_theme::current().right();
-    let x = side(312., false);
+    use survey_view::CompactMap;
+    let x = side(CompactMap::PICKER, false);
     let full = facts.snapshot.expanded;
-    let edge = side(882., false);
-    let mid = if right { 1280. - 652. } else { 652. };
+    let frame = CompactMap::beside(x, right);
+    let mid = (frame.bounds[0] + frame.bounds[2]) * 0.5;
     let center = [
         if full {
             if right { 456. } else { 824. }
@@ -395,9 +400,19 @@ pub(in crate::marker_ui) fn atlas(
     let bounds = if full {
         [0., 0., 1280., 720.]
     } else {
-        [mid - 270., 32., mid + 270., 632.]
+        frame.bounds
     };
     let [l, t, r, b] = bounds;
+    if full {
+        c.rect(-1500., -550., 4280., 1850., [0.052, 0.067, 0.081, 1.]);
+    }
+    let rim = CompactMap::BORDER;
+    let panel = |height: f32| if full {
+        (332. - height / 2., height)
+    } else {
+        (t - rim, b - t + rim * 2.)
+    };
+    c.rect(l-rim, t-rim, r-l+2.*rim, b-t+2.*rim, paper());
     c.rect(l, t, r - l, b - t, [22. / 255., 34. / 255., 38. / 255., 1.]);
     if ready && facts.snapshot.map.is_none() {
         let selected = if let Some(career) = facts.snapshot.career.as_deref() {
@@ -418,18 +433,6 @@ pub(in crate::marker_ui) fn atlas(
         let view = SurveyView::new(center, bounds, full, selected);
         let (rect, uv) = view.crop();
         c.paint(rect, uv, WHITE, Some(IMAGE));
-        let grid = [0.53, 0.68, 0.7, 0.075];
-        let step = if view.scale > 0.3 { 200. } else { 500. } * view.scale;
-        let mut gx = l + step * 0.5;
-        while gx < r {
-            c.rect(gx, t, 1., b - t, grid);
-            gx += step;
-        }
-        let mut gy = t + step * 0.5;
-        while gy < b {
-            c.rect(l, gy, r - l, 1., grid);
-            gy += step;
-        }
         let nx = if right { l + 22. } else { r - 37. };
         let north = if full { 45. } else { t };
         c.text("N", nx, north + 24., 12., 14., WHITE);
@@ -459,9 +462,9 @@ pub(in crate::marker_ui) fn atlas(
     let mut buttons = map.buttons.clone();
     buttons.reverse();
     buttons.push(("Y", if full { "Compact" } else { "Full map" }));
-    let (bar, bw) = if full { (54., 1172.) } else { (edge, 882.) };
-    c.rect(bar, 651., bw, 48., paper());
-    prompts(&mut c, bar + 22., 670., bw - 44., &buttons);
+    let [bar, top, end, height] = if full { [54., 651., 1226., 48.] } else { frame.footer };
+    c.rect(bar, top, end - bar, height, paper());
+    prompts(&mut c, bar + 22., top + 19., end - bar - 44., &buttons);
     if let Some(info) = &map.previous_info {
         let mut lines = vec![];
         let mut image = None;
@@ -475,8 +478,7 @@ pub(in crate::marker_ui) fn atlas(
         }
         let photo = if image.is_some() { 155. } else { 0. };
         let pitch = ((460. - photo) / lines.len().max(1) as f32).min(21.);
-        let height = 154. + photo + pitch * lines.len() as f32;
-        let y = 332. - height / 2.;
+        let (y, height) = panel(154. + photo + pitch * lines.len() as f32);
         heading(&mut c, x, y, 312., height, "DESTINATION", &info.title);
         if let Some(image) = image {
             c.image(image, x + 24., y + 94., 264., 144.);
@@ -503,9 +505,10 @@ pub(in crate::marker_ui) fn atlas(
         return Ok(PageKey::Info);
     }
     if let Some(paths) = &map.previous_hom {
-        heading(&mut c, x, 100., 312., 458., "CHALLENGE MAP", "Hall of Meat");
+        let (top, height) = panel(458.);
+        heading(&mut c, x, top, 312., height, "CHALLENGE MAP", "Hall of Meat");
         for (i, p) in paths.iter().enumerate() {
-            let y = 200. + 86. * i as f32;
+            let y = top + 100. + 86. * i as f32;
             c.text(
                 &format!("{:02}   /   {} of {}", i + 1, p.reached, p.total),
                 x + 24.,
@@ -524,8 +527,7 @@ pub(in crate::marker_ui) fn atlas(
     let selected = map.previous_selected.unwrap_or(0);
     let n = rows.len().min(13);
     let start = selected.saturating_sub(6).min(rows.len() - n);
-    let height = 116. + 37. * n as f32;
-    let y = 332. - height / 2.;
+    let (y, height) = panel(116. + 37. * n as f32);
     heading(&mut c, x, y, 312., height, "CHALLENGE MAP", &map.title);
     if n > 0 {
         c.text(
@@ -543,7 +545,7 @@ pub(in crate::marker_ui) fn atlas(
         if focus {
             c.rect(x + 10., top, 292., 34., accent());
         }
-        c.text(
+        c.row_text(
             title,
             x + 24.,
             top + 10.,
@@ -556,6 +558,7 @@ pub(in crate::marker_ui) fn atlas(
             } else {
                 DIM
             },
+            focus,
         );
     }
     if n < rows.len() {
@@ -1480,7 +1483,7 @@ pub(in crate::marker_ui) fn session_bar(
             * h
             / cap.height
             * font.scale[0]
-            / font.scale[1]
+            / font.scale[1] * super::super::type_width()
     };
     let secs = elapsed.as_secs();
     let mut fields = vec![];
@@ -1496,7 +1499,7 @@ pub(in crate::marker_ui) fn session_bar(
     ));
     let stats = fields
         .iter()
-        .map(|(key, value)| measure(key, 11.) + 8. + measure(value, 14.) + 32.)
+        .map(|(key, value)| measure(key, 14.) + 8. + measure(value, 14.) + 32.)
         .sum::<f32>();
     let music = if track.is_empty() {
         0.
@@ -1524,8 +1527,8 @@ pub(in crate::marker_ui) fn session_bar(
             c.rect(x, y - 8., 1., 16., [0.76, 0.82, 0.9, 0.4]);
         }
         x += 16.;
-        c.text(label, x, y - 5., 11., 200., accent());
-        x += measure(label, 11.) + 8.;
+        c.text(label, x, y - 7., 14., 200., accent());
+        x += measure(label, 14.) + 8.;
         c.text(value, x, y - 7., 14., 300., WHITE);
         x += measure(value, 14.) + 16.;
     }
@@ -1569,6 +1572,7 @@ pub(in crate::marker_ui) fn blog(
     match hud {
         SlappysHud::Blog { view } => {
             let blog = movie.state;
+            let entry=|text:&str|localized(a,text).replace("{0:PLAYER}",if a.profile_name.is_empty() {"Player"}else{a.profile_name.trim_start_matches('#')});
             let selected = blog.current.max(0) as usize;
             let nav = blog.state == 0 && blog.blog_state == 0;
             let buttons = [("B", "Back"), ("A", "Select")];
@@ -1582,7 +1586,7 @@ pub(in crate::marker_ui) fn blog(
                 view.rows
                     .iter()
                     .map(|r| Line {
-                        text: localized(a, &r.text),
+                        text: entry(&r.text),
                         child: r.accept,
                         disabled: false,
                         value: String::new(),
@@ -1610,10 +1614,10 @@ pub(in crate::marker_ui) fn blog(
                 Some(&buttons[..if accept { 2 } else { 1 }]),
             )?;
             if let Some(item) = view.rows.get(if nav { 0 } else { selected }) {
-                let text = localized(a, &item.text);
+                let text = entry(&item.text);
                 let mut c = canvas(a, size, out)?;
                 let x = side(604., true);
-                let photo = item.photo_slot.and_then(|slot| movie.photo(slot, true));
+                let photo = item.photo_slot.and_then(|slot| movie.photo(slot, false).or_else(||movie.photo(slot, true)));
                 let image_h = if photo.is_some() { 163. } else { 0. };
                 let lines = wrap(&text, 60);
                 let pitch = ((490. - image_h) / lines.len().max(1) as f32).min(21.);
@@ -1621,7 +1625,7 @@ pub(in crate::marker_ui) fn blog(
                 let y = 360. - h * 0.5;
                 heading(&mut c, x, y, 604., h, "JOURNAL", &name);
                 if let Some(key) = photo {
-                    c.image(key, x + 24., y + 97., 242., 145.);
+                    c.image(key, x + 174., y + 97., 256., 145.);
                 }
                 for (i, row) in lines.iter().enumerate() {
                     c.text(

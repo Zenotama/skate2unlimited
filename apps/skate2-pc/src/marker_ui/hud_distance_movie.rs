@@ -16,7 +16,7 @@ const WHITE: u32 = 0xffff_ffff;
 pub(super) struct DistanceMovie {
     pub root: Clip,
     /// `huddistance.mVisible`, undefined until the first `Show`.
-    visible: Option<bool>,
+    pub(super) visible: Option<bool>,
 }
 
 impl DistanceMovie {

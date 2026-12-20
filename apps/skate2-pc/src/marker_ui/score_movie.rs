@@ -37,6 +37,11 @@ pub(super) struct ScoreMovie {
     landing: landing::LandingLabel,
 }
 impl ScoreMovie {
+    pub(super) fn studio(&self)->Option<(&TricksBackend, bool, bool, Option<usize>)> {
+        let trick = (self.open && !self.outro && self.displayed>0).then_some(self.target_index);
+        (self.force_show && self.hud.visible() && (trick.is_some() || self.backend.line_score>0 || self.last_switch || self.last_fakie))
+            .then_some((&self.backend,self.last_switch,self.last_fakie,trick))
+    }
     pub fn take_jacked_request(&mut self)->bool{
         if !self.backend.is_jacked||!self.backend.can_show_jacked_overlay{return false;}
         self.backend.is_jacked=false;self.backend.can_show_jacked_overlay=false;true

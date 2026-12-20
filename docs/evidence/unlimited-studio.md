@@ -5,8 +5,9 @@
 Open **Options → Unlimited Settings → Theme Settings** to switch between
 Studio and Original. Both styles offer **UI Scale** from 75% to 120%.
 Display lists scale together, with enlargement limited by available space.
-Full-screen fades and backgrounds keep their coverage. The skating HUD keeps
-its own artwork and layout. Its size follows UI Scale.
+Full-screen fades and backgrounds keep their coverage. Studio scales the score, objectives,
+navigation, phone and session bar separately before edge docking.
+Original keeps the movie artwork.
 
 Studio adds **Menu Anchor**, **Panel Opacity**, **Main Menu Scene**, palette,
 type and button icons. Original hides these choices and retains their values.
@@ -60,15 +61,46 @@ menus retain the original minimap.
 
 With **HUD at Screen Edges** on, the compass touches the top and the
 session bar touches the bottom. Quick controls sit at the upper left.
-The clock and minimap stack at the upper right. The final placement
+The Studio clock shows only the time. On the square map it sits inside
+the top edge. **Map Location** places a district label along the bottom.
+The arrow uses motion when moving and skater heading at low speed. The final placement
 uses the screen bounds after UI scaling. Turn it off to keep the inset
 layout. World markers and central notifications keep their own positions.
+
+### Gameplay and controls
+
+Studio presents the score, stance, current trick and line in one panel.
+Challenge and activity captions use live movie text. The Revert Pop cue
+follows the theme. With Hall of Meat scoring visible, the main score sits
+above a pulse trace. The trace goes flat during the existing passive bail
+state. Vitals reflects accumulated in-game injuries and has no effect on
+the outcome.
+
+**Unlimited Settings → Camera Settings** controls off-board auto-centering,
+camera-only right stick, Sidekick Zoom, and an idle view with a delay.
+First person and Scenic both end on movement or control input. The orbit
+and input overrides are local to single-player gameplay. The Sidekick pose
+uses the local skater and checks the palette identity. No remote animation
+events are transmitted. A button press flexes the thumb during the pose.
+
+**Gore → Persistent Limb Loss** requires dismemberment and defaults to off.
+A lost limb stays absent through the next respawn and returns on the
+following one. Missing hands block their grab triggers. Missing legs
+block their individual pushes and reduce off-board movement. These are
+control restrictions and visual cuts. The physics skeleton is unchanged.
+
+**Theme Settings** adds sentence case for list labels, Keycap and Minimal
+buttons, Condensed and Wide type, and four accent palettes. Long focused
+rows scroll after a pause. Blog entries request a saved career photo when
+available. The music screen uses RT for playlists and LT for Ambient.
 
 ### Challenge Map
 
 Press **Y** to switch between compact and full map views without changing
-the selection. The full view zooms to the highlighted spot when available.
-Use **Theme Settings → Map Icons** to choose Studio or Original independently
+the selection. Compact mode keeps the paused world visible around the
+framed map and suppresses the original dimmer. Only the full view draws a
+solid backdrop. It zooms to the highlighted spot when available.
+Use **Theme Settings → Map Icons** to choose Studio, Original, San Van, Port Carverton or Outline independently
 of the controller button artwork. A selected Studio marker uses the menu
 accent. Square and Compass use the same activity icon preference.
 
@@ -89,6 +121,13 @@ to refresh it. The original image is available during initial generation
 and when the visual stream cannot be used. Additional worlds with their
 own map images keep their existing texture and viewport. The local image
 is derived from mounted data and is excluded from the source repository.
+
+The square map uses a separate locally generated texture per imported
+world. The worker projects mounted presentation geometry and diffuse
+materials into the same coordinate system as the live radar crop. Each
+image is cached as a 2048-square PNG. Skate 1 uses a larger extent for
+the remote parks. San Van and Port Carverton are original icon treatments
+using the shared symbol atlas. Neither game archive is redistributed.
 
 **Random** samples a mounted world, then one of its destinations.
 **Skate 2** limits the pool to the base city. **Imported & DLC** uses
@@ -253,3 +292,59 @@ The installed executable matched the tested release SHA-256
 
 This is focused validation. No claim of exhaustive outfit, map, language,
 resolution or controller coverage. Audio output was intentionally silent.
+
+### Party Play map sources
+
+Setup and Change Game show **Map Source** when any mode has imported
+locations, including a Skate 3 link without the optional Skate 1 pack.
+Left and right switch among All and the titles with locations for the
+selected mode. Confirm the source before selecting the location. The
+Skate 1 import currently supplies Spot Battle locations. Linked Skate 3
+data can supply Spot Battle, S.K.A.T.E. and Hall of Meat. A location without
+a dedicated preview uses the thumbnail supplied by the game.
+
+### Imported radar and Studio gameplay checks
+
+Built the native Windows release and ran the navigation and Unlimited
+settings suites against the release library, including the camera page
+round trip, Studio-only map location switch, and default-off limb option.
+Focused harnesses covered the projected map crop at offset coordinates,
+the compass, screen edge docking, clock and session metadata, the two
+grip tests and input filtering. A scratch preferences run exercised both
+idle views, cancellation, no recentering and the second respawn. The
+symbol check verified coverage in all 32 cells at four mip levels.
+
+The local texture probe read the installed content streams for Skate 1,
+the three linked Skate 3 districts, Community Center, School, Parkade,
+Rob's Fantasy Plaza and Maloof Money Cup. All 20 Skate 1 menu destinations
+and 36 Skate 3 spots mapped to painted areas. Four DLC locations had
+standalone spawn tables. Maloof provided presentation geometry but no
+standalone locator table in the tested mounts. These checks measure
+coverage, not street-by-street visual accuracy.
+
+The muted Windows gameplay pass used scratch saves, the production
+controller route, scripted pad input, and
+the normal presentation restore clock. In a neutral-input run at the
+10-second setting, the on-board camera switched to first person. On foot,
+Scenic orbited the skater and a bumper press restored the follow camera.
+A view override must reach both the visual snapshot and the interpolated
+presentation submission. Overriding the snapshot alone left the camera
+unchanged on screen. The idle timer measures travel from a resting point
+so balance animation does not keep resetting it.
+
+Captures showed Parkade travel with the square map, the clock and district
+inside its frame, a close Sidekick view, the right-hand compact map over
+the paused world, the full map, Party Play's location photo, and both
+Playlist and Edit Playlist in the Music Player. Manual follow-up still
+includes a full throwdown spectator turn, saved blog images, the fatal
+bail monitor and a complete two-respawn injury sequence.
+
+On the final build the compact picker and map shared their top and bottom
+edges and the prompt strip spanned both outside edges. Captures covered a
+right picker at 100% and a left picker at 85% as well as expanding the map.
+The Party Play selector regression failed against the old library and passed
+with the new library in all three modes, including Change Game. With linked
+Skate 3 data and the Skate 1 pack absent, live setup reached Skate 2 Spot
+Battle, Skate 3 Campus SKATE and Skate 3 Meat Chute. The photo changes
+after the native half-second request delay. Cycling continuously can leave
+the last loaded photo visible until the selection settles.

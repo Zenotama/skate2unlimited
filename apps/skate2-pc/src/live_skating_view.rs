@@ -602,8 +602,8 @@ impl LiveSkatingView {
             self.main_menu=Some(menu);
         }
         let style=skate2_core::hud_theme::current();
-        if self.studio_active && (!style.menus() || !frame.menu_visible || self.studio_scene.as_ref().is_some_and(|s|s.0!=style.index(skate2_core::hud_theme::Setting::Backdrop))) {self.leave_studio(scene);}
-        if style.menus() && frame.menu_visible {
+        if self.studio_active && (!style.menus() || self.studio_scene.as_ref().is_some_and(|s|s.0!=style.index(skate2_core::hud_theme::Setting::Backdrop))) {self.leave_studio(scene);}
+        if style.menus() {
             let index=style.index(skate2_core::hud_theme::Setting::Backdrop);
             if self.studio_scene.as_ref().is_none_or(|s|s.0!=index) {
                 self.studio_scene=None;
@@ -913,7 +913,7 @@ impl LiveSkatingView {
         let phone = visual.marker_hud;
         let active_skater = match shadow_skater {
             ShadowSkater::Local => Some(&local),
-            ShadowSkater::Party(index) => party.get(index),
+            ShadowSkater::Party(_) => None,
             ShadowSkater::Fixed(_) => None,
         };
         if let Some(skater) = active_skater
@@ -921,7 +921,7 @@ impl LiveSkatingView {
         {
             self.sidekick.tick(visual.simulation_tick, skater.palette.identity(),
                 phone.bumper_held && phone.visible && !phone.phone_hidden && !phone.spectate
-                    && (phone.permissions.is_some() || phone.instant_restart));
+                    && (phone.permissions.is_some() || phone.instant_restart), visual.phone_buttons);
         } else {
             self.sidekick = sidekick::Sidekick::default();
         }
@@ -1025,7 +1025,7 @@ impl LiveSkatingView {
             .ok_or("marker UI not initialized")?
             .update(renderer, scene, now, visual.marker_hud,
                 &visual.scoring_hud_frames, visual.scoring_hud_tuning, pause, map, locations, player_pose,
-                &visual.minimap, visual.minimap_icons, self.map.additional_world_selected().is_none(),
+                &visual.minimap, visual.minimap_icons, self.map.additional_world_selected(), &self.mounts, visual.fatal_bail, visual.injuries,
                 &visual.provisional_clip_from_world, career)
     }
 
@@ -1142,7 +1142,7 @@ impl LiveSkatingView {
             clip_from_world: window_clip_from_world(pip.clip_from_world, renderer.dimensions()),
             planes: pip.planes,
         });
-        let mut party: Vec<SkaterDraw<'_>> = retained.party.iter().map(|skater| skater.draw(restore)).collect();
+        let party: Vec<SkaterDraw<'_>> = retained.party.iter().map(|skater| skater.draw(restore)).collect();
         let shadow = match retained.shadow_skater {
             ShadowSkater::Local => (local.hips_position, local.bounds),
             ShadowSkater::Party(index) => party
@@ -1221,7 +1221,7 @@ impl LiveSkatingView {
         self.lighting.update_tick(self.map.light_probe_at(local.hips_position), retained.simulation_tick);
         let active_skater = match retained.shadow_skater {
             ShadowSkater::Local => Some(&mut local),
-            ShadowSkater::Party(index) => party.get_mut(index),
+            ShadowSkater::Party(_) => None,
             ShadowSkater::Fixed(_) => None,
         };
         let mut sidekick = None;

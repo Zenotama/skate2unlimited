@@ -689,6 +689,7 @@ fn deck_piece(original:vec4<f32>,bind:vec3<f32>,uv:vec2<f32>,piece:u32,weights:v
         var d=cut_distance(bind,base);
         if piece>0u {
             base+=5u*(piece-1u);
+            if stamp.injuries[base+4u].w == -99. {return DeckPiece(vec4<f32>(0.,0.,0.,1.),-1.);}
             d=cut_distance(bind,base);
             // A leg already separated from the pelvis must not appear
             // again on the loose lower half. Close each opening locally.

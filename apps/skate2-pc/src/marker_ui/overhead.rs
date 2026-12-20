@@ -11,8 +11,31 @@ use skate2_formats::{
     stream::{CollectionMap, CollectionPayload, decode_arena},
 };
 use std::collections::HashMap;
-const BASE: &str = r"data\content\world\stream\BAM";
+const STREAM: &str = r"data\content\world\stream";
+pub(super) const LOCAL:&str="studio_local.texture";
+#[derive(Clone,Copy,Debug)]
+pub(crate) struct Layout {pub center:[f32;2],pub span:f32}
+impl Layout {
+    const MAIN:Self=Self{center:[0.;2],span:4096.};
+    pub(crate) fn for_world(mounts:&MountSet,world:&str)->Option<Self>{
+        if world=="BAM" {return Some(Self::MAIN);}
+        // The two remote Skate 1 parks reach x=2487 and z=2006.
+        // Keep both clear of the feathered edge and leave room to pan.
+        if world.eq_ignore_ascii_case("S1_BAM") {return Some(Self{center:[400.,-50.],span:5100.});}
+        let idx=CollectionMap::parse(&mounts.read_path(&format!(r"{STREAM}\{world}\{world}_Pres.xsm")).ok()?).ok()?;
+        let mut lo=[f32::INFINITY;2];
+        let mut hi=[f32::NEG_INFINITY;2];
+        for e in idx.collections {
+            let mut parts=e.filename.split('_').skip(1);
+            let (Some(x),Some(z))=(parts.next().and_then(|s|s.parse::<f32>().ok()),parts.next().and_then(|s|s.parse::<f32>().ok())) else {continue;};
+            for (i,v) in [x,z].into_iter().enumerate(){lo[i]=lo[i].min(v);hi[i]=hi[i].max(v);}
+        }
+        if !lo[0].is_finite(){return Some(Self::MAIN);}
+        Some(Self{center:std::array::from_fn(|i|(lo[i]+hi[i])*0.5),span:(hi[0]-lo[0]).max(hi[1]-lo[1])+480.})
+    }
+}
 struct Sheet {
+    layout:Layout,
     height: Vec<i16>,
     color: Vec<[u8; 4]>,
 }
@@ -61,7 +84,8 @@ impl Sheet {
                     let PresentationMaterialValue::Raster { guid, .. } = &ch.value else {
                         return None;
                     };
-                    if !ch.shader_input.eq_ignore_ascii_case("diffuse") {
+                    if !["diffuse","skate1Diffuse","skate1TreeDiffuse","skate1SignalDiffuse"]
+                        .iter().any(|key|ch.shader_input.eq_ignore_ascii_case(key)) {
                         return None;
                     }
                     tiles.get(guid)
@@ -76,7 +100,7 @@ impl Sheet {
                 for (i, &[x, y, z]) in geo.positions.iter().enumerate() {
                     let world = |j: usize| x * m[j] + y * m[4 + j] + z * m[8 + j] + m[12 + j];
                     let [u, v] = uv(tex, i);
-                    vertices.push([world(0) + 2048., world(2) + 2048., world(1), u, v]);
+                    vertices.push([(world(0)-self.layout.center[0])*4096./self.layout.span + 2048., (world(2)-self.layout.center[1])*4096./self.layout.span + 2048., world(1), u, v]);
                 }
                 for d in &geo.draws {
                     if d.primitive_type != PRIMITIVE_TYPE_TRIANGLE_LIST {
@@ -158,15 +182,15 @@ impl Sheet {
     }
 }
 
-fn visit(mounts: &MountSet, kind: &str, mut consume: impl FnMut(PresentationArena)) -> Option<()> {
+fn visit(mounts: &MountSet, world:&str, kind: &str, mut consume: impl FnMut(PresentationArena)) -> Option<()> {
     let idx =
-        CollectionMap::parse(&mounts.read_path(&format!(r"{BASE}\BAM_{kind}.xsm")).ok()?).ok()?;
+        CollectionMap::parse(&mounts.read_path(&format!(r"{STREAM}\{world}\{world}_{kind}.xsm")).ok()?).ok()?;
     for entry in idx
         .collections
         .iter()
-        .filter(|e| e.filename.ends_with("_high"))
+        .filter(|e| world!="BAM" || e.filename.ends_with("_high"))
     {
-        let Ok(xsf) = mounts.read_path(&format!(r"{BASE}\{}.xsf", entry.filename)) else {
+        let Ok(xsf) = mounts.read_path(&format!(r"{STREAM}\{world}\{}.xsf", entry.filename)) else {
             continue;
         };
         let Some(payload) = xsf.get(entry.payload_offset as usize..) else {
@@ -192,10 +216,10 @@ fn visit(mounts: &MountSet, kind: &str, mut consume: impl FnMut(PresentationAren
     Some(())
 }
 
-fn bake(mounts: &MountSet) -> Option<Vec<u8>> {
+fn bake(mounts: &MountSet,world:&str,layout:Layout) -> Option<Vec<u8>> {
     use skate2_formats::material::{PIXEL_FORMAT_DXT1, PIXEL_FORMAT_DXT5, PIXEL_FORMAT_LIN_DXT5};
     let mut tiles = HashMap::new();
-    visit(mounts, "Tex", |a| {
+    let collect=|a:&PresentationArena, tiles:&mut HashMap<u64,Tile>| {
         for t in &a.textures {
             if tiles.len() >= 8192 || tiles.contains_key(&t.guid) {
                 continue;
@@ -219,15 +243,24 @@ fn bake(mounts: &MountSet) -> Option<Vec<u8>> {
                 );
             }
         }
-    })?;
-    if tiles.is_empty() {
+    };
+    let _=visit(mounts,world,"Tex",|a|collect(&a,&mut tiles));
+    if tiles.is_empty() && world=="BAM" {
         return None;
     }
-    let mut sheet = Sheet {
+    let mut sheet = Sheet {layout,
         height: vec![i16::MIN; SIZE * SIZE],
         color: vec![[0; 4]; SIZE * SIZE],
     };
-    visit(mounts, "Pres", |a| sheet.project(&a, &tiles))?;
+    visit(mounts,world,"Pres", |a| {
+        if world!="BAM" {collect(&a,&mut tiles);}
+        sheet.project(&a, &tiles);
+    })?;
+    if world!="BAM" {
+        let painted=sheet.color.iter().filter(|p|p[3]!=0).count();
+        eprintln!("Studio map {world}: {layout:?}, {} materials, {painted} pixels",tiles.len());
+        if painted<256 {return None;}
+    }
     drop(tiles);
     // The edge of the streamed landscape is a grid of rectangular apron
     // meshes. Fade that untextured apron with distance to actual scenery,
@@ -237,6 +270,7 @@ fn bake(mounts: &MountSet) -> Option<Vec<u8>> {
         .color
         .iter()
         .map(|p| match *p {
+            [_,_,_,255] if world!="BAM" => 0,
             [128, 138, 142, 255] | [78, 107, 93, 255] | [0, 0, 0, 0] => 255,
             _ => 0,
         })
@@ -332,7 +366,7 @@ pub(crate) fn start(mounts: Arc<MountSet>) {
             .name("Studio overhead map".into())
             .spawn(move || {
                 let start = std::time::Instant::now();
-                let image = load(&mounts);
+                let image = load(&mounts,"BAM",Layout::MAIN);
                 eprintln!(
                     "Studio overhead map: {} in {:.2}s",
                     if image.is_some() {
@@ -415,15 +449,17 @@ use std::path::{Path, PathBuf};
 
 // Version only the artwork recipe. Lighting preferences, UI settings,
 // unrelated archive changes and new executables leave this image alone.
-fn cache_file(mounts: &MountSet) -> Option<PathBuf> {
+fn cache_file(mounts: &MountSet,world:&str) -> Option<PathBuf> {
     use std::hash::{DefaultHasher, Hash, Hasher};
     let mut key = DefaultHasher::new();
     "studio-map-v2".hash(&mut key);
+    if world!="BAM" {world.hash(&mut key);}
+    if world.eq_ignore_ascii_case("S1_BAM") {"skate1-materials-5100".hash(&mut key);}
     let dlc = mounts.dlc_archives();
     let mut sources = std::collections::BTreeSet::new();
     for kind in ["Pres", "Tex"] {
         for suffix in ["xsm", "xst"] {
-            let name = format!(r"{BASE}\BAM_{kind}.{suffix}");
+            let name = format!(r"{STREAM}\{world}\{world}_{kind}.{suffix}");
             let Some(bytes) = mounts.read_path(&name).ok() else {
                 continue;
             };
@@ -493,15 +529,15 @@ fn store_image(path: &Path, mut pixels: Vec<u8>) -> std::io::Result<()> {
     }
     Ok(())
 }
-fn load(mounts: &MountSet) -> Option<NativeTexture> {
-    let cache = cache_file(mounts);
+pub(crate) fn load(mounts: &MountSet,world:&str,layout:Layout) -> Option<NativeTexture> {
+    let cache = cache_file(mounts,world);
     if let Some(path) = &cache
         && let Some(pixels) = read_image(path)
     {
         eprintln!("Studio overhead map: loaded {}", path.display());
         return Some(texture(pixels));
     }
-    let data = downsample(&bake(mounts)?, SIZE);
+    let data = downsample(&bake(mounts,world,layout)?, SIZE);
     if let Some(path) = &cache {
         if let Err(err) = store_image(path, data.clone()) {
             eprintln!("Cannot cache {}: {err}", path.display());
@@ -510,4 +546,38 @@ fn load(mounts: &MountSet) -> Option<NativeTexture> {
         }
     }
     Some(texture(data))
+}
+
+/// Keep at most one additional city on the GPU. Finish an in-flight bake
+/// before starting another, even if the player changes maps rapidly.
+#[derive(Default)]
+pub(super) struct LocalAtlas {
+    worker:Option<std::thread::JoinHandle<(String,Option<(Layout,NativeTexture)>)>>,
+    completed:Option<(String,Option<Layout>)>,
+}
+impl LocalAtlas {
+    pub fn update(&mut self,mounts:&Arc<MountSet>,world:&str)->Option<NativeTexture>{
+        if self.worker.as_ref().is_some_and(|t| t.is_finished()) {
+            if let Ok((name,result))=self.worker.take()?.join() && name==world {
+                self.completed=Some((name,result.as_ref().map(|r|r.0)));
+                return result.map(|r|r.1);
+            }
+        }
+        if self.worker.is_some() || self.completed.as_ref().is_some_and(|r|r.0==world){return None;}
+        let name=world.to_owned();
+        let sources=skate2_core::skate3::linked().filter(|s|s.district(world).is_some())
+            .map_or_else(||Arc::clone(mounts),|s|Arc::clone(&s.mounts));
+        self.worker=std::thread::Builder::new().name("Studio district map".into()).spawn(move||{
+            let image=Layout::for_world(&sources,&name).and_then(|layout|{
+                let mut tex=load(&sources,&name,layout)?;
+                tex.name=LOCAL.into();
+                Some((layout,tex))
+            });
+            (name,image)
+        }).ok();
+        None
+    }
+    pub fn layout(&self,world:&str)->Option<Layout>{
+        self.completed.as_ref().filter(|r|r.0==world)?.1
+    }
 }

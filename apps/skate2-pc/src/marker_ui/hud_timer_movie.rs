@@ -17,7 +17,7 @@ const OFF_WHITE: u32 = 0xffff_ffec;
 pub(super) struct TimerMovie {
     pub root: Clip,
     /// `hudtimer.mVisible`, undefined until the first `Show`.
-    visible: Option<bool>,
+    pub(super) visible: Option<bool>,
 }
 
 impl TimerMovie {

@@ -422,8 +422,12 @@ pub(super) fn translucent_hud() -> bool {
 // Scale the finished screen-space display list, keeping native text, masks and
 // panels together. Never shrink a full-frame fade, movie or background.
 pub(crate) fn scale_interface(mut batches: Vec<Batch>) -> Vec<Batch> {
+    scale_group(&mut batches);
+    batches
+}
+pub(crate) fn scale_group(batches:&mut [Batch]) {
     let factor = skate2_core::hud_theme::current().scale();
-    if factor == 1. { return batches; }
+    if factor == 1. || batches.is_empty() {return;}
     // The editor and survey have a separate full-width help strip. Its
     // width must not limit the scale of the picker above it.
     let split = batches.iter().position(|batch| {
@@ -435,7 +439,6 @@ pub(crate) fn scale_interface(mut batches: Vec<Batch>) -> Vec<Batch> {
     let (body, strip) = batches.split_at_mut(split);
     scale_layer(body, factor, if strip.is_empty() { -1. } else { -0.75 });
     scale_layer(strip, factor, -1.);
-    batches
 }
 
 fn scale_layer(batches: &mut [Batch], factor: f32, bottom: f32) {
@@ -464,8 +467,8 @@ fn scale_layer(batches: &mut [Batch], factor: f32, bottom: f32) {
     }
     let offset: [f32; 2] = std::array::from_fn(|i| {
         let center = (low[i] + high[i]) * 0.5;
-        let pivot = if low[i] < -0.65 && high[i] < 0.15 { low[i] }
-            else if high[i] > 0.65 && low[i] > -0.15 { high[i] } else { center };
+        let pivot = if center < -0.20 { low[i] }
+            else if center > 0.20 { high[i] } else { center };
         let edge = if i==1 { bottom.min(low[i]) } else { -1. };
         (pivot * (1.-scale)).max(edge-low[i]*scale).min(1.-high[i]*scale)
     });

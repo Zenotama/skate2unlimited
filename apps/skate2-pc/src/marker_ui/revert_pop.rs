@@ -288,6 +288,10 @@ impl Tracker {
             Message::LatePop => ("Late: Normal Pop", GOLD),
             Message::NoPop => ("No Pop", GOLD),
         };
+        if skate2_core::hud_theme::current().menus() {
+            super::studio_screens::gameplay::pop(assets,size,out,label,progress);
+            return;
+        }
         let [width, height] = [size.0 as f32, size.1 as f32];
         let scale = (height / 720.).min(width / 380.);
         let text_scale = 22. * scale / cap.height;

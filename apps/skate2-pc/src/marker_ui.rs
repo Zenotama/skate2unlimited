@@ -326,6 +326,10 @@ pub(crate) struct MarkerUi {
     minimap_icons: Vec<skate2_core::ui::minimap::Icon>,
     studio_bearing: studio_screens::Bearing,
     studio_radar: bool,
+    local_atlas: overhead::LocalAtlas,
+    district_sheet: Option<overhead::Layout>,
+    fatal:bool,
+    injury_load:u32,
     minimap_heading: f32,
     district_key: Option<u64>,
     /// `FrontEndManager::mZoneKey` (+0x25E0): the default key from the constructor, then the
@@ -899,7 +903,7 @@ impl MarkerUi {
             }
             None=>None,
         };
-        let preview = secondary.as_ref().map(|(key,_)| key.clone());
+        let preview = secondary.as_ref().map(|(key,_)| key.clone()).or(image);
         renderer.update_world_ui(scene,&self.textures,batches,quad,if studio {None} else {secondary})?;
         // The dimmer (mainmisc.swf's _level8) under Options in main.swf's gScreenManager (depth 12),
         // then gLetterBox (14) and gChyron (15). The DLC screen's template entry (0x82fdb3f8) is
@@ -1201,7 +1205,7 @@ impl MarkerUi {
             minimap_frame: Default::default(),
             minimap_icons: Vec::new(),
             studio_bearing: Default::default(),
-            studio_radar: false,
+            studio_radar: false, local_atlas:Default::default(),district_sheet:None,fatal:false,injury_load:0,
             minimap_heading: 0.,
             district_key: None,
             zone_key: DEFAULT_ZONE,
@@ -1249,7 +1253,7 @@ impl MarkerUi {
         player_pose: Option<([f32; 2], [f32; 2])>,
         minimap_frame: &skate2_core::ui::minimap::Frame,
         minimap_icons: &[skate2_core::ui::minimap::Icon],
-        base_city: bool,
+        world:Option<String>, mounts:&std::sync::Arc<skate2_formats::mount::MountSet>,fatal:bool, injuries:[u8;25],
         clip_from_world: &[f32;16],
         career: Option<&skate2_core::CareerHud>,
     ) -> RenderResult<()> {
@@ -1347,9 +1351,27 @@ impl MarkerUi {
         self.minimap.show(&self.assets,facts.visible && !pause.visible && minimap_shown)?;
         self.minimap.no_skate_zone(&self.assets,minimap_frame.no_skate_zone)?;
         self.minimap_heading=self.minimap_direction.update(minimap_frame);
-        self.studio_radar &= base_city;
+        self.fatal=fatal;
+        self.injury_load=injuries.into_iter().map(u32::from).sum();
+        self.district_sheet=None;
+        if let Some(world)=world.as_deref() {
+            self.studio_radar=false;
+            let style=skate2_core::hud_theme::current();
+            if style.menus() && style.index(skate2_core::hud_theme::Setting::MinimapStyle)==0 {
+                if let Some(texture)=self.local_atlas.update(mounts,world) {
+                    self.textures.extend(renderer.upload_ui_textures(std::iter::once(&texture))?);
+                }
+                self.district_sheet=self.local_atlas.layout(world);
+                self.studio_radar=self.district_sheet.is_some();
+            }
+        }
         self.studio_bearing.update(clip_from_world);
         self.minimap_frame=minimap_frame.clone();
+        if let Some(name)=world.as_deref() && self.minimap_frame.district_name.is_none(){
+            self.minimap_frame.district_name=Some(if skate2_core::skate1_city::is_world(name) {"San Vanelona".into()}
+            else if let Some(spec)=skate2_core::skate3::district_spec(name){spec.title.into()}
+            else {name.trim_start_matches("DLC_").trim_start_matches("DIST_").replace('_'," ")});
+        }
         if self.minimap_icons.is_empty() {self.minimap_icons=minimap_icons.to_vec();}
         if self.district_key != Some(minimap_frame.district_key) {
             if self.trace {
@@ -2399,7 +2421,9 @@ impl MarkerUi {
         }
         // gDimmer: mainmisc.swf's _level8, which AptRenderingIntegration::Render2D (0x82631a98)
         // draws first, under the 3D levels and main.swf's screens.
-        if self.settings.state.page != skate2_core::ui::options::Page::Hdr {
+        if self.settings.state.page != skate2_core::ui::options::Page::Hdr
+            && !(studio && self.map_facts.snapshot.visible)
+        {
             flatten_projected(&self.assets, &self.dimmer.clip, IDENTITY, Colour::default(),
                 renderer.dimensions(), &mut batches, true, None)?;
         }
@@ -2420,46 +2444,86 @@ impl MarkerUi {
         dock.compass=studio && skate2_core::hud_theme::current().index(skate2_core::hud_theme::Setting::MinimapStyle)==1;
         let objectives=batches.len();
         // ObjectiveHUD's template places hudobjective2 in g3dHUDRight.
-        let start = batches.len();
-        flatten_projected(&self.assets, &self.objective.root, hud_matrix, Colour::default(),
-            (1280, 720), &mut batches, true, None)?;
-        project_gameplay_hud_right(renderer.dimensions(), &mut batches[start..]);
-        // TutorialInstructionHUD's template places hudtutorial there too.
-        let start = batches.len();
-        flatten_projected(&self.assets, &self.tutorial.root, hud_matrix, Colour::default(),
-            (1280, 720), &mut batches, true, None)?;
-        project_gameplay_hud_right(renderer.dimensions(), &mut batches[start..]);
-        // LeaderboardHUD's (0x82fdb848), OnlineVotingHUD's (0x82fdb8c8) and DPOHUD's
-        // (0x82fdb888) templates place theirs there too.
-        for root in [&self.leaderboard.root, &self.voting.root, &self.dpo.root] {
-            let start = batches.len();
-            flatten_projected(&self.assets, root, hud_matrix, Colour::default(), (1280, 720), &mut batches, true, None)?;
-            project_gameplay_hud_right(renderer.dimensions(), &mut batches[start..]);
+        if studio {
+            let mut right=Vec::new();
+            let mut info=vec![&self.objective.root,&self.tutorial.root,&self.leaderboard.root,
+                &self.voting.root,&self.dpo.root,&self.big_black_timer.root];
+            if self.timer.visible==Some(true) {info.push(&self.timer.root);}
+            if self.distance.visible==Some(true) {info.push(&self.distance.root);}
+            if let Some((_, callout)) = &self.beta_callout { info.push(callout); }
+            studio_screens::gameplay::captions(&self.assets,size,&mut right,&info,studio_screens::gameplay::Anchor::Objectives)?;
+            batches.extend(right);
+        } else {
+            let mut layer=Vec::new();
+
+            let start = layer.len();
+            flatten_projected(&self.assets, &self.objective.root, hud_matrix, Colour::default(),
+                (1280, 720), &mut layer, true, None)?;
+            project_gameplay_hud_right(renderer.dimensions(), &mut layer[start..]);
+            // TutorialInstructionHUD's template places hudtutorial there too.
+            let start = layer.len();
+            flatten_projected(&self.assets, &self.tutorial.root, hud_matrix, Colour::default(),
+                (1280, 720), &mut layer, true, None)?;
+            project_gameplay_hud_right(renderer.dimensions(), &mut layer[start..]);
+            // LeaderboardHUD's (0x82fdb848), OnlineVotingHUD's (0x82fdb8c8) and DPOHUD's
+            // (0x82fdb888) templates place theirs there too.
+            for root in [&self.leaderboard.root, &self.voting.root, &self.dpo.root] {
+                let start = layer.len();
+                flatten_projected(&self.assets, root, hud_matrix, Colour::default(), (1280, 720), &mut layer, true, None)?;
+                project_gameplay_hud_right(renderer.dimensions(), &mut layer[start..]);
+            }
+            batches.extend(layer);
         }
         dock.objectives=objectives..batches.len();
         let score=batches.len();
-        if self.hud_binding.trick_display == Some(true) {
-            let start = batches.len();
-            flatten_hud(&self.assets, &self.score.root, hud_matrix, Colour::default(),
-                renderer.dimensions(), &mut batches)?;
-            hud_themes::edge(&mut batches[start..], renderer.dimensions(), -1.);
+        if studio {
+            let mut left=Vec::new();
+            if self.hud_binding.trick_display==Some(true) {
+                studio_screens::gameplay::score(&self.assets,size,&mut left,&self.score)?;
+            }
+            batches.extend(left);
+        } else {
+            let mut layer=Vec::new();
+
+            if self.hud_binding.trick_display == Some(true) {
+                let start = layer.len();
+                flatten_hud(&self.assets, &self.score.root, hud_matrix, Colour::default(),
+                    renderer.dimensions(), &mut layer)?;
+                hud_themes::edge(&mut layer[start..], renderer.dimensions(), -1.);
+            }
+            // ABDHUD's template (0x82fdb878) places hudabd in HUD layer 5, as the score.
+            let start = layer.len();
+            flatten_hud(&self.assets, &self.abd.root, hud_matrix, Colour::default(), renderer.dimensions(), &mut layer)?;
+            hud_themes::edge(&mut layer[start..], renderer.dimensions(), -1.);
+            batches.extend(layer);
         }
-        // ABDHUD's template (0x82fdb878) places hudabd in HUD layer 5, as the score.
-        let start = batches.len();
-        flatten_hud(&self.assets, &self.abd.root, hud_matrix, Colour::default(), renderer.dimensions(), &mut batches)?;
-        hud_themes::edge(&mut batches[start..], renderer.dimensions(), -1.);
         dock.score=score..batches.len();
-        if !self.hud_hidden() && let Some((_, callout)) = &self.beta_callout {
+        if !studio && !self.hud_hidden() && let Some((_, callout)) = &self.beta_callout {
             flatten_projected(&self.assets, callout, hud_matrix, Colour::default(), renderer.dimensions(), &mut batches, false, None)?;
         }
         // HUD2_OnlineEventLog's template (0x82fdb8b8) is placement 5 too.
         if self.online_event_log_open && !self.online_event_log_hidden {
             let start = batches.len();
-            flatten_hud(&self.assets, &self.online_event_log.root, hud_matrix, Colour::default(), renderer.dimensions(), &mut batches)?;
+            let mut events = Vec::new();
+            if studio {
+                studio_screens::gameplay::captions(&self.assets, size, &mut events,
+                    &[&self.online_event_log.root], studio_screens::gameplay::Anchor::Events)?;
+            } else {
+                flatten_hud(&self.assets, &self.online_event_log.root, hud_matrix, Colour::default(), renderer.dimensions(), &mut events)?;
+                hud_themes::edge(&mut events, renderer.dimensions(), -1.);
+            }
+            batches.extend(events);
             dock.events=start..batches.len();
-            hud_themes::edge(&mut batches[start..], renderer.dimensions(), -1.);
         }
         // OnlineSpectatorOverlay's skate.TV overlay, in HUD layer 5 as the event log.
+        if studio {
+            let mut center=Vec::new();
+            let mut roots=vec![&self.abd.root,&self.spectator.root,&self.activity_overlay.root,&self.central.root,&self.throwdown_message.root,&self.countdown.root];
+            if let Some(action)=self.action_overlay.active_panel() {roots.push(action);}
+            if let Some(movie)=&self.skate3_throwdown_message {roots.push(&movie.root);}
+            studio_screens::gameplay::captions(&self.assets,size,&mut center,&roots,studio_screens::gameplay::Anchor::Center)?;
+            batches.extend(center);
+        } else {
         flatten(&self.assets, &self.spectator.root, hud_matrix, Colour::default(), renderer.dimensions(), &mut batches)?;
         // FreeskateActivityOverlayHUD's template (0x82fdb8e8) is placement 5 as well.
         flatten(&self.assets, &self.activity_overlay.root, hud_matrix, Colour::default(), renderer.dimensions(), &mut batches)?;
@@ -2482,10 +2546,11 @@ impl MarkerUi {
         // So are DistanceMeter's (0x82fdb808) and CountdownHUD's (0x82fdb828).
         flatten(&self.assets, &self.distance.root, IDENTITY, Colour::default(), renderer.dimensions(), &mut batches)?;
         flatten(&self.assets, &self.countdown.root, IDENTITY, Colour::default(), renderer.dimensions(), &mut batches)?;
+        }
         let start = batches.len();
         if self.hud.active() && self.hud.visible() && skate2_core::hud_theme::current().studio_sidekick() {
             let mut phone=Vec::new();
-            let split=studio_screens::sidekick(&self.assets, size, &mut phone, &self.previous, self.can_show_phone_options)?;
+            let split=studio_screens::sidekick(&self.assets, size, &mut phone, &self.previous, self.can_show_phone_options, self.studio_radar && studio && self.minimap.root.visible && skate2_core::hud_theme::current().index(skate2_core::hud_theme::Setting::MinimapStyle)==0)?;
             batches.extend(phone);
             dock.phone=start..start+split;
             dock.clock=start+split..batches.len();
@@ -2545,7 +2610,11 @@ impl MarkerUi {
         }
         if studio {
             if let Some(view)=&self.contacts.shown {
-                studio::menus::services(&self.assets,renderer.dimensions(),&mut batches,view)?;
+                let first=batches.len();
+                let mut contacts=Vec::new();
+                studio::menus::services(&self.assets,size,&mut contacts,view)?;
+                batches.extend(contacts);
+                dock.phone=first..batches.len();
             }
             if let Some(view)=&self.change_game.shown {
                 studio::menus::party_change(&self.assets,renderer.dimensions(),&mut batches,view,self.change_game.selection)?;
@@ -2632,8 +2701,12 @@ impl MarkerUi {
         if skate2_core::gore::on(skate2_core::gore::Setting::Score) && !hud_hidden
             && matches!(self.hud_binding.hom_scoring,skate2_core::challenge::hud::Binding::Main
                 | skate2_core::challenge::hud::Binding::Group(true)) {
-            flatten(&self.assets, &self.hom.root, IDENTITY, Colour::default(),
+            if studio {
+                if self.hom.root.visible {studio_screens::gameplay::monitor(&self.assets,size,&mut batches,self.hom.score,self.fatal,self.injury_load,self.session_started.elapsed().as_secs_f32())?;}
+        } else {
+        flatten(&self.assets, &self.hom.root, IDENTITY, Colour::default(),
                 renderer.dimensions(), &mut batches)?;
+        }
         }
         if studio {
             if self.skate101.shown.is_none() && let Some(v) = &self.signup_poster.shown {
@@ -2798,11 +2871,23 @@ impl MarkerUi {
         {
             if skate2_core::hud_theme::current().revert_pop() {
                 let first=batches.len();
-                self.revert_pop.draw(&self.assets, font, renderer.dimensions(), &mut batches);
+                let mut cue=Vec::new();
+                self.revert_pop.draw(&self.assets, font, size, &mut cue);
+                batches.extend(cue);
                 dock.pop=first..batches.len();
             }
         }
-        let mut batches=crate::gpu_renderer::marker_ui::scale_interface(batches);
+        // Scale each widget around its own bounds before edge docking.
+        let mut spans=[&dock.navigation,&dock.phone,&dock.clock,&dock.session,&dock.pop,&dock.events,&dock.score,&dock.objectives];
+        spans.sort_by_key(|r|r.start);
+        let mut end=0;
+        for span in spans {
+            if span.is_empty() || span.start<end {continue;}
+            crate::gpu_renderer::marker_ui::scale_group(&mut batches[end..span.start]);
+            crate::gpu_renderer::marker_ui::scale_group(&mut batches[span.clone()]);
+            end=span.end;
+        }
+        crate::gpu_renderer::marker_ui::scale_group(&mut batches[end..]);
         dock.apply(&mut batches);
         scene.marker_ui=renderer.upload_ui_batches(&self.textures,batches)?;
         Ok(())

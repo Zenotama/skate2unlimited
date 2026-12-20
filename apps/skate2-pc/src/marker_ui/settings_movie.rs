@@ -225,7 +225,7 @@ impl SettingsMovie {
         // visible APT selector clips. A new window needs a fresh highlight.
         let window = |s: &Snapshot| {
             let count = s.rows().len();
-            if matches!(s.page, Page::Theme | Page::Unlimited | Page::Hdr | Page::Graphics | Page::GraphicsGroup(_) | Page::Gore | Page::Display) {
+            if matches!(s.page, Page::Camera | Page::Theme | Page::Unlimited | Page::Hdr | Page::Graphics | Page::GraphicsGroup(_) | Page::Gore | Page::Display) {
                 selector_window(count, s.selected)
             } else {
                 0..count

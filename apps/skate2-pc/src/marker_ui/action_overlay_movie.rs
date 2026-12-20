@@ -54,6 +54,12 @@ impl ActionOverlayMovie {
         Ok(movie)
     }
 
+    pub(super) fn active_panel(&self)->Option<&Clip>{
+        if !self.visible {return None;}
+        let key=if self.dmo_hud {"mDmo"} else if self.ots_hud {"ots_mc"}else{"mSignup"};
+        self.root.children.values().find(|child|child.entry.name.as_deref()==Some(key)).map(|child|&child.clip)
+    }
+
     pub fn tick(&mut self, assets: &Assets) -> RenderResult<()> {
         self.root.tick(assets)?;
         self.calls(assets)

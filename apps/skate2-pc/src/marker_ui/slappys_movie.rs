@@ -53,6 +53,7 @@ pub(super) struct SlappysMovie {
     pub shown: Option<SlappysHud>,
     pub state: BlogScreen,
     intro_complete: bool,
+    preview: Option<(u32,Option<String>)>,
     /// The timelines' `Audio.PlaySound` requests (none of these movies has one).
     pub sounds: Vec<&'static str>,
 }
@@ -60,6 +61,7 @@ pub(super) struct SlappysMovie {
 impl SlappysMovie {
     /// The top blog state is open (its screen hides the HUD and asks for the dimmer).
     pub fn photo(&self, slot:u32, thumb:bool) -> Option<&str> {
+        if !thumb && let Some((id,key))=&self.preview && *id==slot {return key.as_deref();}
         fn find(clip:&Clip, request:(u32,bool)) -> Option<&str> {
             if photo_request(clip)==Some(request) {
                 return clip.properties.get("cac_texture").map(String::as_str);
@@ -116,6 +118,14 @@ impl SlappysMovie {
         }
         let mut requests = std::collections::BTreeSet::new();
         for screen in &self.screens { visit(&screen.root, &mut requests); }
+        if skate2_core::hud_theme::current().menus()
+            && let Some(SlappysHud::Blog{view})=&self.shown {
+            let index=if self.state.state==0 && self.state.blog_state==0 {0}else{self.state.current.max(0) as usize};
+            if let Some(slot)=view.rows.get(index).and_then(|r|r.photo_slot)
+                && self.preview.as_ref().is_none_or(|p|p.0!=slot) {
+                requests.insert((slot,false));
+            }
+        }
         requests
     }
 
@@ -128,6 +138,7 @@ impl SlappysMovie {
             }
             for child in clip.children.values_mut() { visit(&mut child.clip, slot, thumbnail, texture); }
         }
+        if !thumbnail {self.preview=Some((slot,texture.map(str::to_owned)));}
         for screen in &mut self.screens { visit(&mut screen.root, slot, thumbnail, texture); }
     }
 
