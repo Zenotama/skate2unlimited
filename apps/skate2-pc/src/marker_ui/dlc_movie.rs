@@ -131,7 +131,9 @@ impl DlcMovie {
             let label = offer.named(&["labelText"])?;
             label.text = Some(if state.mods {
                 let requires = state.selected_pack().and_then(|i| state.packs[i].requires).unwrap_or("None");
-                format!("{description}\n\nRequirements\n{requires}").encode_utf16().collect()
+                let missing = state.selected_pack().is_some_and(|i| state.packs[i].title.starts_with("[ ]"));
+                let status = if missing { "Missing or inactive" } else if requires == "None" { "Built in" } else { "Available" };
+                format!("{status}{sep}\n\n{description}", sep = if requires == "None" { String::new() } else { format!("\n{requires}") }).encode_utf16().collect()
             } else {
                 description.encode_utf16().collect()
             });

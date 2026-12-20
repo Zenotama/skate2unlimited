@@ -26,13 +26,26 @@ impl<T, C> SelectedLiveSession<T, C> {
             entry("Face Details", "Customize iris color, freckles, eyeliner, and face paint.", None),
             entry("Board Finish", "Change the grip pattern, ply color, and truck bolt color.", None),
             entry("Pants Fit and Belts", "Adjust waist height, cuffs, and achievement buckles.", None),
-            entry("Snow", "Add winter weather, ice, wheel tracks, and footprints.", None),
+            entry("Graphics Mod", "Enable Remastered lighting and Advanced Graphics in Unlimited Settings.", None),
+            entry("Graphics Improvements", "Tune existing effects independently in Unlimited Settings.", None),
+            entry("HDR Settings", "Calibrate the output independently on an HDR display.", None),
+            entry("Travel Camera", "Select Full Flight, Quick Flight or Original Fade in Unlimited Settings.", None),
+            entry("Skater Presets", "Use Edit Skater to save Body, Outfit and Board separately.", None),
+            entry("Gore Settings", "Customize bail effects and Hall of Meat in Unlimited Settings.", None),
             entry("Sidekick", "Hold LB to take out the phone. Skate 1 artwork and sounds are optional.", None),
             entry("Skate 2 NPC Accessories", "Wear accessories from the original skaters and NPCs.", None),
         ];
         let assets = self.inner.assets.as_ref();
         let linked = crate::skate3::linked();
+        let custom = std::env::current_exe().ok().and_then(|p| p.parent().map(|root| root.join("custom")));
+        let present = |name: &str| custom.as_ref().is_some_and(|dir| dir.join(name).is_file());
         let mods = [
+            (assets.is_some_and(|a| a.mounts.dlc_archives().into_iter().any(|p| p.data_path().ends_with("skate1_cac.big"))),
+                "Skate 1 Wardrobe", "Browse imported clothing in Edit Skater.", "skate1_cac.big"),
+            (present("Sidekick Skate 1.big"), "Sidekick Artwork", "Optional phone artwork and sounds. File check only.", "Sidekick Skate 1.big"),
+            (present("HUD.big"), "Skate 1 HUD", "Optional HUD and map artwork. File check only.", "HUD.big"),
+            (present("HUD Skate 3.big"), "Skate 3 HUD", "Optional HUD artwork. File check only.", "HUD Skate 3.big"),
+            (present("No Pants.big"), "No Pants", "Optional wardrobe data. File check only.", "No Pants.big"),
             (assets.is_some_and(|a| crate::beta_wardrobe::installed(&a.mounts)),
                 "Skate 2 Beta Wardrobe", "Equip October apparel, gear, and expanded piercings.", "skate2_beta_wardrobe.big"),
             (linked.as_ref().is_some_and(|d| d.has_beta_wardrobe()),
@@ -64,8 +77,21 @@ impl<T, C> SelectedLiveSession<T, C> {
                 "Skate San Vanelona in Free Skate and Party Play and travel between cities.", "Skate 1 San Vanelona.big"),
             (crate::beta_audio::installed(), "Beta Audio", "Switch to the October beta menu, challenge, and city sounds.", "Beta Audio.big"),
         ];
-        packs.extend(mods.into_iter().filter(|mod_row| mod_row.0)
-            .map(|(_, title, description, requires)| entry(title, description, Some(requires))));
+        for pack in &mut packs {
+            pack.title.insert_str(0, "[X] ");
+        }
+        for (available, title, description, requires) in mods {
+            let marker = if available { "[X]" } else { "[ ]" };
+            let missing = if !available && title == "Skate 3 Beta Wardrobe" {
+                match (linked.is_some(), present("skate3_beta_cac.big")) {
+                    (false, true) => "Skate 3 import",
+                    (true, _) => "skate3_beta_cac.big",
+                    _ => requires,
+                }
+            } else { requires };
+            packs.push(entry(&format!("{marker} {title}"), description, Some(missing)));
+        }
+        packs.sort_by_cached_key(|p| p.title[4..].to_lowercase());
         if let Some(menu) = self.main_menu.as_mut() {
             menu.dlc = Some(dlc_menu::Controller::new_mods(packs));
         }
