@@ -14,13 +14,16 @@ const LIME: Color = [0.80, 0.98, 0.28, 1.];
 const DARK: Color = [0.045, 0.07, 0.075, 1.];
 
 struct Canvas<'a> {
+    offset: f32,
     assets: &'a Assets,
     font: &'a Font,
     size: (u32, u32),
     out: &'a mut Vec<Batch>,
 }
 impl Canvas<'_> {
-    fn paint(&mut self, b: [f32; 4], uv: [f32; 4], c: Color, key: Option<&str>) {
+    fn paint(&mut self, mut b: [f32; 4], uv: [f32; 4], c: Color, key: Option<&str>) {
+        b[0] += self.offset;
+        b[2] += self.offset;
         let vertices = quad(IDENTITY, b, uv, c, self.size, true);
         if let Some(last) = self.out.last_mut()
             && last.texture.as_deref() == key
@@ -64,6 +67,31 @@ impl Canvas<'_> {
         }
         width * sx
     }
+    fn prompt(&mut self, button: &str, bx: f32, base: f32, fill: Color) {
+        use skate2_core::hud_theme::{current, Setting};
+        let symbols = current().index(Setting::Symbols);
+        if symbols == 2 {
+            let key = format!("button_{button}.Texture");
+            if self.assets.texture(&key).is_ok() {
+                self.image(&key, bx - 11., base - 14., 40., 40.);
+                return;
+            }
+        }
+        if button.len() > 1 {
+            self.text(button, bx, base, 11., 38., fill);
+            return;
+        }
+        if symbols == 0 {
+            for slice in 0..9 {
+                let dy = (slice as f32 - 4.) * 2.;
+                let span = (81. - dy * dy).sqrt();
+                self.rect(bx + 9. - span, base + dy + 5., span * 2., 2., fill);
+            }
+        } else {
+            self.rect(bx, base - 3., 18., 18., fill);
+        }
+        self.text(button, bx + 5., base + 1., 10., 9., DARK);
+    }
     fn bar(&mut self, x: f32, y: f32, width: f32, t: f32) {
         self.rect(x, y, width, 3., DIM);
         self.rect(x, y, width * t, 3., [0.18, 0.55, 0.57, 1.]);
@@ -77,12 +105,19 @@ pub(super) fn draw(
     out: &mut Vec<Batch>,
     v: &EditSkaterView,
 ) {
+    let prefs = skate2_core::hud_theme::current();
+    let mut ink = INK;
+    let accent = if prefs.menus() { ink[3] = prefs.opacity(); menus::accent() } else { LIME };
+    let font = if prefs.menus() { menus::font(assets).unwrap_or(font) } else { font };
     let mut c = Canvas {
+        offset: 0.,
         assets,
         font,
         size,
         out,
     };
+    let side = if prefs.right() { 828. + 2. * super::hud_themes::extra(size) } else { 0. };
+    c.offset = side;
     let count = v.rows.len();
     let grid = v.menu.movie_mode() == "thumbs";
     let adjusting = matches!(v.menu, Menu::GraphicAdjust | Menu::TattooAdjust);
@@ -116,9 +151,14 @@ pub(super) fn draw(
         Menu::BackAlleyPete => "Body",
         _ => &v.title,
     };
-    c.rect(34., 42., 384., bottom - 32., INK);
-    c.rect(34., 42., 4., 48., LIME);
-    c.text(title, 52., 58., 21., 279., WHITE);
+    c.rect(34., 42., 384., bottom - 32., ink);
+    c.rect(34., 42., 4., 48., accent);
+    if prefs.menus() {
+        c.text("EDIT SKATER", 52., 49., 9., 250., accent);
+        c.text(title, 52., 65., 19., 279., WHITE);
+    } else {
+        c.text(title, 52., 58., 21., 279., WHITE);
+    }
     if count > 0 {
         c.text(
             &format!("{:02} / {:02}", v.selected + 1, count),
@@ -132,11 +172,11 @@ pub(super) fn draw(
     c.rect(50., 93., 350., 1., PANEL);
     if let Some(source) = v.source_filter {
         c.text("COLLECTION", 52., 108., 10., 110., DIM);
-        c.text(source, 170., 106., 13., 180., LIME);
+        c.text(source, 170., 106., 13., 180., accent);
         c.text("X", 380., 106., 12., 22., WHITE);
     }
     if let Some(picker) = &v.colour_picker {
-        c.rect(94., 118., 252., 252., INK);
+        c.rect(94., 118., 252., 252., ink);
         let hsv = picker.colour;
         for n in 0..96 {
             let mut tri = Vec::new();
@@ -180,7 +220,7 @@ pub(super) fn draw(
             let y = top + step * (if grid { k / 4 } else { k }) as f32;
             if grid {
                 let x = 50. + 88. * (k % 4) as f32;
-                c.rect(x, y, 84., 84., if active { LIME } else { PANEL });
+                c.rect(x, y, 84., 84., if active { accent } else { PANEL });
                 c.rect(x + 3., y + 3., 78., 78., [0.22, 0.26, 0.29, 1.]);
                 if let Some(path) = &row.texture {
                     c.image(path, x + 5., y + 5., 74., 74.);
@@ -188,19 +228,19 @@ pub(super) fn draw(
                     c.text(&row.title, x + 8., y + 35., 12., 68., WHITE);
                 }
                 if row.is_new {
-                    c.text("NEW", x + 6., y + 6., 9., 50., LIME);
+                    c.text("NEW", x + 6., y + 6., 9., 50., accent);
                 }
                 if row.favorite == Some(true) {
-                    c.rect(x + 51., y + 5., 28., 14., INK);
-                    c.text("FAV", x + 54., y + 7., 9., 23., LIME);
+                    c.rect(x + 51., y + 5., 28., 14., ink);
+                    c.text("FAV", x + 54., y + 7., 9., 23., accent);
                 }
                 if row.status == "owned" {
-                    c.rect(x + 8., y + 74., 12., 3., LIME);
+                    c.rect(x + 8., y + 74., 12., 3., accent);
                 }
                 continue;
             }
             if active && !adjusting {
-                c.rect(44., y, 363., 37., LIME);
+                c.rect(44., y, 363., 37., accent);
             }
             let name = if v.menu == Menu::EditSkaterMain {
                 match k + start {
@@ -260,7 +300,7 @@ pub(super) fn draw(
                     y + 12.,
                     13.,
                     142.,
-                    if active { DARK } else { LIME },
+                    if active { DARK } else { accent },
                 );
             }
         }
@@ -273,7 +313,7 @@ pub(super) fn draw(
                 top + offset as f32 * unit,
                 3.,
                 (unit * lines as f32).max(4.),
-                LIME,
+                accent,
             );
         }
     }
@@ -302,7 +342,7 @@ pub(super) fn draw(
                 13. + lines.len() as f32 * 16.
             };
         if height > 10. {
-            c.rect(34., info, 384., height, INK);
+            c.rect(34., info, 384., height, ink);
         }
         if grid {
             let label = if row.title.is_empty() {
@@ -316,7 +356,7 @@ pub(super) fn draw(
             } else {
                 row.status.to_uppercase()
             };
-            c.text(&cost, 321., info + 14., 11., 79., LIME);
+            c.text(&cost, 321., info + 14., 11., 79., accent);
         }
         for (i, s) in lines.iter().enumerate() {
             c.text(
@@ -330,7 +370,7 @@ pub(super) fn draw(
         }
     }
     if adjusting {
-        c.rect(34., 454., 384., 80., INK);
+        c.rect(34., 454., 384., 80., ink);
         c.text(
             if v.menu == Menu::TattooAdjust {
                 "D-pad left / right   Ink color"
@@ -341,7 +381,7 @@ pub(super) fn draw(
             471.,
             13.,
             340.,
-            LIME,
+            accent,
         );
         c.text(
             "X   Mirror       LT / RT   Opacity",
@@ -353,6 +393,7 @@ pub(super) fn draw(
         );
     }
     if v.graphic_preview.is_some() {
+        c.offset = if prefs.right() { 168. + 2. * super::hud_themes::extra(size) } else { 0. };
         c.paint(
             [444., 64., 668., 176.],
             [0., 0., 1., 1.],
@@ -360,8 +401,11 @@ pub(super) fn draw(
             Some("custom_graphics_slot_preview.texture"),
         );
     }
+    c.offset = 0.;
     let extra=super::hud_themes::extra(size);
-    c.rect(34., 648., 1212.+2.*extra, 42., INK);
+    // Start a separate batch for the full-width help strip.
+    c.out.push(Batch { texture: None, wrapped: false, vertices: Vec::new() });
+    c.rect(34., 648., 1212.+2.*extra, 42., ink);
     let mut x = 49.;
     for (key, txt) in [
         ("A", v.help_a.as_str()),
@@ -387,7 +431,12 @@ pub(super) fn draw(
         if txt.is_empty() {
             continue;
         }
-        x += c.text(key, x, 663., 12., 48., LIME) + 7.;
+        if prefs.menus() {
+            c.prompt(key, x, 663., accent);
+            x += if key == "START" { 46. } else { 26. };
+        } else {
+            x += c.text(key, x, 663., 12., 48., accent) + 7.;
+        }
         x += c.text(txt, x, 663., 12., 102., WHITE) + 19.;
     }
     if !adjusting && v.colour_picker.is_none() {
@@ -401,6 +450,7 @@ pub(super) fn draw(
         );
     }
     if grid {
+        c.offset = side;
         c.text(&format!("$ {}", v.wallet), 52., 617., 12., 204., WHITE);
     }
 }
@@ -415,7 +465,12 @@ pub(super) fn map(
     ready: bool,
 ) {
     use skate2_core::ui::city_map::{IMAGE, SIZE};
+    let prefs = skate2_core::hud_theme::current();
+    let mut ink = INK;
+    let accent = if prefs.menus() { ink[3] = prefs.opacity(); menus::accent() } else { LIME };
+    let font = if prefs.menus() { menus::font(assets).unwrap_or(font) } else { font };
     let mut c = Canvas {
+        offset: 0.,
         assets,
         font,
         size,
@@ -428,8 +483,8 @@ pub(super) fn map(
             .as_ref()
             .is_none_or(|s| s.popup.is_none())
         {
-            c.rect(40., 34., 188., 36., INK);
-            c.text("Y   City survey", 55., 45., 14., 154., LIME);
+            c.rect(40., 34., 188., 36., ink);
+            c.text("Y   City survey", 55., 45., 14., 154., accent);
         }
         return;
     }
@@ -473,7 +528,7 @@ pub(super) fn map(
             }
             let [a, b] = project(point.world_position);
             if visible(a, b) {
-                c.rect(a - 4., b - 4., 8., 8., INK);
+                c.rect(a - 4., b - 4., 8., 8., ink);
                 c.rect(a - 2., b - 2., 4., 4., WHITE);
             }
         }
@@ -494,25 +549,26 @@ pub(super) fn map(
                 nearest = (d, stop.title);
             }
             if visible(a, b) {
-                c.rect(a - 8., b - 8., 16., 16., INK);
+                c.rect(a - 8., b - 8., 16., 16., ink);
                 c.rect(
                     a - 5.,
                     b - 5.,
                     10.,
                     10.,
-                    if done { LIME } else { [1., 0.54, 0.16, 1.] },
+                    if done { accent } else { [1., 0.54, 0.16, 1.] },
                 );
             }
         }
         if v.layer == 3 {
-            c.rect(30., 148., 340., 111., INK);
+            if prefs.right() { c.offset = 880.; }
+            c.rect(30., 148., 340., 111., ink);
             c.text(
                 &format!("{} / {}    {}", count, stops.len(), nearest.1),
                 48.,
                 164.,
                 14.,
                 307.,
-                LIME,
+                accent,
             );
             c.text(
                 "Open the map within 45 m of each stop",
@@ -536,19 +592,21 @@ pub(super) fn map(
             );
         }
     }
+    c.offset = 0.;
     let [a, b] = project(v.player);
     if visible(a, b) {
         c.rect(a - 6., b - 6., 12., 12., DARK);
         c.rect(a - 4., b - 4., 8., 8., [0.1, 0.83, 1., 1.]);
     }
     for t in [-20., 7.] {
-        c.rect(639. + t, 357., 15., 6., INK);
-        c.rect(637., 359. + t, 6., 15., INK);
-        c.rect(640. + t, 359., 13., 2., LIME);
-        c.rect(639., 360. + t, 2., 13., LIME);
+        c.rect(639. + t, 357., 15., 6., ink);
+        c.rect(637., 359. + t, 6., 15., ink);
+        c.rect(640. + t, 359., 13., 2., accent);
+        c.rect(639., 360. + t, 2., 13., accent);
     }
-    c.rect(30., 30., 340., 112., INK);
-    c.rect(30., 30., 4., 112., LIME);
+    if prefs.right() { c.offset = 880.; }
+    c.rect(30., 30., 340., 112., ink);
+    c.rect(30., 30., 4., 112., accent);
     c.text("NEW SAN VANELONA", 54., 49., 18., 282., WHITE);
     c.text(
         ["All markers", "Locations", "Terrain", "October Tour"][v.layer as usize],
@@ -556,7 +614,7 @@ pub(super) fn map(
         84.,
         13.,
         240.,
-        LIME,
+        accent,
     );
     c.text(
         &format!(
@@ -569,6 +627,7 @@ pub(super) fn map(
         280.,
         DIM,
     );
+    c.offset = 0.;
     let m = if r < 120. {
         10.
     } else if r < 550. {
@@ -576,12 +635,14 @@ pub(super) fn map(
     } else {
         200.
     };
-    c.rect(1060., 30., 190., 65., INK);
+    if prefs.right() { c.offset = -1030.; }
+    c.rect(1060., 30., 190., 65., ink);
     c.rect(1078., 76., m * scale, 2., WHITE);
     c.text(&format!("{m} m"), 1078., 46., 13., 117., WHITE);
-    c.text("N", 1215., 46., 14., 22., LIME);
-    c.rect(30., 628., 1220., 62., INK);
-    c.text(&format!("A   {}", v.status()), 52., 652., 15., 262., LIME);
+    c.text("N", 1215., 46., 14., 22., accent);
+    c.offset = 0.;
+    c.rect(30., 628., 1220., 62., ink);
+    c.text(&format!("A   {}", v.status()), 52., 652., 15., 262., accent);
     c.text(
         if v.preview.is_some() {
             "B   Cancel"

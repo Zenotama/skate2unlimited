@@ -13,7 +13,7 @@ pub(super) const PHOTO:usize=99;
 /// space under the port's seventh row is nearer the space over the first. The cut is where the
 /// board above and below it match.
 const BOARD_BANDS:[[f32;4];2]=[[0.,208.,0.,208.],[247.25,512.,208.,472.75]];
-const TITLES:[&str;5]=["ID_SKATE_REEL_MY_FOOTAGE","ID_SKATE_REEL_COMMUNITY",
+pub(super) const TITLES:[&str;5]=["ID_SKATE_REEL_MY_FOOTAGE","ID_SKATE_REEL_COMMUNITY",
     "ID_SKATE_REEL_FRIEND_SHARED","ID_SKATE_REEL_RECENTLY_SAVED","ID_SKATE_REEL_RECENTLY_UPLOADED"];
 pub(super) const IMAGES:[&str;3]=["fe\\source\\images\\skatereel\\recentFriend",
     "fe\\source\\images\\skatereel\\recentSaved","fe\\source\\images\\skatereel\\recentUploads"];

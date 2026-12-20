@@ -49,7 +49,7 @@ pub(super) struct SettingsMovie {
     intro_complete: bool,
     /// The playing controller's sticks as its pad reports them (left x and
     /// y, then right), which a Stick Settings page's boxes show.
-    stick_raw: Option<[i16; 4]>,
+    pub stick_raw: Option<[i16; 4]>,
 }
 
 /// The space a slider or morph row takes over an option row's 36 so it clears the option's title

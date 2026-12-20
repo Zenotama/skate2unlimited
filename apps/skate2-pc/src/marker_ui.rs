@@ -855,8 +855,7 @@ impl MarkerUi {
         let party_play_intro=self.party_play.take_intro_complete();
         let mut batches=Vec::new();
         let studio = skate2_core::hud_theme::current().menus();
-        let settings_studio = studio && self.settings.on_stack() && !self.settings.state.music_player
-            && self.settings.state.stick().is_none();
+        let settings_studio = studio && self.settings.on_stack() && !self.settings.state.music_player;
         let main_studio = studio && frame.menu_visible && !self.settings.on_stack();
         // Options' push keeps the main menu (mbKeepPrevious) hidden: ExecutePushState's Show(false)
         // hides its screen, the pop's Show(true) shows it at once under Options' outro.
@@ -866,12 +865,14 @@ impl MarkerUi {
             // above the old main menu when entering it.
             let mut menus=[(Screen::MainMenu,&main.root),(Screen::Extras,&self.extras.root),(Screen::OnlineOptions,&self.skate_reel[0].root)];
             menus.sort_by(|(a,_),(b,_)|if self.screens.over(*a,*b) {std::cmp::Ordering::Greater} else if self.screens.over(*b,*a) {std::cmp::Ordering::Less} else {std::cmp::Ordering::Equal});
-            for (screen,clip) in menus {
-                if studio && screen == Screen::MainMenu {continue;}
+            for (_,clip) in menus {
+                if studio {continue;}
                 flatten_projected(&self.assets,clip,IDENTITY,Colour::default(),(1280,720),&mut batches,true,None)?;
             }
+            if !studio {
             flatten_projected(&self.assets,&self.freeskate.root,IDENTITY,Colour::default(),(1280,720),&mut batches,true,None)?;
             flatten_projected(&self.assets,&self.party_play.root,IDENTITY,Colour::default(),(1280,720),&mut batches,true,None)?;
+            }
         }
         let clip=crate::gpu_renderer::CameraRelativeClip::new(
             &crate::live_skating_view::window_clip_from_world(frame.clip,renderer.dimensions()),
@@ -891,7 +892,8 @@ impl MarkerUi {
             }
             None=>None,
         };
-        renderer.update_world_ui(scene,&self.textures,batches,quad,secondary)?;
+        let preview = secondary.as_ref().map(|(key,_)| key.clone());
+        renderer.update_world_ui(scene,&self.textures,batches,quad,if studio {None} else {secondary})?;
         // The dimmer (mainmisc.swf's _level8) under Options in main.swf's gScreenManager (depth 12),
         // then gLetterBox (14) and gChyron (15). The DLC screen's template entry (0x82fdb3f8) is
         // placement 0 as Options' is, not the wall's 1.
@@ -901,7 +903,7 @@ impl MarkerUi {
             flatten_projected(&self.assets,&self.subtitle.root,IDENTITY,Colour::default(),renderer.dimensions(),&mut overlay,true,None)?;
         }
         // SkateLighting hides the running dimmer movie while showing the live preview.
-        if self.settings.state.page == skate2_core::ui::options::Page::Hdr {
+        if !studio && self.settings.state.page == skate2_core::ui::options::Page::Hdr {
             overlay.push(calibration_panel(renderer.dimensions()));
         } else if !self.settings.state.page.lighting_preview() {
             flatten_projected(&self.assets,&self.dimmer.clip,IDENTITY,Colour::default(),renderer.dimensions(),&mut overlay,true,None)?;
@@ -909,21 +911,26 @@ impl MarkerUi {
         if main_studio {
             studio::menus::main(&self.assets,renderer.dimensions(),&mut overlay,frame)?;
         }
-        if settings_studio {
-            studio::menus::settings(&self.assets,renderer.dimensions(),&mut overlay,&self.settings.state)?;
+        if studio && !self.settings.on_stack() && !main_studio {
+            studio::menus::front(&self.assets,renderer.dimensions(),&mut overlay,frame,self.party_play.step,preview.as_deref())?;
         }
-        for clip in [(!studio || self.settings.state.stick().is_some()).then_some(&self.settings.root),Some(&self.dlc.root)].into_iter().flatten() {
+        if settings_studio {
+            studio::menus::settings(&self.assets,renderer.dimensions(),&mut overlay,&self.settings.state,self.settings.stick_raw)?;
+        }
+        for clip in [(!studio).then_some(&self.settings.root),(!studio).then_some(&self.dlc.root)].into_iter().flatten() {
             flatten_projected(&self.assets,clip,IDENTITY,Colour::default(),renderer.dimensions(),&mut overlay,true,None)?;
         }
         let mut reel_screens=[(Screen::SkateReelGeneral,&self.skate_reel[1].root,&self.skate_reel[1].popup),
             (Screen::ReplayFootage,&self.replay_footage.root,&self.replay_footage.popup),
             (Screen::SkateReelPhoto,&self.skate_reel[2].root,&self.skate_reel[2].popup)];
         reel_screens.sort_by(|(a,_,_),(b,_,_)|if self.screens.over(*a,*b) {std::cmp::Ordering::Greater} else if self.screens.over(*b,*a) {std::cmp::Ordering::Less} else {std::cmp::Ordering::Equal});
-        for (_,root,popup) in reel_screens {
+        for (screen,root,popup) in reel_screens {
+            if !studio || screen==Screen::SkateReelPhoto {
             flatten_projected(&self.assets,root,IDENTITY,Colour::default(),renderer.dimensions(),&mut overlay,true,None)?;
+            }
             if let Some(popup)=&popup.popup {flatten_projected(&self.assets,popup,IDENTITY,Colour::default(),renderer.dimensions(),&mut overlay,true,None)?;}
         }
-        for clip in [&self.online_custom.root,&self.online_freeskate.root,&self.lobby_browser.root] {
+        for clip in [(!studio).then_some(&self.online_custom.root),(!studio).then_some(&self.online_freeskate.root),(!studio).then_some(&self.lobby_browser.root)].into_iter().flatten() {
             flatten_projected(&self.assets,clip,IDENTITY,Colour::default(),renderer.dimensions(),&mut overlay,true,None)?;
         }
         if let Some(popup)=&self.lobby_browser.popup.popup {
@@ -933,7 +940,8 @@ impl MarkerUi {
         // The main menu keeps its original APT placement, including the button bar.
         let mut main_mask=MaskDepth::default();
         main_mask.frontend=true;
-        if !main_studio && !settings_studio {
+        if !studio
+            || frame.skate_reel.as_ref().is_some_and(|s|matches!(s.page,skate2_core::ui::skate_reel::Page::Photo(_))) {
             flatten_masked(&self.assets,&main.letterbox.clip,IDENTITY,Colour::default(),renderer.dimensions(),&mut overlay,true,None,&mut main_mask)?;
         }
         flatten_projected(&self.assets,&self.chyron.root,IDENTITY,Colour::default(),renderer.dimensions(),&mut overlay,true,None)?;
@@ -1624,8 +1632,7 @@ impl MarkerUi {
         // Slappy's blog, its articles and covers (61 to 63) and skate.Profile (45) have mbDimmer.
         // Studio provides its own contrast. Avoid the opaque stock wash over
         // its live camera, but keep it behind the original specialty screens.
-        let dim_settings = self.settings.on_stack() && (!skate2_core::hud_theme::current().menus()
-            || self.settings.state.stick().is_some() || self.settings.state.music_player);
+        let dim_settings = self.settings.on_stack() && !skate2_core::hud_theme::current().menus();
         let on = dim_settings || (self.map_facts.snapshot.visible && !map_popup) || self.change_game.open
             || self.extras.text_entry() || (self.pause_state.visible && self.pause_state.jacked) || self.slappys.open() || self.hom_annals.open
             || self.skate_profile.open()
@@ -2337,7 +2344,13 @@ impl MarkerUi {
             let footage=(&self.replay_footage.root,&self.replay_footage.popup);
             let screens=if self.screens.over(Screen::ReplayEditor,Screen::ReplayFootage) {[footage,editor]} else {[editor,footage]};
             for (root,popup) in screens {
-                flatten_projected(&self.assets,root,IDENTITY,Colour::default(),renderer.dimensions(),&mut batches,true,None)?;
+                if skate2_core::hud_theme::current().menus() && std::ptr::eq(root,&self.replay_footage.root) {
+                    if let Some(f)=&self.replay_footage.shown {
+                        studio::menus::library(&self.assets,renderer.dimensions(),&mut batches,f)?;
+                    }
+                } else {
+                    flatten_projected(&self.assets,root,IDENTITY,Colour::default(),renderer.dimensions(),&mut batches,true,None)?;
+                }
                 if let Some(popup)=&popup.popup {
                     flatten_projected(&self.assets,popup,IDENTITY,Colour::default(),renderer.dimensions(),&mut batches,true,None)?;
                 }
@@ -2438,33 +2451,48 @@ impl MarkerUi {
         // screens draw over it.
         // FrontEndManager::ShowScreen(false) hides the hub's screen during its quit's save.
         let studio = skate2_core::hud_theme::current().menus();
-        let modern_settings = studio && self.settings.state.stick().is_none();
-        // Challenge hubs carry objective panels alongside the picker.
-        if studio && self.pause_state.screen_state()!=1 && !self.pause_state.screen_hidden {
+        let modern_settings = studio;
+        if studio && !self.pause_state.screen_hidden {
             studio::menus::pause(&self.assets,renderer.dimensions(),&mut batches,&self.pause)?;
         } else if !self.pause_state.screen_hidden {
             flatten(&self.assets, &self.pause.root, hud_matrix, Colour::default(),
                 renderer.dimensions(), &mut batches)?;
         }
-        // OnlineHubMenu's template entry (0x82fdb918) is placement 2, as the StartHub.
-        flatten(&self.assets, &self.online_hub.root, hud_matrix, Colour::default(), renderer.dimensions(), &mut batches)?;
-        // UnrankedFreeskate's and UnrankedCustomMatch's (0x82fdba28, 0x82fdba38) are placement 0.
+        if studio {
+            if let Some(menu) = self.online_hub.current_menu() {
+                studio::menus::hub(&self.assets,renderer.dimensions(),&mut batches,menu)?;
+            }
+        } else {
+            flatten(&self.assets, &self.online_hub.root, hud_matrix, Colour::default(), renderer.dimensions(), &mut batches)?;
+        }
         if self.main.is_none() {
-            for clip in [&self.online_custom.root, &self.online_freeskate.root] {
-                flatten_projected(&self.assets, clip, IDENTITY, Colour::default(), renderer.dimensions(), &mut batches, true, None)?;
+            for movie in [&self.online_custom, &self.online_freeskate] {
+                if studio {
+                    if let Some(view) = &movie.shown {
+                        studio::menus::matchmaking(&self.assets,renderer.dimensions(),&mut batches,view)?;
+                    }
+                } else {
+                    flatten_projected(&self.assets, &movie.root, IDENTITY, Colour::default(), renderer.dimensions(), &mut batches, true, None)?;
+                }
             }
         }
         // FreeskateActivity_SignUp's template entry (0x82fdba18) is placement 0.
         if let Some(root) = &self.activity_signup.root {
             flatten_projected(&self.assets, root, IDENTITY, Colour::default(), renderer.dimensions(), &mut batches, true, None)?;
         }
-        // PhoneList template13 (82fdb428) is type2/g3dFocusLeft, just like
-        // StartHub. The authored menu and its intro/outro retain their APT matrices.
-        flatten_projected(&self.assets, &self.contacts.root, hud_matrix, Colour::default(),
-            renderer.dimensions(), &mut batches, false, None)?;
-        // PartyPlayChangeGame's template entry (0x82fdb768) is placement 0.
-        if let Some(root) = &self.change_game.root {
-            flatten(&self.assets, root, IDENTITY, Colour::default(), renderer.dimensions(), &mut batches)?;
+        if studio {
+            if let Some(view)=&self.contacts.shown {
+                studio::menus::services(&self.assets,renderer.dimensions(),&mut batches,view)?;
+            }
+            if let Some(view)=&self.change_game.shown {
+                studio::menus::party_change(&self.assets,renderer.dimensions(),&mut batches,view,self.change_game.selection)?;
+            }
+        } else {
+            flatten_projected(&self.assets, &self.contacts.root, hud_matrix, Colour::default(),
+                renderer.dimensions(), &mut batches, false, None)?;
+            if let Some(root) = &self.change_game.root {
+                flatten(&self.assets, root, IDENTITY, Colour::default(), renderer.dimensions(), &mut batches)?;
+            }
         }
         flatten_projected(&self.assets, &self.map.root, IDENTITY, Colour::default(),
             renderer.dimensions(), &mut batches, true, Some(&self.map_facts))?;
@@ -2486,13 +2514,16 @@ impl MarkerUi {
                 }
             }
         }
-        if self.settings.state.page == skate2_core::ui::options::Page::Hdr {
+        if !modern_settings && self.settings.state.page == skate2_core::ui::options::Page::Hdr {
             batches.push(calibration_panel(renderer.dimensions()));
         }
         if modern_settings {
-            studio::menus::settings(&self.assets,renderer.dimensions(),&mut batches,&self.settings.state)?;
+            studio::menus::settings(&self.assets,renderer.dimensions(),&mut batches,&self.settings.state,self.settings.stick_raw)?;
         }
-        let mut screens = vec![(Screen::Options, (!modern_settings).then_some(&self.settings.root)), (Screen::MusicPlayer, Some(&self.music_player.root)),
+        if studio {
+            studio::menus::music(&self.assets,renderer.dimensions(),&mut batches,&self.music_player.target)?;
+        }
+        let mut screens = vec![(Screen::Options, (!modern_settings).then_some(&self.settings.root)), (Screen::MusicPlayer, (!studio).then_some(&self.music_player.root)),
             (Screen::SkateProfile, projected_profile.as_ref().or(self.skate_profile.root.as_ref()))];
         screens.sort_by(|(a, _), (b, _)| if self.screens.over(*a, *b) {std::cmp::Ordering::Greater}
             else if self.screens.over(*b, *a) {std::cmp::Ordering::Less} else {std::cmp::Ordering::Equal});
@@ -2502,7 +2533,7 @@ impl MarkerUi {
         }
         flatten(&self.assets, &self.map.letterbox, IDENTITY, Colour::default(),
             renderer.dimensions(), &mut batches)?;
-        if !self.settings.in_front_end() && (!modern_settings || self.settings.state.music_player) {
+        if !self.settings.in_front_end() && !modern_settings {
             flatten_projected(&self.assets, &self.settings.letterbox.clip, IDENTITY, Colour::default(),
                 renderer.dimensions(), &mut batches, true, None)?;
         }
@@ -3777,7 +3808,8 @@ fn fps_batch(font: &assets::Font, atlas: &skate2_core::texture::NativeTexture,
     fps: u32, size: (u32, u32), memory: Option<u64>,
 ) -> RenderResult<Batch> {
     let cap = font.metrics.mapped_glyph(u16::from(b'F')).ok_or("FPS font has no F")?;
-    let sy = 24. / cap.height;
+    let factor = skate2_core::hud_theme::current().scale();
+    let sy = 24. * factor / cap.height;
     let scale = [sy * font.scale[0] / font.scale[1], sy];
     let origin = [10. - cap.x_offset * scale[0], 10. - (cap.y_offset + font.metrics.ascent) * sy];
     let mut vertices = Vec::new();
@@ -3795,7 +3827,7 @@ fn fps_batch(font: &assets::Font, atlas: &skate2_core::texture::NativeTexture,
     };
     line(format!("FPS: {fps}"), 0.);
     if let Some(mib) = memory {
-        line(format!("MEM: {mib} MiB"), 31.);
+        line(format!("MEM: {mib} MiB"), 31. * factor);
     }
     Ok(Batch { texture: Some(atlas.name.clone()), wrapped: false, vertices })
 }

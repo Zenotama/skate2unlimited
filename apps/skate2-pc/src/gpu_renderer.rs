@@ -1534,7 +1534,7 @@ impl GpuRenderer {
         pip: PipPass<'_>,
         float_hud: bool,
     ) -> RenderResult<RecordedFrame> {
-        let authored = self.hdr.pass.is_some() && !skate2_core::ui::graphics::active().translucent_hud();
+        let authored = self.hdr.pass.is_none() || !marker_ui::translucent_hud();
         let byte_hud = if authored {
             frame.create_view(&Default::default())
         } else {

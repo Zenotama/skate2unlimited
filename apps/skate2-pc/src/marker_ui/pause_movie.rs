@@ -37,7 +37,7 @@ pub(super) struct HubLayout {
     /// The wallet (`EnableCash`): `FEUnlock.Cash_GetFormattedCashString` of the cash.
     pub(super) cash: Option<Vec<u16>>,
     /// The challenge mode's texts, for a screen in state 1.
-    challenge: Option<ChallengeLayout>,
+    pub(super) challenge: Option<ChallengeLayout>,
 }
 
 impl HubLayout {
@@ -61,10 +61,10 @@ impl HubLayout {
 /// (`SetScreenState(1)`), as its text fields show it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct ChallengeLayout {
-    description: Vec<u16>,
-    description_enabled: bool,
+    pub(super) description: Vec<u16>,
+    pub(super) description_enabled: bool,
     /// The rows `InitObjectives` fills, when `Mission.IsObjectivesEnabled(false)`.
-    objectives: Option<Vec<Vec<u16>>>,
+    pub(super) objectives: Option<Vec<Vec<u16>>>,
 }
 
 impl ChallengeLayout {

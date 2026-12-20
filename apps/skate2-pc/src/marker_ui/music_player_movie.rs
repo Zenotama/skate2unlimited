@@ -26,7 +26,7 @@ pub(super) struct MusicPlayerMovie {
     /// `OnEnter`'s `OpenScreen(35)` waits for the screen manager to link the screen.
     pending: bool,
     /// The state's latest snapshot, which the screen shows once it exists.
-    target: Snapshot,
+    pub target: Snapshot,
     /// The snapshot the movie last showed.
     shown: Option<Snapshot>,
     /// `UpdateMode` runs for the player and ambient screens only.
@@ -342,7 +342,7 @@ fn shuffle(assets: &Assets, snapshot: &Snapshot) -> RenderResult<String> {
 }
 
 /// `GetSongInfo`'s title in `songText` and artist in `artistText`; the strings are `#` literals.
-fn song_texts(item: &mut Clip, assets: &Assets, song: u32) -> RenderResult<()> {
+pub(super) fn track(assets: &Assets, song: u32) -> (String, String) {
     // PC port: a custom song shows the names typed for it (literals, as the game's are).
     let (artist, title) = match skate2_core::ui::custom_songs::info(song) {
         Some((artist, title)) => (format!("#{artist}"), format!("#{title}")),
@@ -353,6 +353,10 @@ fn song_texts(item: &mut Clip, assets: &Assets, song: u32) -> RenderResult<()> {
             (artist, title)
         }
     };
+    (artist, title)
+}
+fn song_texts(item: &mut Clip, assets: &Assets, song: u32) -> RenderResult<()> {
+    let (artist, title) = track(assets, song);
     let literal = |s: &str| s.strip_prefix('#').unwrap_or(s).encode_utf16().collect::<Vec<u16>>();
     item.named(&["songText"])?.text = Some(literal(&title));
     item.named(&["artistText"])?.text = Some(literal(&artist));

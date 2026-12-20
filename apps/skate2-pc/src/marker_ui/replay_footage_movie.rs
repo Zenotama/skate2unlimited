@@ -12,7 +12,7 @@ pub(super) const THUMB:usize=96;
 pub(super) struct FootageMovie {
     pub root:Clip,pub popup:ProgressionPopup,
     pub sounds:Vec<&'static str>,
-    shown:Option<Footage>,pending:bool,closing:bool,intro:bool,outro:bool,destroy:bool,dimming:bool,
+    pub shown:Option<Footage>,pending:bool,closing:bool,intro:bool,outro:bool,destroy:bool,dimming:bool,
 }
 impl FootageMovie {
     pub fn new(assets:&Assets)->RenderResult<Self> {

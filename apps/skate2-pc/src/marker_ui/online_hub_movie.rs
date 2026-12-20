@@ -73,6 +73,9 @@ impl OnlineHubMovie {
         Ok(Self { root, open: false, menus: Default::default(), current: None, intro_complete: false, popup: None, popup_shown: None })
     }
 
+    pub fn current_menu(&self) -> Option<&MenuView> {
+        self.current.filter(|_| self.open).and_then(|i| self.menus.get(i)?.shown.as_ref())
+    }
     pub fn open(&self) -> bool {
         self.open
     }
@@ -488,7 +491,7 @@ fn tool_tip(menu: &mut Clip, assets: &Assets, shown: bool) -> RenderResult<()> {
 
 /// A hub string as the screen shows it: a HAL id localized, a `#` name, `"#%s (%d/%d)"` of a
 /// packed string, or `"#\xBB %s"` of one, the fonts mapping 0xBB to the flash character.
-fn title_text(assets: &Assets, title: &Title) -> RenderResult<String> {
+pub(super) fn title_text(assets: &Assets, title: &Title) -> RenderResult<String> {
     Ok(match title {
         Title::Hal(label) => assets.localize(label)?,
         // The data's own ids, as a text field shows one the strings lack.

@@ -15,6 +15,7 @@ const PLAYERS: usize = 4;
 
 pub(super) struct PartyPlayMovie {
     pub root: Clip,
+    pub step: u32,
     /// The screen is open (between the constructor and the outro).
     open: bool,
     /// `mCurrentNumPlayers`.
@@ -27,7 +28,7 @@ impl PartyPlayMovie {
         let mut root = Clip::new(assets, ASSET, 0)?;
         root.playback.stop();
         root.visible = false;
-        Ok(Self { root, open: false, players: 2, intro_complete: false })
+        Ok(Self { root, step: screen_state::SELECT_PLAYERS, open: false, players: 2, intro_complete: false })
     }
 
     /// The intro's `ScreenManager.IntroComplete` since the last call.
@@ -177,6 +178,11 @@ impl PartyPlayMovie {
     /// `SetState` 006a02.
     fn set_state(&mut self, assets: &Assets, snapshot: &Snapshot, state: u32, letterbox: &mut LetterBox, image: Option<&str>) -> RenderResult<()> {
         let active = snapshot.active.min(PLAYERS - 1);
+        if matches!(state, screen_state::SELECT_PLAYERS | screen_state::CONTROLLER_SELECT
+            | screen_state::PLAYER_JOIN | screen_state::PLAYER_SELECT_CHARACTER
+            | screen_state::SETUP_GAME | screen_state::SETUP_SELECT_LOCATION) {
+            self.step = state;
+        }
         match state {
             screen_state::SELECT_PLAYERS => self.screen()?.goto(assets, "numplayers")?,
             screen_state::REFRESH_SELECT_PLAYERS => {

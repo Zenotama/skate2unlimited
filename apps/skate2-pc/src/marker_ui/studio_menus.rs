@@ -86,6 +86,16 @@ pub(in crate::marker_ui) fn pause(
             }
         })
         .collect::<Vec<_>>();
+    if let Some(info) = &hub.layout.challenge {
+        let mut details = Vec::new();
+        if info.description_enabled {
+            details.push(String::from_utf16_lossy(&info.description));
+        }
+        for line in info.objectives.iter().flatten() {
+            details.push(String::from_utf16_lossy(line));
+        }
+        detail(assets, size, out, "CHALLENGE", &details)?;
+    }
     let wallet = hub
         .layout
         .cash
@@ -111,9 +121,40 @@ pub(in crate::marker_ui) fn settings(
     size: (u32, u32),
     out: &mut Vec<Batch>,
     state: &Snapshot,
+    axes: Option<[i16; 4]>,
 ) -> RenderResult<()> {
     if state.page == Page::Hidden || state.music_player {
         return Ok(());
+    }
+    if state.stick_page() {
+        use super::super::{Colour, stick_preview};
+        let x = if hud_theme::current().right() {
+            225.
+        } else {
+            875.
+        };
+        for (i, stick) in [state.sticks.left, state.sticks.right]
+            .into_iter()
+            .enumerate()
+        {
+            let m = skate2_formats::apt::Matrix {
+                tx: x,
+                ty: 180. + 180. * i as f32,
+                ..super::IDENTITY
+            };
+            let value = stick_preview::value(stick, axes.map(|v| [v[i * 2], v[i * 2 + 1]]));
+            stick_preview::draw_value(&value, m, Colour::default(), size, out, true)?;
+            if let Some(font) = font(assets) {
+                let mut c = Canvas {
+                    assets,
+                    font,
+                    size,
+                    out,
+                    offset: 0.,
+                };
+                c.text(["LEFT", "RIGHT"][i], x + 9., m.ty + 7., 10., 90., WHITE);
+            }
+        }
     }
     let mut rows = Vec::new();
     for &key in state.rows() {
@@ -166,18 +207,7 @@ pub(in crate::marker_ui) fn settings(
     )
 }
 
-fn panel(
-    assets: &Assets,
-    size: (u32, u32),
-    out: &mut Vec<Batch>,
-    tag: &str,
-    title: &str,
-    rows: &[Line],
-    selected: usize,
-    help: &str,
-    back: bool,
-    wide: bool,
-) -> RenderResult<()> {
+pub(super) fn accent() -> Color {
     let prefs = hud_theme::current();
     let accent: Color = [
         [0.78, 0.98, 0.28, 1.],
@@ -185,8 +215,11 @@ fn panel(
         [1., 0.52, 0.33, 1.],
         [0.96, 0.97, 0.98, 1.],
     ][prefs.index(Setting::Palette)];
-    let bold = prefs.index(Setting::Type) == 1;
-    let font = assets
+    accent
+}
+pub(super) fn font(assets: &Assets) -> Option<&super::Font> {
+    let bold = hud_theme::current().index(Setting::Type) == 1;
+    assets
         .fonts
         .values()
         .find(|f| {
@@ -205,8 +238,26 @@ fn panel(
                 .values()
                 .find(|f| f.metrics.mapped_glyph(72).is_some())
         })
-        .ok_or("menu font missing")?;
+}
+
+fn panel(
+    assets: &Assets,
+    size: (u32, u32),
+    out: &mut Vec<Batch>,
+    tag: &str,
+    title: &str,
+    rows: &[Line],
+    selected: usize,
+    help: &str,
+    back: bool,
+    wide: bool,
+) -> RenderResult<()> {
+    let prefs = hud_theme::current();
+    let accent = accent();
+    let bold = prefs.index(Setting::Type) == 1;
+    let font = font(assets).ok_or("menu font missing")?;
     let mut c = Canvas {
+        offset: 0.,
         assets,
         font,
         size,
@@ -215,13 +266,13 @@ fn panel(
     let n = rows.len().min(10);
     let start = selected.saturating_sub(5).min(rows.len() - n);
     let width = if wide { 490. } else { 370. };
-    let x = 54.;
+    let x = if prefs.right() { 1226. - width } else { 54. };
     let pitch = 41.;
     let height = 148. + pitch * n as f32 + if help.is_empty() { 0. } else { 29. };
     let y = (720. - height) * 0.5;
     let left = x + 24.;
     let right = x + width - 24.;
-    c.rect(x, y, width, height, [0.022, 0.034, 0.055, 0.84]);
+    c.rect(x, y, width, height, [0.022, 0.034, 0.055, prefs.opacity()]);
     c.rect(x, y, 5., 37., accent);
     c.text(tag, left, y + 19., 10., 210., accent);
     c.text(title, left, y + 44., 26., width - 117., WHITE);
@@ -315,17 +366,552 @@ fn panel(
     {
         let bx = left + 132. * i as f32;
         let fill = if i == 0 { accent } else { DIM };
-        if prefs.index(Setting::Symbols) == 0 {
-            for slice in 0..9 {
-                let dy = (slice as f32 - 4.) * 2.;
-                let span = (81. - dy * dy).sqrt();
-                c.rect(bx + 9. - span, base + dy + 5., span * 2., 2., fill);
-            }
-        } else {
-            c.rect(bx, base - 3., 18., 18., fill);
-        }
-        c.text(button, bx + 5., base + 1., 10., 9., DARK);
+        c.prompt(button, bx, base, fill);
         c.text(label, bx + 25., base, 11., 96., WHITE);
     }
     Ok(())
+}
+
+impl Line {
+    fn option(key: &str, value: impl Into<String>) -> Self {
+        Self {
+            text: key.into(),
+            value: value.into(),
+            disabled: false,
+            child: false,
+        }
+    }
+}
+
+fn toggle(value: bool) -> &'static str {
+    if value { "On" } else { "Off" }
+}
+
+// Use the controller snapshots, including live pack availability. Movies
+// continue to handle their own intro/outro signals and confirmation dialogs.
+pub(in crate::marker_ui) fn front(
+    assets: &Assets,
+    size: (u32, u32),
+    out: &mut Vec<Batch>,
+    frame: &main_menu::Frame,
+    step: u32,
+    preview: Option<&str>,
+) -> RenderResult<()> {
+    use skate2_core::ui::{extras, party_play::screen_state as party, skate_reel};
+    let loc = |key: &str| localized(assets, key);
+    let mut rows = Vec::new();
+    let mut help = String::new();
+    let mut image = None;
+    let (title, selected) = if let Some(d) = &frame.dlc {
+        for name in d.labels() {
+            let mut row = Line::link(loc(name));
+            row.disabled = d.mods && name.starts_with("[ ]");
+            rows.push(row);
+        }
+        if rows.is_empty() {
+            rows.push(Line {
+                disabled: true,
+                ..Line::link("No mods installed".into())
+            });
+        }
+        if let Some(i) = d.selected_pack() {
+            let pack = &d.packs[i];
+            help = loc(&pack.description);
+            if let Some(required) = pack.requires {
+                help = format!("Requires {required}   /   {help}");
+            }
+        }
+        (
+            if d.mods {
+                "Mods"
+            } else {
+                "Downloadable Content"
+            }
+            .to_owned(),
+            d.selected,
+        )
+    } else if let Some(e) = &frame.extras {
+        if matches!(e.page, extras::Page::Movie | extras::Page::Credits) {
+            return Ok(());
+        }
+        rows.extend(
+            extras::labels(e.count)
+                .into_iter()
+                .map(|x| Line::link(loc(x))),
+        );
+        ("Extras".into(), e.selected)
+    } else if let Some(s) = &frame.freeskate {
+        if let Some(area) = &s.area {
+            rows.push(Line::option("Area", loc(area)));
+        }
+        let selected = if s.area_selected {
+            0
+        } else {
+            rows.len() + [0, 1, 2, 3, 5, 4][s.selection as usize]
+        };
+        rows.extend([
+            Line::option("Skater", loc(&s.character)),
+            Line::option("Location", loc(&s.location)),
+            Line::option("Traffic", s.traffic.to_string()),
+            Line::option("Pedestrians", s.pedestrians.to_string()),
+            Line::option("AI Skaters", toggle(s.ai_skaters)),
+            Line::option("Security", toggle(s.security)),
+        ]);
+        help = if s.can_switch_character && selected == usize::from(s.area.is_some()) {
+            "X   Switch skater     A   Start Free Skate"
+        } else {
+            "Left / Right   Change     A   Start Free Skate"
+        }
+        .into();
+        image = preview;
+        ("Free Skate".into(), selected)
+    } else if let Some(s) = &frame.party_play {
+        use skate2_core::ui::party_play::Game;
+        rows.push(Line::option("Players", s.players.to_string()));
+        let i = match step {
+            party::CONTROLLER_SELECT | party::PLAYER_JOIN | party::PLAYER_SELECT_CHARACTER => {
+                help = format!(
+                    "Player {}   /   Press A to join or confirm skater",
+                    s.active + 1
+                );
+                for i in 0..s.players {
+                    let value = if i == s.active {
+                        loc(&s.character)
+                    } else if s.controllers[i] < 0 {
+                        "Join".into()
+                    } else {
+                        "Ready".into()
+                    };
+                    rows.push(Line::option(&format!("Player {}", i + 1), value));
+                }
+                s.active + 1
+            }
+            party::SETUP_GAME | party::SETUP_SELECT_LOCATION => {
+                rows.push(Line::option(
+                    "Game",
+                    match s.game {
+                        Game::SpotBattle => "Spot Battle",
+                        Game::Skate => "S.K.A.T.E.",
+                        Game::Hom => "Hall of Meat",
+                    },
+                ));
+                if step == party::SETUP_GAME {
+                    1
+                } else {
+                    if let Some(area) = s.map_game {
+                        rows.push(Line::option("Area", loc(area.label())));
+                    }
+                    rows.push(Line::option("Location", loc(&s.location)));
+                    rows.len() - 1 - usize::from(s.map_game_selected)
+                }
+            }
+            _ => 0,
+        };
+        ("Party Play".into(), i)
+    } else if let Some(s) = &frame.lobby_browser {
+        for entry in &s.lobbies {
+            rows.push(Line::option(
+                &loc(&entry.title),
+                format!(
+                    "{}    {} / {}",
+                    loc(entry.mode),
+                    entry.players,
+                    entry.max_players
+                ),
+            ));
+        }
+        use skate2_core::ui::lobby_browser::State;
+        help = match s.state {
+            State::Loading => "Finding games".into(),
+            State::Joining => "Joining game".into(),
+            State::List => format!(
+                "{} / {}    X   Refresh",
+                (s.selected + 1).min(s.count),
+                s.count
+            ),
+        };
+        ("Lobby Browser".into(), s.selected.saturating_sub(s.first))
+    } else if let Some(s) = &frame.online_match {
+        return matchmaking(assets, size, out, s);
+    } else if let Some(s) = &frame.skate_reel {
+        if frame.lobby_browser.is_some() {
+            return Ok(());
+        }
+        match s.page {
+            skate_reel::Page::Online => {
+                rows.extend(skate_reel::ONLINE_LABELS.map(|x| Line::link(loc(x))));
+                help = frame.online_nickname.clone();
+                ("Online".into(), s.selected)
+            }
+            skate_reel::Page::General => {
+                rows.extend(super::super::skate_reel_movie::TITLES.map(|x| Line::link(loc(x))));
+                help = loc(skate_reel::DESCRIPTIONS[s.selected]);
+                ("Skate.Reel".into(), s.selected)
+            }
+            skate_reel::Page::Footage => {
+                let Some(f) = &s.footage else { return Ok(()) };
+                return library(assets, size, out, f);
+            }
+            _ => return Ok(()),
+        }
+    } else {
+        return Ok(());
+    };
+    panel(
+        assets,
+        size,
+        out,
+        "UNLIMITED",
+        &title,
+        &rows,
+        selected,
+        &help,
+        true,
+        true,
+    )?;
+    if let Some(key) = image
+        && let Some(font) = font(assets)
+    {
+        let mut c = Canvas {
+            assets,
+            font,
+            size,
+            out,
+            offset: 0.,
+        };
+        let x = if hud_theme::current().right() {
+            80.
+        } else {
+            688.
+        };
+        c.image(key, x, 216., 512., 288.);
+    }
+    Ok(())
+}
+
+pub(in crate::marker_ui) fn music(
+    assets: &Assets,
+    size: (u32, u32),
+    out: &mut Vec<Batch>,
+    s: &skate2_core::ui::music_player::Snapshot,
+) -> RenderResult<()> {
+    use skate2_core::ui::music_player::AptState;
+    if !s.visible {
+        return Ok(());
+    }
+    let track = |song| {
+        let (artist, title) = super::super::music_player_movie::track(assets, song);
+        format!(
+            "{}  /  {}",
+            title.trim_start_matches('#'),
+            artist.trim_start_matches('#')
+        )
+    };
+    let mut rows = Vec::new();
+    let mut help = String::new();
+    if s.state == AptState::Edit {
+        for &(song, on) in s.edit_items.iter().flatten() {
+            rows.push(Line::option(&track(song), toggle(on)));
+        }
+        help = format!(
+            "Track {}    A  Play    X  On / Off{}",
+            s.first_index + s.selected + 1,
+            if s.selected_custom {
+                "    Y  Remove"
+            } else {
+                ""
+            }
+        );
+    } else {
+        if s.state == AptState::Player {
+            rows.push(Line::option("Playlist", s.playlist_number.to_string()));
+            rows.push(Line::option("Shuffle", toggle(s.shuffle)));
+            help = "A   Edit playlist     X   Add song".into();
+        }
+        rows.push(Line::option("Volume", format!("{}%", s.volume * 10)));
+        if s.state == AptState::Player {
+            for (i, &song) in s.play_items.iter().enumerate() {
+                if let Some(id) = song {
+                    rows.push(Line {
+                        disabled: Some(i) != s.speaker,
+                        ..Line::option(
+                            &track(id),
+                            if Some(i) == s.speaker { "Playing" } else { "" },
+                        )
+                    });
+                }
+            }
+        }
+    }
+    panel(
+        assets,
+        size,
+        out,
+        "AUDIO",
+        "Music Player",
+        &rows,
+        s.selected,
+        &help,
+        true,
+        true,
+    )
+}
+
+fn detail(
+    assets: &Assets,
+    size: (u32, u32),
+    out: &mut Vec<Batch>,
+    title: &str,
+    lines: &[String],
+) -> RenderResult<()> {
+    if lines.is_empty() {
+        return Ok(());
+    }
+    let font = font(assets).ok_or("menu font missing")?;
+    let mut c = Canvas {
+        assets,
+        font,
+        size,
+        out,
+        offset: 0.,
+    };
+    let prefs = hud_theme::current();
+    let x = if prefs.right() { 54. } else { 666. };
+    let mut wrapped = Vec::new();
+    for line in lines {
+        let mut text = String::new();
+        for word in line.split_whitespace() {
+            if text.len() + word.len() > 54 && !text.is_empty() {
+                wrapped.push(std::mem::take(&mut text));
+            }
+            if !text.is_empty() {
+                text.push(' ');
+            }
+            text.push_str(word);
+        }
+        wrapped.push(text);
+    }
+    let pitch = (520. / wrapped.len() as f32).min(25.);
+    c.rect(
+        x,
+        80.,
+        560.,
+        pitch * wrapped.len() as f32 + 66.,
+        [0.022, 0.034, 0.055, prefs.opacity()],
+    );
+    c.text(title, x + 24., 99., 12., 510., accent());
+    for (i, line) in wrapped.iter().enumerate() {
+        c.text(
+            line,
+            x + 24.,
+            128. + pitch * i as f32,
+            14f32.min(pitch * 0.65),
+            510.,
+            WHITE,
+        );
+    }
+    Ok(())
+}
+
+pub(in crate::marker_ui) fn library(
+    assets: &Assets,
+    size: (u32, u32),
+    out: &mut Vec<Batch>,
+    f: &skate2_core::ui::replay_editor::Footage,
+) -> RenderResult<()> {
+    let prefs = hud_theme::current();
+    let font = font(assets).ok_or("menu font missing")?;
+    let mut c = Canvas {
+        assets,
+        font,
+        size,
+        out,
+        offset: if prefs.right() { 274. } else { 0. },
+    };
+    c.rect(54., 66., 952., 588., [0.022, 0.034, 0.055, prefs.opacity()]);
+    c.text("SKATE.REEL", 80., 89., 12., 320., accent());
+    c.text(
+        if f.replay { "Videos" } else { "Photos" },
+        80.,
+        117.,
+        24.,
+        420.,
+        WHITE,
+    );
+    c.text(
+        &format!(
+            "{} / {}",
+            (f.selected + 1).min(f.items.len()),
+            f.items.len()
+        ),
+        880.,
+        123.,
+        14.,
+        100.,
+        DIM,
+    );
+    for (i, item) in f.items.iter().skip(f.first).take(6).enumerate() {
+        let x = 80. + (i % 3) as f32 * 304.;
+        let y = 170. + (i / 3) as f32 * 212.;
+        let active = i + f.first == f.selected;
+        c.rect(
+            x - 4.,
+            y - 4.,
+            294.,
+            198.,
+            if active { accent() } else { super::PANEL },
+        );
+        c.image(
+            &crate::replay_media::texture_key(f.replay, item.slot),
+            x,
+            y,
+            286.,
+            161.,
+        );
+        c.text(
+            &localized(assets, &item.location),
+            x + 5.,
+            y + 170.,
+            12.,
+            274.,
+            if active { DARK } else { WHITE },
+        );
+    }
+    c.prompt("A", 80., 616., accent());
+    c.text("View", 106., 616., 12., 110., WHITE);
+    c.prompt("B", 216., 616., DIM);
+    c.text("Back", 242., 616., 12., 110., WHITE);
+    Ok(())
+}
+
+pub(in crate::marker_ui) fn matchmaking(
+    assets: &Assets,
+    size: (u32, u32),
+    out: &mut Vec<Batch>,
+    s: &skate2_core::ui::online_match::Snapshot,
+) -> RenderResult<()> {
+    let rows = s
+        .selectors
+        .iter()
+        .map(|r| Line::option(&localized(assets, &r.title), localized(assets, &r.subtitle)))
+        .collect::<Vec<_>>();
+    let help = s
+        .matchmaking
+        .or(s.description)
+        .map(|key| localized(assets, key))
+        .unwrap_or_default();
+    panel(
+        assets,
+        size,
+        out,
+        "ONLINE",
+        &localized(assets, s.title),
+        &rows,
+        s.selectors.iter().position(|r| r.selected).unwrap_or(0),
+        &help,
+        true,
+        true,
+    )
+}
+
+pub(in crate::marker_ui) fn services(
+    assets: &Assets,
+    size: (u32, u32),
+    out: &mut Vec<Batch>,
+    s: &skate2_core::challenge::contacts::View,
+) -> RenderResult<()> {
+    use super::super::contacts_movie::text;
+    let mut rows = Vec::new();
+    for name in &s.options {
+        rows.push(Line {
+            disabled: !s.select_enabled,
+            ..Line::link(text(assets, name)?)
+        });
+    }
+    let help = if s.page == 3 {
+        text(assets, &s.description)?
+    } else if s.page == 1 {
+        format!("$ {}", s.cash)
+    } else {
+        String::new()
+    };
+    panel(
+        assets,
+        size,
+        out,
+        "CONTACTS",
+        &localized(assets, s.title),
+        &rows,
+        s.selected,
+        &help,
+        true,
+        true,
+    )
+}
+
+pub(in crate::marker_ui) fn hub(
+    assets: &Assets,
+    size: (u32, u32),
+    out: &mut Vec<Batch>,
+    s: &skate2_core::ui::online_hub::MenuView,
+) -> RenderResult<()> {
+    use super::super::online_hub_movie::title_text;
+    let mut rows = Vec::new();
+    for (name, on) in &s.items {
+        rows.push(Line {
+            disabled: !*on,
+            ..Line::link(title_text(assets, name)?)
+        });
+    }
+    panel(
+        assets,
+        size,
+        out,
+        "ONLINE",
+        &title_text(assets, &s.title)?,
+        &rows,
+        s.selected,
+        "",
+        true,
+        true,
+    )
+}
+
+pub(in crate::marker_ui) fn party_change(
+    assets: &Assets,
+    size: (u32, u32),
+    out: &mut Vec<Batch>,
+    s: &skate2_core::ui::party_play::ChangeSnapshot,
+    selection: u32,
+) -> RenderResult<()> {
+    use skate2_core::ui::party_play::{Game, change_state};
+    let mut rows = vec![Line::option(
+        "Game",
+        match s.game {
+            Game::SpotBattle => "Spot Battle",
+            Game::Skate => "S.K.A.T.E.",
+            Game::Hom => "Hall of Meat",
+        },
+    )];
+    if let Some(map) = s.map_game {
+        rows.push(Line::option("Area", localized(assets, map.label())));
+    }
+    rows.push(Line::option("Location", localized(assets, &s.location)));
+    let index = match selection {
+        change_state::SELECT_LOCATION => rows.len() - 1,
+        change_state::SELECT_MAP_GAME => 1,
+        _ => 0,
+    };
+    panel(
+        assets,
+        size,
+        out,
+        "PARTY PLAY",
+        "Change Game",
+        &rows,
+        index,
+        "",
+        true,
+        true,
+    )
 }

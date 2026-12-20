@@ -256,3 +256,60 @@ fn travel_camera_has_independent_rows() {
     );
     assert_eq!(Row::TravelStyle.kind(), "option");
 }
+
+#[test]
+fn theme_visibility_and_scale_follow_menu_style() {
+    use skate2_core::hud_theme::{Setting, current};
+    if let Ok(style) = std::env::var("UNLIMITED_TEST_MENU_STYLE") {
+        let prefs = current();
+        let studio = style == "studio";
+        assert_eq!(prefs.menus(), studio);
+        assert_eq!(prefs.right(), studio);
+        assert!((prefs.scale() - 1.2).abs() < 1e-6);
+        assert_eq!(prefs.opacity(), 0.5);
+        assert_eq!(prefs.label(Setting::Symbols), "Original");
+        for in_game in [false, true] {
+            let theme = Snapshot {
+                page: Page::Theme,
+                hud_theme: prefs,
+                in_game,
+                ..Default::default()
+            };
+            assert!(theme.rows().contains(&Row::Theme(Setting::Scale)));
+            assert_eq!(theme.rows().contains(&Row::Hud), in_game);
+            for key in [
+                Setting::Anchor,
+                Setting::Opacity,
+                Setting::Type,
+                Setting::Backdrop,
+                Setting::Palette,
+                Setting::Symbols,
+            ] {
+                assert_eq!(theme.rows().contains(&Row::Theme(key)), studio);
+            }
+        }
+        return;
+    }
+    let root = std::env::temp_dir().join(format!("unlimited-theme-{}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    for (name, value) in [
+        ("anchor", "right"),
+        ("scale", "120"),
+        ("opacity", "50"),
+        ("symbols", "original"),
+    ] {
+        std::fs::write(root.join(format!("skate2-menu-{name}.txt")), value).unwrap();
+    }
+    for style in ["original", "studio"] {
+        std::fs::write(root.join("skate2-menu-menus.txt"), style).unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "theme_visibility_and_scale_follow_menu_style"])
+            .env("UNLIMITED_TEST_MENU_STYLE", style)
+            .env("SKATE2_SAVE_ROOT", &root)
+            .current_dir(&root)
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}

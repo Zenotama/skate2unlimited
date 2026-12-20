@@ -32,6 +32,8 @@ pub(super) struct PartyPlayChangeMovie {
     pub root: Option<Clip>,
     /// FE state 39 is open: `OnEnter` opened the screen and `OnLeave` has not closed it.
     pub open: bool,
+    pub shown: Option<ChangeSnapshot>,
+    pub selection: u32,
     intro_complete: bool,
 }
 
@@ -40,6 +42,13 @@ impl PartyPlayChangeMovie {
     /// `intro`; `OnLeave`'s `CloseScreen`: its `outro`. Then each `SetState` the state sent, with
     /// the location image `LoadRX2Texture` names.
     pub fn update(&mut self, assets: &Assets, view: Option<&ChangeSnapshot>, states: &[u32], image: Option<&str>) -> RenderResult<()> {
+        self.shown = view.cloned();
+        if !self.open { self.selection = change_state::SELECT_EVENT; }
+        for &state in states {
+            if matches!(state, change_state::SELECT_EVENT | change_state::SELECT_LOCATION | change_state::SELECT_MAP_GAME) {
+                self.selection = state;
+            }
+        }
         match view {
             Some(view) if !self.open => {
                 self.open = true;

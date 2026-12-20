@@ -8,7 +8,7 @@ pub(super) const PICKER:usize=102;
 pub(super) struct ContactsMovie {
     pub root:Clip,
     pub popup:ProgressionPopup,
-    shown:Option<View>,pending:bool,
+    pub shown:Option<View>,pending:bool,
     pub intro:bool,pub destroyed:bool,start:usize,
 }
 impl ContactsMovie {
@@ -78,7 +78,7 @@ impl ContactsMovie {
         }}self.popup.tick(assets)
     }
 }
-fn text(assets:&Assets,t:&Text)->RenderResult<String> {
+pub(super) fn text(assets:&Assets,t:&Text)->RenderResult<String> {
     let value=if let Some(n)=t.number {String::from_utf16_lossy(&localizer::format_string_int(assets,&t.key,n)?)}else{assets.localize(&t.key)?};
     Ok(if t.unbeaten {format!("\u{bb} {value}")}else{value})
 }

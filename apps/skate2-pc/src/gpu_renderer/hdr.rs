@@ -367,7 +367,7 @@ impl Pass {
             f32::from(preview),
             f32::from(precise),
             f32::from(!scene),
-            if float_hud && !skate2_core::ui::graphics::active().translucent_hud() {
+            if float_hud && !super::marker_ui::translucent_hud() {
                 2.
             } else {
                 f32::from(float_hud)

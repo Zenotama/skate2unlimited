@@ -144,7 +144,7 @@ impl Pipeline {
         });
         let pipeline=create(false,false,false);
         let authored_pipeline=create(false,false,true);
-        let float_pipeline=create(false,true,!skate2_core::ui::graphics::active().translucent_hud());
+        let float_pipeline=create(false,true,!translucent_hud());
         let world_pipeline=create(true,false,false);
         let texture = device.create_texture_with_data(
             queue,
@@ -297,7 +297,7 @@ impl GpuRenderer {
             scene.world_ui=Some(WorldPanel{view:hud_view(&texture),texture:sampled,contents:None,quad:None});
         }
         let panel=scene.world_ui.as_mut().expect("allocated panel");
-        panel.contents=self.upload_ui_batches(textures,batches)?;
+        panel.contents=self.upload_ui_batches(textures,scale_interface(batches))?;
         let texture=panel.texture.clone();
         let mut bindings=BTreeMap::from([("frontend".into(),[texture.clone(),texture])]);
         let mut quads=vec![Batch{texture:Some("frontend".into()),wrapped:false,vertices:quad}];
@@ -334,7 +334,7 @@ impl GpuRenderer {
         textures: &Textures,
         batches: Vec<Batch>,
     ) -> RenderResult<()> {
-        scene.marker_ui = self.upload_ui_batches(textures, batches)?;
+        scene.marker_ui = self.upload_ui_batches(textures, scale_interface(batches))?;
         Ok(())
     }
     pub(crate) fn render_fps(&self) -> u32 { self.fps.value }
@@ -411,5 +411,68 @@ impl GpuRenderer {
                 draws,
             })
         })
+    }
+}
+
+pub(super) fn translucent_hud() -> bool {
+    skate2_core::ui::hdr::current().enabled && skate2_core::ui::graphics::active().translucent_hud()
+}
+
+// Scale the finished screen-space display list, keeping native text, masks and
+// panels together. Never shrink a full-frame fade, movie or background.
+fn scale_interface(mut batches: Vec<Batch>) -> Vec<Batch> {
+    let factor = skate2_core::hud_theme::current().scale();
+    if factor == 1. { return batches; }
+    // The editor and survey have a separate full-width help strip. Its
+    // width must not limit the scale of the picker above it.
+    let split = batches.iter().position(|batch| {
+        batch.texture.is_none() && batch.vertices.get(..6).is_some_and(|quad|
+            quad.iter().all(|v| v[1] < -0.72 * v[3]) &&
+            quad.iter().any(|v| v[0] < -0.90 * v[3]) &&
+            quad.iter().any(|v| v[0] > 0.90 * v[3]))
+    }).unwrap_or(batches.len());
+    let (body, strip) = batches.split_at_mut(split);
+    scale_layer(body, factor, if strip.is_empty() { -1. } else { -0.75 });
+    scale_layer(strip, factor, -1.);
+    batches
+}
+
+fn scale_layer(batches: &mut [Batch], factor: f32, bottom: f32) {
+    if batches.is_empty() {return;}
+    // Keep the entire list at one scale, limited only by the available safe
+    // area. Side-aligned menus grow inward without stretching the type.
+    let backdrop = |quad: &[[f32; 10]]| {
+        quad.iter().all(|v| v[0].abs() >= v[3] * 0.999 && v[1].abs() >= v[3] * 0.999)
+    };
+    let mut low = [1.0f32; 2];
+    let mut high = [-1.0f32; 2];
+    for batch in batches.iter() {
+        for quad in batch.vertices.chunks(6).filter(|q| !backdrop(q)) {
+            for v in quad.iter().filter(|v| v[3] > 0.) {
+                for i in 0..2 {
+                    let p = (v[i] / v[3]).clamp(-1., 1.);
+                    low[i] = low[i].min(p);
+                    high[i] = high[i].max(p);
+                }
+            }
+        }
+    }
+    let mut scale = factor;
+    for i in 0..2 {
+        scale = scale.min(((if i==1 {0.97-bottom} else {1.97}) / (high[i] - low[i]).max(0.01)).max(1.));
+    }
+    let offset: [f32; 2] = std::array::from_fn(|i| {
+        let center = (low[i] + high[i]) * 0.5;
+        let pivot = if low[i] < -0.65 && high[i] < 0.15 { low[i] }
+            else if high[i] > 0.65 && low[i] > -0.15 { high[i] } else { center };
+        let edge = if i==1 { bottom.min(low[i]) } else { -1. };
+        (pivot * (1.-scale)).max(edge-low[i]*scale).min(1.-high[i]*scale)
+    });
+    for batch in batches.iter_mut() {
+        for quad in batch.vertices.chunks_mut(6).filter(|q| !backdrop(q)) {
+            for v in quad {
+                for i in 0..2 { v[i] = v[i] * scale + offset[i] * v[3]; }
+            }
+        }
     }
 }

@@ -38,7 +38,7 @@ pub(super) struct OnlineMatchMovie {
     pub root: Clip,
     asset: usize,
     open: bool,
-    shown: Option<Snapshot>,
+    pub shown: Option<Snapshot>,
     /// `ScreenManager.IntroComplete` and `OutroComplete` since the last calls.
     intro_complete: bool,
     /// The location image the screen's `LoadRX2Texture` names, for the owner to load.

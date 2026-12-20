@@ -11,6 +11,9 @@ pub enum Setting {
     Palette,
     Type,
     Symbols,
+    Anchor,
+    Opacity,
+    Scale,
 
 }
 
@@ -24,6 +27,9 @@ impl Setting {
             Self::Type => "Menu Font",
             Self::Palette => "Menu Palette",
             Self::Backdrop => "Main Menu Scene",
+            Self::Anchor => "Menu Anchor",
+            Self::Opacity => "Panel Opacity",
+            Self::Scale => "UI Scale",
             Self::Menus => "Menu Style",
         }
     }
@@ -32,10 +38,13 @@ impl Setting {
         match self {
             Self::ScreenEdges => &[("off", "Off"), ("on", "On")],
             Self::Studio => &[("room", "Pete's"), ("studio", "Studio")],
-            Self::Symbols => &[("round","Round"),("square","Square")],
+            Self::Symbols => &[("round","Round"),("square","Square"),("original","Original")],
             Self::Type => &[("clean","Clean"),("bold","Bold")],
             Self::Palette => &[("lime","Lime"),("ice","Ice"),("ember","Ember"),("mono","Mono")],
-            Self::Backdrop => &[("waterfront","Waterfront"),("skyline","Skyline"),("plaza","Plaza")],
+            Self::Backdrop => &[("random","Random"),("base","Skate 2"),("extra","Imported & DLC")],
+            Self::Anchor => &[("left","Left"),("right","Right")],
+            Self::Opacity => &[("85","85%"),("95","95%"),("100","100%"),("35","35%"),("50","50%"),("65","65%"),("75","75%")],
+            Self::Scale => &[("100","100%"),("105","105%"),("110","110%"),("115","115%"),("120","120%"),("75","75%"),("80","80%"),("85","85%"),("90","90%"),("95","95%")],
             Self::Menus => &[("studio","Studio"),("original","Original")],
             Self::RevertPop => &[("on", "On"), ("off", "Off")],
         }
@@ -50,17 +59,26 @@ impl Setting {
             Self::Type => "skate2-menu-type.txt",
             Self::Palette => "skate2-menu-palette.txt",
             Self::Backdrop => "skate2-menu-backdrop.txt",
+            Self::Anchor => "skate2-menu-anchor.txt",
+            Self::Opacity => "skate2-menu-opacity.txt",
+            Self::Scale => "skate2-menu-scale.txt",
             Self::Menus => "skate2-menu-menus.txt",
         }
     }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Preferences([usize; 8]);
+pub struct Preferences([usize; 11]);
 
 impl Preferences {
     pub fn index(self,s:Setting)->usize{self.0[s as usize]}
     pub fn menus(self)->bool{self.index(Setting::Menus)==0}
+    pub fn right(self) -> bool {self.menus() && self.index(Setting::Anchor)==1}
+    fn percent(self, setting: Setting) -> f32 {
+        setting.choices()[self.index(setting)].0.parse::<f32>().unwrap_or(100.) * 0.01
+    }
+    pub fn scale(self) -> f32 {self.percent(Setting::Scale)}
+    pub fn opacity(self) -> f32 {self.percent(Setting::Opacity)}
     pub fn studio(self) -> bool { self.0[Setting::Studio as usize] != 0 }
 
     pub fn screen_edges(self) -> bool {
@@ -84,7 +102,7 @@ fn preferences() -> &'static RwLock<Preferences> {
     static CURRENT: OnceLock<RwLock<Preferences>> = OnceLock::new();
     CURRENT.get_or_init(|| {
         let root = save_root();
-        let settings = [Setting::ScreenEdges, Setting::RevertPop, Setting::Studio, Setting::Menus, Setting::Backdrop, Setting::Palette, Setting::Type, Setting::Symbols];
+        let settings = [Setting::ScreenEdges, Setting::RevertPop, Setting::Studio, Setting::Menus, Setting::Backdrop, Setting::Palette, Setting::Type, Setting::Symbols, Setting::Anchor, Setting::Opacity, Setting::Scale];
         RwLock::new(Preferences(settings.map(|setting| {
             std::fs::read_to_string(root.join(setting.file())).ok()
                 .and_then(|saved| {

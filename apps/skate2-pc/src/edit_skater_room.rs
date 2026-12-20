@@ -155,10 +155,18 @@ impl EditSkaterRoomView {
             self.csm.insert(camera.postfx_csm_collection,
                 EnvironmentLighting::load_frontend_csm(mounts, camera.postfx_csm_collection)?);
         }
-        let clip = crate::live_skating_view::window_clip_from_world(
+        let mut clip = crate::live_skating_view::window_clip_from_world(
             projection.clip_from_world,
             renderer.dimensions(),
         );
+        // Reframe the whole room and preview together without flipping the skater.
+        if skate2_core::hud_theme::current().right() {
+            let (width,height) = renderer.dimensions();
+            let shift = 0.34 * (height as f32 * 16. / (9. * width.max(1) as f32)).min(1.);
+            for column in clip.chunks_exact_mut(4) {
+                column[0] -= shift * column[3];
+            }
+        }
         self.room
             .set_loose_world_view(clip, camera.position, projection.axes,
                 crate::render_shadows::ShadowCasterInputs {

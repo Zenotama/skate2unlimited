@@ -393,18 +393,22 @@ const CONTROL: &[Row] = &[
     Row::PollingDelay,
 ];
 /// PC port addition: when a tick's poll reads the pads, and how long before it.
+use crate::hud_theme::Setting as Theme;
+const COMMON_THEME: &[Row] = &[
+    Row::Theme(Theme::Menus), Row::Theme(Theme::Scale),
+    Row::Theme(Theme::ScreenEdges), Row::Theme(Theme::RevertPop),
+];
+const ORIGINAL_THEME_IN_GAME: &[Row] = &[
+    Row::Hud, Row::MiniMap, COMMON_THEME[0], COMMON_THEME[1], COMMON_THEME[2], COMMON_THEME[3],
+];
 const THEME: &[Row] = &[
-    Row::Theme(crate::hud_theme::Setting::Menus),
-    Row::Theme(crate::hud_theme::Setting::Backdrop),
-    Row::Theme(crate::hud_theme::Setting::Palette),
-    Row::Theme(crate::hud_theme::Setting::Type),
-    Row::Theme(crate::hud_theme::Setting::Symbols),
-
-    Row::Theme(crate::hud_theme::Setting::ScreenEdges),
-    Row::Theme(crate::hud_theme::Setting::RevertPop),
+    COMMON_THEME[0], COMMON_THEME[1], Row::Theme(Theme::Anchor), Row::Theme(Theme::Opacity),
+    Row::Theme(Theme::Backdrop), Row::Theme(Theme::Palette), Row::Theme(Theme::Type),
+    Row::Theme(Theme::Symbols), COMMON_THEME[2], COMMON_THEME[3],
 ];
 const THEME_IN_GAME: &[Row] = &[
-    Row::Hud, Row::MiniMap, THEME[0], THEME[1], THEME[2], THEME[3], THEME[4], THEME[5], THEME[6],
+    Row::Hud, Row::MiniMap, THEME[0], THEME[1], THEME[2], THEME[3], THEME[4], THEME[5],
+    THEME[6], THEME[7], THEME[8], THEME[9],
 ];
 const CITY_MAP: &[Row] = &[
     Row::CityMap(crate::skate1_city::settings::Setting::Pedestrians),
@@ -588,6 +592,7 @@ impl Snapshot {
                 VideoScreen::FreeSkate => VIDEO_FREESKATE,
             },
             Page::Travel => &[Row::Travel(0),Row::Travel(1),Row::Travel(2)],
+            Page::Theme if !self.hud_theme.menus() => if self.in_game {ORIGINAL_THEME_IN_GAME} else {COMMON_THEME},
             Page::Theme if self.in_game => THEME_IN_GAME,
             Page::Theme => THEME,
             Page::CityMap => CITY_MAP,

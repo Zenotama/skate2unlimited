@@ -24,7 +24,7 @@ pub(super) fn set(clip: &mut Clip, stick: StickSettings, raw: Option<[i16; 2]>) 
     clip.properties.insert(PROPERTY.into(), value(stick, raw));
 }
 
-fn value(stick: StickSettings, raw: Option<[i16; 2]>) -> String {
+pub(super) fn value(stick: StickSettings, raw: Option<[i16; 2]>) -> String {
     let raw = raw.map_or_else(|| "-".to_owned(), |[x, y]| format!("{x} {y}"));
     format!("{} {} {} {raw}", stick.multiplier, stick.deadzone, stick.anti_deadzone)
 }
@@ -37,7 +37,7 @@ pub(super) fn draw(clip: &Clip, m: Matrix, colour: Colour, size: (u32, u32), out
 }
 
 /// The box [`set`] gave `value`.
-fn draw_value(value: &str, m: Matrix, colour: Colour, size: (u32, u32), out: &mut Vec<Batch>, flat: bool) -> RenderResult<()> {
+pub(super) fn draw_value(value: &str, m: Matrix, colour: Colour, size: (u32, u32), out: &mut Vec<Batch>, flat: bool) -> RenderResult<()> {
     let mut words = value.split_whitespace();
     let mut word = || words.next().ok_or("stick preview property cut short");
     let stick = StickSettings { multiplier: word()?.parse()?, deadzone: word()?.parse()?, anti_deadzone: word()?.parse()? };
