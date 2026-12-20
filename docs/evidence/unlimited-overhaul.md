@@ -1,5 +1,7 @@
 # Unlimited settings, travel and skater presets
 
+> Historical validation for the settings overhaul. See [Studio menus, travel and skater slots](unlimited-studio.md) for the current controls.
+
 ## Which settings apply
 
 Three independent choices live in Unlimited Settings. The Mods screen lists
