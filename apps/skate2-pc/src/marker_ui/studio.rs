@@ -190,6 +190,10 @@ pub(super) fn draw(
                 if row.is_new {
                     c.text("NEW", x + 6., y + 6., 9., 50., LIME);
                 }
+                if row.favorite == Some(true) {
+                    c.rect(x + 51., y + 5., 28., 14., INK);
+                    c.text("FAV", x + 54., y + 7., 9., 23., LIME);
+                }
                 if row.status == "owned" {
                     c.rect(x + 8., y + 74., 12., 3., LIME);
                 }
@@ -373,6 +377,11 @@ pub(super) fn draw(
             },
         ),
         ("Y", &v.help_y),
+        ("RB", match v.rows.get(v.selected).and_then(|row| row.favorite) {
+            Some(true) => "Unfavorite",
+            Some(false) => "Favorite",
+            None => "",
+        }),
         ("START", &v.help_start),
     ] {
         if txt.is_empty() {

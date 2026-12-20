@@ -49,6 +49,9 @@ pub(crate) struct EditSkaterFrontend {
     pub(crate) push_style_changed: bool,
     pub(crate) trick_styles: crate::unlimited_animations::trick_styles::Choices,
     pub(crate) tricks_changed: bool,
+    favorites: std::collections::BTreeSet<(u8,u64,u64)>,
+    favorite_down: bool,
+    confirm_save: bool,
     outfit: u8,
     outfit_status: Option<&'static str>,
     pub(crate) graphics: crate::custom_graphics::Slots,
@@ -67,6 +70,7 @@ pub(crate) struct EditSkaterFrontend {
     vault: Arc<AttributeRuntimeVault>,
     policy: EditSkaterPolicy,
     preview: Option<CacRecord>,
+    preset_preview: Option<outfits::Extra>,
     undo: CacRecord,
     parts: Vec<Option<usize>>,
     // Immutable catalog presentation only; installed choices and selection
@@ -110,7 +114,8 @@ const MAIN: u64 = 0xad45_4a0e_cd0e_2edf;
 const SHOP: u64 = 0xb5c3_cac4_b3dc_0165;
 /// PC port: the image a linked Skate 3 data folder's part without a thumbnail shows.
 const GENERIC_THUMBNAIL: &str = "fe\\cas\\general\\remove";
-const SOURCES: [&str; 7] = ["All games", "Skate 2", "Skate 2 Beta", "Skate 3", "Skate 3 Beta", "Skate 2 NPC", "Skate 1"];
+const FAVORITES: usize = 7;
+const SOURCES: [&str; 8] = ["All games", "Skate 2", "Skate 2 Beta", "Skate 3", "Skate 3 Beta", "Skate 2 NPC", "Skate 1", "Favorites"];
 const PETE: u64 = 0xe986_20ed_39c8_3b7a;
 const STAMP_ZONE: u64 = 0xbd77_229e_4122_863e;
 const STAMP: u64 = 0x0d71_da87_70e0_9cbc;
@@ -540,6 +545,9 @@ impl EditSkaterFrontend {
             push_style_changed: false,
             trick_styles: crate::unlimited_animations::trick_styles::load(),
             tricks_changed: false,
+            favorites: outfits::favorites(),
+            favorite_down: false,
+            confirm_save: false,
             outfit: 0,
             outfit_status: None,
             graphics: Default::default(),
@@ -555,6 +563,7 @@ impl EditSkaterFrontend {
             graphic_adjustment: None,
             tattoos: Default::default(),
             preview: None,
+            preset_preview: None,
             available_parts: db
                 .parts
                 .iter()
@@ -721,17 +730,38 @@ impl EditSkaterFrontend {
         }
         Ok(())
     }
+    // Dimensions live outside the clothing record. Keep both overrides local
+    // to the editor palette. Saving and finishing read only the equipped data.
+    pub(crate) fn preview_dimensions(&self) -> (crate::body_scale::Scales, [u8; 2]) {
+        let mut body = self.current_body_scales();
+        let mut board = crate::board_size::current();
+        if self.preview.is_some() {
+            match self.preset_preview.as_ref() {
+                Some(outfits::Extra::Body(scales)) => body = *scales,
+                Some(outfits::Extra::Board(steps, ..)) => board = *steps,
+                _ => {}
+            }
+        }
+        (body, board)
+    }
+
     fn preview_outfit(&mut self) -> bool {
         let path = self.outfit_path();
         let mut preview = self.record.clone();
         self.preview = None;
+        self.preset_preview = None;
         self.outfit_status = Some(if !path.is_file() {
             "Empty"
-        } else if outfits::load(&path, &mut preview, &self.db, &self.available_parts, self.policy.unlock_all_clothing).is_ok() {
-            self.preview = Some(preview);
-            "Preview"
         } else {
-            "Unavailable"
+            let kind = outfits::Kind::from_menu(self.controller.menu());
+            match outfits::load(&path, &mut preview, &self.db, &self.available_parts, self.policy.unlock_all_clothing, kind) {
+                Ok(extra) => {
+                    self.preset_preview = Some(extra);
+                    self.preview = Some(preview);
+                    "Preview"
+                }
+                Err(error) => outfits::load_status(error.as_ref()),
+            }
         });
         true
     }
@@ -839,6 +869,11 @@ impl EditSkaterFrontend {
         preview_delay_ms: u32,
     ) -> RecordResult<EditSkaterEffects> {
         let mut e = EditSkaterEffects::default();
+        let favorite = input.bumpers[1] && !self.favorite_down;
+        self.favorite_down = input.bumpers[1];
+        if input.up || input.down || input.left || input.right || input.start || input.back {
+            self.confirm_save = false;
+        }
         if self.graphic_pending {
             return Ok(e);
         }
@@ -934,6 +969,34 @@ impl EditSkaterFrontend {
             self.sounds.push(FeSoundRequest::Play("FE_SOUND_CORE_NAV_RIGHT"));
             return Ok(e);
         }
+        if favorite && self.can_filter() && self.controller.visible && !self.controller.busy
+            && let Some(i) = self.parts.get(self.controller.selected()).copied().flatten()
+        {
+            let p = &self.db.parts[i];
+            let key = (p.slot, p.model_id, p.material_id);
+            let mut updated = self.favorites.clone();
+            if !updated.remove(&key) { updated.insert(key); }
+            if let Err(error) = outfits::save_favorites(&updated) {
+                eprintln!("Cannot save favorites {error}");
+                return Ok(e);
+            }
+            self.favorites = updated;
+            if self.source == FAVORITES {
+                let cursor = self.controller.selected();
+                let category = self.controller.category.unwrap();
+                self.action(EditSkaterAction::LoadParts(category), &mut e)?;
+                if self.parts.iter().all(Option::is_none) {
+                    self.source = 0;
+                    self.action(EditSkaterAction::LoadParts(category), &mut e)?;
+                }
+                let selected = self.parts.iter().position(|p| *p == Some(i)).unwrap_or(cursor);
+                self.controller.set_part_count(self.parts.len(), Some(selected));
+                self.preview = None;
+                e.recipe_changed = true;
+            }
+            self.sounds.push(FeSoundRequest::Play("FE_SOUND_CORE_A_BUTTON"));
+            return Ok(e);
+        }
         if input.misc && self.can_filter() && !self.controller.busy {
             let category = self.controller.category.unwrap();
             for _ in 0..SOURCES.len() {
@@ -955,6 +1018,20 @@ impl EditSkaterFrontend {
             .extend(self.controller.take_sounds().into_iter().map(FeSoundRequest::Play));
         for action in actions {
             self.action(action, &mut e)?;
+        }
+        if previous_menu == self.controller.menu()
+            && matches!(previous_menu, EditSkaterMenu::BodyPresets | EditSkaterMenu::BoardPresets | EditSkaterMenu::Outfits)
+            && previous_option != self.controller.selected_option()
+        {
+            // Show what Save Current will actually write. Returning to the slot
+            // or highlighting Load previews it again without committing it.
+            if self.controller.selected_option() == Some(EditSkaterOption::OutfitSave) {
+                self.preset_preview = None;
+                self.outfit_status = None;
+                e.recipe_changed |= self.preview.take().is_some();
+            } else {
+                e.recipe_changed |= self.preview_outfit();
+            }
         }
         if (tattoos::installed() && self.controller.menu().is_tattoo_menu() != previous_menu.is_tattoo_menu())
             || (self.controller.menu() == EditSkaterMenu::Underwear) != (previous_menu == EditSkaterMenu::Underwear)
@@ -1108,6 +1185,7 @@ impl EditSkaterFrontend {
             }
             A::OpenReceipt => self.shop.open_receipt(0),
             A::ClearPreview => {
+                self.preset_preview = None;
                 e.recipe_changed |= self.preview.take().is_some();
                 if self.controller.menu() != M::EditSkaterMain {
                     self.camera = SHOP;
@@ -1115,7 +1193,20 @@ impl EditSkaterFrontend {
             }
             A::EnterMenu(m) => {
                 match m {
-                    M::Outfits => e.recipe_changed |= self.preview_outfit(),
+                    M::Presets => {
+                        self.body = MAIN;
+                        self.camera = MAIN;
+                    }
+                    M::BodyPresets | M::BoardPresets | M::Outfits => {
+                        if m == M::BoardPresets {
+                            self.body = SHOP;
+                            self.camera = 0xa9a4_a1c4_34a3_e055;
+                        } else {
+                            self.body = MAIN;
+                            self.camera = MAIN;
+                        }
+                        e.recipe_changed |= self.preview_outfit();
+                    }
                     M::Tattoos => {
                         self.stamp_zones = Vec::new();
                         for slot in [0, 1, 23] {
@@ -1264,7 +1355,8 @@ impl EditSkaterFrontend {
                                     else if let Some(d) = self.beta_wardrobe.display(p) { if !d.selectable { return false; } if d.skate1 { 6 } else { 2 } }
                                     else if let Some(d) = skate3_data.as_ref().and_then(|d| d.beta_part(p)) { if !d.selectable { return false; } 4 }
                                     else if self.db.is_skate3(i) { 3 } else { 1 };
-                                return self.source == 0 || pool == self.source;
+                                return self.source == 0 || pool == self.source ||
+                                    (self.source == FAVORITES && self.favorites.contains(&(p.slot,p.model_id,p.material_id)));
                             }
                             self.available_parts[i]
                                 && (crate::npc_accessories::label(p.model_id).is_some() == npc)
@@ -1464,21 +1556,28 @@ impl EditSkaterFrontend {
                 O::OutfitSave | O::OutfitLoad => {
                     let path = self.outfit_path();
                     let save = o == O::OutfitSave;
+                    let kind = outfits::Kind::from_menu(self.controller.menu());
+                    if save && path.exists() && !self.confirm_save {
+                        self.confirm_save = true;
+                        return Ok(());
+                    }
+                    self.confirm_save = false;
                     let result = if save {
-                        outfits::save(&path, &self.record)
+                        outfits::save(&path, &self.record, kind, self.current_body_scales(), self.skate3_style.tuning_bits)
                     } else {
-                        outfits::load(&path, &mut self.record, &self.db, &self.available_parts, self.policy.unlock_all_clothing)
+                        self.load_preset(&path, kind)
                     };
                     self.outfit_status = Some(match result {
                         Ok(()) if save => { e.recipe_changed |= self.preview.take().is_some(); "Saved" },
                         Ok(()) => {
                             self.preview = None;
+                            self.preset_preview = None;
                             e.recipe_changed = true;
                             "Equipped"
                         }
                         Err(err) => {
                             eprintln!("Outfit slot {}: {err}", self.outfit + 1);
-                            if save { "Save failed" } else if path.is_file() { "Unavailable" } else { "Empty" }
+                            if save { "Save failed" } else if path.is_file() { outfits::load_status(err.as_ref()) } else { "Empty" }
                         }
                     });
                 }
@@ -1623,9 +1722,30 @@ impl EditSkaterFrontend {
         }))
     }
 
+    fn load_preset(&mut self, path: &std::path::Path, kind: outfits::Kind) -> RecordResult<()> {
+        let mut record = self.record.clone();
+        match outfits::load(path, &mut record, &self.db, &self.available_parts, self.policy.unlock_all_clothing, kind)? {
+            outfits::Extra::Body(scales) => {
+                let female3 = self.skate3_female();
+                *self.body_scales.for_appearance_mut(record.data.is_male, female3) = scales;
+            }
+            outfits::Extra::Board(size, tuning, tuning3) => {
+                let style = PcSkate3Style { tuning_bits:tuning3, ..self.skate3_style };
+                style.validate().map_err(|e| e.to_string())?;
+                record.data.tuning_bits = tuning;
+                record.encode()?;
+                crate::board_size::restore(size)?;
+                self.skate3_style = style;
+            }
+            outfits::Extra::Outfit => {}
+        }
+        self.record = record;
+        Ok(())
+    }
     fn outfit_path(&self) -> std::path::PathBuf {
         let model = if self.record.data.is_male { "male" } else if self.skate3_female() { "female3" } else { "female" };
-        crate::unlimited_animations::settings_root().join(format!("outfit-{model}-{}.bin", self.outfit + 1))
+        let name = outfits::Kind::from_menu(self.controller.menu()).name();
+        crate::unlimited_animations::settings_root().join(format!("{name}-{model}-{}.bin", self.outfit + 1))
     }
 
     fn load_piercings(&mut self, option: EditSkaterOption, placement: Placement) -> RecordResult<()> {
@@ -2855,6 +2975,9 @@ impl EditSkaterFrontend {
                             row.title.push_str(" (Equipped)");
                         }
                     }
+                    EditSkaterOption::OutfitSave if self.confirm_save => {
+                        row.title = "#Press A to Replace".into();
+                    }
                     EditSkaterOption::OutfitSlot => {
                         let state = self.outfit_status.unwrap_or_else(|| if self.outfit_path().is_file() { "Saved" } else { "Empty" });
                         row.subtitle = format!("#{} / 6   {}", self.outfit + 1, state);
@@ -2947,6 +3070,14 @@ impl EditSkaterFrontend {
             };
             rows = [move_label, scale_label, "#   Rotate Left", "#   Rotate Right", "#   Reset"]
                 .into_iter().map(|title| EditSkaterRow { title: title.into(), ..Default::default() }).collect();
+        }
+        if self.can_filter() {
+            for (row, item) in rows.iter_mut().zip(&self.parts) {
+                if let Some(i) = *item {
+                    let part = &self.db.parts[i];
+                    row.favorite = Some(self.favorites.contains(&(part.slot, part.model_id, part.material_id)));
+                }
+            }
         }
         let title = if menu == EditSkaterMenu::LogoSources && self.graphic_uses_locations() {
             if self.logo_zone >= 4 {"#Add Logo / Layer 2"} else {"#Add Logo / Layer 1"}

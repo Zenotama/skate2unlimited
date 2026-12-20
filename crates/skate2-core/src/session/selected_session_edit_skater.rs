@@ -130,7 +130,9 @@ impl<T, C> SelectedLiveSession<T, C> {
             let body = e.frontend.body_key();
             let camera = e.frontend.camera_key();
             let gesture=e.frontend.skate3_gesture_preview();
-            e.character.palette.set_body_scales(e.frontend.current_body_scales());
+            let (scales, board) = e.frontend.preview_dimensions();
+            e.character.palette.set_body_scales(scales);
+            e.character.palette.set_board_size_preview(board);
             (&mut e.character, male, body, camera, gesture, e.turn_angle)
         })
     }

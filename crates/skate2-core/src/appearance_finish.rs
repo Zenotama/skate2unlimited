@@ -161,6 +161,19 @@ pub(crate) fn outer_fit(c: &Colour) -> bool {
     (Finish::RightSleeve.key(false)..=Finish::Zipper.key(true)).contains(&c.key)
 }
 
+pub(crate) fn board_marker(c: &Colour) -> bool {
+    use Finish::*;
+    [Rails, GripStyle, Bolts, BoltHead, FrontLeft, FrontRight, RearLeft, RearRight, GripArt, DeckShape, DeckWear]
+        .into_iter().any(|f| [true, false].into_iter().any(|male| c.key == f.key(male)))
+}
+
+pub(crate) fn face_marker(c: &Colour) -> bool {
+    use Finish::*;
+    [Iris, Freckles, Scar, Eyeliner, FacePaint, SecondIris, Brows, Blush, LipTint, Stubble,
+        EyeShadow, Moustache, Goatee, Sideburns]
+        .into_iter().any(|f| [true, false].into_iter().any(|male| c.key == f.key(male)))
+}
+
 pub(crate) fn clothing_marker(c: &Colour) -> bool {
     [true,false].into_iter().any(|male| outer_fit(c) || c.key == Finish::ShirtFit.key(male) || c.key == Finish::ChainLayer.key(male) || c.key == Finish::UndershirtTint.key(male))
 }

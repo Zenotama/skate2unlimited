@@ -68,6 +68,14 @@ impl Default for Scales {
 }
 
 impl Scales {
+    pub(crate) fn values(self) -> [u16; 10] { self.0 }
+    pub(crate) fn checked(values: [u16; 10]) -> Option<Self> {
+        DIMENSIONS.into_iter().zip(values).all(|(dim, value)| {
+            let (min, max) = dim.limits();
+            (min..=max).contains(&value)
+        }).then_some(Self(values))
+    }
+
     pub(crate) fn get(self, dimension: Dimension) -> u16 {
         self.0[dimension as usize]
     }

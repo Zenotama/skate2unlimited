@@ -59,10 +59,13 @@ pub enum EditSkaterMenu {
     Belts = 46,
     Buckles = 47,
     Outfits = 48,
+    BodyPresets = 49,
+    BoardPresets = 50,
+    Presets = 51,
 }
 
 /// The menus, `EditSkaterMenu` values `0..MENU_COUNT`.
-const MENU_COUNT: usize = EditSkaterMenu::Outfits as usize + 1;
+const MENU_COUNT: usize = EditSkaterMenu::Presets as usize + 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -267,6 +270,9 @@ pub enum EditSkaterOption {
     Studio = 185,
     Clothes = 186,
     Outfits = 187,
+    BodyPreset = 237,
+    OutfitPreset = 238,
+    BoardPreset = 240,
     SecondIris = 194,
     Brows = 195,
     Blush = 196,
@@ -912,7 +918,16 @@ impl EditSkaterOption {
                 title: "#Clothing", description: "#Browse tops, bottoms, headwear and shoes from all installed collections.", submenu: Some(M::Slappys), kind: "option",
             },
             Self::Outfits => OptionDefinition {
-                title: "#Outfits", description: "#Preview saved outfits or save what you are wearing.", submenu: Some(M::Outfits), kind: "option",
+                title: "#Presets", description: "#Save or restore Body, Outfit and Board separately.", submenu: Some(M::Presets), kind: "option",
+            },
+            Self::BodyPreset => OptionDefinition {
+                title: "#Body", description: "#Proportions, face and hair. Tattoos and piercings stay equipped.", submenu: Some(M::BodyPresets), kind: "option",
+            },
+            Self::BoardPreset => OptionDefinition {
+                title: "#Board", description: "#Deck, graphics, dimensions, trucks and wheels.", submenu: Some(M::BoardPresets), kind: "option",
+            },
+            Self::OutfitPreset => OptionDefinition {
+                title: "#Outfit", description: "#Clothes, fit, shoes and accessories.", submenu: Some(M::Outfits), kind: "option",
             },
             Self::UnderwearStyle => OptionDefinition {
                 title: "#Style",
@@ -1262,9 +1277,9 @@ impl EditSkaterOption {
                 submenu: None,
                 kind: "morph",
             },
-            Self::OutfitSlot => OptionDefinition { title:"#Outfit Slot", description:"#Choose one of six clothing presets for this skater model.", submenu:None, kind:"selector" },
-            Self::OutfitSave => OptionDefinition { title:"#Save Outfit", description:"#Replace this slot with your current clothes, shoes, accessories and fit.", submenu:None, kind:"option" },
-            Self::OutfitLoad => OptionDefinition { title:"#Wear Outfit", description:"#Put on this outfit. Your face, body, board and style stay the same.", submenu:None, kind:"option" },
+            Self::OutfitSlot => OptionDefinition { title:"#Preset Slot", description:"#Browse to preview. Load Preset keeps the change. Back restores your current look.", submenu:None, kind:"selector" },
+            Self::OutfitSave => OptionDefinition { title:"#Save Current", description:"#Save the equipped selection, ignoring the preview. Press twice to replace a saved slot.", submenu:None, kind:"option" },
+            Self::OutfitLoad => OptionDefinition { title:"#Load Preset", description:"#Apply only this category. Missing or locked items cancel the load.", submenu:None, kind:"option" },
             Self::PartUndo => OptionDefinition {
                 title: "ID_CAC_MORPHING_UNDO",
                 description: "0",
@@ -1446,7 +1461,10 @@ impl EditSkaterMenu {
             Self::EarStretch => "#Stretched Ear",
             Self::Underwear => "#Underwear",
             Self::Belts => "#Belts",
-            Self::Outfits => "#Outfits",
+            Self::Presets => "#Presets",
+            Self::BodyPresets => "#Body Presets",
+            Self::Outfits => "#Outfit Presets",
+            Self::BoardPresets => "#Board Presets",
             Self::Buckles => "#Belt Buckles",
             Self::Eyes => "ID_CAC_EYES_TITLE",
             Self::Brow => "ID_CAC_BROW_TITLE",
@@ -1475,7 +1493,7 @@ impl EditSkaterMenu {
             Self::PartThumbnails => "thumbs",
             Self::TattooThumbnails => "thumbs",
             Self::GraphicThumbnails => "thumbs",
-            Self::EditSkaterMain | Self::Outfits => "morph",
+            Self::EditSkaterMain | Self::Presets | Self::BodyPresets | Self::BoardPresets | Self::Outfits => "morph",
             Self::EditSkaterStyle => "morph",
             Self::Gestures => "style",
             Self::BackAlleyPete => "list",
@@ -1513,7 +1531,7 @@ impl EditSkaterMenu {
             Self::PartThumbnails => "slappys",
             Self::TattooThumbnails => "petes",
             Self::GraphicThumbnails => "slappys",
-            Self::EditSkaterMain | Self::Outfits => "none",
+            Self::EditSkaterMain | Self::Presets | Self::BodyPresets | Self::BoardPresets | Self::Outfits => "none",
             Self::EditSkaterStyle => "none",
             Self::BackAlleyPete => "petes",
             Self::Skin => "petes",
@@ -1597,7 +1615,8 @@ impl EditSkaterMenu {
                 O::BackAlleyPete, O::Clothes, O::Outfits, O::Board,
                 O::EditSkaterStyle, O::CustomGraphics, O::SlappysMerch, O::Studio,
             ],
-            Self::Outfits => &[O::OutfitSlot, O::OutfitSave, O::OutfitLoad],
+            Self::Presets => &[O::BodyPreset, O::OutfitPreset, O::BoardPreset],
+            Self::BodyPresets | Self::BoardPresets | Self::Outfits => &[O::OutfitSlot, O::OutfitSave, O::OutfitLoad],
             Self::CustomGraphics => &[O::Graphic1, O::Graphic2, O::Graphic3, O::Graphic4,O::Graphic5,O::Graphic6,O::Graphic7,O::Graphic8],
             Self::GraphicSlot | Self::GraphicAdjust => &[],
             Self::LogoSources => &[O::LogoStock, O::LogoSkate3, O::LogoLocal],
@@ -1925,6 +1944,9 @@ impl EditSkaterController {
             self.stack.clear();
         }
         self.stack.push(menu);
+        if matches!(menu, EditSkaterMenu::BodyPresets | EditSkaterMenu::BoardPresets | EditSkaterMenu::Outfits) {
+            self.indices[menu as usize] = 0;
+        }
         self.options[menu as usize] = menu.initial_options().to_vec();
         if menu == EditSkaterMenu::MerchandisePools {
             let options = &mut self.options[menu as usize];
@@ -2074,7 +2096,7 @@ impl EditSkaterController {
                 }
                 self.stack.pop();
                 self.enter_state(self.menu());
-                if matches!(menu, EditSkaterMenu::PartThumbnails | EditSkaterMenu::Outfits) {
+                if matches!(menu, EditSkaterMenu::PartThumbnails | EditSkaterMenu::BodyPresets | EditSkaterMenu::BoardPresets | EditSkaterMenu::Outfits) {
                     out.push(EditSkaterAction::ClearPreview);
                 }
                 out.push(EditSkaterAction::EnterMenu(self.menu()));
@@ -2332,6 +2354,7 @@ pub struct EditSkaterRow {
     pub sponsor_logo: Option<String>,
     pub status: String,
     pub is_new: bool,
+    pub favorite: Option<bool>,
     pub colours: Vec<[u8; 3]>,
 }
 /// Standing camera used while choosing or adjusting a tattoo.

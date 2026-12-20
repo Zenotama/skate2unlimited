@@ -28,6 +28,12 @@ pub(crate) fn current() -> [u8; 2] {
     preference().lock().map_or([STOCK; 2], |value| value.steps)
 }
 
+pub(crate) fn restore(steps: [u8; 2]) -> io::Result<()> {
+    if steps.iter().any(|&v| v > LAST) { return Err(io::Error::other("invalid deck size")); }
+    preference().lock().map_err(|_| io::Error::other("board preference lock"))?.steps = steps;
+    Ok(())
+}
+
 pub(crate) fn step(width: bool, forward: bool) {
     if let Ok(mut value) = preference().lock() {
         let step = &mut value.steps[usize::from(width)];

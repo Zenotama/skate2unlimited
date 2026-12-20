@@ -76,7 +76,7 @@ pub struct CharacterPalette {
     deck_matrix: Option<AnimationMatrix>,
     /// The deck's world matrix the last publication placed it at.
     deck_world: Option<AnimationMatrix>,
-    board_size_preview: bool,
+    board_size_preview: Option<[u8; 2]>,
     baked_board_size: Option<crate::board_size::BoardScale>,
     body_scales: crate::body_scale::Scales,
     body_scale_rig: Option<Arc<crate::body_scale::Rig>>,
@@ -281,7 +281,7 @@ impl CharacterPalette {
             deck_bone,
             deck_matrix: None,
             deck_world: None,
-            board_size_preview: false,
+            board_size_preview: None,
             baked_board_size: None,
             body_scales: crate::body_scale::Scales::default(),
             body_scale_rig: None,
@@ -373,12 +373,12 @@ impl CharacterPalette {
         Ok(())
     }
 
-    pub(crate) fn set_board_size_preview(&mut self) {
-        self.board_size_preview = true;
+    pub(crate) fn set_board_size_preview(&mut self, steps: [u8; 2]) {
+        self.board_size_preview = Some(steps);
     }
 
     fn board_scale(&self) -> Option<crate::board_size::BoardScale> {
-        let steps = crate::board_size::current();
+        let steps = self.board_size_preview.unwrap_or_else(crate::board_size::current);
         if steps == [crate::board_size::STOCK; 2] {
             return None;
         }
@@ -441,7 +441,7 @@ impl CharacterPalette {
         self.transforms_complete = false;
         self.skater_pose = None;
         self.deck_matrix = self.deck_bone.and_then(|bone| matrices.get(bone).copied());
-        let preview = if self.board_size_preview { self.board_scale() } else { None };
+        let preview = if self.board_size_preview.is_some() { self.board_scale() } else { None };
         for (index, part) in self.parts.iter_mut().enumerate() {
             part.body_overlay = None;
             let component = &self.scene.components[self.skinning.parts[index].component_index];

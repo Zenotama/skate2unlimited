@@ -61,7 +61,7 @@ fn publication() -> CharacterPalette {
         deck_bone: None,
         deck_matrix: None,
         deck_world: None,
-        board_size_preview: false,
+        board_size_preview: None,
         baked_board_size: None,
         body_scales: crate::body_scale::Scales::default(),
         body_scale_rig: None,

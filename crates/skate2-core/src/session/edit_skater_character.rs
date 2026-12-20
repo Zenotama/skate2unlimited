@@ -338,7 +338,7 @@ impl EditSkaterCharacter {
         let mut finalized=FinalizedRecipeScene::new(Arc::clone(&scene));
         finalized.try_finalize(2).map_err(|e|format!("CAS finalize: {e:?}"))?;
         let mut palette=CharacterPalette::skater(scene,hierarchy,0)?;
-        palette.set_board_size_preview();
+        palette.set_board_size_preview(crate::board_size::current());
         let mut materials=CharacterMaterialAdmission::try_new(&finalized,&palette,vault,cvars)?;
         materials.try_construct_cas()?;
         let preview_morph_weights = recipe.customizations.as_ref()
