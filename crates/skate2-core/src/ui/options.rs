@@ -409,6 +409,7 @@ fn theme_rows(prefs: crate::hud_theme::Preferences, in_game: bool) -> &'static [
                 if mask & 16 != 0 { rows.push(Row::Theme(Theme::WindowWidth)); }
                 rows.extend([Theme::Anchor, Theme::Opacity, Theme::RowStyle, Theme::Animation, Theme::MotionSpeed, Theme::RoundFade, Theme::HudScale, Theme::TrickStyle, Theme::TrickAccent, Theme::MenuSounds, Theme::Backdrop, Theme::Palette,
                     Theme::Type, Theme::Case, Theme::Symbols, Theme::MapIcons, Theme::MinimapStyle].map(Row::Theme));
+                rows.extend([Theme::Preset, Theme::ChallengeStyle, Theme::TimerStyle, Theme::PhoneStyle, Theme::MeatStyle, Theme::BarStyle, Theme::ClockStyle, Theme::EventsStyle, Theme::HelperStyle].map(Row::Theme));
                 if mask & 4 != 0 { rows.push(Row::Theme(Theme::CompassStyle)); }
                 rows.extend([Theme::TrickPosition, Theme::GoalPosition, Theme::TimerPosition, Theme::PulsePosition, Theme::BailScorePosition, Theme::RadarPosition, Theme::PhonePosition, Theme::BarPosition, Theme::HelperPosition, Theme::EventsPosition, Theme::ClockPosition].map(Row::Theme));
                 if mask & 8 != 0 { rows.push(Row::Theme(Theme::Location)); }
@@ -419,7 +420,7 @@ fn theme_rows(prefs: crate::hud_theme::Preferences, in_game: bool) -> &'static [
         })
     );
     &PAGES[usize::from(in_game) + 2 * usize::from(prefs.menus())
-        + 4 * usize::from(prefs.index(Theme::MinimapStyle) == 1) + 8 * usize::from(prefs.index(Theme::MinimapStyle) == 0)
+        + 4 * usize::from(prefs.index(Theme::MinimapStyle) == 1) + 8 * usize::from(matches!(prefs.index(Theme::MinimapStyle),0|3|4))
         + 16 * usize::from(prefs.index(Theme::Windows)==3)]
 }
 const CITY_MAP: &[Row] = &[

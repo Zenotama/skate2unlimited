@@ -50,6 +50,16 @@ pub enum Setting {
     MenuSounds,
     MuteReda,
     TrickAccent,
+    ChallengeStyle,
+    TimerStyle,
+    PhoneStyle,
+    MeatStyle,
+    BarStyle,
+    ClockStyle,
+    EventsStyle,
+    HelperStyle,
+    // Derived from the persisted fields above. Keep this sentinel last.
+    Preset,
 }
 
 impl Setting {
@@ -91,6 +101,15 @@ impl Setting {
             Self::MenuSounds => "Menu Sounds",
             Self::MuteReda => "Mute Reda",
             Self::TrickAccent => "Trick Accent",
+            Self::Preset => "HUD Preset",
+            Self::ChallengeStyle => "Challenge Style",
+            Self::TimerStyle => "Timer Style",
+            Self::PhoneStyle => "Phone Style",
+            Self::MeatStyle => "Hall of Meat Style",
+            Self::BarStyle => "Session Bar Style",
+            Self::ClockStyle => "Clock Style",
+            Self::EventsStyle => "Events Style",
+            Self::HelperStyle => "Revert Helper Style",
             Self::TimerPosition => "Timer Position",
             Self::WindowsMusic => "Custom Music",
             Self::MapIcons => "Map Icons",
@@ -119,6 +138,8 @@ impl Setting {
             Self::PhoneZoom => &[("off","Off"),("on","On")],
             Self::MenuSounds => &[("original","Skate 2"),("skate1","Skate 1"),("skate3","Skate 3"),("silent","Silent")],
             Self::MuteReda => &[("off","Off"),("on","On")],
+            Self::Preset => &[("custom","Custom"),("skate1","Skate 1"),("skate2","Skate 2"),("skate3","Skate 3"),("studio","Studio")],
+            Self::ChallengeStyle | Self::TimerStyle | Self::PhoneStyle | Self::MeatStyle | Self::BarStyle | Self::ClockStyle | Self::EventsStyle | Self::HelperStyle => &[("studio","Studio"),("skate1","Skate 1"),("skate2","Skate 2"),("skate3","Skate 3")],
             Self::TrickAccent => &[("default","Default"),("palette","Palette"),("heat","Multiplier")],
             Self::TimerPosition | Self::TrickPosition | Self::GoalPosition | Self::PulsePosition | Self::BailScorePosition | Self::RadarPosition | Self::PhonePosition | Self::BarPosition | Self::HelperPosition | Self::EventsPosition | Self::ClockPosition =>
                 &[("auto","Default"),("tl","Top left"),("tc","Top middle"),("tr","Top right"),
@@ -127,7 +148,7 @@ impl Setting {
             Self::Windows => &[("off","Off"),("max","Always largest"),("min","Always smallest"),("custom","Custom set size"),("fit","Fit content")],
             Self::WindowWidth => &[("100","100%"),("105","105%"),("110","110%"),("115","115%"),("120","120%"),("80","80%"),("85","85%"),("90","90%"),("95","95%")],
             Self::HudScale => &[("100","100%"),("105","105%"),("110","110%"),("115","115%"),("120","120%"),("70","70%"),("75","75%"),("80","80%"),("85","85%"),("90","90%"),("95","95%")],
-            Self::TrickStyle => &[("stack","Stack"),("ticket","Ticket"),("rail","Rail"),("name","Name only"),("off","Off"),("skate1","Skate 1"),("skate3","Skate 3")],
+            Self::TrickStyle => &[("stack","Stack"),("ticket","Ticket"),("rail","Rail"),("name","Name only"),("off","Off"),("skate1","Skate 1"),("skate3","Skate 3"),("skate2","Skate 2")],
             Self::Animation => &[("slide","Slide"),("fade","Fade"),("rise","Rise"),("pop","Zoom"),("off","Off")],
             Self::MotionSpeed => &[("normal","Normal"),("quick","Quick"),("slow","Slow")],
             Self::RoundFade => &[("white","Original white"),("blur","Blur"),("pixel","Pixelate"),("black","Black"),("none","None")],
@@ -189,6 +210,15 @@ impl Setting {
             Self::MenuSounds => "skate2-menu-sounds.txt",
             Self::MuteReda => "skate2-mute-reda.txt",
             Self::TrickAccent => "skate2-menu-trick-accent.txt",
+            Self::Preset => "skate2-menu-preset.txt",
+            Self::ChallengeStyle => "skate2-menu-challengestyle.txt",
+            Self::TimerStyle => "skate2-menu-timerstyle.txt",
+            Self::PhoneStyle => "skate2-menu-phonestyle.txt",
+            Self::MeatStyle => "skate2-menu-meatstyle.txt",
+            Self::BarStyle => "skate2-menu-barstyle.txt",
+            Self::ClockStyle => "skate2-menu-clockstyle.txt",
+            Self::EventsStyle => "skate2-menu-eventsstyle.txt",
+            Self::HelperStyle => "skate2-menu-helperstyle.txt",
             Self::TimerPosition => "skate2-menu-timer-position.txt",
             Self::WindowsMusic => "skate2-windows-music.txt",
             Self::Symbols => "skate2-menu-symbols.txt",
@@ -204,13 +234,37 @@ impl Setting {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Preferences([usize; 47]);
+pub struct Preferences([usize; Setting::Preset as usize]);
 
+// Columns are Skate 1, 2, 3 and Studio. Preserve placement, scale and accessibility.
+const STYLES: &[(Setting,[usize;4])] = &[
+    (Setting::TrickStyle,[5,7,6,0]),
+    (Setting::TrickAccent,[0;4]),
+    (Setting::MinimapStyle,[3,2,4,0]),
+    (Setting::MapIcons,[5,1,6,0]),
+    (Setting::Symbols,[5,2,6,0]),
+    (Setting::MenuSounds,[1,0,2,0]),
+    (Setting::Type,[4,0,5,0]),
+    (Setting::Sidekick,[1;4]),
+    (Setting::ChallengeStyle, [1,2,3,0]),
+    (Setting::TimerStyle, [1,2,3,0]),
+    (Setting::PhoneStyle, [1,2,3,0]),
+    (Setting::MeatStyle, [1,2,3,0]),
+    (Setting::BarStyle, [1,2,3,0]),
+    (Setting::ClockStyle, [1,2,3,0]),
+    (Setting::EventsStyle, [1,2,3,0]),
+    (Setting::HelperStyle, [1,2,3,0]),
+];
 impl Default for Preferences {
-    fn default()->Self{Self([0;47])}
+    fn default()->Self{Self([0;Setting::Preset as usize])}
 }
 impl Preferences {
-    pub fn index(self,s:Setting)->usize{self.0[s as usize]}
+    pub fn index(self,s:Setting)->usize{
+        if s == Setting::Preset {
+            return (1..=4).find(|&i|STYLES.iter().all(|&(k,v)|self.0[k as usize]==v[i-1])).unwrap_or(0);
+        }
+        self.0[s as usize]
+    }
     pub fn clock_hour(self, hour: u16) -> (u16, Option<&'static str>) {
         let hour = hour % 24;
         if self.index(Setting::ClockFormat) == 0 {
@@ -249,7 +303,7 @@ impl Preferences {
     }
 
     pub fn label(self, setting: Setting) -> &'static str {
-        setting.choices()[self.0[setting as usize]].1
+        setting.choices()[self.index(setting)].1
     }
 }
 
@@ -263,7 +317,7 @@ fn preferences() -> &'static RwLock<Preferences> {
         let root = save_root();
         let settings = [Setting::ScreenEdges, Setting::RevertPop, Setting::Studio, Setting::Menus, Setting::Backdrop, Setting::Palette, Setting::Type, Setting::Symbols, Setting::Anchor, Setting::Opacity, Setting::Scale, Setting::MapIcons, Setting::MinimapStyle, Setting::SongOrder, Setting::Sidekick, Setting::ClockFormat, Setting::CompassStyle,
             Setting::Location, Setting::Case, Setting::AutoCenter, Setting::LookOnly, Setting::IdleView, Setting::IdleDelay, Setting::PhoneZoom,
-            Setting::TrickPosition, Setting::GoalPosition, Setting::PulsePosition, Setting::BailScorePosition, Setting::RadarPosition, Setting::PhonePosition, Setting::BarPosition, Setting::HelperPosition, Setting::EventsPosition, Setting::ClockPosition, Setting::WindowsMusic, Setting::Windows, Setting::WindowWidth, Setting::HudScale, Setting::TrickStyle, Setting::Animation, Setting::MotionSpeed, Setting::RoundFade, Setting::RowStyle, Setting::TimerPosition, Setting::MenuSounds, Setting::MuteReda, Setting::TrickAccent];
+            Setting::TrickPosition, Setting::GoalPosition, Setting::PulsePosition, Setting::BailScorePosition, Setting::RadarPosition, Setting::PhonePosition, Setting::BarPosition, Setting::HelperPosition, Setting::EventsPosition, Setting::ClockPosition, Setting::WindowsMusic, Setting::Windows, Setting::WindowWidth, Setting::HudScale, Setting::TrickStyle, Setting::Animation, Setting::MotionSpeed, Setting::RoundFade, Setting::RowStyle, Setting::TimerPosition, Setting::MenuSounds, Setting::MuteReda, Setting::TrickAccent, Setting::ChallengeStyle, Setting::TimerStyle, Setting::PhoneStyle, Setting::MeatStyle, Setting::BarStyle, Setting::ClockStyle, Setting::EventsStyle, Setting::HelperStyle];
         RwLock::new(Preferences(settings.map(|setting| {
             std::fs::read_to_string(root.join(setting.file())).ok()
                 .and_then(|saved| {
@@ -280,12 +334,37 @@ pub fn current() -> Preferences {
 
 pub(crate) fn adjust(setting: Setting, forward: bool) -> io::Result<()> {
     let mut current = preferences().write().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let index = setting as usize;
-    let choices = setting.choices();
-    let next = (current.0[index] + if forward { 1 } else { choices.len() - 1 }) % choices.len();
     let root = save_root();
     std::fs::create_dir_all(&root)?;
-    std::fs::write(root.join(setting.file()), format!("{}\n", choices[next].0))?;
-    current.0[index] = next;
+    let at = current.index(setting);
+    let mut save = |k: Setting, value: usize| -> io::Result<()> {
+        std::fs::write(root.join(k.file()), format!("{}\n", k.choices()[value].0))?;
+        current.0[k as usize] = value;
+        Ok(())
+    };
+    if setting == Setting::Preset {
+        let col = if forward { at%4 } else if at<=1 {3} else {at-2};
+        for &(k, values) in STYLES {save(k,values[col])?;}
+    } else {
+        let len = setting.choices().len();
+        if matches!(setting,Setting::PhoneStyle | Setting::ClockStyle) {
+            save(Setting::Sidekick,1)?;
+        }
+        save(setting,(at + if forward {1} else {len-1})%len)?;
+    }
     Ok(())
+}
+
+#[test]
+fn presets_match_persisted_styles_and_allow_individual_edits() {
+    let mut prefs = Preferences::default();
+    for col in 0..4 {
+        for &(setting, values) in STYLES {
+            prefs.0[setting as usize] = values[col];
+            assert!(!prefs.label(setting).is_empty());
+        }
+        assert_eq!(prefs.index(Setting::Preset),col+1);
+        prefs.0[Setting::TimerStyle as usize] ^= 1;
+        assert_eq!(prefs.index(Setting::Preset),0);
+    }
 }
