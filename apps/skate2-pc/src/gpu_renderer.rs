@@ -193,6 +193,8 @@ pub struct GpuScene {
     pub(crate) frontend_fade: Option<marker_ui::DrawList>,
     pub(crate) frontend_fade_alpha: f32,
     pub(crate) travel: [f32; 4],
+    /// Round transitions affect the world only. The results menu remains interactive.
+    pub(crate) round_cover: [f32; 4],
     pub(crate) preview_cover: [f32; 4],
     /// The NIS transition's bloom to white as a white cover, for frames without PostFX.
     pub(crate) nis_white: Option<marker_ui::DrawList>,
@@ -1974,7 +1976,13 @@ impl GpuRenderer {
                 if projection[0] > 0. { parameters.brightness /= final_pass::UNGRADED_LIFT; }
                 projection
             } else { [0.;4] };
-            self.final_pass.as_mut().expect("initialized final pass").record(&self.queue,&mut encoder,view,&parameters,scene.out_of_boundary_amount,0.0,false,projection,sun_screen,if scene.travel[0]>0. {scene.travel} else {scene.preview_cover},
+            self.final_pass.as_mut().expect("initialized final pass").record(&self.queue,&mut encoder,view,&parameters,scene.out_of_boundary_amount,0.0,false,projection,sun_screen,if scene.travel[0] > 0. {
+                scene.travel
+            } else if scene.round_cover[0] > 0. {
+                scene.round_cover
+            } else {
+                scene.preview_cover
+            },
                 self.hdr.pass.is_some(),settings.postfx && scene.postfx.is_some(),float_hud,self.hdr.pass.as_ref().filter(|_| self.media_capture.is_none()).map(|pass| &pass.light))?;
             if let Some(view) = &overlay {
                 let _clear = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {

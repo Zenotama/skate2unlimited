@@ -122,8 +122,12 @@ impl ScoreMovie {
             if self.backend.sequence_on || frame.aerial || self.backend.trick_started || frame.sequence_completed {
                 self.studio_score=if frame.sequence_completed {frame.finished_sequence_score.max(frame.hud_score)}else{frame.hud_score};
                 self.studio_tail=1.1;
-                if self.studio_name.is_empty() && frame.aerial {
-                    self.studio_name=assets.localize("ID_TRICK_AIR")?;
+                if self.studio_name.trim().is_empty() {
+                    if let Some(label) = frame.manual_label.as_deref() {
+                        self.studio_name = assets.localize(label)?;
+                    } else if frame.aerial {
+                        self.studio_name = assets.localize("ID_TRICK_AIR")?;
+                    }
                 }
             }
             if frame.just_wiped_out || frame.interrupted { self.studio_tail=0.; }
@@ -165,7 +169,7 @@ impl ScoreMovie {
         for command in commands {
             match command {
                 MovieCommand::RefreshTrick { text, new_trick } => {
-                    if !text.is_empty() { self.studio_name.clone_from(&text); }
+                    if !text.trim().is_empty() { self.studio_name.clone_from(&text); }
                     if new_trick { self.refresh_name(assets, &text)?; }
                     else { self.modify_name(assets, &text)?; }
                 }

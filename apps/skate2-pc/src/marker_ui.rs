@@ -2476,7 +2476,9 @@ impl MarkerUi {
 
             if self.distance.visible==Some(true) {info.push(&self.distance.root);}
             if let Some((_, callout)) = &self.beta_callout { info.push(callout); }
-            studio_screens::gameplay::captions(&self.assets,size,&mut right,&info,studio_screens::gameplay::Anchor::Objectives)?;
+            let standings = self.leaderboard.root.visible && !self.leaderboard.studio_rows.is_empty();
+            studio_screens::gameplay::captions(&self.assets,size,&mut right,&info,
+                studio_screens::gameplay::Anchor::Objectives { standings })?;
             batches.extend(right);
         } else {
             let mut layer=Vec::new();
@@ -2807,7 +2809,9 @@ impl MarkerUi {
             }
         }
         if studio {
-            if let Some((view,title)) = &self.studio_pages.result {
+            if self.change_game.shown.is_none()
+                && let Some((view,title)) = &self.studio_pages.result
+            {
                 let first = batches.len();
                 studio_screens::results(&self.assets,size,&mut batches,view,title)?;
                 presented = Some((PageKey::Results,first,batches.len()));

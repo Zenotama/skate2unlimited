@@ -148,6 +148,11 @@ impl Conditioners {
             skate3_landing_grade,
             hom,
             context_entries, simulation_rate: 0., // selected world supplies its actual update rate
+            // Read the ground collector's actual Vault label, including nose manuals.
+            // Leave the original trick announcement stream and its timing alone.
+            manual_label: module.ground.published_value()
+                .filter(|ground| out.is_in_state_ground && ground.manual_tracker.in_state)
+                .and_then(|ground| ground.manual_scorable.trick_scoring_settings.trick_name_hal.clone()),
             begun, converted, ended_count: out.tricks_ended.num_entries as u32,
             sequence_begun: out.sequence_begun, sequence_completed: out.sequence_completed,
             finished_sequence_score: out.finished_sequence_score,

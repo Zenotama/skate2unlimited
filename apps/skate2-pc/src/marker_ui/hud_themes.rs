@@ -83,6 +83,7 @@ impl Dock {
         }
         let edge = if prefs.screen_edges() { 0. } else { 0.055 };
         let mut heights = [edge; 9];
+        let score = self.score.clone();
         for (range, key, default) in [
             (self.phone, PhonePosition, 1),
             (self.clock, ClockPosition, 3),
@@ -107,7 +108,7 @@ impl Dock {
             } - 1;
             let dx = (slot % 3) as f32 - 1.;
             let dy = 1. - (slot / 3) as f32;
-            let height = snap(&mut batches[range.clone()], dx, dy, heights[slot]);
+            let height = snap_group(&mut batches[range.clone()], dx, dy, heights[slot], range == score);
             if height > 0. {
                 heights[slot] += height + 0.012;
                 for v in batches[range].iter_mut().flat_map(|b| &mut b.vertices) {
@@ -119,13 +120,17 @@ impl Dock {
 }
 
 fn snap(batches: &mut [Batch], horizontal: f32, vertical: f32, inset: f32) -> f32 {
+    snap_group(batches, horizontal, vertical, inset, false)
+}
+
+fn snap_group(batches: &mut [Batch], horizontal: f32, vertical: f32, inset: f32, reserve_stance: bool) -> f32 {
     let mut low = [f32::INFINITY; 2];
     let mut high = [f32::NEG_INFINITY; 2];
     for v in batches.iter().flat_map(|b| &b.vertices) {
         if v[3] <= 0. {
             return 0.;
         }
-        if v[9] <= 0. {
+        if !reserve_stance && v[9] <= 0. {
             continue;
         }
         for i in 0..2 {
@@ -188,6 +193,22 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn hiding_the_stance_tag_does_not_recenter_the_score() {
+        for side in [-1., 0., 1.] {
+            let position = |alpha| {
+                let mut group = [panel(), panel()];
+                for v in &mut group[0].vertices {
+                    v[0] -= 0.125 * v[3];
+                    v[9] = alpha;
+                }
+                snap_group(&mut group, side, -1., 0., true);
+                group[1].vertices[0][0]
+            };
+            assert_eq!(position(0.), position(1.));
+        }
+    }
+
     #[test]
     fn map_stacks_below_clock_and_empty_panels_take_no_space(){
         let mut group=[panel()];

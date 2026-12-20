@@ -5338,10 +5338,11 @@ impl RenderWindowClient for LiveSkatingWindow {
         let time_travel = client.session.time_travel_in_progress() && !flying;
         // Reuse the travel compositing pass, without initiating a flight or
         // holding simulation. None bypasses the cover and keeps the HUD.
+        scene.round_cover = [0.; 4];
         let mode=skate2_core::hud_theme::current().transition();
         if !flying && !time_travel && (1..=3).contains(&mode) && !client.session.online_skate3_round() {
             let cover=client.session.nis_bloom_to_white().max(self.view.challenge_fade_white()).clamp(0.,1.);
-            if cover>0. {scene.travel=[mode as f32,0.,cover,0.];}
+            if cover > 0. { scene.round_cover = [mode as f32, 0., cover, 0.]; }
         }
         let pending_draw = (self.view.take_pending_draw() || flying) && !time_travel;
         if time_travel {

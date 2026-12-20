@@ -418,12 +418,35 @@ separate instance of the movie. Stack keeps the trick above the points.
 Ticket puts points first. Rail shows the remaining line in segments.
 Name only omits points and Off suppresses the Studio trick panel.
 
-The game screen diagrams and scoring sections in the Skate, Skate 2 and
-Skate 3 manuals informed the separation of line status, multiplier,
-objectives and navigation. The installed Skate 3 Community Edition
-configuration separates HUD sizing and placement. Studio follows that
-principle without importing its resources. The original Skate 2 movies
-remain the authority for trick attempts, standings and time. In S.K.A.T.E.
+The retail HUD movies and the PC layout code provide the following
+evidence for grouping. Confidence is high for the named controls. Studio
+spacing, sizes and animation are PC design choices.
+
+- Skate 1, `data/fe/screens.big`, `trickdisplay.apt` and its constants
+  keep `mcSwitch`, four trick animation clips, line score and line bar
+  inside the trick display.
+- Skate 2, `trickdisplay2.apt` and its constants separate the score modes
+  and multiplier from the trick animation clips. The trick name and line
+  timer have separate outro callbacks in `ScoreMovie`.
+- Skate 3, `data/big/fedata.big`, has a switch tag and line score holder
+  in `trickdisplay2`. The `hudabd` movie has separate set and copy states
+  and five name fields. The leaderboard supplies player rows and backers.
+- [Community Edition HUD layout](https://github.com/driifty/Skate-3-Community-Edition/blob/459d1324ce0cb82b1a3aaede17dcba3e3be05b8e/assets/src/hud_layout.cpp)
+  groups the trick display and binds the target, leaderboard and trick
+  history to different movies. Its visible bounds skip transparent
+  vertices. Studio reserves the stance column even while transparent so
+  the projected score stays put as Fakie or Switch toggles.
+  The [CE history host](https://github.com/driifty/Skate-3-Community-Edition/blob/459d1324ce0cb82b1a3aaede17dcba3e3be05b8e/assets/src/hud_abd.cpp)
+  sends separate updates for the list, set trick and copy trick. This
+  supports treating a set/copy prompt separately from the history.
+
+In Studio the paired objective and standings panels use one width. Each
+side of the objective divider has its own centered text area. The first
+turn shows the current zero until there is a target. When a manual scores
+without a name event, Studio reads the held ground scorable's localized
+label. This leaves the retail event queue, trick recognition and scores
+unchanged. The original Skate 2 movies remain the authority for trick
+attempts, standings and time. In S.K.A.T.E.
 the already-done list and set/copy prompt share the trick position. Player
 names and penalty letters use the objective position. The round timer
 has its own position. Adjacent widgets sharing a slot stack in draw order.
@@ -435,11 +458,33 @@ original white, use the travel renderer's blur, pixelation or black
 cover, or skip the cover with None. It retains the original event timing.
 Actual travel takes precedence and the online black handoff stays intact.
 
+A round cover uses the same compositing effects as travel but has its
+own render state. Setting the travel flag during a round also hid the
+interactive results, so the game appeared stuck despite accepting X.
+Results now draw over the world effect and yield to Change Game while
+that menu is open.
+
 Sidekick body and display surround use independent UV axes measured
 against the donor atlas. This is a visual calibration, with medium
 confidence. The separate album-art surface retains its existing placement.
 
 ### Windows checks
+
+For the Party Play and Edit Skater changes, 24 focused core tests passed
+with the original disc image, including male and female category isolation,
+shop receipts, manual scoring and Party Play navigation. A separate
+14-test harness covered projected docking, target formatting and related
+UI controls. The stance test toggles the tag at all three horizontal
+anchors and compares the projected score position.
+
+In a muted Windows run with a scratch profile, direct flat-ground inputs
+showed Manual at 26 points and Nose Manual at 37. In Skater Slots,
+selecting Body twice and then Outfit and Board left the empty slot intact.
+The Fun Track Spot Battle at 1440 by 810 showed both cards spanning
+x=1130 through x=1417 at 80% scale, with a single zero below Score.
+The two-player Spot Battle at Danny's Megaramp ended 1,107 to 0.
+Rematch, Exit and Change Event remained visible over Blur. X opened
+Change Game and the map source switched to Skate 3.
 
 The release core passed eight settings tests, including a fresh process
 per saved anchor. Twelve focused geometry and controls checks covered

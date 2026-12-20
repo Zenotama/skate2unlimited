@@ -29,6 +29,8 @@ pub struct PhysicsFrame {
     pub hom: super::hom_scoring::HomPhysicsFrame,
     pub simulation_rate: f32,
     pub context_entries: Vec<super::trick_context::Entry>,
+    /// Studio only. A held manual can span a sequence start without a fresh trick event.
+    pub manual_label: Option<Arc<str>>,
     pub begun: Option<TrickName>,
     pub converted: Option<TrickName>,
     pub ended_count: u32,

@@ -76,8 +76,11 @@ pub(super) fn trick(
         }
         return Ok(());
     }
+    // Keep the same projected footprint when the stance tag is absent.
+    if !stance.is_empty() || fade > 0. || has_line {
+        c.rect(x, y, 30., 74., if stance.is_empty() { [0.; 4] } else { paper() });
+    }
     if !stance.is_empty() {
-        c.rect(x, y, 30., 74., paper());
         let first = c.out.len();
         let width = c.measure(stance, 13.);
         c.text(stance, x, y, 13., 68., WHITE);
@@ -197,21 +200,33 @@ pub(super) fn trick(
     Ok(())
 }
 
-fn merge_targets(rows: &mut Vec<String>) {
-    rows.retain(|s| !matches!(s.replace(' ', "").as_str(), "0/0" | "0/0.0"));
+fn merge_targets(rows: &mut Vec<String>, paired: bool) {
     let mut i = 1;
     while i + 1 < rows.len() {
         if rows[i] == "/" {
             let value = format!("{}/{}", rows[i - 1], rows[i + 1]);
-            rows.splice(i - 1..=i + 1, [value.clone()]);
-            if value == "0/0" {
-                rows.remove(i - 1);
-                i = i.saturating_sub(1).max(1);
-            }
+            rows.splice(i - 1..=i + 1, [value]);
         } else {
             i += 1;
         }
     }
+    // A fresh Spot Battle has no best score yet. Keep the current zero
+    // under its heading so the card does not resize on the first score.
+    let only_score = paired && rows.len() == 2;
+    rows.retain_mut(|row| {
+        if matches!(row.replace(' ', "").as_str(), "0/0" | "0/0.0") {
+            if !only_score { return false; }
+            *row = "0".into();
+        }
+        true
+    });
+}
+
+#[test]
+fn fresh_spot_shows_the_turn_value_without_an_empty_target() {
+    let mut rows = ["Score", "0", "/", "0"].map(String::from).to_vec();
+    merge_targets(&mut rows, true);
+    assert_eq!(rows, ["Score", "0"]);
 }
 
 #[test]
@@ -219,7 +234,7 @@ fn challenge_target_is_one_row() {
     let mut rows = ["0/0", "Target", "0", "/", "7,261"]
         .map(String::from)
         .to_vec();
-    merge_targets(&mut rows);
+    merge_targets(&mut rows, false);
     assert_eq!(rows, ["Target", "0/7,261"]);
 }
 
@@ -250,7 +265,7 @@ fn collect(root: &ui::Clip, lines: &mut Vec<String>) {
 pub(in crate::marker_ui) enum Anchor<'a> {
     Events,
     Center(&'a ui::Clip),
-    Objectives,
+    Objectives { standings: bool },
     Timer,
 }
 
@@ -281,16 +296,17 @@ pub(in crate::marker_ui) fn captions(
         }
         return Ok(());
     }
-    let objective = matches!(anchor, Anchor::Objectives);
+    let objective = matches!(anchor, Anchor::Objectives { .. });
+    let paired = matches!(anchor, Anchor::Objectives { standings: true });
     if objective {
-        merge_targets(&mut rows);
+        merge_targets(&mut rows, paired);
     }
     if rows.is_empty() {
         return Ok(());
     }
     let mut c = canvas(a, size, out)?;
     let prefs = hud_theme::current();
-    let max_width = prefs.window(392., 256., 330., 392.) - 34.;
+    let max_width = if paired { standings_width() } else { prefs.window(392., 256., 330., 392.) } - 34.;
     let mut lines = Vec::new();
     let mut last = String::new();
     for row in rows {
@@ -317,13 +333,13 @@ pub(in crate::marker_ui) fn captions(
         .fold(72., f32::max)
         .min(358.)
         + 34.;
-    let w = prefs.window(w, 256., 330., 392.);
+    let w = if paired { standings_width() } else { prefs.window(w, 256., 330., 392.) };
     let h = lines.len().min(16) as f32 * 22. + 22.;
     let (x, y) = match anchor {
         Anchor::Events => (28., 230.),
         Anchor::Center(_) => (640. - w * 0.5, 180.),
         Anchor::Timer => unreachable!(),
-        Anchor::Objectives => (1252. - w, 692. - h),
+        Anchor::Objectives { .. } => (1252. - w, 692. - h),
     };
     c.rect(x, y, w, h, paper());
     if lines.len() > 1 {
@@ -338,7 +354,10 @@ pub(in crate::marker_ui) fn captions(
             } else {
                 x + 16.
             },
-            y + 10. + i as f32 * 22.,
+            // Center the heading above the divider and the body below it.
+            y + if lines.len() == 1 { (h - 16.) * 0.5 }
+                else if i == 0 { 8. }
+                else { 41. + (i - 1) as f32 * 22. },
             16.,
             w - 30.,
             if i == 0 { accent() } else { WHITE },
@@ -431,6 +450,10 @@ pub(super) fn timer(c: &mut Canvas<'_>, time: &str) {
     );
 }
 
+fn standings_width() -> f32 {
+    hud_theme::current().window(320., 272., 320., 380.)
+}
+
 pub(in crate::marker_ui) fn board(
     a: &Assets,
     size: (u32, u32),
@@ -442,7 +465,7 @@ pub(in crate::marker_ui) fn board(
     }
     let mut c = canvas(a, size, out)?;
     let rows = &movie.studio_rows;
-    let w = hud_theme::current().window(320., 272., 320., 380.);
+    let w = standings_width();
     let x = 1240. - w;
     let y = 680. - 40. - rows.len() as f32 * 34.;
     c.rect(x, y, w, 38., paper());
