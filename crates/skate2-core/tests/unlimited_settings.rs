@@ -266,6 +266,9 @@ fn theme_visibility_and_scale_follow_menu_style() {
         let studio = style == "studio";
         assert_eq!(prefs.menus(), studio);
         assert_eq!(prefs.right(), studio);
+        assert!((prefs.window(200., 100., 300., 400.)-255.).abs()<0.001);
+        assert!((prefs.hud_scale()-1.1).abs()<0.001);
+        assert_eq!(prefs.transition(), if studio {2} else {0});
         assert!((prefs.scale() - 1.2).abs() < 1e-6);
         assert_eq!(prefs.opacity(), 0.5);
         assert_eq!(prefs.label(Setting::Symbols), "Original");
@@ -298,6 +301,12 @@ fn theme_visibility_and_scale_follow_menu_style() {
             assert_eq!(theme.rows().contains(&Row::Hud), in_game);
             for key in [
                 Setting::Anchor,
+                Setting::Windows,
+                Setting::WindowWidth,
+                Setting::TrickStyle,
+                Setting::RoundFade,
+                Setting::TimerPosition,
+                Setting::HudScale,
                 Setting::Opacity,
                 Setting::Type,
                 Setting::Backdrop,
@@ -316,6 +325,10 @@ fn theme_visibility_and_scale_follow_menu_style() {
     std::fs::create_dir(&root).unwrap();
     for (name, value) in [
         ("anchor", "right"),
+        ("windows", "custom"),
+        ("width", "85"),
+        ("hud-size", "110"),
+        ("round", "pixel"),
         ("scale", "120"),
         ("opacity", "50"),
         ("symbols", "original"),
@@ -349,6 +362,9 @@ fn studio_radar_and_camera_defaults() {
     use skate2_core::hud_theme::{Preferences, Setting};
     let prefs = Preferences::default();
     let mut menu = Snapshot { page: Page::Theme, hud_theme: prefs, ..Default::default() };
+    assert_eq!(prefs.window(196.,196.,288.,450.),prefs.window(445.,196.,288.,450.));
+    assert!(menu.rows().contains(&Row::Theme(Setting::Windows)));
+    assert!(!menu.rows().contains(&Row::Theme(Setting::WindowWidth)));
     assert!(menu.rows().contains(&Row::Theme(Setting::Location)));
     assert!(!menu.rows().contains(&Row::Theme(Setting::CompassStyle)));
     assert!(menu.rows().contains(&Row::Theme(Setting::Case)));
@@ -424,4 +440,37 @@ fn custom_music_blocks_game_sources_and_restores_playlist() {
     assert!(!skate2_core::phone_music::custom());
     assert_eq!(player.snapshot().source, Some(1));
     assert_eq!(player.snapshot().state, AptState::Player);
+}
+
+#[test]
+fn studio_saved_anchors_and_panel_widths() {
+    use skate2_core::hud_theme::current;
+    if let Ok(expected) = std::env::var("UNLIMITED_TEST_MENU_SLOT") {
+        let prefs = current();
+        let index = expected.parse::<usize>().unwrap();
+        assert_eq!(prefs.menu_slot(), index);
+        assert_eq!(prefs.right(), index % 3 == 2);
+        let sizes = [(320., 320.), (480., 480.), (240., 240.), (320., 320.), (240., 450.)];
+        let (small, large) = sizes[index % sizes.len()];
+        assert_eq!(prefs.window(222., 240., 320., 480.), small);
+        assert_eq!(prefs.window(450., 240., 320., 480.), large);
+        return;
+    }
+    let root = std::env::temp_dir().join(format!("studio-slots-{}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    let modes = ["off", "max", "min", "custom", "fit"];
+    for (index, anchor) in ["tl", "tc", "tr", "left", "center", "right", "bl", "bc", "br"]
+        .iter().enumerate()
+    {
+        std::fs::write(root.join("skate2-menu-anchor.txt"), anchor).unwrap();
+        std::fs::write(root.join("skate2-menu-windows.txt"), modes[index % modes.len()]).unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "studio_saved_anchors_and_panel_widths"])
+            .env("UNLIMITED_TEST_MENU_SLOT", index.to_string())
+            .env("SKATE2_SAVE_ROOT", &root)
+            .current_dir(&root)
+            .status().unwrap();
+        assert!(status.success());
+    }
+    std::fs::remove_dir_all(root).unwrap();
 }

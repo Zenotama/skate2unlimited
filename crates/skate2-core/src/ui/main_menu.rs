@@ -230,7 +230,12 @@ impl Presentation {
         } else {
             state.time
         };
-        let (camera, fov) = self.cameras.world_camera(state.track, time)?;
+        // The Studio orbit borrows only the projection of the settled home shot.
+        let (camera, fov) = if crate::hud_theme::current().menus() {
+            self.cameras.world_camera(ENTER, self.duration(ENTER))?
+        } else {
+            self.cameras.world_camera(state.track, time)?
+        };
         let playback = self.cameras.world_playback(state.track, time)?;
         let mut ice_postfx = crate::nis::manager::IcePostfx::default();
         ice_postfx.apply_take(playback.bloom(), playback.fade(), crate::nis::manager::PostfxChannels::read(&playback));
@@ -320,7 +325,9 @@ pub struct Controller {
 }
 impl Controller {
     fn direct_home(&self) -> bool {
-        !self.settled && self.screen == Screen::MainMenu && matches!(self.track, ENTER | RETURN)
+        !self.settled && ((self.screen == Screen::MainMenu && matches!(self.track, ENTER | RETURN))
+            || matches!(self.screen, Screen::ToFreeSkate | Screen::FromFreeSkate |
+                Screen::ToPartyPlay | Screen::FromPartyPlay | Screen::ToOnline | Screen::FromOnline))
             && crate::hud_theme::current().menus()
     }
 

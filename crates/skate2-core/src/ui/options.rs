@@ -399,16 +399,18 @@ const CONTROL: &[Row] = &[
 use crate::hud_theme::Setting as Theme;
 fn theme_rows(prefs: crate::hud_theme::Preferences, in_game: bool) -> &'static [Row] {
     // The same order in game and at home. Only Compass has a second layout.
-    static PAGES: std::sync::LazyLock<[Vec<Row>; 16]> = std::sync::LazyLock::new(||
+    static PAGES: std::sync::LazyLock<[Vec<Row>; 32]> = std::sync::LazyLock::new(||
         std::array::from_fn(|mask| {
             let mut rows = Vec::new();
             if mask & 1 != 0 { rows.extend([Row::Hud, Row::MiniMap]); }
             rows.extend([Theme::Menus, Theme::Scale].map(Row::Theme));
             if mask & 2 != 0 {
-                rows.extend([Theme::Anchor, Theme::Opacity, Theme::Backdrop, Theme::Palette,
+                rows.extend([Theme::Windows].map(Row::Theme));
+                if mask & 16 != 0 { rows.push(Row::Theme(Theme::WindowWidth)); }
+                rows.extend([Theme::Anchor, Theme::Opacity, Theme::RowStyle, Theme::Animation, Theme::MotionSpeed, Theme::RoundFade, Theme::HudScale, Theme::TrickStyle, Theme::Backdrop, Theme::Palette,
                     Theme::Type, Theme::Case, Theme::Symbols, Theme::MapIcons, Theme::MinimapStyle].map(Row::Theme));
                 if mask & 4 != 0 { rows.push(Row::Theme(Theme::CompassStyle)); }
-                rows.extend([Theme::TrickPosition, Theme::GoalPosition, Theme::PulsePosition, Theme::BailScorePosition, Theme::RadarPosition, Theme::PhonePosition, Theme::BarPosition, Theme::HelperPosition, Theme::EventsPosition, Theme::ClockPosition].map(Row::Theme));
+                rows.extend([Theme::TrickPosition, Theme::GoalPosition, Theme::TimerPosition, Theme::PulsePosition, Theme::BailScorePosition, Theme::RadarPosition, Theme::PhonePosition, Theme::BarPosition, Theme::HelperPosition, Theme::EventsPosition, Theme::ClockPosition].map(Row::Theme));
                 if mask & 8 != 0 { rows.push(Row::Theme(Theme::Location)); }
             }
             rows.extend([Theme::Sidekick, Theme::ClockFormat, Theme::SongOrder,
@@ -417,7 +419,8 @@ fn theme_rows(prefs: crate::hud_theme::Preferences, in_game: bool) -> &'static [
         })
     );
     &PAGES[usize::from(in_game) + 2 * usize::from(prefs.menus())
-        + 4 * usize::from(prefs.index(Theme::MinimapStyle) == 1) + 8 * usize::from(prefs.index(Theme::MinimapStyle) == 0)]
+        + 4 * usize::from(prefs.index(Theme::MinimapStyle) == 1) + 8 * usize::from(prefs.index(Theme::MinimapStyle) == 0)
+        + 16 * usize::from(prefs.index(Theme::Windows)==3)]
 }
 const CITY_MAP: &[Row] = &[
     Row::CityMap(crate::skate1_city::settings::Setting::Pedestrians),

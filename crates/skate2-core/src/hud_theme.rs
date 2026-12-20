@@ -38,6 +38,15 @@ pub enum Setting {
     EventsPosition,
     ClockPosition,
     WindowsMusic,
+    Windows,
+    WindowWidth,
+    HudScale,
+    TrickStyle,
+    Animation,
+    MotionSpeed,
+    RoundFade,
+    RowStyle,
+    TimerPosition,
 }
 
 impl Setting {
@@ -68,6 +77,15 @@ impl Setting {
             Self::HelperPosition => "Revert Helper Position",
             Self::EventsPosition => "Event Log Position",
             Self::ClockPosition => "Clock Position",
+            Self::Windows => "Dynamic Windows",
+            Self::WindowWidth => "Window Width",
+            Self::HudScale => "Gameplay HUD Scale",
+            Self::TrickStyle => "Trick HUD Style",
+            Self::Animation => "Menu Animation",
+            Self::MotionSpeed => "Animation Speed",
+            Self::RoundFade => "Game Transition",
+            Self::RowStyle => "List Dividers",
+            Self::TimerPosition => "Timer Position",
             Self::WindowsMusic => "Custom Music",
             Self::MapIcons => "Map Icons",
             Self::Symbols => "Button Icons",
@@ -93,10 +111,18 @@ impl Setting {
             Self::IdleView => &[("off","Off"),("head","First person"),("scenic","Scenic")],
             Self::IdleDelay => &[("30","30 seconds"),("60","1 minute"),("120","2 minutes"),("10","10 seconds")],
             Self::PhoneZoom => &[("off","Off"),("on","On")],
-            Self::TrickPosition | Self::GoalPosition | Self::PulsePosition | Self::BailScorePosition | Self::RadarPosition | Self::PhonePosition | Self::BarPosition | Self::HelperPosition | Self::EventsPosition | Self::ClockPosition =>
+            Self::TimerPosition | Self::TrickPosition | Self::GoalPosition | Self::PulsePosition | Self::BailScorePosition | Self::RadarPosition | Self::PhonePosition | Self::BarPosition | Self::HelperPosition | Self::EventsPosition | Self::ClockPosition =>
                 &[("auto","Default"),("tl","Top left"),("tc","Top middle"),("tr","Top right"),
                   ("ml","Middle left"),("mc","Center"),("mr","Middle right"),
                   ("bl","Bottom left"),("bc","Bottom middle"),("br","Bottom right")],
+            Self::Windows => &[("off","Off"),("max","Always largest"),("min","Always smallest"),("custom","Custom set size"),("fit","Fit content")],
+            Self::WindowWidth => &[("100","100%"),("105","105%"),("110","110%"),("115","115%"),("120","120%"),("80","80%"),("85","85%"),("90","90%"),("95","95%")],
+            Self::HudScale => &[("100","100%"),("105","105%"),("110","110%"),("115","115%"),("120","120%"),("70","70%"),("75","75%"),("80","80%"),("85","85%"),("90","90%"),("95","95%")],
+            Self::TrickStyle => &[("stack","Stack"),("ticket","Ticket"),("rail","Rail"),("name","Name only"),("off","Off")],
+            Self::Animation => &[("slide","Slide"),("fade","Fade"),("rise","Rise"),("pop","Zoom"),("off","Off")],
+            Self::MotionSpeed => &[("normal","Normal"),("quick","Quick"),("slow","Slow")],
+            Self::RoundFade => &[("white","Original white"),("blur","Blur"),("pixel","Pixelate"),("black","Black"),("none","None")],
+            Self::RowStyle => &[("rules","Lines"),("bands","Alternating"),("none","Off")],
             Self::WindowsMusic => &[("off","Off"),("on","On")],
             Self::CompassStyle => &[("standard","Standard"),("thin","Thin")],
             Self::ClockFormat => &[("24","24-hour"),("12","12-hour AM/PM")],
@@ -107,7 +133,7 @@ impl Setting {
             Self::Type => &[("clean","Clean"),("bold","Bold"),("narrow","Condensed"),("wide","Wide")],
             Self::Palette => &[("lime","Lime"),("ice","Ice"),("ember","Ember"),("mono","Mono"),("rose","Rose"),("mint","Mint"),("iris","Iris"),("gold","Gold")],
             Self::Backdrop => &[("random","Random"),("base","Skate 2"),("extra","Imported & DLC")],
-            Self::Anchor => &[("left","Left"),("right","Right")],
+            Self::Anchor => &[("left","Middle left"),("right","Middle right"),("tl","Top left"),("tc","Top middle"),("tr","Top right"),("center","Center"),("bl","Bottom left"),("bc","Bottom middle"),("br","Bottom right")],
             Self::Opacity => &[("85","85%"),("95","95%"),("100","100%"),("35","35%"),("50","50%"),("65","65%"),("75","75%")],
             Self::Scale => &[("100","100%"),("105","105%"),("110","110%"),("115","115%"),("120","120%"),("75","75%"),("80","80%"),("85","85%"),("90","90%"),("95","95%")],
             Self::Menus => &[("studio","Studio"),("original","Original")],
@@ -143,6 +169,15 @@ impl Setting {
             Self::HelperPosition => "skate2-hud-helper-position.txt",
             Self::EventsPosition => "skate2-hud-events-position.txt",
             Self::ClockPosition => "skate2-hud-clock-position.txt",
+            Self::Windows => "skate2-menu-windows.txt",
+            Self::WindowWidth => "skate2-menu-width.txt",
+            Self::HudScale => "skate2-menu-hud-size.txt",
+            Self::TrickStyle => "skate2-menu-tricks.txt",
+            Self::Animation => "skate2-menu-animation.txt",
+            Self::MotionSpeed => "skate2-menu-speed.txt",
+            Self::RoundFade => "skate2-menu-round.txt",
+            Self::RowStyle => "skate2-menu-dividers.txt",
+            Self::TimerPosition => "skate2-menu-timer-position.txt",
             Self::WindowsMusic => "skate2-windows-music.txt",
             Self::Symbols => "skate2-menu-symbols.txt",
             Self::Type => "skate2-menu-type.txt",
@@ -157,10 +192,10 @@ impl Setting {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Preferences([usize; 35]);
+pub struct Preferences([usize; 44]);
 
 impl Default for Preferences {
-    fn default()->Self{Self([0;35])}
+    fn default()->Self{Self([0;44])}
 }
 impl Preferences {
     pub fn index(self,s:Setting)->usize{self.0[s as usize]}
@@ -174,7 +209,18 @@ impl Preferences {
     }
     pub fn studio_sidekick(self) -> bool { self.index(Setting::Sidekick) == 1 }
     pub fn menus(self)->bool{self.index(Setting::Menus)==0}
-    pub fn right(self) -> bool {self.menus() && self.index(Setting::Anchor)==1}
+    pub fn right(self) -> bool {self.menus() && self.menu_slot()%3==2}
+    pub fn menu_slot(self) -> usize {
+        [3,5,0,1,2,4,6,7,8][self.index(Setting::Anchor)]
+    }
+    pub fn window(self, fit:f32, min:f32, normal:f32, max:f32) -> f32 {
+        match self.index(Setting::Windows) {
+            1=>max, 2=>min, 3=>(normal*self.percent(Setting::WindowWidth)).clamp(min,max),
+            4=>fit.clamp(min,max), _=>normal,
+        }
+    }
+    pub fn hud_scale(self) -> f32 {self.percent(Setting::HudScale)}
+    pub fn transition(self) -> usize {if self.menus(){self.index(Setting::RoundFade)}else{0}}
     fn percent(self, setting: Setting) -> f32 {
         setting.choices()[self.index(setting)].0.parse::<f32>().unwrap_or(100.) * 0.01
     }
@@ -205,7 +251,7 @@ fn preferences() -> &'static RwLock<Preferences> {
         let root = save_root();
         let settings = [Setting::ScreenEdges, Setting::RevertPop, Setting::Studio, Setting::Menus, Setting::Backdrop, Setting::Palette, Setting::Type, Setting::Symbols, Setting::Anchor, Setting::Opacity, Setting::Scale, Setting::MapIcons, Setting::MinimapStyle, Setting::SongOrder, Setting::Sidekick, Setting::ClockFormat, Setting::CompassStyle,
             Setting::Location, Setting::Case, Setting::AutoCenter, Setting::LookOnly, Setting::IdleView, Setting::IdleDelay, Setting::PhoneZoom,
-            Setting::TrickPosition, Setting::GoalPosition, Setting::PulsePosition, Setting::BailScorePosition, Setting::RadarPosition, Setting::PhonePosition, Setting::BarPosition, Setting::HelperPosition, Setting::EventsPosition, Setting::ClockPosition, Setting::WindowsMusic];
+            Setting::TrickPosition, Setting::GoalPosition, Setting::PulsePosition, Setting::BailScorePosition, Setting::RadarPosition, Setting::PhonePosition, Setting::BarPosition, Setting::HelperPosition, Setting::EventsPosition, Setting::ClockPosition, Setting::WindowsMusic, Setting::Windows, Setting::WindowWidth, Setting::HudScale, Setting::TrickStyle, Setting::Animation, Setting::MotionSpeed, Setting::RoundFade, Setting::RowStyle, Setting::TimerPosition];
         RwLock::new(Preferences(settings.map(|setting| {
             std::fs::read_to_string(root.join(setting.file())).ok()
                 .and_then(|saved| {
