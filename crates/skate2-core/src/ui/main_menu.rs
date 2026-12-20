@@ -220,7 +220,12 @@ impl Presentation {
         self.cameras.groups[&(0x80000006, hash)][0].length
     }
     pub fn frame(&self, state: &Controller, near: f32, fraction: f32) -> Result<Frame> {
-        let time = if state.ready && !state.settled && !state.leaving {
+        // Unlimited Studio renders the destination shot on the very first frame,
+        // including the render that acknowledges readiness to the controller.
+        let direct = state.direct_home();
+        let time = if direct {
+            self.duration(state.track)
+        } else if state.ready && !state.settled && !state.leaving {
             (state.time + fraction).min(self.duration(state.track))
         } else {
             state.time
@@ -249,7 +254,7 @@ impl Presentation {
             scale,
             secondary,
             selected: state.selected,
-            menu_visible: state.settled && state.screen == Screen::MainMenu && state.extras.is_none() && state.dlc.is_none(),
+            menu_visible: (state.settled || direct) && state.screen == Screen::MainMenu && state.extras.is_none() && state.dlc.is_none(),
             ice_postfx,
             planes: [near, self.far],
             new_profile: state.new_profile,
@@ -314,6 +319,11 @@ pub struct Controller {
     sounds: Vec<&'static str>,
 }
 impl Controller {
+    fn direct_home(&self) -> bool {
+        !self.settled && self.screen == Screen::MainMenu && matches!(self.track, ENTER | RETURN)
+            && crate::hud_theme::current().menus()
+    }
+
     pub fn new(startup: bool) -> Self {
         Self {
             track: if startup { ENTER } else { RETURN },
@@ -444,7 +454,7 @@ impl Controller {
             return Selection::None;
         }
         if !self.settled {
-            self.time += dt;
+            self.time = if self.direct_home() { assets.duration(self.track) } else { self.time + dt };
             if self.time >= assets.duration(self.track) {
                 if self.track == BOOT {
                     self.time -= assets.duration(BOOT);
