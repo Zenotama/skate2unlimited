@@ -294,9 +294,6 @@ pub enum EditSkaterOption {
     OutfitSlot = 232,
     OutfitSave = 233,
     OutfitLoad = 234,
-    RandomBody = 237,
-    RandomOutfit = 238,
-    RandomBoard = 240,
     ProStationary = 235,
     DeckShape = 236,
     Stubble = 241,
@@ -915,7 +912,7 @@ impl EditSkaterOption {
                 title: "#Clothing", description: "#Browse tops, bottoms, headwear and shoes from all installed collections.", submenu: Some(M::Slappys), kind: "option",
             },
             Self::Outfits => OptionDefinition {
-                title: "#Skater Slots", description: "#Save or load a skater, or randomize body, outfit and board separately.", submenu: Some(M::Outfits), kind: "option",
+                title: "#Skater Slots", description: "#Save or load a whole skater, including the model and board.", submenu: Some(M::Outfits), kind: "option",
             },
             Self::UnderwearStyle => OptionDefinition {
                 title: "#Style",
@@ -1265,9 +1262,6 @@ impl EditSkaterOption {
                 submenu: None,
                 kind: "morph",
             },
-            Self::RandomBody => OptionDefinition { title:"#Randomize Body", description:"#Roll new proportions, facial features and hair for this model. Press again to reroll.", submenu:None, kind:"option" },
-            Self::RandomOutfit => OptionDefinition { title:"#Randomize Outfit", description:"#Mix available tops, pants, socks and shoes without making purchases. Press again to reroll.", submenu:None, kind:"option" },
-            Self::RandomBoard => OptionDefinition { title:"#Randomize Board", description:"#Mix available decks, trucks and wheels. Press again to reroll.", submenu:None, kind:"option" },
             Self::OutfitSlot => OptionDefinition { title:"#Skater Slot", description:"#Browse to preview. Load Skater keeps the change. Back restores your current look.", submenu:None, kind:"selector" },
             Self::OutfitSave => OptionDefinition { title:"#Save Current", description:"#Save the equipped selection, ignoring the preview. Press twice to replace a saved slot.", submenu:None, kind:"option" },
             Self::OutfitLoad => OptionDefinition { title:"#Load Skater", description:"#Restore this model, appearance, style and board. Missing or locked items cancel the load.", submenu:None, kind:"option" },
@@ -1600,11 +1594,10 @@ impl EditSkaterMenu {
             Self::TattooThumbnails => &[],
             Self::GraphicThumbnails => &[],
             Self::EditSkaterMain => &[
-                O::BackAlleyPete, O::Clothes, O::Outfits, O::Board,
-                O::EditSkaterStyle, O::CustomGraphics, O::SlappysMerch, O::Studio,
+                O::BackAlleyPete, O::Clothes, O::Board,
+                O::EditSkaterStyle, O::CustomGraphics, O::SlappysMerch, O::Studio, O::Outfits,
             ],
-            Self::Outfits => &[O::OutfitSlot, O::OutfitSave, O::OutfitLoad,
-                O::RandomBody, O::RandomOutfit, O::RandomBoard],
+            Self::Outfits => &[O::OutfitSlot, O::OutfitSave, O::OutfitLoad],
             Self::CustomGraphics => &[O::Graphic1, O::Graphic2, O::Graphic3, O::Graphic4,O::Graphic5,O::Graphic6,O::Graphic7,O::Graphic8],
             Self::GraphicSlot | Self::GraphicAdjust => &[],
             Self::LogoSources => &[O::LogoStock, O::LogoSkate3, O::LogoLocal],
@@ -2357,6 +2350,7 @@ pub enum TattooPreviewCamera {
 #[derive(Clone, Debug, PartialEq)]
 pub struct EditSkaterView {
     pub studio: bool,
+    pub can_randomize: bool,
     pub source_filter: Option<&'static str>,
     pub gender_confirmation: Option<usize>,
     /// `Finish`'s (`0x8268b828`) `ID_CAC_EXIT_CAC_CONFIRMATION` Yes/No popup and its option.

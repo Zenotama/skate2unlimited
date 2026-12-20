@@ -264,8 +264,8 @@ pub(super) fn draw(
             let name = if v.menu == Menu::EditSkaterMain {
                 match k + start {
                     0 => "Body",
-                    4 => "Style",
-                    6 => "Browse by game",
+                    3 => "Style",
+                    5 => "Browse by game",
                     _ => &row.title,
                 }
             } else {
@@ -440,11 +440,11 @@ pub(super) fn draw(
             },
         ),
         ("Y", &v.help_y),
-        ("RB", match v.rows.get(v.selected).and_then(|row| row.favorite) {
+        ("RB", if v.can_randomize { "Randomize" } else { match v.rows.get(v.selected).and_then(|row| row.favorite) {
             Some(true) => "Unfavorite",
             Some(false) => "Favorite",
             None => "",
-        }),
+        }}),
         ("START", &v.help_start),
     ] {
         if txt.is_empty() {
@@ -452,7 +452,7 @@ pub(super) fn draw(
         }
         if prefs.menus() {
             c.prompt(key, x, 663., accent);
-            x += if key == "START" { 46. } else { 26. };
+            x += match key { "START" => 48., "RB" | "LB" => 40., _ => 28. };
         } else {
             x += c.text(key, x, 663., 12., 48., accent) + 7.;
         }

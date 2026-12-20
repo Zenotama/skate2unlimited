@@ -49,7 +49,7 @@ pub(crate) struct HairCatalog<'a> {
 }
 
 impl HairCatalog<'_> {
-    fn parts(&self, variant: Variant) -> impl Iterator<Item = &CacPart> {
+    pub(crate) fn parts(&self, variant: Variant) -> impl Iterator<Item = &CacPart> {
         self.db
             .slot_range(SLOT as u8)
             .filter_map(move |index| {

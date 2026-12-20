@@ -231,9 +231,9 @@ mod parity_tests {
                 EditSkaterPolicy { unlock_all_clothing: true }, shop, false).unwrap();
             use EditSkaterOption as O;
             for (option, allowed) in [
-                (O::RandomBody, &[2][..]),
-                (O::RandomOutfit, &[5, 15, 17, 23]),
-                (O::RandomBoard, &[11, 12, 13]),
+                (O::BackAlleyPete, &[2,3,9][..]),
+                (O::Clothes, &[5,6,7,15,17,18,19,20,21,23,25]),
+                (O::Board, &[11, 12, 13]),
             ] {
                 let before = frontend.record.installed_parts;
                 let scales = frontend.current_body_scales().values();
@@ -243,7 +243,7 @@ mod parity_tests {
                         assert_eq!(*old, frontend.record.installed_parts[slot]);
                     }
                 }
-                if option != O::RandomBody {
+                if option != O::BackAlleyPete {
                     assert_eq!(scales, frontend.current_body_scales().values());
                 }
                 assert!(frontend.shop.receipt().is_empty());
@@ -1008,6 +1008,18 @@ impl EditSkaterFrontend {
             self.sounds.push(FeSoundRequest::Play("FE_SOUND_CORE_NAV_RIGHT"));
             return Ok(e);
         }
+        if favorite && let Some(row) = self.random_target() {
+            self.confirm_save = false;
+            let changed = self.randomize(row).unwrap_or_else(|error| {
+                eprintln!("Skater randomization cancelled: {error}");
+                false
+            });
+            self.sounds.push(FeSoundRequest::Play(if changed {
+                "FE_SOUND_CORE_A_BUTTON"
+            } else { "FE_SOUND_CORE_ERROR" }));
+            e.recipe_changed = changed;
+            return Ok(e);
+        }
         if favorite && self.can_filter() && self.controller.visible && !self.controller.busy
             && let Some(i) = self.parts.get(self.controller.selected()).copied().flatten()
         {
@@ -1582,19 +1594,6 @@ impl EditSkaterFrontend {
                         ..Default::default()
                     }) {
                         self.action(a, e)?;
-                    }
-                }
-                O::RandomBody | O::RandomOutfit | O::RandomBoard => {
-                    self.confirm_save = false;
-                    self.preset_preview = None;
-                    e.recipe_changed |= self.preview.take().is_some();
-                    match self.randomize(o) {
-                        Ok(true) => e.recipe_changed = true,
-                        Ok(false) => self.sounds.push(FeSoundRequest::Play("FE_SOUND_CORE_ERROR")),
-                        Err(error) => {
-                            eprintln!("Skater randomization cancelled: {error}");
-                            self.sounds.push(FeSoundRequest::Play("FE_SOUND_CORE_ERROR"));
-                        }
                     }
                 }
                 O::OutfitSave | O::OutfitLoad => {
@@ -3171,6 +3170,7 @@ impl EditSkaterFrontend {
         };
         Ok(EditSkaterView {
             studio: crate::hud_theme::current().studio(),
+            can_randomize: self.random_target().is_some(),
             source_filter: self.can_filter().then_some(SOURCES[self.source]),
             gender_confirmation: self.gender_confirmation,
             exit_confirmation: self.exit_confirmation,
