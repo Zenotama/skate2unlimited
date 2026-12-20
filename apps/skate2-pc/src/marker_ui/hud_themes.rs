@@ -108,7 +108,7 @@ impl Dock {
             } - 1;
             let dx = (slot % 3) as f32 - 1.;
             let dy = 1. - (slot / 3) as f32;
-            let fixed = range == score || (key == RadarPosition && matches!(prefs.index(MinimapStyle), 3|4));
+            let fixed = bounds(&batches[range.clone()]).len() < range.len() || range == score || (key == RadarPosition && matches!(prefs.index(MinimapStyle), 3|4));
             let height = snap_group(&mut batches[range.clone()], dx, dy, heights[slot], fixed);
             if height > 0. {
                 heights[slot] += height + 0.012;
@@ -127,10 +127,8 @@ fn snap(batches: &mut [Batch], horizontal: f32, vertical: f32, inset: f32) -> f3
 // The classic score emits its fixed stage rectangle first. Ignore animated
 // overhang (ink, shake and glow) when measuring both preview and live docks.
 pub(super) fn bounds(batches: &[Batch]) -> &[Batch] {
-    use skate2_core::hud_theme::{current,Setting};
     if batches.first().is_some_and(|b| b.texture.is_none() && b.vertices.len()==6
-        && b.vertices.iter().all(|v|v[9]==0.)) && (matches!(current().index(Setting::TrickStyle),5..=7)
-            || matches!(current().index(Setting::MinimapStyle),3|4)) {
+        && b.vertices.iter().all(|v|v[9]==0.)) {
         &batches[..1]
     }else{batches}
 }

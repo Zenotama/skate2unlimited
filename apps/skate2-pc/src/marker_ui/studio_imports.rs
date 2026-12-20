@@ -148,6 +148,7 @@ pub(super) fn load(
     fonts: &mut BTreeMap<String, Font>,
     images: &mut Images,
     radar_motion: &mut [Option<crate::marker_ui::classic_motion::Movie>;2],
+    panels: &mut BTreeMap<&'static str,crate::marker_ui::classic_motion::Movie>,
 ) -> [Option<crate::marker_ui::classic_motion::Movie>; 2] {
     use crate::marker_ui::classic_motion::Movie;
     let mut motion = [None, None];
@@ -157,17 +158,27 @@ pub(super) fn load(
         radar_motion[0] = Movie::load(&b, r"hud\hud_minimap", true);
         motion[0] = Movie::load(&b, r"hudcomponents\trickdisplay", true);
         for (key, file) in [
+            ("s1-center", r"screens\hudcomponents\centralhud"),
             ("s1-event", r"screens\hud\hud_online_eventlog"),
             ("s1-corner", r"screens\hudcomponents\inkbottomright"),
             ("s1-time", r"screens\hudcomponents\timerhud"),
             ("s1-goal", r"screens\hudcomponents\objectivehud"),
             ("s1-board", r"screens\hudcomponents\leaderboard"),
+            ("s1-online", r"screens\hudcomponents\onlinehud"),
+            ("s1-skate", r"screens\hudcomponents\skatehud"),
+            ("s1-abd", r"screens\hudcomponents\skatetrick"),
+            ("s1-action", r"screens\hudcomponents\actionoverlay"),
             ("s1-hom", r"screens\hudcomponents\medicalbill"),
             ("s1-pad", r"controls\button_item"),
             ("s1-trick", r"screens\hudcomponents\trickdisplay"),
             ("s1-radar", r"screens\hud\hud_minimap"),
         ] {
             import(&b, &format!(r"data\fe\source\{file}.rx2"), key, images);
+            if let Some(path) = file.strip_prefix("screens\\")
+                && !matches!(key,"s1-trick"|"s3-trick"|"s1-radar"|"s3-radar"|"s1-board"|"s1-hom")
+                && let Some(movie) = Movie::load(&b,path,key.starts_with("s1-")) {
+                panels.insert(key,movie);
+            }
         }
     }
     if let Some(b) = archive(root, 1, "data/big/miscboot.big") {
@@ -177,6 +188,7 @@ pub(super) fn load(
             "indytype_stroke",
             "skatemonospaced",
             "tradebldstroke",
+            "newcourierblotstroke",
         ] {
             if let Some((metrics, t)) = b
                 .read_path(&format!(r"data\fonts\{face}.gfn"))
@@ -215,7 +227,10 @@ pub(super) fn load(
         for (key, file) in [
             ("s3-pad", r"images\buttons\xbox360\buttons"),
             ("s3-trick", r"screens\hud2\trickdisplay2"),
+            ("s3-time", r"screens\hud2\hudtimer"),
+            ("s3-abd", r"screens\hud2\hudabd"),
             ("s3-board", r"screens\hud2\leaderboardhud"),
+            ("s3-center", r"screens\hud2\hudcentral"),
             ("s3-event", r"screens\hud2\hud_online_eventlog2"),
             ("s3-goal", r"screens\hud2\hudobjective2"),
             ("s3-phone", r"screens\hud2\hudphonelist"),
@@ -223,6 +238,11 @@ pub(super) fn load(
             ("s3-radar", r"screens\hud2\hudminimap"),
         ] {
             import(&b, &format!(r"data\fe\source\{file}.rx2"), key, images);
+            if let Some(path) = file.strip_prefix("screens\\")
+                && !matches!(key,"s1-trick"|"s3-trick"|"s1-radar"|"s3-radar"|"s1-board"|"s1-hom")
+                && let Some(movie) = Movie::load(&b,path,key.starts_with("s1-")) {
+                panels.insert(key,movie);
+            }
         }
         for icon in "1up activities deathrace demo domination follow gate gate_final gate_next hom landmark photographer pro prochallenge skate skater smag spotfilm spotfound spotkilled spotowned spotphoto spotracegate street teleport thrasher tutorial vert".split_whitespace(){
             if let Some(mut t)=b.read_path(&format!(r"data\fe\source\images\icons\mini_{icon}.rx2")).ok().and_then(|d|textures(&d).ok()?.pop()){
@@ -241,6 +261,7 @@ pub(super) fn load(
         motion[0].is_some(),
         motion[1].is_some()
     );
+    eprintln!("Studio panel timelines: {:?}",panels.keys().collect::<Vec<_>>());
     eprintln!("Studio radar timelines: Skate 1={} Skate 3={}",radar_motion[0].is_some(),radar_motion[1].is_some());
     motion
 }

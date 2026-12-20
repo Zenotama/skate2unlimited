@@ -185,6 +185,7 @@ pub(in crate::marker_ui) fn settings(
         Some(Row::Travel(2)) => "Cover shown during animated travel.",
         Some(Row::GraphicsPreset) => "Press A to apply this preset.",
         Some(Row::DayCycle) => "Remastered replaces Vanilla lighting and PostFX.",
+        Some(Row::Theme(Setting::PanelPalette)) => "Choose the finish for Studio and Broadcast panels.",
         Some(Row::Theme(Setting::Preset)) => "Change HUD, fonts, icons and sounds together.",
         Some(Row::Theme(Setting::Windows)) => "Off locks widths. Fit content follows the text.",
         Some(Row::Theme(Setting::WindowWidth)) => "Change panel width without resizing text.",

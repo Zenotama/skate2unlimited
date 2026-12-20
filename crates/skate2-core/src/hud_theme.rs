@@ -58,6 +58,7 @@ pub enum Setting {
     ClockStyle,
     EventsStyle,
     HelperStyle,
+    PanelPalette,
     // Derived from the persisted fields above. Keep this sentinel last.
     Preset,
 }
@@ -102,6 +103,7 @@ impl Setting {
             Self::MuteReda => "Mute Reda",
             Self::TrickAccent => "Trick Accent",
             Self::Preset => "HUD Preset",
+            Self::PanelPalette => "Panel Palette",
             Self::ChallengeStyle => "Challenge Style",
             Self::TimerStyle => "Timer Style",
             Self::PhoneStyle => "Phone Style",
@@ -138,8 +140,9 @@ impl Setting {
             Self::PhoneZoom => &[("off","Off"),("on","On")],
             Self::MenuSounds => &[("original","Skate 2"),("skate1","Skate 1"),("skate3","Skate 3"),("silent","Silent")],
             Self::MuteReda => &[("off","Off"),("on","On")],
-            Self::Preset => &[("custom","Custom"),("skate1","Skate 1"),("skate2","Skate 2"),("skate3","Skate 3"),("studio","Studio")],
-            Self::ChallengeStyle | Self::TimerStyle | Self::PhoneStyle | Self::MeatStyle | Self::BarStyle | Self::ClockStyle | Self::EventsStyle | Self::HelperStyle => &[("studio","Studio"),("skate1","Skate 1"),("skate2","Skate 2"),("skate3","Skate 3")],
+            Self::Preset => &[("custom","Custom"),("skate1","Skate 1"),("skate2","Skate 2"),("skate3","Skate 3"),("studio","Studio"),("broadcast","Broadcast"),("sideline","Sideline")],
+            Self::PanelPalette => &[("studio","Studio"),("skate1","Skate 1"),("skate2","Skate 2"),("skate3","Skate 3")],
+            Self::ChallengeStyle | Self::TimerStyle | Self::PhoneStyle | Self::MeatStyle | Self::BarStyle | Self::ClockStyle | Self::EventsStyle | Self::HelperStyle => &[("studio","Studio"),("skate1","Skate 1"),("skate2","Skate 2"),("skate3","Skate 3"),("broadcast","Broadcast")],
             Self::TrickAccent => &[("default","Default"),("palette","Palette"),("heat","Multiplier")],
             Self::TimerPosition | Self::TrickPosition | Self::GoalPosition | Self::PulsePosition | Self::BailScorePosition | Self::RadarPosition | Self::PhonePosition | Self::BarPosition | Self::HelperPosition | Self::EventsPosition | Self::ClockPosition =>
                 &[("auto","Default"),("tl","Top left"),("tc","Top middle"),("tr","Top right"),
@@ -211,6 +214,7 @@ impl Setting {
             Self::MuteReda => "skate2-mute-reda.txt",
             Self::TrickAccent => "skate2-menu-trick-accent.txt",
             Self::Preset => "skate2-menu-preset.txt",
+            Self::PanelPalette => "skate2-menu-panelpalette.txt",
             Self::ChallengeStyle => "skate2-menu-challengestyle.txt",
             Self::TimerStyle => "skate2-menu-timerstyle.txt",
             Self::PhoneStyle => "skate2-menu-phonestyle.txt",
@@ -236,32 +240,39 @@ impl Setting {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Preferences([usize; Setting::Preset as usize]);
 
-// Columns are Skate 1, 2, 3 and Studio. Preserve placement, scale and accessibility.
-const STYLES: &[(Setting,[usize;4])] = &[
-    (Setting::TrickStyle,[5,7,6,0]),
-    (Setting::TrickAccent,[0;4]),
-    (Setting::MinimapStyle,[3,2,4,0]),
-    (Setting::MapIcons,[5,1,6,0]),
-    (Setting::Symbols,[5,2,6,0]),
-    (Setting::MenuSounds,[1,0,2,0]),
-    (Setting::Type,[4,0,5,0]),
-    (Setting::Sidekick,[1;4]),
-    (Setting::ChallengeStyle, [1,2,3,0]),
-    (Setting::TimerStyle, [1,2,3,0]),
-    (Setting::PhoneStyle, [1,2,3,0]),
-    (Setting::MeatStyle, [1,2,3,0]),
-    (Setting::BarStyle, [1,2,3,0]),
-    (Setting::ClockStyle, [1,2,3,0]),
-    (Setting::EventsStyle, [1,2,3,0]),
-    (Setting::HelperStyle, [1,2,3,0]),
+// Columns are Skate 1, 2, 3, Studio, Broadcast and Sideline.
+// Leave position, scale, visibility and accessibility preferences intact.
+const PRESETS: usize = 6;
+const STYLES: &[(Setting,[usize;PRESETS])] = &[
+    (Setting::TrickStyle,      [5,7,6,0,1,2]),
+    (Setting::TrickAccent,     [0,0,0,0,2,1]),
+    (Setting::MinimapStyle,    [3,2,4,0,1,0]),
+    (Setting::MapIcons,        [5,1,6,0,6,5]),
+    (Setting::Symbols,         [5,2,6,0,3,1]),
+    (Setting::MenuSounds,      [1,0,2,0,2,1]),
+    (Setting::Type,            [4,0,5,1,2,1]),
+    (Setting::Sidekick,        [1,1,1,1,1,1]),
+    (Setting::PanelPalette,    [1,2,3,0,3,1]),
+    (Setting::ChallengeStyle,  [1,2,3,0,4,0]),
+    (Setting::TimerStyle,      [1,2,3,0,4,1]),
+    (Setting::PhoneStyle,      [1,2,3,0,4,0]),
+    (Setting::MeatStyle,       [1,2,3,0,4,0]),
+    (Setting::BarStyle,        [1,2,3,0,4,0]),
+    (Setting::ClockStyle,      [1,2,3,0,4,0]),
+    (Setting::EventsStyle,     [1,2,3,0,4,0]),
+    (Setting::HelperStyle,     [1,2,3,0,4,0]),
 ];
 impl Default for Preferences {
-    fn default()->Self{Self([0;Setting::Preset as usize])}
+    fn default()->Self{
+        let mut values=[0;Setting::Preset as usize];
+        values[Setting::Type as usize]=1;
+        Self(values)
+    }
 }
 impl Preferences {
     pub fn index(self,s:Setting)->usize{
         if s == Setting::Preset {
-            return (1..=4).find(|&i|STYLES.iter().all(|&(k,v)|self.0[k as usize]==v[i-1])).unwrap_or(0);
+            return (1..=PRESETS).find(|&i|STYLES.iter().all(|&(k,v)|self.0[k as usize]==v[i-1])).unwrap_or(0);
         }
         self.0[s as usize]
     }
@@ -317,13 +328,13 @@ fn preferences() -> &'static RwLock<Preferences> {
         let root = save_root();
         let settings = [Setting::ScreenEdges, Setting::RevertPop, Setting::Studio, Setting::Menus, Setting::Backdrop, Setting::Palette, Setting::Type, Setting::Symbols, Setting::Anchor, Setting::Opacity, Setting::Scale, Setting::MapIcons, Setting::MinimapStyle, Setting::SongOrder, Setting::Sidekick, Setting::ClockFormat, Setting::CompassStyle,
             Setting::Location, Setting::Case, Setting::AutoCenter, Setting::LookOnly, Setting::IdleView, Setting::IdleDelay, Setting::PhoneZoom,
-            Setting::TrickPosition, Setting::GoalPosition, Setting::PulsePosition, Setting::BailScorePosition, Setting::RadarPosition, Setting::PhonePosition, Setting::BarPosition, Setting::HelperPosition, Setting::EventsPosition, Setting::ClockPosition, Setting::WindowsMusic, Setting::Windows, Setting::WindowWidth, Setting::HudScale, Setting::TrickStyle, Setting::Animation, Setting::MotionSpeed, Setting::RoundFade, Setting::RowStyle, Setting::TimerPosition, Setting::MenuSounds, Setting::MuteReda, Setting::TrickAccent, Setting::ChallengeStyle, Setting::TimerStyle, Setting::PhoneStyle, Setting::MeatStyle, Setting::BarStyle, Setting::ClockStyle, Setting::EventsStyle, Setting::HelperStyle];
+            Setting::TrickPosition, Setting::GoalPosition, Setting::PulsePosition, Setting::BailScorePosition, Setting::RadarPosition, Setting::PhonePosition, Setting::BarPosition, Setting::HelperPosition, Setting::EventsPosition, Setting::ClockPosition, Setting::WindowsMusic, Setting::Windows, Setting::WindowWidth, Setting::HudScale, Setting::TrickStyle, Setting::Animation, Setting::MotionSpeed, Setting::RoundFade, Setting::RowStyle, Setting::TimerPosition, Setting::MenuSounds, Setting::MuteReda, Setting::TrickAccent, Setting::ChallengeStyle, Setting::TimerStyle, Setting::PhoneStyle, Setting::MeatStyle, Setting::BarStyle, Setting::ClockStyle, Setting::EventsStyle, Setting::HelperStyle, Setting::PanelPalette];
         RwLock::new(Preferences(settings.map(|setting| {
             std::fs::read_to_string(root.join(setting.file())).ok()
                 .and_then(|saved| {
                     setting.choices().iter().position(|&(choice, _)| choice == saved.trim())
                 })
-                .unwrap_or(0)
+                .unwrap_or(usize::from(setting == Setting::Type))
         })))
     })
 }
@@ -343,7 +354,7 @@ pub(crate) fn adjust(setting: Setting, forward: bool) -> io::Result<()> {
         Ok(())
     };
     if setting == Setting::Preset {
-        let col = if forward { at%4 } else if at<=1 {3} else {at-2};
+        let col = if forward { at%PRESETS } else if at<=1 {PRESETS-1} else {at-2};
         for &(k, values) in STYLES {save(k,values[col])?;}
     } else {
         let len = setting.choices().len();
@@ -358,7 +369,9 @@ pub(crate) fn adjust(setting: Setting, forward: bool) -> io::Result<()> {
 #[test]
 fn presets_match_persisted_styles_and_allow_individual_edits() {
     let mut prefs = Preferences::default();
-    for col in 0..4 {
+    assert_eq!(prefs.label(Setting::Type), "Bold");
+    assert_eq!(Setting::Preset.choices().len(), PRESETS + 1);
+    for col in 0..PRESETS {
         for &(setting, values) in STYLES {
             prefs.0[setting as usize] = values[col];
             assert!(!prefs.label(setting).is_empty());

@@ -226,6 +226,9 @@ pub(in crate::marker_ui) fn sidekick(
                 ("UP",if skate2_core::phone_music::art(){"Hide cover art"}else{"View cover art"},true),("X","Back",true)];
         } else {rows.push(("X","Music",true));}
     }
+    if panels::broadcast(Setting::PhoneStyle){
+        panels::broadcast_phone(&mut c,&rows);
+    }else if !movies::attempt(&mut c,|c|movies::phone(c,&rows)) && !movies::attempt(&mut c,|c|movies::action(c,&rows)){
     let x = 32.;
     let y = 16.;
     let width = 246.;
@@ -272,6 +275,7 @@ pub(in crate::marker_ui) fn sidekick(
             if *active { WHITE } else { muted },
         );
     }
+    }
     ui::hud_themes::edge(&mut c.out[start..], size, -1.);
 
     let start=c.out.len();
@@ -290,6 +294,7 @@ pub(super) fn clock(c:&mut Canvas<'_>,mid:f32,y:f32) {
     };
     let (h,period)=hud_theme::current().clock_hour(hour);
     let time=period.map_or_else(||format!("{h:02}:{minute:02}"),|suffix|format!("{h}:{minute:02} {suffix}"));
+    if panels::timepiece(c,mid,y,&time){return;}
     panels::face(c,Setting::ClockStyle);
     let w=c.measure(&time,14.);
     panels::panel(c,Setting::ClockStyle,[mid-w*0.5-9.,y,w+18.,26.]);

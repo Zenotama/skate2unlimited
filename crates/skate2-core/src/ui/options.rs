@@ -405,11 +405,11 @@ fn theme_rows(prefs: crate::hud_theme::Preferences, in_game: bool) -> &'static [
             if mask & 1 != 0 { rows.extend([Row::Hud, Row::MiniMap]); }
             rows.extend([Theme::Menus, Theme::Scale].map(Row::Theme));
             if mask & 2 != 0 {
-                rows.extend([Theme::Windows].map(Row::Theme));
+                rows.extend([Theme::Preset, Theme::Windows].map(Row::Theme));
                 if mask & 16 != 0 { rows.push(Row::Theme(Theme::WindowWidth)); }
                 rows.extend([Theme::Anchor, Theme::Opacity, Theme::RowStyle, Theme::Animation, Theme::MotionSpeed, Theme::RoundFade, Theme::HudScale, Theme::TrickStyle, Theme::TrickAccent, Theme::MenuSounds, Theme::Backdrop, Theme::Palette,
                     Theme::Type, Theme::Case, Theme::Symbols, Theme::MapIcons, Theme::MinimapStyle].map(Row::Theme));
-                rows.extend([Theme::Preset, Theme::ChallengeStyle, Theme::TimerStyle, Theme::PhoneStyle, Theme::MeatStyle, Theme::BarStyle, Theme::ClockStyle, Theme::EventsStyle, Theme::HelperStyle].map(Row::Theme));
+                rows.extend([Theme::PanelPalette, Theme::ChallengeStyle, Theme::TimerStyle, Theme::PhoneStyle, Theme::MeatStyle, Theme::BarStyle, Theme::ClockStyle, Theme::EventsStyle, Theme::HelperStyle].map(Row::Theme));
                 if mask & 4 != 0 { rows.push(Row::Theme(Theme::CompassStyle)); }
                 rows.extend([Theme::TrickPosition, Theme::GoalPosition, Theme::TimerPosition, Theme::PulsePosition, Theme::BailScorePosition, Theme::RadarPosition, Theme::PhonePosition, Theme::BarPosition, Theme::HelperPosition, Theme::EventsPosition, Theme::ClockPosition].map(Row::Theme));
                 if mask & 8 != 0 { rows.push(Row::Theme(Theme::Location)); }

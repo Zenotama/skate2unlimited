@@ -642,7 +642,7 @@ both motion slots and repeated the 108 layout cases on the fallback path.
 
 ## Studio game presets and module skins
 
-The PC addition **HUD Preset** sits below Minimap Style in Theme Settings.
+The PC addition **HUD Preset** appears after UI Scale in Theme Settings.
 Skate 1, Skate 2, Skate 3 and Studio write individual preferences for the
 trick display, accent, map, icons, font, sound bank, Sidekick, objectives
 and standings, timer, phone, Hall of Meat, session bar, clock, events and
@@ -686,7 +686,7 @@ and UV transforms. The PC implementation selects named tracks itself.
   normal Studio slots now fit the visible art. Skate 1 button_item uses
   numbered shapes, including a D-pad base and separate directional art.
   Skate 2 and 3 use named Xbox button textures.
-* The split panels adapt the original fonts and local artwork to the live
+* The first split panels adapted the original fonts and local artwork to the live
   Studio data and anchors. These include Skate 1's inkbottomright,
   leaderboard, timerhud and medicalbill, and Skate 3's leaderboardhud,
   hudobjective2, hudphonelist and homscoring. The six Skate 3 SKATE
@@ -712,3 +712,93 @@ offstage pieces. Both Spot Battles showed a separate countdown below the
 skater and aligned score and standings at bottom right. These checks
 cover the start of play, not a full match. Confidence is high for the
 sampled movie tracks and medium for the PC bindings and panel adaptations.
+
+## Challenge movies and panel palettes
+
+HUD Preset is the first group of style choices under Theme Settings.
+Changing a preset still preserves scale, positions, visibility and the
+Reda switch. Studio now selects Bold, also the default without a saved
+font. An existing saved font wins until a preset or font change.
+
+**Panel Palette** changes the finish of modules whose layout is Studio
+or Broadcast. For example, choose Studio for the session bar and Skate 3
+for Panel Palette to get the single horizontal glass strip. Choose Skate 3
+for the session bar itself to separate music from the row of metric tiles.
+The dark backing sits inside the rounded glass on both versions, including
+the clock. The pulse has no decorative underline. The Hall of Meat style
+preview shows the score and the independent pulse together.
+
+* **Broadcast** uses the alternate layout for eight modules. It pairs the
+  Ticket meter and compass with separate objectives, ranks, a timer badge,
+  a phone grid, a dotted pulse, metric tiles, a time flag, a numbered
+  event feed and a segmented helper.
+* **Sideline** uses Rail, Bold, a Skate 1 palette and countdown, and
+  Studio layouts for the other split panels.
+* Selecting a game for a specific panel chooses its own layout independent
+  of Panel Palette. Skate 2 keeps its existing Studio adaptations.
+
+### Local evidence
+
+The optional resources are read from the player's mounted Skate 1
+`data/fe/screens.big` and Skate 3 `data/big/fedynamic.big`. The PC renderer
+reads placement depths, colour transforms, text rectangles, alignment,
+GEO vertices and bitmap matrices. It advances child clips using the
+movie's frame duration and clamps a one-shot label before its successor.
+Anchors can use a fixed stage rectangle so the dock does not undo motion.
+Skate 2 remains responsible for state, input and visibility. A missing
+clip restores the prior draw list and uses the fallback layout.
+
+| Module | Skate 1 | Skate 3 |
+| --- | --- | --- |
+| Goals | `hudcomponents/objectivehud` uses introInitiate, title, score and result slots | `hud2/hudobjective2` uses introCycle, the sized backing and normal objective rows |
+| Standings | `hudcomponents/onlinehud` uses player count, intro, position, colour and score. `skatehud` uses intro2 through intro4, name states, arrow and letterS through letterE | `hud2/leaderboardhud` uses intro, the nine-slice frame, focus arrow, rank, score or letter state 0 through 5 |
+| Trick history | `hudcomponents/skatetrick` uses the count labels and small text | `hud2/hudabd` uses the low list, count labels, target and attempt |
+| Timer | `hudcomponents/timerhud` uses intro, ink, normal and flash | `hud2/hudtimer` uses hudintro, normal and flash |
+| Central announcements | `hudcomponents/centralhud` uses the mcMessageText scale intro | `hud2/hudcentral` uses the mcMessageText opacity intro |
+| Events | `hud/hud_online_eventlog` | `hud2/hud_online_eventlog2` |
+| Phone | `hudcomponents/actionoverlay` supplies paired command strips | `hud2/hudphonelist` supplies the maximized rail and two to six label slots |
+| Bail score | PC ink and numerical readout. The medical bill's injury choices are a different interaction | `hud2/homscoring` uses intro, startanim and the score badge |
+
+Confidence is high for the sampled placements and medium for the PC
+bindings. These are selected tracks. There is no imported script runtime.
+The host starts overlays on display, skips the full-screen letter sequence
+to play the in-row landing and handles dismissal. Character widths, live
+text fitting, history masks, optional team slots, timing between messages
+and longer instructions can differ. The session, clock, pulse and helper
+are PC designs. No original assets are embedded or committed.
+
+### Menu sound selection
+
+Skate 3's `skater.vlt` class `0x5831CB95F3E90598` gives a name in word 0,
+gain in word 1 and a menu splice reference in word 2. The mounted bank
+has 202 individual splices followed by clusters. `FindSplice` at
+`0x82a7c138` in the Skate 2 audio system resolves these references.
+The PC binding looks up the 18 core names at runtime. In the sampled
+bank, 202 through 205 are directions, 206 and 207 are accept and cancel,
+208 and 263 are X and Y, and 210 is tab. Fade 211 and popup 215 are
+intentionally silent sample-zero entries with zero volume. Confidence is
+high for these mappings. The Skate 1 pause archive provides samples
+without the equivalent named table. The seven choices are an auditioned
+hypothesis for navigation, tab, A, B, X, Y and popup.
+
+### Validation
+
+The mounted-data probe checked the objective, leaderboard and bail-score
+paths through the full introductory labels. A second probe exercised two
+through eight players, Skate 1 letter boards with two through four players,
+Skate 3 letter boards, both timer states, announcements, history, phone,
+events and score displays. The preference probe restarted between each
+of six presets and checked Custom, scale and positions. The audio tests
+checked missing data and rendered both banks through the mixer, including
+the two silent entries.
+
+Five 1920x1080 Windows runs on the final executable used scratch saves.
+Alphabet Yard showed three players with Skate 1 letter rows and two
+with Skate 3 rows. A Spot Battle at Danny's Megaramp showed the Skate 3
+objective, standings and independent timer. Both theme menus displayed
+the phone, clock, session tiles, event log and Hall of Meat previews.
+An earlier pass also covered the Skate 1 Spot Battle and the combination
+of Studio layout with the Skate 3 palette. These checks covered opening
+turns. Full matches, console frame traces and the full workspace test
+suite remain unverified. A scratch profile used default hair for an
+unavailable part. The test did not alter the installed wardrobe or saves.

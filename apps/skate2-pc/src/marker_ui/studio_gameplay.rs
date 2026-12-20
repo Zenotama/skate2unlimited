@@ -330,6 +330,9 @@ pub(in crate::marker_ui) fn captions(
     let mut c = canvas(a, size, out)?;
     let prefs = hud_theme::current();
     let setting=if matches!(anchor,Anchor::Events){Setting::EventsStyle}else{Setting::ChallengeStyle};
+    if matches!(anchor, Anchor::Center(_)) && super::movies::attempt(&mut c, |c| super::movies::message(c, &rows)) {return Ok(());}
+    if objective && objective_panel(&mut c,&rows){return Ok(());}
+    if setting==Setting::EventsStyle && event_panel(&mut c,&rows){return Ok(());}
     let style=panels::face(&mut c,setting);
     let max_width = if paired { standings_width() } else { prefs.window(392., 256., 330., 392.) } - 34.;
     let mut lines = Vec::new();
@@ -388,6 +391,19 @@ pub(in crate::marker_ui) fn captions(
     Ok(())
 }
 
+pub(super) fn objective_panel(c:&mut Canvas<'_>,rows:&[String])->bool{
+    if panels::broadcast(Setting::ChallengeStyle) && rows.len()>1 {
+        panels::broadcast_goal(c,rows);
+        true
+    }else{movies::attempt(c,|c|movies::objective(c,rows))}
+}
+pub(super) fn event_panel(c:&mut Canvas<'_>,rows:&[String])->bool{
+    if panels::broadcast(Setting::EventsStyle){
+        panels::ticker(c,rows);
+        true
+    }else{movies::attempt(c,|c|movies::events(c,rows))}
+}
+
 pub(in crate::marker_ui) fn pop(
     a: &Assets,
     size: (u32, u32),
@@ -398,7 +414,25 @@ pub(in crate::marker_ui) fn pop(
     let Ok(mut c) = canvas(a, size, out) else {
         return;
     };
-    panels::face(&mut c,Setting::HelperStyle);
+    let style=panels::face(&mut c,Setting::HelperStyle);
+    let layout=hud_theme::current().index(Setting::HelperStyle);
+    if matches!(layout,1|3|4){
+        let ink=panels::highlight(style);
+        let w=c.measure(label,18.).min(248.);
+        let segments=if layout==1{8}else{16};
+        let x=640.-w*0.5;
+        classic::label(&mut c,label,[x,608.,18.,w],WHITE);
+        for i in 0..segments {
+            let f=i as f32/segments as f32;
+            let (px,py,dx,dy)=match layout{
+                1=>(x-12.+f*(w+24.),633.-7.*f,(w+24.)/8.-2.,3.+f*3.),
+                3=>{let theta=f*std::f32::consts::TAU;(x-22.+theta.sin()*12.,615.-theta.cos()*12.,3.,3.)}
+                _=>(x+w+9.+(i/8) as f32*7.,627.-(i%8) as f32*3.,6.,2.)
+            };
+            c.rect(px,py,dx,dy,if f<progress{ink}else{PANEL});
+        }
+        return;
+    }
     let text = c.measure(label, 16.);
     let w = (text + 42.).max(164.);
     panels::panel(&mut c,Setting::HelperStyle,[640.-w*0.5,598.,w,44.]);
@@ -430,7 +464,22 @@ pub(in crate::marker_ui) fn monitor(
     panels::face(&mut c,Setting::MeatStyle);
     let value = score.to_string();
     let width = hud_theme::current().window(c.measure(&value, 25.) + 32., 106., 164., 220.);
-    let style=panels::panel(&mut c,Setting::MeatStyle,[28.,636.,width,56.]);
+    let style=panels::face(&mut c,Setting::MeatStyle);
+    let layout=hud_theme::current().index(Setting::MeatStyle);
+    if movies::attempt(&mut c,|c|movies::meat(c,&value)){
+        // The score movie ends here. The independent pulse has its own dock.
+    }else if layout==1 || layout==4 {
+        let ink=panels::highlight(style);
+        if layout==1{
+            c.image("s1-event-1",12.,597.,168.,110.);
+            classic::face(&mut c,"studio-skatemonospaced");
+        }else{
+            c.rect(24.,610.,142.,64.,paper());
+            c.text("HALL OF MEAT",34.,618.,10.,118.,ink);
+        }
+        classic::label(&mut c,&value,[34.,636.,29.,124.],ink);
+    }else{
+    panels::panel(&mut c,Setting::MeatStyle,[28.,636.,width,56.]);
     c.text(
         &value,
         28. + (width - c.measure(&value, 25.).min(width - 10.)) / 2.,
@@ -439,10 +488,12 @@ pub(in crate::marker_ui) fn monitor(
         width,
         WHITE,
     );
+    }
     let split = c.out.len();
     let (x, y) = (982., 636.);
-    if style==0 {c.rect(x, y, 270., 56., [0.013, 0.018, 0.025, paper()[3]]);}
-    else {panels::panel(&mut c,Setting::MeatStyle,[x,y,270.,56.]);}
+    if layout==0 {
+        panels::panel(&mut c,Setting::MeatStyle,[x,y,270.,56.]);
+    }
     let mut prev = 0.;
     for i in 0..242 {
         let f = (flat * 1.6 - (241 - i) as f32 / 241. * 0.6).clamp(0., 1.);
@@ -450,6 +501,11 @@ pub(in crate::marker_ui) fn monitor(
         let base=if style==0 {[0.51,0.88,0.79,1.]}else{panels::highlight(style)};
         let ink=std::array::from_fn(|k|base[k]*(1.-f)+[0.93,0.18,0.22,1.][k]*f);
         let value = pulse((i as f32 / 89. + t * 1.3).fract()) * (1. - f);
+        if layout==4 && i%3!=0{continue;}
+        if layout!=0{
+            let glow=if layout==3 {1.5} else {1.};
+            c.rect(x+14.+i as f32-glow,y+29.+value.min(prev)-glow,1.+2.*glow,(value-prev).abs()+2.*glow+1.,[0.,0.,0.,0.25]);
+        }
         c.rect(
             x + 14. + i as f32,
             y + 29. + value.min(prev),
@@ -491,10 +547,12 @@ pub(in crate::marker_ui) fn board(
         return Ok(());
     }
     let mut c = canvas(a, size, out)?;
+    if movies::attempt(&mut c,|c|movies::board(c,movie)){return Ok(());}
     let rows = &movie.studio_rows;
     let w = standings_width();
     let x = 1240. - w;
     let y = 680. - 40. - rows.len() as f32 * 34.;
+    let broadcast=panels::broadcast(Setting::ChallengeStyle);
     let style=panels::panel(&mut c,Setting::ChallengeStyle,[x,y,w,38.]);
     c.text(
         &movie.studio_title,
@@ -507,8 +565,12 @@ pub(in crate::marker_ui) fn board(
     for (i, row) in rows.iter().enumerate() {
         let top = y + 40. + 34. * i as f32;
         let focus = row.active || row.highlight;
-        let fg = if focus { DARK } else { WHITE };
-        if focus {
+        let fg = if focus && !broadcast { DARK } else { WHITE };
+        if broadcast{
+            c.rect(x,top,29.,32.,if focus{panels::highlight(style)}else{PANEL});
+            c.rect(x+31.,top,w-159.,32.,paper());
+            c.rect(x+w-126.,top,126.,32.,if focus{[0.10,0.32,0.47,0.95]}else{PANEL});
+        }else if focus {
             if style==1 && a.textures.contains_key("s1-board-131") {
                 c.image("s1-board-131",x,top,w,32.);
             }else{
@@ -600,9 +662,26 @@ pub(in crate::marker_ui) fn history(
             .map(String::from_utf16_lossy)
             .filter(|s| !s.is_empty() && s != "RS" && !s.starts_with("ID_"))
     };
-    if let Some(title) = label(&["mcTitle", "label"]) {
-        let target = label(&["mcTrick_set", "mcTrick", "labeltext"]);
-        let attempt = label(&["mcTrick_copy", "mcTrick", "labeltext"]);
+    let mut tricks = Vec::new();
+    for i in 0..movie.num_active_tricks {
+        if let Some(name) = label(&[
+            "mcABD",
+            "mPositionHolder",
+            &format!("mcTrickName{i}"),
+            "mcAbdtext",
+            "labelText",
+        ]) {
+            tricks.push(name);
+        }
+    }
+    let phase=label(&["mcTitle","label"]);
+    let target=label(&["mcTrick_set","mcTrick","labeltext"]);
+    let attempt=label(&["mcTrick_copy","mcTrick","labeltext"]);
+    let mut headings=Vec::new();
+    if let Some(panel)=visible_child(root,&["mcABD","mPositionHolder"]){collect(panel,&mut headings);}
+    let heading=headings.iter().find(|v|!tricks.contains(v) && v.as_str()!="RS").map_or("Already been done",String::as_str);
+    if movies::attempt(&mut c,|c|movies::history(c,phase.as_deref(),target.as_deref(),attempt.as_deref(),heading,&tricks)){return Ok(());}
+    if let Some(title)=phase {
         let h = 39. + 26. * (usize::from(target.is_some()) + usize::from(attempt.is_some())) as f32;
         y -= h;
         panels::panel(&mut c,Setting::ChallengeStyle,[30.,y,w,h]);
@@ -617,30 +696,10 @@ pub(in crate::marker_ui) fn history(
         }
         y -= 12.;
     }
-    let mut tricks = Vec::new();
-    for i in 0..movie.num_active_tricks {
-        if let Some(name) = label(&[
-            "mcABD",
-            "mPositionHolder",
-            &format!("mcTrickName{i}"),
-            "mcAbdtext",
-            "labelText",
-        ]) {
-            tricks.push(name);
-        }
-    }
     if !tricks.is_empty() {
         let count = tricks.len().min(10);
         y -= 36. + count as f32 * 25.;
         panels::panel(&mut c,Setting::ChallengeStyle,[30.,y,w,33.]);
-        let mut heading = Vec::new();
-        if let Some(panel) = visible_child(root, &["mcABD", "mPositionHolder"]) {
-            collect(panel, &mut heading);
-        }
-        let heading = heading
-            .iter()
-            .find(|v| !tricks.contains(v) && v.as_str() != "RS")
-            .map_or("Already been done", String::as_str);
         c.text(heading, 44., y + 9., 14., w - 26., accent());
         for (i, row) in tricks.iter().take(count).enumerate() {
             let top = y + 35. + 25. * i as f32;

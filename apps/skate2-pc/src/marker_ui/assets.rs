@@ -77,6 +77,7 @@ pub(super) struct Assets {
     /// The Flash name of the first font group entry whose file is not
     /// `debug`: `GetFontByAptName`'s answer to an unknown name.
     pub font_fallback: String,
+    pub panel_motion: std::collections::BTreeMap<&'static str, super::classic_motion::Movie>,
     pub radar_motion: [Option<super::classic_motion::Movie>;2],
     pub trick_motion: [Option<super::classic_motion::Movie>;2],
     pub prompt_bounds: BTreeMap<String,[f32;4]>,
@@ -992,7 +993,8 @@ impl Assets {
             Ok((fonts, fallback.ok_or("font group has no Apt font")?))
         })?;
         let mut radar_motion = [None,None];
-        let trick_motion=studio_imports::load(root, &mut fonts, &mut texture_map, &mut radar_motion);
+        let mut panel_motion = Default::default();
+        let trick_motion=studio_imports::load(root, &mut fonts, &mut texture_map, &mut radar_motion, &mut panel_motion);
         let lang = "data\\fe\\languages\\english\\LANGUAGE_English";
         let histogram =
             Histogram::parse(&mounts.read_path(&format!("{lang}_HISTOGRAM_skate2ng.BIN"))?)?;
@@ -1054,6 +1056,7 @@ impl Assets {
             credits_source: mounts.read_path("data\\credits\\credits.txt")?.into_iter().map(char::from).collect(),
             fonts,
             font_fallback,
+            panel_motion,
             radar_motion,
             trick_motion,
             prompt_bounds: studio_imports::prompt_bounds(&texture_map),

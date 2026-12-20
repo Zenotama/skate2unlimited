@@ -54,6 +54,7 @@ impl ui::MarkerUi {
         let t = self.session_started.elapsed().as_secs_f32();
         let a = &self.assets;
         let mut target = None;
+        let mut meat_split = None;
         let mut scale = 1.;
         match setting {
             MinimapStyle | CompassStyle | Location | RadarPosition => {
@@ -147,7 +148,9 @@ impl ui::MarkerUi {
             }
             MeatStyle | PulsePosition | BailScorePosition => {
                 let split = gameplay::monitor(a, size, &mut sample, 18630, 0., t)?;
-                if setting != BailScorePosition {
+                if setting == MeatStyle {
+                    meat_split = Some(split);
+                } else if setting != BailScorePosition {
                     sample.drain(..split);
                     target = Some(9);
                 } else {
@@ -155,12 +158,30 @@ impl ui::MarkerUi {
                     target = Some(7);
                 }
             }
+            PanelPalette => {
+                let mut c=canvas(a,size,&mut sample)?;
+                let style=panels::panel(&mut c,PanelPalette,[0.,0.,280.,70.]);
+                c.text("SESSION",20.,27.,15.,105.,panels::highlight(style));
+                c.text("00:19:24",141.,25.,18.,112.,WHITE);
+            }
+            EventsStyle | EventsPosition => {
+                let mut c=canvas(a,size,&mut sample)?;
+                let example=["Player joined the session".into(),"Challenge started".into()];
+                if !gameplay::event_panel(&mut c,&example){
+                    let style=panels::panel(&mut c,EventsStyle,[0.,0.,280.,72.]);
+                    c.text(&example[0],14.,11.,15.,252.,panels::highlight(style));
+                    c.text(&example[1],14.,43.,15.,252.,WHITE);
+                }
+                target=Some(1);
+            }
             ChallengeStyle | GoalPosition => {
                 let mut c = canvas(a, size, &mut sample)?;
+                if !gameplay::objective_panel(&mut c,&["Target".into(),"0 / 7,261".into()]){
                 let style=panels::panel(&mut c,ChallengeStyle,[0.,0.,234.,71.]);
                 panels::heading(&mut c,style,[0.,0.,234.,32.]);
                 c.text("Target",117.-c.measure("Target",14.)*0.5,10.,14.,90.,panels::highlight(style));
                 c.text("0 / 7,261",117.-c.measure("0 / 7,261",19.)*0.5,41.,19.,140.,WHITE);
+                }
                 target = Some(9);
             }
             TimerStyle | TimerPosition => {
@@ -292,6 +313,15 @@ impl ui::MarkerUi {
         };
         if target.is_some() {
             scale = prefs.hud_scale();
+        }
+        if let Some(split) = meat_split {
+            // Preview both independent docks without scaling the gap between them.
+            let (score, pulse) = sample.split_at_mut(split);
+            let width = if center {336.} else {540.};
+            fit(score, size, [mid, 281.], width, scale);
+            fit(pulse, size, [mid, 421.], width, scale);
+            out.extend(sample);
+            return Ok(());
         }
         fit(
             &mut sample,

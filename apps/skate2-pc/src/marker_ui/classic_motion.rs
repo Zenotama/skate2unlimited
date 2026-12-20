@@ -1,4 +1,4 @@
-//! Optional local trick and radar movies. Compile only placement data, never execute
+//! Optional local HUD movies. Compile only placement data, never execute
 //! imported bytecode. Unsupported symbol tables keep the standalone layout.
 use skate2_core::ui::{
     apt_timeline::Timeline,
@@ -18,9 +18,16 @@ pub(super) struct Entry {
 #[derive(Default)]
 pub(super) struct Track {
     pub frames: Vec<Vec<Entry>>,
+    pub text: Option<skate2_formats::apt::Text>,
     labels: Vec<(String, usize)>,
 }
 impl Track {
+    pub fn start(&self, label: &str) -> Option<usize> {
+        self.labels
+            .iter()
+            .find(|(name, _)| name == label)
+            .map(|(_, index)| *index)
+    }
     pub fn span(&self, label: &str) -> Option<&[Vec<Entry>]> {
         let i = self.labels.iter().position(|(name, _)| name == label)?;
         let end = self.labels.get(i + 1).map_or(self.frames.len(), |e| e.1);
@@ -56,6 +63,9 @@ impl Movie {
                 _ => None,
             });
             let mut track = Track::default();
+            if let Some(Character::Text(t)) = c {
+                track.text = Some(t.clone());
+            }
             if let Some(t) = c.as_ref().and_then(|c| c.movie()) {
                 let mut play = Timeline::default();
                 for (j, frame) in t.frames.iter().enumerate() {
@@ -80,6 +90,19 @@ impl Movie {
                 }
             }
             tracks.push(track);
+        }
+        if !path.contains("trickdisplay") && !path.ends_with("minimap") {
+            if tracks.first()?.frames.is_empty() {
+                return None;
+            }
+            return Some(Self {
+                geometry,
+                tracks,
+                colours,
+                fps: 1000. / a.milliseconds_per_frame as f32,
+                score_seconds: 0.,
+                exit_seconds: 0.,
+            });
         }
         if path.ends_with("minimap") {
             let (intro, outro) = if film {
@@ -300,9 +323,12 @@ mod tests {
     #[test]
     fn a_label_ends_at_the_next_label() {
         let t = Track {
+            text: None,
             frames: (0..10).map(|_| vec![]).collect(),
             labels: vec![("start".into(), 1), ("exit".into(), 6)],
         };
+        assert_eq!(t.start("start"), Some(1));
+        assert_eq!(t.start("exit"), Some(6));
         assert_eq!(t.span("start").unwrap().len(), 5);
         assert_eq!(t.span("exit").unwrap().len(), 4);
         assert!(t.span("absent").is_none());

@@ -5,6 +5,8 @@ use super::*;
 mod classic;
 #[path="classic_panels.rs"]
 mod panels;
+#[path="panel_movies.rs"]
+mod movies;
 #[path = "studio_gameplay.rs"]
 pub(in crate::marker_ui) mod gameplay;
 use crate::marker_ui::{self as ui, localizer as loc, replay_editor_movie as replay, results_list};
@@ -1555,6 +1557,7 @@ pub(in crate::marker_ui) fn session_bar(
         "SESSION",
         format!("{:02}:{:02}:{:02}", secs / 3600, secs / 60 % 60, secs % 60),
     ));
+    if panels::stats(&mut c,track,&fields){return Ok(());}
     let stats = fields
         .iter()
         .map(|(key, value)| measure(key, 14.) + 8. + measure(value, 14.) + 32.)
