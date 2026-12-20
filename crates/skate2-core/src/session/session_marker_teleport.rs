@@ -221,6 +221,10 @@ pub(crate) struct SessionMarkerTeleportQueues {
 }
 
 impl SessionMarkerTeleportQueues {
+    pub(crate) fn respawn_pending(&self) -> bool {
+        self.game_sim.iter().any(|m| matches!(m, GameSimMessage::Teleport {transform,..} | GameSimMessage::Breadcrumb {transform,..} if transform.columns()[3].xyz != [0.;3]))
+    }
+
     /// PlayerUI::ReloadAttributeData828aa470 retains IsPlayerStanceRegular
     /// as its FootForward enum in the same owner used by teleport messages.
     pub(crate) fn reload_stance(&mut self,regular:bool){self.player_ui_foot_forward=u32::from(regular);}

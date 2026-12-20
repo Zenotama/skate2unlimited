@@ -280,6 +280,8 @@ pub struct SnowContacts {
 pub struct SelectedVisualSnapshot<'a> {
     /// VDReader's recorded bail fields, restored on the replay timeline.
     pub hom_visual: Option<replay_session::BailVisual>,
+    pub fatal_bail: bool,
+    pub phone_buttons: u16,
     pub minimap: crate::ui::minimap::Frame,
     pub minimap_icons: &'a [crate::ui::minimap::Icon],
     pub marker_hud: crate::ui::phonelist::MarkerHudSnapshot,
@@ -555,6 +557,7 @@ pub struct SelectedLiveSession<T, C> {
     burst_pending: u8,
     bail_ticks: u16,
     passive_bail: bool,
+    controls: crate::studio_controls::Controls,
     deck_break: crate::deck_break::BreakState,
     weather_contacts: (Option<[f32; 16]>, Option<[[f32; 3]; 2]>),
     snow_contacts: SnowContacts,
@@ -739,7 +742,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             separation: Default::default(),
             shoe_motion: Default::default(),
             approach: [0.;8],
-            rest_ticks: 0, burst_held:false, burst_pending:0, bail_ticks: 0, passive_bail: false,
+            rest_ticks: 0, burst_held:false, burst_pending:0, bail_ticks: 0, passive_bail: false, controls: Default::default(),
             deck_break: Default::default(),
             weather_contacts: (None, None),
             snow_contacts: SnowContacts::default(),
@@ -2186,13 +2189,23 @@ impl<T, C> SelectedLiveSession<T, C> {
         }
         // TimerCallback polls once for both input groups. Frontend keeps its
         // PRES history alive while paused; SIM is drained but never enqueued.
+        let walking=self.offboard_stick_frames().is_some();
+        let prefs=crate::hud_theme::current();
         let input = self.inner.bound_input.as_mut().expect("ready input");
-        let quiet=self.passive_bail && self.replay_editor.is_none() && self.replay_clock.is_none()
+        let interactive= self.replay_editor.is_none() && self.replay_clock.is_none()
             && self.main_menu.is_none() && !self.pause_menu.snapshot().visible
             && !self.options_menu.visible() && self.editor.is_none()
             && !self.career.as_ref().or(self.freeskate.challenges.as_ref())
                 .is_some_and(|c| c.bail_menu_visible());
-        input.poll_gamepad(pad,quiet)
+        let mut packet=None;
+        let local_play=interactive && self.online.game.is_none() && self.party_play.game.is_none()
+            && self.map_travel.is_none() && !self.main_menu_pending;
+        let persistent=local_play && crate::gore::on(crate::gore::Setting::Persistent);
+        let filter=crate::studio_controls::Filter {
+            cuts: if persistent && self.bail_ticks==0 { self.controls.cuts } else { [0;4] },
+            walking:local_play && walking,look_only:prefs.index(crate::hud_theme::Setting::LookOnly)!=0,
+        };
+        input.poll_gamepad(pad,self.passive_bail && interactive,filter,&mut packet)
             .map_err(|e| SelectedLiveError::failed(Stage::DevicePoll, e))?;
         // PartyPlayUI keeps the input on the turn's skater (mPlayerIndex).
         let loader = self
@@ -3505,6 +3518,7 @@ impl<T, C> SelectedLiveSession<T, C> {
         // PlayerUI before this frame's queued commands.
         let player_index = i32::from_ne_bytes(input.player_index().to_ne_bytes());
         let session_marker = self.inner.session_marker.as_mut().expect("ready session marker");
+        let respawn=session_marker.teleport.respawn_pending();
         session_marker
             .teleport
             .try_dispatch_game_sim(player_index, input, session_marker.marker.as_mut())
@@ -3883,6 +3897,34 @@ impl<T, C> SelectedLiveSession<T, C> {
                 }
                 use crate::gore::Setting as G;
                 let prefs=crate::gore::current();
+                let previous_view = (self.controls.camera.is_some(), self.controls.idle_view);
+                if (respawn || self.bail_ticks>0) && impact.as_ref().is_some_and(|c| !c.p.is_wiping_out) {
+                    self.controls.respawn();
+                }
+                use crate::hud_theme::Setting as CameraSetting;
+                let camera_prefs = crate::hud_theme::current();
+                let requested = camera_prefs.index(CameraSetting::IdleView) != 0
+                    || (walking && (filter.look_only || camera_prefs.index(CameraSetting::AutoCenter) != 0));
+                if !local_play || impact.as_ref().is_some_and(|c| c.p.is_wiping_out) {
+                    self.controls.cancel_view();
+                } else if requested
+                    && let Some(root) = self.inner.presentation_runtime.as_ref().and_then(|r| r.published_hips_position())
+                    && let Some(matrix) = self.game_camera_matrix()
+                {
+                    let [x,z] = self.map_player_pose().map_or([matrix[8], matrix[10]], |(_,dir)| dir);
+                    let fov = self.inner.world.as_ref().and_then(|w| w.local.try_camera_producer_projection().ok())
+                        .map_or(55., |proj| proj.chosen_fov_y_degrees);
+                    self.controls.camera_tick(camera_prefs, packet, walking, root, [x,0.,z], matrix,
+                        fov, [self.audio.settings.invert_x, self.audio.settings.invert_y]);
+                } else {
+                    self.controls.cancel_view();
+                    self.controls.pressed = packet.map_or(0, |p| p.buttons);
+                }
+                self.controls.camera_cut = previous_view != (self.controls.camera.is_some(), self.controls.idle_view);
+                if self.completed_frames % 120 == 0 && std::env::var_os("SKATE2_TRACE_STUDIO_CAMERA").is_some() {
+                    eprintln!("Studio camera local={local_play} walking={walking} requested={requested} idle={} override={} buttons={:x}",
+                        self.controls.idle_ticks(), self.controls.camera.is_some(), self.controls.pressed);
+                }
                 let mut fragments=std::mem::take(&mut self.separation);
                 let bail=impact.as_ref().filter(|c|c.p.is_wiping_out);
                 fragments.head_axes=head_axes;
@@ -3945,6 +3987,7 @@ impl<T, C> SelectedLiveSession<T, C> {
                         w.update_fragments(owner,&mut fragments,self.passive_bail);
                     }
                 }
+                self.controls.observe(prefs.on(G::Persistent) && self.online.game.is_none() && self.party_play.game.is_none(),bail.is_some(),&fragments.pose);
                 self.separation=fragments;
                 if let Some(c)=impact.as_ref(){ self.blood.observe_bail(c.p.centre_of_mass,bail.is_some()); }
                 if let Some(c)=bail {
@@ -4686,7 +4729,7 @@ impl<T, C> SelectedLiveSession<T, C> {
         };
         // Skate During Turn Wait (PC port): the skater walks by its own camera, the one its corner shows.
         let camera = self
-            .online_view_camera()
+            .online_view_camera().or(self.controls.camera)
             .filter(|_| !self.online_skates_while_waiting())
             .and_then(|camera| camera.matrix)
             .or_else(|| self.game_camera_matrix())?;
@@ -4714,7 +4757,7 @@ impl<T, C> SelectedLiveSession<T, C> {
         if self.completed_frames == 0 {
             return None;
         }
-        if let Some(matrix) = self.online_view_camera().and_then(|camera| camera.matrix) {
+        if let Some(matrix) = self.online_view_camera().or(self.controls.camera).and_then(|camera| camera.matrix) {
             return Some((self.completed_frames, [matrix[8], matrix[9], matrix[10]], [matrix[12], matrix[13], matrix[14]]));
         }
         let camera = self.inner.world.as_ref()?.local.try_camera_producer_projection().ok()?;
@@ -5244,7 +5287,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             ));
         }
         // An online game's scene camera, or the camera of the player Online.SwitchCamera follows.
-        self.visual_snapshot(self.online_view_camera(), None)
+        self.visual_snapshot(self.online_view_camera().or(self.controls.camera), None)
     }
 
     /// A frame while a NIS holds the simulation paused: the world as the
@@ -5432,6 +5475,8 @@ impl<T, C> SelectedLiveSession<T, C> {
             self.recorded_world_visuals()?;
         Ok(SelectedVisualSnapshot {
             hom_visual: self.bail_visual(),
+            fatal_bail: self.passive_bail,
+            phone_buttons: self.controls.pressed,
             minimap: self.try_minimap_frame().map_err(|e| SelectedLiveError::failed(Stage::Visual,e))?,
             minimap_icons: &self.inner.assets.as_ref().expect("ready assets").map_catalog.minimap,
             scoring_hud_frames: self.inner.selected_tick.as_ref()

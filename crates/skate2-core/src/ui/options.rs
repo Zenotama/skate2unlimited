@@ -75,6 +75,7 @@ pub enum Page {
     Video,
     Travel,
     Theme,
+    Camera,
     CityMap,
     /// `eSk8FEGameOptionsScreen_ControlSettings`.
     Control,
@@ -131,6 +132,7 @@ pub enum Row {
     GoreSettings,
     Gore(crate::gore::Setting),
     ThemeSettings,
+    CameraSettings,
     CityMapSettings,
     CityMap(crate::skate1_city::settings::Setting),
     Theme(crate::hud_theme::Setting),
@@ -231,7 +233,7 @@ impl Row {
             Self::MusicPlayer | Self::AudioSettings | Self::VideoSettings | Self::ControlSettings | Self::DisplaySettings
             | Self::OnlineSettings | Self::StickSettings | Self::LeftStick | Self::RightStick | Self::ResetSticks
             | Self::PhysicsSettings | Self::WeatherSettings | Self::PollingDelay
-            | Self::GraphicsSettings | Self::GraphicsGroup(_) | Self::HdrCalibration | Self::PostFxMenu | Self::LightingPage(_) | Self::UnlimitedSettings | Self::GoreSettings | Self::TravelStyle | Self::ThemeSettings | Self::CityMapSettings => "option",
+            | Self::GraphicsSettings | Self::GraphicsGroup(_) | Self::HdrCalibration | Self::PostFxMenu | Self::LightingPage(_) | Self::UnlimitedSettings | Self::GoreSettings | Self::TravelStyle | Self::CameraSettings | Self::ThemeSettings | Self::CityMapSettings => "option",
             Self::SfxVolume | Self::DialogueVolume | Self::MusicVolume | Self::RainVolume => "slider",
             Self::StickDeadzone | Self::StickAntiDeadzone | Self::TriggerThreshold | Self::InputDelay
             | Self::FieldOfView | Self::Brightness => "morph",
@@ -262,6 +264,7 @@ impl Row {
             Self::Hdr(control) => control.title(),
             Self::GoreSettings => "Gore Settings",
             Self::Gore(s) => s.title(),
+            Self::CameraSettings => "Camera Settings",
             Self::ThemeSettings => "Theme Settings",
             Self::CityMapSettings => "Map Settings",
             Self::CityMap(setting) => setting.title(),
@@ -396,15 +399,16 @@ const CONTROL: &[Row] = &[
 use crate::hud_theme::Setting as Theme;
 fn theme_rows(prefs: crate::hud_theme::Preferences, in_game: bool) -> &'static [Row] {
     // The same order in game and at home. Only Compass has a second layout.
-    static PAGES: std::sync::LazyLock<[Vec<Row>; 8]> = std::sync::LazyLock::new(||
+    static PAGES: std::sync::LazyLock<[Vec<Row>; 16]> = std::sync::LazyLock::new(||
         std::array::from_fn(|mask| {
             let mut rows = Vec::new();
             if mask & 1 != 0 { rows.extend([Row::Hud, Row::MiniMap]); }
             rows.extend([Theme::Menus, Theme::Scale].map(Row::Theme));
             if mask & 2 != 0 {
                 rows.extend([Theme::Anchor, Theme::Opacity, Theme::Backdrop, Theme::Palette,
-                    Theme::Type, Theme::Symbols, Theme::MapIcons, Theme::MinimapStyle].map(Row::Theme));
+                    Theme::Type, Theme::Case, Theme::Symbols, Theme::MapIcons, Theme::MinimapStyle].map(Row::Theme));
                 if mask & 4 != 0 { rows.push(Row::Theme(Theme::CompassStyle)); }
+                if mask & 8 != 0 { rows.push(Row::Theme(Theme::Location)); }
             }
             rows.extend([Theme::Sidekick, Theme::ClockFormat, Theme::SongOrder,
                 Theme::ScreenEdges, Theme::RevertPop].map(Row::Theme));
@@ -412,7 +416,7 @@ fn theme_rows(prefs: crate::hud_theme::Preferences, in_game: bool) -> &'static [
         })
     );
     &PAGES[usize::from(in_game) + 2 * usize::from(prefs.menus())
-        + 4 * usize::from(prefs.index(Theme::MinimapStyle) == 1)]
+        + 4 * usize::from(prefs.index(Theme::MinimapStyle) == 1) + 8 * usize::from(prefs.index(Theme::MinimapStyle) == 0)]
 }
 const CITY_MAP: &[Row] = &[
     Row::CityMap(crate::skate1_city::settings::Setting::Pedestrians),
@@ -569,7 +573,7 @@ impl Snapshot {
                   Row::Graphics(super::graphics::Control::Capture)]
             }
             Page::Gore => {
-                static ROWS:std::sync::LazyLock<[Row;15]>=std::sync::LazyLock::new(||crate::gore::ALL.map(Row::Gore));
+                static ROWS:std::sync::LazyLock<[Row;16]>=std::sync::LazyLock::new(||crate::gore::ALL.map(Row::Gore));
                 &*ROWS
             }
             Page::Unlimited => {
@@ -580,7 +584,7 @@ impl Snapshot {
                         if mask & 1 != 0 { rows.extend([Row::GraphicsSettings, Row::WeatherSettings]); }
                         rows.extend([Row::GraphicsGroup(Group::Improvements), Row::HdrCalibration, Row::ThemeSettings]);
                         if mask & 2 != 0 { rows.push(Row::CityMapSettings); }
-                        rows.extend([Row::TravelStyle, Row::GoreSettings]);
+                        rows.extend([Row::CameraSettings, Row::TravelStyle, Row::GoreSettings]);
                         rows
                     }));
                 &MENUS[usize::from(self.clock.dynamic()) + 2 * usize::from(self.city_map_installed)]
@@ -596,6 +600,8 @@ impl Snapshot {
                 VideoScreen::FreeSkate => VIDEO_FREESKATE,
             },
             Page::Travel => &[Row::Travel(0),Row::Travel(1),Row::Travel(2)],
+            Page::Camera => &[Row::Theme(Theme::AutoCenter), Row::Theme(Theme::LookOnly),
+                Row::Theme(Theme::IdleView), Row::Theme(Theme::IdleDelay), Row::Theme(Theme::PhoneZoom)],
             Page::Theme => theme_rows(self.hud_theme, self.in_game),
             Page::CityMap => CITY_MAP,
             Page::Control => CONTROL,
@@ -636,6 +642,7 @@ impl Snapshot {
             Page::Audio => "ID_GAMESETTINGS_AUDIO_SETTINGS",
             Page::Video => "Gameplay Settings",
             Page::Travel => "Travel Camera",
+            Page::Camera => "Camera Settings",
             Page::Theme => "Theme Settings",
             Page::CityMap => "Map Settings",
             Page::Control => "ID_GAMESETTINGS_CONTROL_SETTINGS",
@@ -992,11 +999,12 @@ impl Controller {
                     (Page::Unlimited, rows.iter().position(|&r| r == row).unwrap_or(0))
                 }
                 Page::GraphicsGroup(group) => (Page::Graphics, 1 + group as usize),
-                Page::Graphics | Page::Gore | Page::Travel | Page::Theme | Page::CityMap | Page::Weather => {
+                Page::Graphics | Page::Gore | Page::Travel | Page::Camera | Page::Theme | Page::CityMap | Page::Weather => {
                     let row = match self.state.page {
                         Page::Graphics => Row::GraphicsSettings,
                         Page::Gore => Row::GoreSettings,
                         Page::Travel => Row::TravelStyle,
+                        Page::Camera => Row::CameraSettings,
                         Page::Theme => Row::ThemeSettings,
                         Page::CityMap => Row::CityMapSettings,
                         _ => Row::WeatherSettings,
@@ -1055,6 +1063,7 @@ impl Controller {
                 Row::HdrCalibration => self.state.page = Page::Hdr,
                 Row::GoreSettings => self.state.page = Page::Gore,
                 Row::TravelStyle => self.state.page = Page::Travel,
+                Row::CameraSettings => self.state.page = Page::Camera,
                 Row::ThemeSettings => self.state.page = Page::Theme,
                 Row::CityMapSettings => {
                     self.state.city_map = crate::skate1_city::settings::current();

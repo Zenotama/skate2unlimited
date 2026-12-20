@@ -20,6 +20,13 @@ pub enum Setting {
     Sidekick,
     ClockFormat,
     CompassStyle,
+    Location,
+    Case,
+    AutoCenter,
+    LookOnly,
+    IdleView,
+    IdleDelay,
+    PhoneZoom,
 }
 
 impl Setting {
@@ -33,6 +40,13 @@ impl Setting {
             Self::Sidekick => "Sidekick Style",
             Self::ClockFormat => "Clock Format",
             Self::CompassStyle => "Compass Style",
+            Self::Location => "Map Location",
+            Self::Case => "Letter Case",
+            Self::AutoCenter => "Off-board Auto-center",
+            Self::LookOnly => "Off-board Right Stick",
+            Self::IdleView => "Idle Camera",
+            Self::IdleDelay => "Idle Delay",
+            Self::PhoneZoom => "Sidekick Zoom",
             Self::MapIcons => "Map Icons",
             Self::Symbols => "Button Icons",
             Self::Type => "Menu Font",
@@ -50,14 +64,21 @@ impl Setting {
             Self::ScreenEdges => &[("off", "Off"), ("on", "On")],
             Self::Studio => &[("room", "Pete's"), ("studio", "Studio")],
             Self::MinimapStyle => &[("square","Square"),("compass","Compass"),("original","Original")],
+            Self::Location => &[("on","On"),("off","Off")],
+            Self::Case => &[("caps","Uppercase"),("sentence","Sentence case")],
+            Self::AutoCenter => &[("on","On"),("off","Off")],
+            Self::LookOnly => &[("normal","Original"),("only","Camera only")],
+            Self::IdleView => &[("off","Off"),("head","First person"),("scenic","Scenic")],
+            Self::IdleDelay => &[("30","30 seconds"),("60","1 minute"),("120","2 minutes"),("10","10 seconds")],
+            Self::PhoneZoom => &[("off","Off"),("on","On")],
             Self::CompassStyle => &[("standard","Standard"),("thin","Thin")],
             Self::ClockFormat => &[("24","24-hour"),("12","12-hour AM/PM")],
             Self::Sidekick => &[("original","Original"),("studio","Studio")],
             Self::SongOrder => &[("artist","Artist - Song"),("song","Song - Artist")],
-            Self::MapIcons => &[("studio","Studio"),("original","Original")],
-            Self::Symbols => &[("round","Round"),("square","Square"),("original","Original")],
-            Self::Type => &[("clean","Clean"),("bold","Bold")],
-            Self::Palette => &[("lime","Lime"),("ice","Ice"),("ember","Ember"),("mono","Mono")],
+            Self::MapIcons => &[("studio","Studio"),("original","Original"),("sv","San Van"),("pc","Port Carverton"),("line","Outline")],
+            Self::Symbols => &[("round","Round"),("square","Square"),("original","Original"),("key","Keycap"),("plain","Minimal")],
+            Self::Type => &[("clean","Clean"),("bold","Bold"),("narrow","Condensed"),("wide","Wide")],
+            Self::Palette => &[("lime","Lime"),("ice","Ice"),("ember","Ember"),("mono","Mono"),("rose","Rose"),("mint","Mint"),("iris","Iris"),("gold","Gold")],
             Self::Backdrop => &[("random","Random"),("base","Skate 2"),("extra","Imported & DLC")],
             Self::Anchor => &[("left","Left"),("right","Right")],
             Self::Opacity => &[("85","85%"),("95","95%"),("100","100%"),("35","35%"),("50","50%"),("65","65%"),("75","75%")],
@@ -78,6 +99,13 @@ impl Setting {
             Self::Sidekick => "skate2-menu-sidekick.txt",
             Self::ClockFormat => "skate2-menu-clock-format.txt",
             Self::CompassStyle => "skate2-menu-compass.txt",
+            Self::Location => "skate2-menu-location.txt",
+            Self::Case => "skate2-menu-case.txt",
+            Self::AutoCenter => "skate2-menu-center.txt",
+            Self::LookOnly => "skate2-menu-look.txt",
+            Self::IdleView => "skate2-menu-idle.txt",
+            Self::IdleDelay => "skate2-menu-delay.txt",
+            Self::PhoneZoom => "skate2-menu-zoom.txt",
             Self::Symbols => "skate2-menu-symbols.txt",
             Self::Type => "skate2-menu-type.txt",
             Self::Palette => "skate2-menu-palette.txt",
@@ -91,7 +119,7 @@ impl Setting {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Preferences([usize; 17]);
+pub struct Preferences([usize; 24]);
 
 impl Preferences {
     pub fn index(self,s:Setting)->usize{self.0[s as usize]}
@@ -134,7 +162,8 @@ fn preferences() -> &'static RwLock<Preferences> {
     static CURRENT: OnceLock<RwLock<Preferences>> = OnceLock::new();
     CURRENT.get_or_init(|| {
         let root = save_root();
-        let settings = [Setting::ScreenEdges, Setting::RevertPop, Setting::Studio, Setting::Menus, Setting::Backdrop, Setting::Palette, Setting::Type, Setting::Symbols, Setting::Anchor, Setting::Opacity, Setting::Scale, Setting::MapIcons, Setting::MinimapStyle, Setting::SongOrder, Setting::Sidekick, Setting::ClockFormat, Setting::CompassStyle];
+        let settings = [Setting::ScreenEdges, Setting::RevertPop, Setting::Studio, Setting::Menus, Setting::Backdrop, Setting::Palette, Setting::Type, Setting::Symbols, Setting::Anchor, Setting::Opacity, Setting::Scale, Setting::MapIcons, Setting::MinimapStyle, Setting::SongOrder, Setting::Sidekick, Setting::ClockFormat, Setting::CompassStyle,
+            Setting::Location, Setting::Case, Setting::AutoCenter, Setting::LookOnly, Setting::IdleView, Setting::IdleDelay, Setting::PhoneZoom];
         RwLock::new(Preferences(settings.map(|setting| {
             std::fs::read_to_string(root.join(setting.file())).ok()
                 .and_then(|saved| {

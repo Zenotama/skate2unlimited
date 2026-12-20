@@ -91,6 +91,26 @@ impl<T, C> SelectedLiveSession<T, C> {
         // takes its place, for the corner the local skater's own view draws in.
         let pip_camera = self.online_turn_wait_preview().then(|| camera.clone());
         self.online_camera_submission(&mut camera);
+        // Live rendering interpolates submitted camera frames between ticks.
+        // Keep those frames in sync with the local visual and audio snapshots.
+        if self.online.game.is_none() && self.party_play.game.is_none() && !borrowed {
+            if let Some(view) = self.controls.camera && let Some(matrix) = view.matrix {
+                use crate::skeleton_root_transforms::{SkeletonRootMatrix, SkeletonRootVector};
+                camera.lens.near_plane = view.near_plane;
+                for frame in &mut camera.frames {
+                    frame.matrix = SkeletonRootMatrix::known(matrix);
+                    frame.previous_matrix = frame.matrix;
+                    frame.velocity = SkeletonRootVector::known([0.; 4]);
+                    frame.angular_velocity = SkeletonRootVector::known([0.; 4]);
+                    frame.field_of_view = view.fov;
+                    frame.hard_cut = self.controls.camera_cut;
+                }
+            } else if self.controls.camera_cut {
+                for frame in &mut camera.frames {
+                    frame.hard_cut = true;
+                }
+            }
+        }
         Ok(Some(PresentationSubmission {
             camera,
             pip_camera,

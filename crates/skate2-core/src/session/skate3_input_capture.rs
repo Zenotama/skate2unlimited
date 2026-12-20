@@ -5,6 +5,9 @@ use crate::input_pad::{
 };
 
 pub(super) struct CapturePad<'a, P> {
+    pub(super) filter:crate::studio_controls::Filter,
+    pub(super) original:&'a mut Option<XboxPadSample>,
+    pub(super) selected:usize,
     pub(super) quiet: Option<usize>,
     pub(super) platform: &'a mut P,
     pub(super) samples: &'a mut [Option<XboxPadSample>; 4],
@@ -46,6 +49,10 @@ impl<P: PadPlatform> PadPlatform for CapturePad<'_, P> {
     type Error = P::Error;
     fn get_state(&mut self, index: u32) -> Result<PadStateResult, Self::Error> {
         let mut result = self.platform.get_state(index)?;
+        if self.selected == index as usize && result.status == 0 && let Some((_,pad)) = &mut result.state {
+            *self.original=Some(*pad);
+            self.filter.apply(pad);
+        }
         if self.quiet == Some(index as usize) && let Some((_,pad))=&mut result.state {
             // Keep Start, Back and manual recovery. Never pass gesture,
             // phone, bail-tweak or force-bail input to either solver.

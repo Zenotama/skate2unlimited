@@ -57,6 +57,7 @@ fn unlimited_pages_return_to_their_parent() {
                 Page::GraphicsGroup(Group::Improvements),
             ),
             (Row::ThemeSettings, Page::Theme),
+            (Row::CameraSettings, Page::Camera),
             (Row::TravelStyle, Page::Travel),
             (Row::GoreSettings, Page::Gore),
         ] {
@@ -341,4 +342,21 @@ fn theme_visibility_and_scale_follow_menu_style() {
         assert!(status.success());
     }
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn studio_radar_and_camera_defaults() {
+    use skate2_core::hud_theme::{Preferences, Setting};
+    let prefs = Preferences::default();
+    let mut menu = Snapshot { page: Page::Theme, hud_theme: prefs, ..Default::default() };
+    assert!(menu.rows().contains(&Row::Theme(Setting::Location)));
+    assert!(!menu.rows().contains(&Row::Theme(Setting::CompassStyle)));
+    assert!(menu.rows().contains(&Row::Theme(Setting::Case)));
+    menu.page = Page::Camera;
+    assert_eq!(menu.rows(), &[Setting::AutoCenter, Setting::LookOnly, Setting::IdleView,
+        Setting::IdleDelay, Setting::PhoneZoom].map(Row::Theme));
+    assert_eq!(prefs.label(Setting::AutoCenter), "On");
+    assert_eq!(prefs.label(Setting::PhoneZoom), "Off");
+    assert_eq!(prefs.label(Setting::IdleView), "Off");
+    assert!(!skate2_core::gore::Preferences::default().on(skate2_core::gore::Setting::Persistent));
 }

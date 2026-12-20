@@ -167,8 +167,22 @@ impl<T, C> SelectedLiveSession<T, C> {
         self.recorded_frames().get(&clock.current).map(|f| f.footwear).unwrap_or_default()
     }
 
+    fn current_cuts(&self) -> [[[f32;4];3];6] {
+        let mut pose=self.separation.render_pose();
+        if crate::gore::on(crate::gore::Setting::Persistent) {
+            for (part,cut) in pose.iter_mut().zip(self.controls.cuts) {
+                if cut>0 {
+                    *part=[[0.;4];3];
+                    part[0][3]=f32::from(cut);
+                    // Replayable cut with no loose piece at the new spawn.
+                    part[2][3]=-99.;
+                }
+            }
+        }
+        pose
+    }
     pub(super) fn displayed_separation(&self) -> [[[f32; 4]; 3]; 6] {
-        let Some(clock) = self.replay_clock.as_ref() else { return self.separation.render_pose() };
+        let Some(clock) = self.replay_clock.as_ref() else { return self.current_cuts() };
         self.recorded_frames().get(&clock.current).map(|f| f.separated).unwrap_or_default()
     }
 
@@ -364,7 +378,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             if starts_world && self.map_travel.is_none() {
                 self.replay_world_start = Some((world_file.map(str::to_owned), frame));
             }
-            self.replay_frames.insert(frame, Arc::new(ReplayFrame { headwear:self.separation.headwear(), footwear: self.separation.footwear(), separated: self.separation.render_pose(), pelvis_legs:self.separation.legs,soft:self.blood.soft,spray:self.blood.spray, blood: self.blood.rows(), injuries: self.injuries, deck: self.deck_break.pose(), visual: submission, audio, world,local_skater,players_recipe }));
+            self.replay_frames.insert(frame, Arc::new(ReplayFrame { headwear:self.separation.headwear(), footwear: self.separation.footwear(), separated: self.current_cuts(), pelvis_legs:self.separation.legs,soft:self.blood.soft,spray:self.blood.spray, blood: self.blood.rows(), injuries: self.injuries, deck: self.deck_break.pose(), visual: submission, audio, world,local_skater,players_recipe }));
         }
         // Both the tracker and BTreeMap iterate in ascending frame order.
         // Merge them once instead of binary-searching the entire tracker for

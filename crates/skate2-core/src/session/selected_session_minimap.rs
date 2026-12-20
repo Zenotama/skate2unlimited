@@ -17,7 +17,9 @@ impl<T,C> SelectedLiveSession<T,C> {
         let state=output.try_state_output().map_err(|e|format!("{e:?}"))?;
         let offboard = state.physics_state_category==PHYSICS_CATEGORY_OFFBOARD;
         let look = if offboard {skeleton.skeleton_hips_mat_y.xyz}
-            else {board.deck_nose_dir.xyz};
+            else if crate::hud_theme::current().menus() && output.try_air_output().is_ok_and(|air|air.is_skateboard_airborne) {
+                skeleton.effective_skeleton_root_matrix.columns()[2].xyz
+            } else {board.deck_nose_dir.xyz};
         let velocity = output.try_camera_system_vector(crate::physical_player_phys_out::PhysOutSystemVector::CentreOfMassVelocity)
             .map_err(|e|format!("{e:?}"))?.xyz;
         let wiping_out = state.is_wiping_out;

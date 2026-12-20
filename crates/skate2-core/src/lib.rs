@@ -30,6 +30,8 @@ mod pants_fit;
 mod boxer_mesh;
 mod underwear;
 pub mod gore;
+#[path = "session/studio_controls.rs"]
+mod studio_controls;
 pub mod hud_theme;
 pub mod skate1_city;
 pub mod skate_lighting;
