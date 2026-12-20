@@ -8,7 +8,9 @@ pub(in crate::marker_ui) fn score(
     out: &mut Vec<Batch>,
     movie: &ui::score_movie::ScoreMovie,
 ) -> RenderResult<()> {
-    let Some((data, switch, fakie, trick, age, fade, points)) = movie.studio() else {
+    let Some((data, switch, fakie, trick, age, fade, points)) = movie.studio(
+        super::classic::motion(a, hud_theme::current().index(Setting::TrickStyle))
+    ) else {
         return Ok(());
     };
     self::trick(
@@ -19,6 +21,7 @@ pub(in crate::marker_ui) fn score(
         fakie,
         trick,
         movie.previous_names(),
+        &movie.motion,
         age,
         fade,
         points,
@@ -42,6 +45,7 @@ pub(super) fn trick(
     fakie: bool,
     trick: &str,
     previous: [&str;2],
+    motion:&ui::classic_motion::Clock,
     age: f32,
     fade: f32,
     points: u32,
@@ -78,7 +82,7 @@ pub(super) fn trick(
     };
     if matches!(style,5|6) {
         let hud = super::classic::Trick {
-            stance, trick, previous, age, fade, points, multiplier, total,
+            stance, trick, previous, motion, age, fade, points, multiplier, total,
             left:left.clamp(0.,1.),has_line,ink,
         };
         return hud.draw(&mut c,style==5);

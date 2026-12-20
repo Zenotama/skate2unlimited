@@ -6,6 +6,7 @@ mod beta_profile;
 mod hud_themes;
 mod clips;
 mod score_movie;
+mod classic_motion;
 mod hom_movie;
 mod apt_random;
 mod pause_movie;

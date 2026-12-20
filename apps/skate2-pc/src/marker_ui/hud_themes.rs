@@ -124,10 +124,21 @@ fn snap(batches: &mut [Batch], horizontal: f32, vertical: f32, inset: f32) -> f3
     snap_group(batches, horizontal, vertical, inset, false)
 }
 
+// The classic score emits its fixed stage rectangle first. Ignore animated
+// overhang (ink, shake and glow) when measuring both preview and live docks.
+pub(super) fn bounds(batches: &[Batch]) -> &[Batch] {
+    use skate2_core::hud_theme::{current,Setting};
+    if batches.first().is_some_and(|b| b.texture.is_none() && b.vertices.len()==6
+        && b.vertices.iter().all(|v|v[9]==0.)) && matches!(current().index(Setting::TrickStyle),5|6) {
+        &batches[..1]
+    }else{batches}
+}
+
 fn snap_group(batches: &mut [Batch], horizontal: f32, vertical: f32, inset: f32, include_transparent: bool) -> f32 {
     let mut low = [f32::INFINITY; 2];
     let mut high = [f32::NEG_INFINITY; 2];
-    for v in batches.iter().flat_map(|b| &b.vertices) {
+    let measured=if include_transparent {bounds(batches)} else {&*batches};
+    for v in measured.iter().flat_map(|b| &b.vertices) {
         if v[3] <= 0. {
             return 0.;
         }

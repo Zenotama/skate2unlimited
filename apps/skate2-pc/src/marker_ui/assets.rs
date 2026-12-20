@@ -77,6 +77,7 @@ pub(super) struct Assets {
     /// The Flash name of the first font group entry whose file is not
     /// `debug`: `GetFontByAptName`'s answer to an unknown name.
     pub font_fallback: String,
+    pub trick_motion: [Option<super::classic_motion::Movie>;2],
     pub textures: BTreeMap<String, NativeTexture>,
     /// [`Assets::texture`]'s answers by the suffix as asked; adding a texture clears them.
     texture_suffixes: std::sync::Mutex<std::collections::HashMap<String, SuffixMatch>>,
@@ -988,7 +989,7 @@ impl Assets {
             }
             Ok((fonts, fallback.ok_or("font group has no Apt font")?))
         })?;
-        studio_imports::load(root, &mut fonts, &mut texture_map);
+        let trick_motion=studio_imports::load(root, &mut fonts, &mut texture_map);
         let lang = "data\\fe\\languages\\english\\LANGUAGE_English";
         let histogram =
             Histogram::parse(&mounts.read_path(&format!("{lang}_HISTOGRAM_skate2ng.BIN"))?)?;
@@ -1050,6 +1051,7 @@ impl Assets {
             credits_source: mounts.read_path("data\\credits\\credits.txt")?.into_iter().map(char::from).collect(),
             fonts,
             font_fallback,
+            trick_motion,
             textures: texture_map,
             texture_suffixes: std::sync::Mutex::default(),
             strings,

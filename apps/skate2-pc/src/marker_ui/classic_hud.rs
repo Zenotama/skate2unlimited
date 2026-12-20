@@ -1,6 +1,18 @@
 //! Stage-space translations of hudcomponents/trickdisplay and hud2/trickdisplay2.
 //! The mounted art is optional. Each layout still works without its archive.
 use super::*;
+#[path = "classic_player.rs"]
+mod player;
+
+pub(super) fn motion(a: &Assets, style: usize) -> Option<&ui::classic_motion::Movie> {
+    let (slot, key) = match style {
+        5 => (0, "s1-trick-6"),
+        6 => (1, "s3-trick-50"),
+        _ => return None,
+    };
+    a.textures.contains_key(key).then_some(())?;
+    a.trick_motion[slot].as_ref()
+}
 
 fn art(c: &mut Canvas<'_>, key: &str, [x, y, w, h]: [f32; 4], alpha: f32) -> bool {
     if !c.assets.textures.contains_key(key) {
@@ -39,6 +51,7 @@ pub(super) struct Trick<'a> {
     pub stance: &'a str,
     pub trick: &'a str,
     pub previous: [&'a str; 2],
+    pub motion: &'a ui::classic_motion::Clock,
     pub age: f32,
     pub fade: f32,
     pub points: u32,
@@ -60,12 +73,21 @@ impl Trick<'_> {
             )?)?)
         };
         let points = score(self.points)?;
-        let total = score(self.total)?;
+        let movie = motion(c.assets, if film { 5 } else { 6 });
+        let total = score(if movie.is_some() && !self.has_line {
+            self.motion.last_total
+        } else {
+            self.total
+        })?;
         let prefs = hud_theme::current();
         let width = prefs.window(306., 268., 322., 460.);
         // The dock measures the whole score group, including transparent vertices.
         // A disappearing stance, multiplier or name must never move the pivot.
         c.rect(24., 410., 110. + width, 274., [0.; 4]);
+        if let Some(movie) = movie {
+            player::draw(c, self, movie, film, &points, &total, width);
+            return Ok(());
+        }
         if film {
             self.film(c, &points, &total);
         } else {

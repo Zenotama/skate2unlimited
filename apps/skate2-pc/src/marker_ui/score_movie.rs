@@ -15,6 +15,7 @@ use skate2_core::ui::{
 pub(super) struct ScoreMovie {
     pub root: Clip,
     backend: TricksBackend,
+    pub(super) motion:super::classic_motion::Clock,
     studio_name:String,
     // Retain the last three authored name slots independently of the score.
     // A spin correction replaces slot zero without advancing the stack.
@@ -44,11 +45,13 @@ pub(super) struct ScoreMovie {
     landing: landing::LandingLabel,
 }
 impl ScoreMovie {
-    pub(super) fn studio(&self)->Option<(&TricksBackend,bool,bool,&str,f32,f32,u32)> {
-        let live=self.studio_tail>0.;
-        (self.force_show && self.hud.visible() && (live || self.backend.line_score>0 || self.last_switch || self.last_fakie))
+    pub(super) fn studio(&self, movie:Option<&super::classic_motion::Movie>)->Option<(&TricksBackend,bool,bool,&str,f32,f32,u32)> {
+        let held=movie.is_some_and(|m| self.motion.set.is_some_and(|age|age < m.score_seconds));
+        let closing=movie.is_some_and(|m| self.motion.exit.is_some_and(|age|age < m.exit_seconds));
+        let live=self.studio_tail>0. || held || (closing && self.motion.closing_score);
+        (self.force_show && self.hud.visible() && (live || closing || self.backend.line_score>0 || self.last_switch || self.last_fakie))
             .then_some((&self.backend,self.last_switch,self.last_fakie,if live {&self.studio_name}else{""},
-                self.studio_age,(self.studio_tail/0.32).min(1.),self.studio_score))
+                self.studio_age,if movie.is_some() && (live || closing) {1.}else{(self.studio_tail/0.32).min(1.)},self.studio_score))
     }
     pub(super) fn previous_names(&self) -> [&str;2] {
         [&self.names[1], &self.names[2]]
@@ -70,7 +73,7 @@ impl ScoreMovie {
         root.goto(assets, "empty")?;
         root.defer_frame_actions();
         Ok(Self {
-            root, names: Default::default(), studio_name:String::new(),studio_age:0.,studio_tail:0.,studio_score:0, backend: Default::default(), display: Default::default(), hud: Default::default(),
+            root, motion:Default::default(), names: Default::default(), studio_name:String::new(),studio_age:0.,studio_tail:0.,studio_score:0, backend: Default::default(), display: Default::default(), hud: Default::default(),
             force_show: true, open: false, stance_initted: false, stance_dirty: false,
             last_switch: false, last_fakie: false, active_index: 0, target_index: 0,
             displayed: 0, outro: false, sounds: Vec::new(), jolt: None,
@@ -141,6 +144,7 @@ impl ScoreMovie {
             }
             if frame.just_wiped_out || frame.interrupted { self.studio_tail=0.; }
             self.backend.update_timers(frame.simulation_rate, false);
+            self.motion.tick(frame,&self.backend,self.studio_tail);
             for event in events { self.display.event(&mut self.backend, event, tuning, &mut commands); }
         }
         let mut states = Vec::new();

@@ -143,10 +143,17 @@ fn skate_font(data: &[u8]) -> Option<(BitmapFont, NativeTexture)> {
     ))
 }
 
-pub(super) fn load(root: &Path, fonts: &mut BTreeMap<String, Font>, images: &mut Images) {
+pub(super) fn load(
+    root: &Path,
+    fonts: &mut BTreeMap<String, Font>,
+    images: &mut Images,
+) -> [Option<crate::marker_ui::classic_motion::Movie>; 2] {
+    use crate::marker_ui::classic_motion::Movie;
+    let mut motion = [None, None];
     use crate::studio_donors::archive;
     let before = images.len();
     if let Some(b) = archive(root, 1, "data/fe/screens.big") {
+        motion[0] = Movie::load(&b, r"hudcomponents\trickdisplay", true);
         for (key, file) in [
             ("s1-pad", r"controls\button_item"),
             ("s1-trick", r"screens\hudcomponents\trickdisplay"),
@@ -180,7 +187,7 @@ pub(super) fn load(root: &Path, fonts: &mut BTreeMap<String, Font>, images: &mut
         }
     }
     if let Some(b) = archive(root, 3, "data/big/miscboot.big") {
-        for face in ["futuraheavy", "futurashadow"] {
+        for face in ["futuraheavy", "futurashadow", "futuraglow"] {
             let metrics = b
                 .read_path(&format!(r"data\fe\fonts\{face}.bmpfont"))
                 .ok()
@@ -195,6 +202,7 @@ pub(super) fn load(root: &Path, fonts: &mut BTreeMap<String, Font>, images: &mut
         }
     }
     if let Some(b) = archive(root, 3, "data/big/fedynamic.big") {
+        motion[1] = Movie::load(&b, r"hud2\trickdisplay2", false);
         for (key, file) in [
             ("s3-pad", r"images\buttons\xbox360\buttons"),
             ("s3-trick", r"screens\hud2\trickdisplay2"),
@@ -214,4 +222,10 @@ pub(super) fn load(root: &Path, fonts: &mut BTreeMap<String, Font>, images: &mut
         images.contains_key("studio-tradebld"),
         images.contains_key("studio-futuraheavy")
     );
+    eprintln!(
+        "Studio trick timelines S1={} S3={}",
+        motion[0].is_some(),
+        motion[1].is_some()
+    );
+    motion
 }

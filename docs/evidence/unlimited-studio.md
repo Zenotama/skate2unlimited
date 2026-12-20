@@ -570,8 +570,8 @@ position and scale still apply to each group.
   glass. This style can display without the city atlas.
 - The APT and GEO controls were inspected in the mounted game data. The
   code translates the layouts into PC batches and uses mounted fonts and
-  images when available. No source game files are packaged. The timing,
-  glow, ink, and transitions are approximations. The PC clock and optional
+  images when available. No source game files are packaged. The standalone fallback approximates
+  timing, glow, ink, and transitions when the local movies are unavailable. The PC clock and optional
   location label sit outside the radar. Native Skate 2 remains selectable.
 
 Focused validation used a 1920 by 1080 capture with each theme on the
@@ -591,3 +591,51 @@ line fractions. It checked badge selection, timer visibility and finite
 geometry for 108 combinations. The heading, zoom limits and docking tests
 passed. This sampled the PC rendering paths without running the original
 console scripts or comparing per-frame captures on console hardware.
+
+## Mounted trick animation playback
+
+The PC addition reads the APT, CONST and GEO alongside each trick atlas
+listed above. The optional loader checks the stage and required symbol
+labels. It compiles the display lists once with the existing APT Timeline,
+including inherited properties of moved objects, removal and replacement.
+Skate 1 supplied 1,159 frames across its symbols and Skate 3 supplied 1,702.
+Both specify a 16 ms frame period. The game reads these files locally.
+
+Skate 2 remains the scoring authority. The bindings advance on simulation
+time and select named spans without executing external actions. The three
+name slots use symbol 5 in each movie. Older names shrink and move when
+a new name arrives. Score corrections leave the slots in place. The
+preview supplies its own sequence, multiplier changes and landing facts.
+The fixed stage bounds keep animated overhang out of the dock calculation.
+
+- Skate 1 uses root intro, sketchy, bail and outro, ink 9, strip 62,
+  badges 50/55/61, stance 75, line score 69 and score 78. The line fraction
+  clips the tiled fill in local space. Pulse and the x3 fill loop separately.
+- Skate 3 uses score holder 18, score 17 and the three rotating layers of
+  16. Its 501-frame timer 49 uses the end label for its playable limit.
+  Tier changes drive the background 77 and glow 66. The score and line use
+  the mounted glow atlas. The PC renderer pairs Futura Heavy foreground
+  with the larger Shadow coverage at a common baseline on bright surfaces.
+
+The bindings translate trigger timing, including the Skate 1 delay before
+names fly out. Text sizing, glyph substitution, clipping and PC blending
+can differ from the consoles. Clean depends on the existing Skate 3 grading
+facts. The preview can demonstrate both grades independently of gameplay.
+Native Skate 2 and the other Studio layouts retain their own drawing paths.
+
+The local renderer probe exercised 108 combinations of multiplier, meter
+fraction and stance. For each style it also sampled 500 meter positions
+and 130 frames each of intro and exit for both ordinary and bail cases.
+All emitted triangles had finite coordinates. The first history slot fell
+from 1.75 to 1.0 scale in Skate 1 and 1.45 to 1.0 in Skate 3, ending at
+178/255 opacity in both. Six frames into the Skate 3 landing labels, Clean
+had a seven-unit spread. Sketchy slopes matched -0.019, 0.013 and -0.005
+within 0.001. These checks compare selected transforms with the mounted
+data. Console script scheduling and pixel parity remain unverified.
+
+Three 1080p scratch-save runs loaded both timelines. The Waterfront runs
+linked an Ollie into a Manual, then repeated with a Nose Manual. The menu
+run switched themes and showed the filmstrip, timer, multiplier change,
+history fade and Clean layers. The Skate 1 Switch label sits close to the
+first history line in the three-name preview. A separate probe disabled
+both motion slots and repeated the 108 layout cases on the fallback path.

@@ -128,10 +128,13 @@ impl ui::MarkerUi {
                     false,
                     "Varial Kickflip",
                     ["Manual", "Ollie"],
-                    t % 3.,
+                    &ui::classic_motion::Clock::preview(t),
+                    if matches!(prefs.index(TrickStyle),5|6) {t%2.}else{t%3.},
                     1.,
                     200,
-                    1.5,
+                    if matches!(prefs.index(TrickStyle),5|6) {
+                        [1.5,2.,3.][((t%6.)/2.) as usize]
+                    } else {1.5},
                     1424,
                     1. - t % 5. / 5.,
                     true,
@@ -332,7 +335,7 @@ fn fit(batches: &mut [Batch], size: (u32, u32), center: [f32; 2], width: f32, sc
     let limit = project([640. + width / 2., 240.]);
     let mut lo = [f32::INFINITY; 2];
     let mut hi = [f32::NEG_INFINITY; 2];
-    for v in batches
+    for v in ui::hud_themes::bounds(batches)
         .iter()
         .flat_map(|b| &b.vertices)
         .filter(|v| v[3] > 0.)
