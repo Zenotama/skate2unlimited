@@ -53,10 +53,13 @@ fn menu_cues_reach_the_mixer() {
     )
     .unwrap();
     for (bank, indices) in [
-        (MENU_ONE, [0, 1, 2, 3, 4, 5]),
-        (MENU_THREE, [3, 4, 8, 21, 9, 15]),
+        (MENU_ONE, &[0, 1, 2, 3, 4, 5, 6][..]),
+        (
+            MENU_THREE,
+            &[202, 203, 204, 205, 206, 207, 208, 209, 210, 211, 215, 263][..],
+        ),
     ] {
-        for index in indices {
+        for &index in indices {
             let mut core = AudioCore::new();
             let master = core
                 .create_voice(
@@ -107,10 +110,17 @@ fn menu_cues_reach_the_mixer() {
                     }
                 }
             }
-            assert!(
-                peak.is_finite() && peak > 0.001,
-                "silent menu cue {bank}/{index}"
-            );
+            // core_fade and core_popup deliberately route to sample zero
+            // with zero volume. Do not substitute an unrelated effect.
+            if bank == MENU_THREE && matches!(index, 211 | 215) {
+                let data = s.bank(bank).unwrap();
+                let cluster = &data.clusters[index as usize - data.splices.len()];
+                let splice = &data.splices[cluster.splice_indices[0] as usize];
+                let sample = &splice.clusters[0].refs[0];
+                assert_eq!((sample.sample_index, sample.volume, peak), (0, 0., 0.));
+            } else {
+                assert!(peak.is_finite() && peak > 0.001, "silent menu cue {bank}/{index}");
+            }
             s.release_splice(&mut core, id);
         }
     }

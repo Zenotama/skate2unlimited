@@ -324,7 +324,9 @@ impl SpliceManager {
             .find(|s| s.clusters.len()==1 && s.clusters[0].refs.len()==1)?;
         let mut splices = Vec::new();
         let mut toc = Vec::new();
-        for index in [12, 13, 15, 24, 28, 29] {
+        // Short navigation tick, paper turn, accept/back, auxiliary clicks and popup.
+        // These are auditioned sample slots, not recovered event IDs.
+        for index in [9, 6, 12, 13, 28, 30, 14] {
             if index >= count {return None}
             let offset = word(base+12+4*index)?;
             let header = bytes.get(base+offset..base+offset+8)?;

@@ -966,11 +966,15 @@ impl AudioSystem {
         self.speech.mute_reda = muted;
     }
 
-    pub fn menu_cue(&mut self, key: u64, bank: usize, index: i32) -> bool {
-        if self.splicer.bank(bank).and_then(|b| b.splices.get(index as usize)).is_none() {
+    pub fn menu_cue(&mut self, key: u64, bank: usize, index: i32, gain: Option<f32>) -> bool {
+        // The FE table addresses single splices followed by randomized clusters.
+        if index < 0 || self.splicer.bank(bank).is_none_or(|b| {
+            let i = index as usize;
+            i >= b.splices.len() && b.clusters.get(i - b.splices.len()).is_none_or(|c| c.splice_indices.is_empty())
+        }) {
             return false;
         }
-        let volume = self.fe_sound(key).map_or(1.0, |sound| sound.volume);
+        let volume = gain.unwrap_or_else(|| self.fe_sound(key).map_or(1.0, |sound| sound.volume));
         self.play_fe_hud_splice(key, bank as i32, index, volume, false, false);
         true
     }
