@@ -23,7 +23,7 @@ Some mods require companion `.big` files that I can’t host directly on GitHub.
 | Mod | What it adds |
 | --- | --- |
 | **Skate 1 San Vanelona** | The first game's city with its Own the Spot challenges, Party Play, map settings and selectable Skate 1, Skate 2 or mixed pedestrians and traffic. In supported areas, **Time Travel** in the cell phone swaps cities without a loading screen and keeps you on or off the board. |
-| **Studio menus** | Choose Studio or Original and set UI Scale in Unlimited Settings → Theme Settings. Studio adds left or right panels, opacity, random live map scenes, palette, type and game button icons. [Guide](docs/evidence/unlimited-studio.md) |
+| **Studio menus** | Choose Studio or Original and set UI Scale in Unlimited Settings → Theme Settings. Studio adds left or right panels, a replay timeline and an overhead Challenge Map. Press Y to expand the map. Choose Square, Compass or Original under Minimap Style. Hold LB to see the song and session stats. [Guide](docs/evidence/unlimited-studio.md) |
 | **HUD** | Optional widescreen HUD placement at the edges of the display. |
 | **Graphics Mod** | Switches on Remastered lighting, Lighting Settings and Advanced Graphics. Choose Performance, Balanced or Quality, or customize individual effects. Vanilla restores the game's PostFX controls. Turn on the PostFX master to edit or apply custom effects. |
 | **Graphics Improvements** | Independent switch for view and shadow distances, sun shadow resolution, filtering, mipmaps and bloom. Works with either lighting mode. |
