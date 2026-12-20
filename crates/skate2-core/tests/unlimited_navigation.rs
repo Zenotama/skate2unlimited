@@ -48,12 +48,8 @@ fn preview_browsing_clears_on_back_and_reopens_on_the_slot() {
     };
     let mut c = EditSkaterController::default();
     c.open(false);
-    c.push(M::Presets);
-    assert_eq!(
-        c.options(),
-        &[O::BodyPreset, O::OutfitPreset, O::BoardPreset]
-    );
-    for category in [M::BodyPresets, M::Outfits, M::BoardPresets] {
+    let category = M::Outfits;
+    {
         for _ in 0..2 {
             assert_eq!(c.push(category), A::EnterMenu(category));
             assert_eq!(c.options()[c.selected()], O::OutfitSlot);
@@ -75,7 +71,7 @@ fn preview_browsing_clears_on_back_and_reopens_on_the_slot() {
                 back: true,
                 ..Default::default()
             });
-            assert_eq!(back, vec![A::ClearPreview, A::EnterMenu(M::Presets)]);
+            assert_eq!(back, vec![A::ClearPreview, A::EnterMenu(M::EditSkaterMain)]);
         }
     }
 }

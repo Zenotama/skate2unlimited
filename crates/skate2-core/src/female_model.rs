@@ -144,7 +144,7 @@ pub(crate) fn swap(
     Ok(())
 }
 
-fn read_outfit(record: &CacRecord) -> record_ops::RecordResult<Vec<u8>> {
+pub(crate) fn read_outfit(record: &CacRecord) -> record_ops::RecordResult<Vec<u8>> {
     Ok(record
         .closet_and_customizations
         .get(FEMALE_OUTFIT)

@@ -736,10 +736,9 @@ impl EditSkaterFrontend {
         let mut body = self.current_body_scales();
         let mut board = crate::board_size::current();
         if self.preview.is_some() {
-            match self.preset_preview.as_ref() {
-                Some(outfits::Extra::Body(scales)) => body = *scales,
-                Some(outfits::Extra::Board(steps, ..)) => board = *steps,
-                _ => {}
+            if let Some(extra) = self.preset_preview.as_ref() {
+                body = extra.scales;
+                board = extra.size;
             }
         }
         (body, board)
@@ -753,8 +752,7 @@ impl EditSkaterFrontend {
         self.outfit_status = Some(if !path.is_file() {
             "Empty"
         } else {
-            let kind = outfits::Kind::from_menu(self.controller.menu());
-            match outfits::load(&path, &mut preview, &self.db, &self.available_parts, self.policy.unlock_all_clothing, kind) {
+            match outfits::load(&path, &mut preview, &self.db, &self.vault, &self.available_parts, self.policy.unlock_all_clothing, self.female_model_available) {
                 Ok(extra) => {
                     self.preset_preview = Some(extra);
                     self.preview = Some(preview);
@@ -1020,7 +1018,7 @@ impl EditSkaterFrontend {
             self.action(action, &mut e)?;
         }
         if previous_menu == self.controller.menu()
-            && matches!(previous_menu, EditSkaterMenu::BodyPresets | EditSkaterMenu::BoardPresets | EditSkaterMenu::Outfits)
+            && matches!(previous_menu, EditSkaterMenu::Outfits)
             && previous_option != self.controller.selected_option()
         {
             // Show what Save Current will actually write. Returning to the slot
@@ -1193,18 +1191,9 @@ impl EditSkaterFrontend {
             }
             A::EnterMenu(m) => {
                 match m {
-                    M::Presets => {
+                    M::Outfits => {
                         self.body = MAIN;
                         self.camera = MAIN;
-                    }
-                    M::BodyPresets | M::BoardPresets | M::Outfits => {
-                        if m == M::BoardPresets {
-                            self.body = SHOP;
-                            self.camera = 0xa9a4_a1c4_34a3_e055;
-                        } else {
-                            self.body = MAIN;
-                            self.camera = MAIN;
-                        }
                         e.recipe_changed |= self.preview_outfit();
                     }
                     M::Tattoos => {
@@ -1556,16 +1545,18 @@ impl EditSkaterFrontend {
                 O::OutfitSave | O::OutfitLoad => {
                     let path = self.outfit_path();
                     let save = o == O::OutfitSave;
-                    let kind = outfits::Kind::from_menu(self.controller.menu());
                     if save && path.exists() && !self.confirm_save {
                         self.confirm_save = true;
                         return Ok(());
                     }
                     self.confirm_save = false;
                     let result = if save {
-                        outfits::save(&path, &self.record, kind, self.current_body_scales(), self.skate3_style.tuning_bits)
+                        outfits::save(&path, &self.record, outfits::Extra {
+                            scales: self.current_body_scales(), size: crate::board_size::current(),
+                            style: self.skate3_style, gestures: self.gesture_settings,
+                        })
                     } else {
-                        self.load_preset(&path, kind)
+                        self.load_preset(&path)
                     };
                     self.outfit_status = Some(match result {
                         Ok(()) if save => { e.recipe_changed |= self.preview.take().is_some(); "Saved" },
@@ -1722,30 +1713,35 @@ impl EditSkaterFrontend {
         }))
     }
 
-    fn load_preset(&mut self, path: &std::path::Path, kind: outfits::Kind) -> RecordResult<()> {
+    fn load_preset(&mut self, path: &std::path::Path) -> RecordResult<()> {
         let mut record = self.record.clone();
-        match outfits::load(path, &mut record, &self.db, &self.available_parts, self.policy.unlock_all_clothing, kind)? {
-            outfits::Extra::Body(scales) => {
-                let female3 = self.skate3_female();
-                *self.body_scales.for_appearance_mut(record.data.is_male, female3) = scales;
+        let extra = outfits::load(path, &mut record, &self.db, &self.vault, &self.available_parts,
+            self.policy.unlock_all_clothing, self.female_model_available)?;
+        let female3 = crate::female_model::wearing(&record);
+        let mut other = self.other_female_outfit.clone();
+        if !record.data.is_male && self.female_model_available {
+            let mut old = self.record.clone();
+            if old.data.is_male {
+                record_ops::switch_gender(&mut old, &self.db, &self.vault)?;
             }
-            outfits::Extra::Board(size, tuning, tuning3) => {
-                let style = PcSkate3Style { tuning_bits:tuning3, ..self.skate3_style };
-                style.validate().map_err(|e| e.to_string())?;
-                record.data.tuning_bits = tuning;
-                record.encode()?;
-                crate::board_size::restore(size)?;
-                self.skate3_style = style;
+            if crate::female_model::wearing(&old) != female3 {
+                record_ops::store_outfit(&mut old, 1)?;
+                other = Some(crate::female_model::read_outfit(&old)?);
             }
-            outfits::Extra::Outfit => {}
         }
+        crate::board_size::restore(extra.size)?;
+        self.set_gesture_settings(extra.gestures)?;
+        self.skate3_style = extra.style;
+        *self.body_scales.for_appearance_mut(record.data.is_male, female3) = extra.scales;
+        self.other_female_outfit = other;
+        self.controller.skate1_merchandise = self.beta_wardrobe.has_skate1() && record.data.is_male;
+        self.undo = record.clone();
         self.record = record;
+        self.refresh_body_mods();
         Ok(())
     }
     fn outfit_path(&self) -> std::path::PathBuf {
-        let model = if self.record.data.is_male { "male" } else if self.skate3_female() { "female3" } else { "female" };
-        let name = outfits::Kind::from_menu(self.controller.menu()).name();
-        crate::unlimited_animations::settings_root().join(format!("{name}-{model}-{}.bin", self.outfit + 1))
+        crate::unlimited_animations::settings_root().join(format!("skater-slot-{}.bin", self.outfit + 1))
     }
 
     fn load_piercings(&mut self, option: EditSkaterOption, placement: Placement) -> RecordResult<()> {
