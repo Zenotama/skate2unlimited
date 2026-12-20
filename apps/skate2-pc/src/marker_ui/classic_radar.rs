@@ -242,7 +242,7 @@ pub(super) fn draw(
         x - 90.,
         y - if show_clock { 99. } else { 71. },
         180.,
-        if show_clock { 195. } else { 167. } + if film { 60. } else { 0. },
+        if show_clock { 195. } else { 167. },
         [0.; 4],
     );
     let first = c.out.len();
@@ -401,7 +401,7 @@ pub(super) fn draw(
         let label = localized(c.assets, key);
         let first = c.out.len();
         let top = if film {
-            layer(11).map_or(y + 134., |e| e.matrix.ty - 1.)
+            y + 70.
         } else {
             y + 65.
         };

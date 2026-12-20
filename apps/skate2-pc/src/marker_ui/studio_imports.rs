@@ -157,7 +157,11 @@ pub(super) fn load(
     if let Some(b) = archive(root, 1, "data/fe/screens.big") {
         radar_motion[0] = Movie::load(&b, r"hud\hud_minimap", true);
         motion[0] = Movie::load(&b, r"hudcomponents\trickdisplay", true);
+        if let Some(pad)=Movie::buttons(&b){panels.insert("s1-pad",pad);}
         for (key, file) in [
+            ("s1-picker", r"controls\menupicker"),
+            ("s1-menu", r"screens\options\pause_options"),
+            ("s1-song", r"screens\main\chyron"),
             ("s1-center", r"screens\hudcomponents\centralhud"),
             ("s1-event", r"screens\hud\hud_online_eventlog"),
             ("s1-corner", r"screens\hudcomponents\inkbottomright"),
@@ -225,6 +229,7 @@ pub(super) fn load(
         radar_motion[1] = Movie::load(&b, r"hud2\hudminimap", false);
         motion[1] = Movie::load(&b, r"hud2\trickdisplay2", false);
         for (key, file) in [
+            ("s3-menu", r"screens\main\core_menu"),
             ("s3-pad", r"images\buttons\xbox360\buttons"),
             ("s3-trick", r"screens\hud2\trickdisplay2"),
             ("s3-time", r"screens\hud2\hudtimer"),
@@ -232,6 +237,7 @@ pub(super) fn load(
             ("s3-board", r"screens\hud2\leaderboardhud"),
             ("s3-center", r"screens\hud2\hudcentral"),
             ("s3-event", r"screens\hud2\hud_online_eventlog2"),
+            ("s3-dpo", r"screens\hud2\dpo"),
             ("s3-goal", r"screens\hud2\hudobjective2"),
             ("s3-phone", r"screens\hud2\hudphonelist"),
             ("s3-hom", r"screens\hud2\homscoring"),
@@ -282,4 +288,50 @@ pub(super) fn prompt_bounds(images:&Images)->BTreeMap<String,[f32;4]> {
         }
         (r>l && b>top).then(||(t.name.clone(),[l as f32,top as f32,r as f32,b as f32]))
     }).collect()
+}
+
+#[test]
+#[ignore = "requires SKATE1_GAME_ROOT and SKATE3_DATA"]
+fn mounted_package_assets_and_entry_tracks() {
+    let mut images = Default::default();
+    let mut panels = Default::default();
+    load(
+        std::path::Path::new("."),
+        &mut Default::default(),
+        &mut images,
+        &mut [None, None],
+        &mut panels,
+    );
+    for key in [
+        "s1-menu-18",
+        "s1-picker-11",
+        "s3-menu-80",
+        "s3-menu-83",
+        "s3-menu-112",
+        "s3-menu-88",
+        "s3-menu-130",
+        "s3-menu-154",
+    ] {
+        assert!(images.contains_key(key), "{key}");
+    }
+    let category = &panels["s3-menu"].tracks[164];
+    for frame in &category.frames[..20] {
+        for depth in [1,3,5] {
+            assert!(frame.iter().any(|item|item.depth==depth));
+        }
+    }
+    for (key, depth, start, end) in [("s1-menu", 9, 1, 10), ("s3-menu", 74, 11, 30)] {
+        let m = &panels[key];
+        let frames = &m.tracks[0].frames;
+        let at = |i: usize| frames[i].iter().find(|e| e.depth == depth).unwrap();
+        assert!(at(start).scale >> 24 < at(end).scale >> 24);
+        assert_eq!(at(end).scale >> 24, 255);
+        if depth == 9 {
+            assert!(at(start).matrix.a < 0.3);
+            assert_eq!(at(end).matrix.a, 1.);
+        } else {
+            assert_eq!(at(start).matrix.ty, -50.);
+            assert_eq!(at(end).matrix.ty, 0.);
+        }
+    }
 }

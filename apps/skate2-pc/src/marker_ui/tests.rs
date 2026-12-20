@@ -313,6 +313,72 @@ fn original_score_movie_trick_multiplier_timer_and_bail() {
     assert!(draws.is_empty(),"bail timeline must hide the score screen");
 }
 
+#[test]
+#[ignore = "requires external SKATE2_GAME_ROOT"]
+fn studio_native_modules_draw_real_movie_controls() {
+    let game = std::path::PathBuf::from(std::env::var_os("SKATE2_GAME_ROOT").unwrap());
+    let mut mounts = MountSet::new();
+    for spec in SKATE2_ARCHIVES.iter() {
+        mounts.push(MountedBig::open(spec.path_under(&game), spec.use_external_header).unwrap());
+    }
+    let a = Assets::load(&mounts).unwrap();
+    let size = (1920, 1080);
+    let mut out = Vec::new();
+    let visible = |draws: &[Batch]| {
+        draws.iter().any(|batch| {
+            batch.texture.is_some() && batch.vertices.iter().any(|v| v[9] > 0.)
+        })
+    };
+    native_hud::preview_goal(&a, size, &mut out, 1.).unwrap();
+    assert!(visible(&out));
+    out.clear();
+    native_hud::preview_timer(&a, size, &mut out, 0.).unwrap();
+    let opening = out[0].vertices.clone();
+    out.clear();
+    native_hud::preview_timer(&a, size, &mut out, 1.).unwrap();
+    assert!(visible(&out));
+    assert_eq!(opening, out[0].vertices, "distress flash moved the dock");
+    out.clear();
+    native_hud::preview_log(&a, size, &mut out, 1.).unwrap();
+    assert!(visible(&out));
+    out.clear();
+    let split = native_hud::preview_meat(&a, size, &mut out, 1.).unwrap();
+    assert!(visible(&out[..split]));
+    assert!(split < out.len());
+    out.clear();
+    native_hud::clock(&a, size, &mut out, "11:59 PM", 100., 30., 14).unwrap();
+    assert!(visible(&out));
+    out.clear();
+    native_hud::session(&a, size, &mut out, "Artist - Song", &[("SESSION", "00:09:16".into())], 12).unwrap();
+    assert!(visible(&out));
+    out.clear();
+    for t in [0., 0.5, 1.] {
+        out.clear();
+        native_hud::helper(&a, size, &mut out, "Revert", t).unwrap();
+        assert!(visible(&out));
+        assert!(out.iter().flat_map(|b| &b.vertices).any(|v|v[9]>0.6));
+    }
+    let mut history=hud_abd_movie::AbdMovie::new(&a).unwrap();
+    history.root.visible=true;
+    history.root.named(&["mcABD","mPositionHolder"]).unwrap().goto(&a,"0tricks").unwrap();
+    out.clear();
+    native_hud::history(&a,&history,IDENTITY,size,&mut out).unwrap();
+    assert!(out.iter().flat_map(|b| &b.vertices).all(|v|v[1]>=-v[3]));
+    assert!(history.root.named(&["mcABD","mPositionHolder"]).unwrap().visible);
+    let mut phone = Clip::new(&a, 0, 0).unwrap();
+    phone.named(&["mcQuickMenu"]).unwrap().goto(&a, "maximized").unwrap();
+    for (label, contacts) in [("main", true), ("main2", false)] {
+        phone.named(&["mcQuickMenu", "mQuickOpen"]).unwrap().goto(&a, label).unwrap();
+        for _ in 0..24 {
+            phone.tick(&a).unwrap();
+        }
+        out.clear();
+        native_hud::phone(&a, &phone, IDENTITY, size, &mut out, true, contacts, None).unwrap();
+        assert!(out.iter().any(|batch| batch.texture.as_ref().is_some_and(|key|
+            key.to_ascii_lowercase().ends_with("button_x.texture"))));
+    }
+}
+
 /// Exercises real decoded assets through the production instance traversal,
 /// including imports, event assignments, text, geometry and hidden alpha.
 #[test]
@@ -1327,7 +1393,7 @@ fn original_party_play_end_screens_build() {
     assert_eq!(text(root,&path.iter().map(String::as_str).collect::<Vec<_>>()).as_deref(),Some("10"));
 
     let mut change=party_play_change_movie::PartyPlayChangeMovie::default();
-    let snapshot=ChangeSnapshot {game:Game::Skate,location:"#S.K.A.T.E. the Gap".into(),image:None};
+    let snapshot=ChangeSnapshot {map_game:None,game:Game::Skate,location:"#S.K.A.T.E. the Gap".into(),image:None};
     change.update(&assets,Some(&snapshot),&[],None).unwrap();
     for _ in 0..70 {change.tick(&assets).unwrap();}
     assert!(change.take_intro_complete());

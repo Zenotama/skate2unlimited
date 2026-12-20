@@ -7,10 +7,11 @@ pub(in crate::marker_ui) fn score(
     size: (u32, u32),
     out: &mut Vec<Batch>,
     movie: &ui::score_movie::ScoreMovie,
+    matrix: ui::Matrix,
 ) -> RenderResult<()> {
     if hud_theme::current().index(Setting::TrickStyle)==7 {
         let first=out.len();
-        ui::flatten_hud(a, &movie.root, ui::IDENTITY, ui::Colour::default(),size,out)?;
+        ui::flatten_hud(a, &movie.root, matrix, ui::Colour::default(),size,out)?;
         if out[first..].iter().any(|b|b.vertices.iter().any(|v|v[9]>0.)) {
             // Keep the authored left-camera tilt and a stable pivot across name
             // lengths, stance switches and the native ink/glow animations.
@@ -301,6 +302,18 @@ pub(in crate::marker_ui) fn captions(
 ) -> RenderResult<()> {
     let mut rows = Vec::new();
     for clip in movies {
+        if matches!(anchor,Anchor::Objectives{standings:true}) && clip.visible
+            && clip.asset==ui::hud_dpo_movie::ASSET
+            && matches!(hud_theme::current().index(Setting::ChallengeStyle),1|3)
+            && let Some(holder)=visible_child(clip,&["mDPO","mPosHolder"])
+        {
+            let field=|path:&[&str]|visible_child(holder,path)?.text.as_deref().map(String::from_utf16_lossy);
+            if let (Some(title),Some(now),Some(best))=(field(&["mTitle","title_txt"]),
+                field(&["mParams","numerator","labeltext"]),field(&["mParams","denominator","labeltext"]))
+                && movies::attempt(&mut canvas(a,size,out)?,|c|movies::turn_score(c,&title,&now,&best)) {
+                continue;
+            }
+        }
         collect(clip, &mut rows);
     }
     // Turn changes also post the current instruction to the central
@@ -404,6 +417,33 @@ pub(super) fn event_panel(c:&mut Canvas<'_>,rows:&[String])->bool{
     }else{movies::attempt(c,|c|movies::events(c,rows))}
 }
 
+// Feather both edges and move the tip continuously in stage space.
+fn cue_meter(c:&mut Canvas<'_>,layout:usize,x:f32,w:f32,ink:Color,progress:f32) {
+    let mut vertices=Vec::new();
+    for (amount,color) in [(1.,[0.015,0.024,0.037,0.78]),(progress,ink)] {
+        if amount<=0. {continue;}
+        let steps=if layout==3 {(amount*96.).ceil() as usize}else{1};
+        let point=|f:f32,off:f32,alpha:f32| {
+            let pos=match layout {
+                1=>[x-4.+(w+10.)*f,636.-4.*f+off*(1.5+f)],
+                3=>{let (sin,cos)=(f*std::f32::consts::TAU).sin_cos();
+                    [x-22.+sin*(12.+off*1.8),617.-cos*(12.+off*1.8)]}
+                _=>[x+w+16.+off*2.3,632.-29.*f],
+            };
+            ui::vertex(ui::IDENTITY,pos,[0.;2],[color[0],color[1],color[2],color[3]*alpha],c.size,true)
+        };
+        for i in 0..steps {
+            let p=i as f32*amount/steps as f32;
+            let q=(i+1) as f32*amount/steps as f32;
+            for (a,b,lo,hi) in [(-1.38,-0.78,0.,1.),(-0.78,0.78,1.,1.),(0.78,1.38,1.,0.)] {
+                let (v0,v1,v2,v3)=(point(p,a,lo),point(p,b,hi),point(q,b,hi),point(q,a,lo));
+                vertices.extend([v0,v1,v2,v0,v2,v3]);
+            }
+        }
+    }
+    c.out.push(Batch{texture:None,wrapped:false,vertices});
+}
+
 pub(in crate::marker_ui) fn pop(
     a: &Assets,
     size: (u32, u32),
@@ -416,21 +456,15 @@ pub(in crate::marker_ui) fn pop(
     };
     let style=panels::face(&mut c,Setting::HelperStyle);
     let layout=hud_theme::current().index(Setting::HelperStyle);
+    if layout==2 && ui::native_hud::helper(a,size,c.out,label,progress).is_ok(){return;}
     if matches!(layout,1|3|4){
         let ink=panels::highlight(style);
         let w=c.measure(label,18.).min(248.);
-        let segments=if layout==1{8}else{16};
         let x=640.-w*0.5;
-        classic::label(&mut c,label,[x,608.,18.,w],WHITE);
-        for i in 0..segments {
-            let f=i as f32/segments as f32;
-            let (px,py,dx,dy)=match layout{
-                1=>(x-12.+f*(w+24.),633.-7.*f,(w+24.)/8.-2.,3.+f*3.),
-                3=>{let theta=f*std::f32::consts::TAU;(x-22.+theta.sin()*12.,615.-theta.cos()*12.,3.,3.)}
-                _=>(x+w+9.+(i/8) as f32*7.,627.-(i%8) as f32*3.,6.,2.)
-            };
-            c.rect(px,py,dx,dy,if f<progress{ink}else{PANEL});
-        }
+        // The ink of TradeBldStroke and Futura extends beyond the advance.
+        // Reserve the outline on both sides, including for short prompts.
+        classic::label(&mut c,label,[x,608.,18.,w+12.],WHITE);
+        cue_meter(&mut c,layout,x,w,ink,progress.clamp(0.,1.));
         return;
     }
     let text = c.measure(label, 16.);
@@ -490,9 +524,20 @@ pub(in crate::marker_ui) fn monitor(
     );
     }
     let split = c.out.len();
+    monitor_trace(&mut c,flat,t,style,layout);
+    Ok(split)
+}
+
+pub(in crate::marker_ui) fn native_trace(a:&Assets,size:(u32,u32),out:&mut Vec<Batch>,flat:f32,t:f32)->RenderResult<()> {
+    let mut c=canvas(a,size,out)?;
+    monitor_trace(&mut c,flat,t,2,2);
+    Ok(())
+}
+
+fn monitor_trace(c:&mut Canvas<'_>,flat:f32,t:f32,style:usize,layout:usize) {
     let (x, y) = (982., 636.);
     if layout==0 {
-        panels::panel(&mut c,Setting::MeatStyle,[x,y,270.,56.]);
+        panels::panel(c,Setting::MeatStyle,[x,y,270.,56.]);
     }
     let mut prev = 0.;
     for i in 0..242 {
@@ -515,7 +560,6 @@ pub(in crate::marker_ui) fn monitor(
         );
         prev = value;
     }
-    Ok(split)
 }
 
 pub(super) fn timer(c: &mut Canvas<'_>, time: &str) {

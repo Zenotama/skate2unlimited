@@ -88,7 +88,42 @@ impl Canvas<'_> {
         }
         width.min(max)
     }
-    fn game_prompt(&mut self,game:usize,button:&str,bx:f32,base:f32,fill:Color)->bool {
+    // Measure the union of the opaque texels in button_item's local space.
+    // The arrow textures have different transparent margins in each direction.
+    fn film_direction(&mut self,button:&str,x:f32,y:f32,alpha:f32,zoom:f32)->bool {
+        let ids:&[i32]=match button {
+            "UP"=>&[103],"DOWN"=>&[88],"LEFT"=>&[93],"RIGHT"=>&[98],
+            "DPAD"=>&[107],"UPDOWN"=>&[103,88],"LEFTRIGHT"=>&[105],
+            _=>return false,
+        };
+        let Some(movie)=self.assets.panel_motion.get("s1-pad") else{return false};
+        let mut layers=Vec::new();
+        let (mut left,mut top,mut right,mut bottom)=(f32::MAX,f32::MAX,f32::MIN,f32::MIN);
+        for (i,&id) in ids.iter().enumerate() {
+            let Some(shape)=movie.geometry.shape(id) else{return false};
+            for e in &shape.elements {
+                if i!=0 && e.texture_id==87 {continue;}
+                let name=format!("s1-pad-{}",e.texture_id);
+                let Some(t)=self.assets.textures.get(&name) else{return false};
+                let Some(&[l,u,r,b])=self.assets.prompt_bounds.get(&name) else{return false};
+                let m=e.texture_matrix;
+                if m.a<=0. || m.d<=0. || m.b!=0. || m.c!=0. {return false;}
+                let rect=[(l-m.tx)/m.a,(u-m.ty)/m.d,(r-m.tx)/m.a,(b-m.ty)/m.d];
+                left=left.min(rect[0]);top=top.min(rect[1]);right=right.max(rect[2]);bottom=bottom.max(rect[3]);
+                let (w,h)=(t.width as f32,t.height as f32);
+                layers.push((name,rect,[l/w,u/h,r/w,b/h]));
+            }
+        }
+        if layers.is_empty(){return false;}
+        let scale=zoom*22./(right-left).max(bottom-top);
+        let ox=x-(left+right)*scale*0.5;
+        let oy=y-(top+bottom)*scale*0.5;
+        for (name,[l,t,r,b],uv) in layers {
+            self.paint([ox+l*scale,oy+t*scale,ox+r*scale,oy+b*scale],uv,[1.,1.,1.,alpha],Some(&name));
+        }
+        true
+    }
+    fn game_prompt(&mut self,game:usize,button:&str,bx:f32,base:f32,fill:Color,zoom:f32)->bool {
         let (id,num)=match button {
             "A"=>("a",174),"B"=>("b",171),"X"=>("x",168),"Y"=>("y",165),
             "START"=>("start",133),"BACK"=>("back",80),
@@ -110,18 +145,11 @@ impl Canvas<'_> {
         let name=t.name.clone();
         let uv=[l/t.width as f32,top/t.height as f32,r/t.width as f32,b/t.height as f32];
         let wide=matches!(button,"LB"|"RB"|"LT"|"RT"|"LEFTRIGHT");
-        let mut center=bx+match button {"START"=>20.,_ if wide=>15.,_=>9.};
-        let mut cy=base+6.;
-        let pad=game==5 && matches!(button,"LEFT"|"RIGHT"|"UP"|"DOWN");
-        if pad {
-            // button_item shapes 88/93/98/103 combine the cross and arrow.
-            let (dx,dy)=match button {"UP"=>(0.,-1.),"DOWN"=>(0.,1.),"LEFT"=>(-1.,0.),_=>(1.,0.)};
-            self.image("s1-pad-87",center-10.-dx*2.,cy-10.-dy*2.,20.,20.);
-            center+=8.*dx;
-            cy+=8.*dy;
-        }
+        let center=bx+match button {"START"=>20.,_ if wide=>15.,_=>9.};
+        let cy=base+6.;
+        if game==5 && self.film_direction(button,center,cy,fill[3],zoom) {return true;}
         let max_w=if wide {31.}else{21.};
-        let scale=if pad {8./(r-l).max(b-top)}else{(20./(b-top)).min(max_w/(r-l))};
+        let scale=zoom*(20./(b-top)).min(max_w/(r-l));
         let (w,h)=(scale*(r-l),scale*(b-top));
         self.paint([center-w*0.5,cy-h*0.5,center+w*0.5,cy+h*0.5],uv,
             [1.,1.,1.,fill[3]],Some(&name));
@@ -138,7 +166,7 @@ impl Canvas<'_> {
         use skate2_core::hud_theme::{current, Setting};
         let symbols=current().index(Setting::Symbols);
         let button=match button {"Start"=>"START","Back"=>"BACK",_=>button};
-        if matches!(symbols,2|5|6) && self.game_prompt(symbols,button,bx,base,fill) {return;}
+        if matches!(symbols,2|5|6) && self.game_prompt(symbols,button,bx,base,fill,1.) {return;}
         let w=match button { "START" => 40., _ if button.len()>1 => 30., _ => 18. };
         let ink=match symbols {
             0|3=>{
@@ -212,8 +240,10 @@ pub(super) fn draw(
         Menu::BackAlleyPete => "Body",
         _ => &v.title,
     };
-    c.rect(34., 42., 384., bottom - 32., ink);
-    c.rect(34., 42., 4., 48., accent);
+    if !menus::packages::surface(&mut c, [34.,42.,384.,bottom-32.]) {
+        c.rect(34., 42., 384., bottom - 32., ink);
+        c.rect(34., 42., 4., 48., accent);
+    }
     if prefs.menus() {
         c.text("EDIT SKATER", 52., 49., 9., 250., accent);
         c.text(title, 52., 65., 19., 279., WHITE);
@@ -301,7 +331,11 @@ pub(super) fn draw(
                 continue;
             }
             if active && !adjusting {
-                c.rect(44., y, 363., 37., accent);
+                if prefs.menu_game()!=0 {
+                    menus::packages::select(&mut c, [44.,y,363.,37.]);
+                } else {
+                    c.rect(44., y, 363., 37., accent);
+                }
             }
             let name = if v.menu == Menu::EditSkaterMain {
                 match k + start {

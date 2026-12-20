@@ -119,12 +119,12 @@ impl ui::MarkerUi {
                     _ => {}
                 }
             }
-            Preset | TrickStyle | TrickAccent | TrickPosition | Windows | WindowWidth | HudScale | Scale | ScreenEdges if prefs.index(TrickStyle)==7 => {
+            Menus | Preset | TrickStyle | TrickAccent | TrickPosition | Windows | WindowWidth | HudScale | Scale | ScreenEdges if prefs.index(TrickStyle)==7 => {
                 target=Some(7);
                 let movie=ui::score_movie::ScoreMovie::preview(a,t)?;
-                gameplay::score(a,size,&mut sample,&movie)?;
+                gameplay::score(a,size,&mut sample,&movie,ui::IDENTITY)?;
             }
-            Preset | TrickStyle | TrickAccent | TrickPosition | Windows | WindowWidth | HudScale | Scale | ScreenEdges => {
+            Menus | Preset | TrickStyle | TrickAccent | TrickPosition | Windows | WindowWidth | HudScale | Scale | ScreenEdges => {
                 target = Some(7);
                 gameplay::trick(
                     a,
@@ -147,7 +147,11 @@ impl ui::MarkerUi {
                 )?;
             }
             MeatStyle | PulsePosition | BailScorePosition => {
-                let split = gameplay::monitor(a, size, &mut sample, 18630, 0., t)?;
+                let split = if prefs.index(MeatStyle)==2 {
+                    ui::native_hud::preview_meat(a,size,&mut sample,t)?
+                } else {
+                    gameplay::monitor(a, size, &mut sample, 18630, 0., t)?
+                };
                 if setting == MeatStyle {
                     meat_split = Some(split);
                 } else if setting != BailScorePosition {
@@ -163,6 +167,18 @@ impl ui::MarkerUi {
                 let style=panels::panel(&mut c,PanelPalette,[0.,0.,280.,70.]);
                 c.text("SESSION",20.,27.,15.,105.,panels::highlight(style));
                 c.text("00:19:24",141.,25.,18.,112.,WHITE);
+            }
+            EventsStyle | EventsPosition if prefs.index(EventsStyle)==2 => {
+                ui::native_hud::preview_log(a,size,&mut sample,t)?;
+                target=Some(1);
+            }
+            ChallengeStyle | GoalPosition if prefs.index(ChallengeStyle)==2 => {
+                ui::native_hud::preview_goal(a,size,&mut sample,t)?;
+                target=Some(9);
+            }
+            TimerStyle | TimerPosition if prefs.index(TimerStyle)==2 => {
+                ui::native_hud::preview_timer(a,size,&mut sample,t)?;
+                target=Some(8);
             }
             EventsStyle | EventsPosition => {
                 let mut c=canvas(a,size,&mut sample)?;
@@ -196,12 +212,12 @@ impl ui::MarkerUi {
                 navigation::clock(&mut canvas(a, size, &mut sample)?, 100., 30.);
                 target = Some(3);
             }
-            PhoneStyle | PhonePosition | Sidekick if prefs.studio_sidekick() || setting != Sidekick => {
-                let split = sidekick(a, size, &mut sample, &self.previous, true, true)?;
+            PhoneStyle | PhonePosition | Sidekick if prefs.index(PhoneStyle)!=2 && (prefs.studio_sidekick() || setting != Sidekick) => {
+                let split = sidekick(a, size, &mut sample, &self.previous, true)?;
                 sample.truncate(split);
                 target = Some(1);
             }
-            BarStyle | BarPosition | SongOrder => {
+            BarStyle | BarLayout | BarPosition | SongOrder => {
                 let track = if prefs.index(SongOrder) == 0 {
                     "Artist - Song"
                 } else {
@@ -214,10 +230,11 @@ impl ui::MarkerUi {
                     track,
                     Some((60, None)),
                     self.session_started.elapsed(),
+                    None,
                 )?;
                 target = Some(8);
             }
-            Sidekick => {
+            PhoneStyle | PhonePosition | Sidekick => {
                 let mut original = self.root.clone();
                 let quick = original.named(&["mcQuickMenu"])?;
                 quick.goto(a, "maximized")?;
@@ -230,6 +247,9 @@ impl ui::MarkerUi {
                 for _ in 0..18 {
                     original.tick(a)?;
                 }
+                if prefs.studio_sidekick() {
+                    ui::native_hud::phone(a,&original,ui::IDENTITY,size,&mut sample,true,true,None)?;
+                } else {
                 ui::flatten_hud(
                     a,
                     &original,
@@ -238,6 +258,7 @@ impl ui::MarkerUi {
                     size,
                     &mut sample,
                 )?;
+                }
                 target = Some(1);
             }
             Symbols => {

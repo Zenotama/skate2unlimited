@@ -56,7 +56,7 @@ impl CentralMovie{
     }
     /// hudcentral `ShowMessage` 0x3682: the text in both fields, centred, `labelText` in the
     /// message colour, then the clip's intro.
-    fn show_message(&mut self,assets:&Assets,clip:&str,text:Vec<u16>,colour:i32)->RenderResult<()>{
+    pub(super) fn show_message(&mut self,assets:&Assets,clip:&str,text:Vec<u16>,colour:i32)->RenderResult<()>{
         let colour=match colour{1=>RED,2=>GREEN,_=>OFF_WHITE};
         let root=self.root.named(&[clip])?;
         for name in ["labelText","labelTextGlow"]{

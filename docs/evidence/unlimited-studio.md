@@ -735,7 +735,7 @@ preview shows the score and the independent pulse together.
 * **Sideline** uses Rail, Bold, a Skate 1 palette and countdown, and
   Studio layouts for the other split panels.
 * Selecting a game for a specific panel chooses its own layout independent
-  of Panel Palette. Skate 2 keeps its existing Studio adaptations.
+  of Panel Palette. Skate 2 routes to the live display lists described below.
 
 ### Local evidence
 
@@ -756,7 +756,7 @@ clip restores the prior draw list and uses the fallback layout.
 | Timer | `hudcomponents/timerhud` uses intro, ink, normal and flash | `hud2/hudtimer` uses hudintro, normal and flash |
 | Central announcements | `hudcomponents/centralhud` uses the mcMessageText scale intro | `hud2/hudcentral` uses the mcMessageText opacity intro |
 | Events | `hud/hud_online_eventlog` | `hud2/hud_online_eventlog2` |
-| Phone | `hudcomponents/actionoverlay` supplies paired command strips | `hud2/hudphonelist` supplies the maximized rail and two to six label slots |
+| Phone | `hudcomponents/actionoverlay` supplies the marker sheet and LB paper labels | `hud2/hudphonelist` supplies the maximized rail and two to six label slots |
 | Bail score | PC ink and numerical readout. The medical bill's injury choices are a different interaction | `hud2/homscoring` uses intro, startanim and the score badge |
 
 Confidence is high for the sampled placements and medium for the PC
@@ -802,3 +802,111 @@ of Studio layout with the Skate 3 palette. These checks covered opening
 turns. Full matches, console frame traces and the full workspace test
 suite remain unverified. A scratch profile used default hair for an
 unavailable part. The test did not alter the installed wardrobe or saves.
+
+## Independent Skate 2 HUD movies in Studio
+
+The original screen controllers continue to receive game updates regardless
+of menu layout. The renderer chooses a display list at draw time. Changing a
+style does not restart a challenge, construct another live controller or
+advance the audio and random queues.
+
+| Selection | Data and draw path |
+| --- | --- |
+| Skate 2 challenge | Keep the native projection of ObjectiveHUD, TutorialInstructionHUD, LeaderboardHUD (template 0x82fdb848), voting and DPOHUD (0x82fdb888). Keep the original central messages, countdown, throwdown and already-done list on their respective stages. |
+| Skate 2 timer | Draw TimerHUD (0x82fdb7d8) with its normal, big and flash tracks. The transparent reference rectangle is centered on the settled timer so docking does not counteract the pulse. |
+| Skate 2 tricks, radar and events | Use the live trickdisplay2 matrix, existing original minimap selection and original online event log. |
+| Skate 2 Hall of Meat | Keep homscoring mScore, mMetric controls and challenge/normal art. Stage-space mBonus stickers remain independent of score docking. The PC heartbeat is a separate module. |
+| Skate 2 phone | Clone the current hudphonelist display list for drawing. Retain mcQuickMenu and mQuickOpen. Extend symbol 75 with its text and button children at depths 14 and 28 for Music and context commands. |
+| New PC uses of existing controls | Session diagnostics share the album field of main/chyron. The wall clock uses the two hudtimer labels. The revert cue uses the modified line of hudcentral. These controls have private timelines. |
+
+Session Layout is saved independently of the six preset columns. Single Bar
+retains one horizontal strip for track and diagnostics. By style uses the
+selected module's layout. The Skate 1 song card uses main/chyron intro,
+depths 2 and 11 and the artist, song and album fields. Its clock uses
+outlined type. Neither uses the trick corner. The phone uses the two-row
+actionoverlay with its spine, then the separate main_mc LB paper for
+additional actions. Directional prompts share the button_item geometry
+coordinate system before alpha cropping. Helper meters are PC geometry
+with continuous progress and fading edges.
+
+### Party Play bindings
+
+Spot Battle updates DPO separately from the sorted standings. Its first
+two fields are the current turn and best formatted values. In Studio the
+imported game styles read these fields by path before collection can
+deduplicate two equal strings or combine them with unrelated instructions.
+The Skate 2 native path preserves the game's own initial zero over zero.
+The imported styles show just the current score while the best is zero.
+
+* Skate 1 uses objectivehud introInitiate, mcTextScore and mcTextTitle,
+  with onlinehud player-count and intro tracks for ranked standings.
+  S.K.A.T.E. uses skatehud with the title transform and letter slots.
+* Skate 3 uses hud2/dpo intro and mPrimary, mTitle and mParams, with
+  individually aligned numeric fields. The leaderboard retains the named
+  contest variant, row backers, tintBox, turn arrow, ranks, scores or
+  letters. Both imported boards bind colors by player before sorting by
+  rank. The table still follows the host game's turn and score updates.
+
+Confidence is high for the sampled display lists and Skate 2 controller
+routing, medium for the imported bindings. The imported screens use
+selected movie tracks and host data. The full donor scripts, per-tick
+reference traces, optional team and secondary DPO states, typography and
+outro timing have not been matched. Single Bar, clock, extra commands,
+helper meters and pulse are PC adaptations. Donor assets load locally.
+
+## Full front-end packages
+
+Theme Settings exposes four Menu Style choices. Studio keeps its individual
+module controls and editable HUD Preset. Original (Skate 2) retains the
+existing original renderer and the persisted key `original`. Skate 1 and
+Skate 3 select the corresponding style column in a read-only view of the
+saved settings. They use fixed default docks, one global UI scale and the
+matching phone, sound, map, type and icon families. Only the small set of
+shared controls is exposed, including Session Layout and Map Location.
+The switch itself writes just the menu choice. Changing a shared preference
+also affects Studio. Selecting a Studio preset never changes Menu Style.
+
+The local Skate 1 screens bank has an options picker at (525.1, 211.6)
+on a 1280 by 720 stage. Its menu moves from x 545.1 to 505.1 on frames
+21 through 43. Those are distinct states. The package samples the opening
+paper scale and alpha at depth 9, frames 2 through 11, and uses a centered single column,
+with room beside the list for previews and secondary sheets. The focus
+arrow uses controls/menupicker, sprite 21 arrow1, the reversed quad from
+shape 12 and the three-unit idle oscillation in sprite 14. The background
+uses the options paper from shape 19.
+
+In Skate 3 fedynamic, main/core_menu sprite 165 spaces the first six rows
+51 units apart. Sprite 164 places icon and text in separate columns.
+Sprite 160 labels the action glyphs. The package uses those glyphs for
+recognized actions and a text fallback for other rows. Sprite 164 places
+the plate, glow and glyph at depths 1, 3 and 5. Its first 20 frames cover
+focus and blur. The primary list samples the visible portion of mColumnAnim at depth 74, from y -50,
+alpha zero at frame 12 to y zero, alpha one at frame 31. Both movies
+advance every 16 ms. Positions are adapted to fit the host menu tree.
+The shared dialogs, editor, map and secondary sheets use package accents
+and surfaces while retaining their own content and controls. This is a
+presentation adapter. The original main-menu scenes, navigation scripts,
+all submenus and transitions have not been ported from the other games.
+No donor data is distributed.
+
+### Checks and limitations
+
+* A scratch preference test cycled Menu Style, reopened the profile in
+  another process with Skate 3 selected and switched back to Studio. The
+  original mixed settings files remained byte-identical. A second run
+  checked the independent Single Bar setting through all six HUD presets.
+* The mounted package test checks both menu timelines, the icon layers,
+  key texture IDs, entrance alpha and final transforms. The challenge test
+  walks each sampled intro and resolves the bound score and player fields.
+* With the three local games mounted, the scripted frontend cycled all
+  four packages from Theme Settings and returned to Continue Career. The
+  first test script stopped inside Settings and failed the frontend exit
+  assertion. Sending Back through the menu stack fixed the test.
+* Live checks covered the Skate 1 phone and music page, Single Bar, both
+  imported Spot Battle scoreboards and a mixed Alphabet Yard game with
+  the Skate 2 challenge, Skate 1 radar and Skate 3 countdown. A separate
+  run exercised the original module previews. Captures used a scratch
+  save with companion mods and audio redirected to the diagnostic sink.
+* The playtests cover initial turns. They don't establish end-of-match
+  recovery, every possible module combination, or frame parity. The
+  focused Windows checks exclude the full workspace test and lint suites.

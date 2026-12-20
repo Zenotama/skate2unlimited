@@ -52,6 +52,10 @@ impl Screens {
 
 pub(super) fn motion(batches:&mut [Batch], elapsed:f32, replay:bool) {
     let prefs=hud_theme::current();
+    if prefs.menu_game() != 0 && !replay {
+        super::packages::motion(batches, elapsed, prefs.menu_game());
+        return;
+    }
     let speed=[0.19,0.1,0.36][prefs.index(Setting::MotionSpeed)];
     let phase=(1.-elapsed/speed).max(0.).powi(3);
     let style=prefs.index(Setting::Animation);
@@ -127,6 +131,12 @@ fn wrap(text: &str, limit: usize) -> Vec<String> {
     lines
 }
 fn heading(c: &mut Canvas<'_>, x: f32, y: f32, w: f32, h: f32, tag: &str, title: &str) {
+    if super::packages::surface(c, [x,y,w,h]) {
+        c.text(tag,x+24.,y+16.,11.,w-48.,accent());
+        let size = 26.*((w-48.)/c.measure(title,26.).max(1.)).clamp(0.6,1.);
+        c.text(title,x+24.,y+68.-size,size,w-48.,WHITE);
+        return;
+    }
     c.rect(x, y, w, h, paper());
     c.rect(x, y, 5., 36., accent());
     c.text(tag, x + 24., y + 18., 11., w - 48., accent());
@@ -603,7 +613,7 @@ pub(in crate::marker_ui) fn atlas(
         let top = y + 97. + 37. * i as f32;
         let focus = start + i == selected;
         if focus {
-            c.rect(x + 10., top, 292., 34., accent());
+            super::packages::select(&mut c, [x+10.,top,292.,34.]);
         }
         c.row_text(
             title,
@@ -662,7 +672,7 @@ pub(in crate::marker_ui) fn dialog(
     for (i, opt) in options.iter().skip(start).take(count).enumerate() {
         let active = start + i == selected;
         if active {
-            c.rect(354., top, 572., 35., accent());
+            super::packages::select(&mut c, [354.,top,572.,35.]);
         }
         c.text(
             &localized(a, opt.as_ref()),
@@ -1528,6 +1538,7 @@ pub(in crate::marker_ui) fn session_bar(
     track: &str,
     metrics: Option<(u32, Option<u64>)>,
     elapsed: std::time::Duration,
+    opened: Option<std::time::Instant>,
 ) -> RenderResult<()> {
     let mut c = canvas(a, size, out)?;
     panels::face(&mut c,Setting::BarStyle);
@@ -1557,7 +1568,11 @@ pub(in crate::marker_ui) fn session_bar(
         "SESSION",
         format!("{:02}:{:02}:{:02}", secs / 3600, secs / 60 % 60, secs % 60),
     ));
-    if panels::stats(&mut c,track,&fields){return Ok(());}
+    let single = hud_theme::current().index(Setting::BarLayout)==1;
+    if !single && hud_theme::current().index(Setting::BarStyle)==2 {
+        return ui::native_hud::session(a,size,out,track,&fields,ui::native_hud::phase(opened));
+    }
+    if !single && panels::stats(&mut c,track,&fields){return Ok(());}
     let stats = fields
         .iter()
         .map(|(key, value)| measure(key, 14.) + 8. + measure(value, 14.) + 32.)
@@ -1749,4 +1764,4 @@ mod classic_radar;
 mod navigation;
 #[path="studio_preview.rs"]
 mod preview;
-pub(in crate::marker_ui) use navigation::{compass, radar, sidekick};
+pub(in crate::marker_ui) use navigation::{compass, radar, sidekick, phone_clock};

@@ -74,6 +74,7 @@ const VOIP_ICON_SIZE: f32 = 30.;
 const VOIP_DISABLED: i32 = 0;
 
 pub(super) struct Standing {
+    pub player: i32,
     pub rank: i32,
     pub name: String,
     pub score: String,
@@ -103,6 +104,7 @@ pub(super) struct LeaderboardMovie {
     /// `mNameArray`.
     names: Vec<String>,
     pub(super) studio_title: String,
+    pub(super) studio_variant: Option<String>,
     pub(super) studio_rows: Vec<Standing>,
     /// Whether the rows show Skate 3's letters, and the transform from Skate 3's letter strips
     /// into this board's `mcSkate` rows once made.
@@ -131,6 +133,7 @@ impl LeaderboardMovie {
             switch_goofy_regular: false,
             names: Vec::new(),
             studio_title: String::new(),
+            studio_variant: None,
             studio_rows: Vec::new(),
             skate3_letters: false,
             skate3_letters_transform: None,
@@ -319,6 +322,7 @@ impl LeaderboardMovie {
         let name = &data.contest_variant_name;
         let unknown = format!("#{}", String::from_utf16_lossy(&localizer::format_hal(assets, string_hash(b"ID_COMMON_UNKNOWN"))?));
         self.use_variant = name != "#Unknown" && name != "ID_COMMON_UNKNOWN" && *name != unknown && !throwdown;
+        self.studio_variant = self.use_variant.then(||String::from_utf16_lossy(&assets.initial_text(name)));
         let variant = self.root.named(&[board(throwdown), "mBackground", "mContestVariant"])?;
         for field in ["label", "labelGlow"] {
             let label = variant.named(&[field])?;
@@ -390,6 +394,7 @@ impl LeaderboardMovie {
         for (i, player) in (0..self.num_players).zip(&data.players) {
             let name = self.names.get(usize::try_from(i).unwrap_or(usize::MAX)).cloned().unwrap_or_default();
             self.studio_rows.push(Standing {
+                player: i,
                 rank: if throwdown {i+1} else {player.rank},
                 name: String::from_utf16_lossy(&assets.initial_text(&name)),
                 active: player.is_turn,

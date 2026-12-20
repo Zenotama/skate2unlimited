@@ -185,6 +185,7 @@ pub(in crate::marker_ui) fn settings(
         Some(Row::Travel(2)) => "Cover shown during animated travel.",
         Some(Row::GraphicsPreset) => "Press A to apply this preset.",
         Some(Row::DayCycle) => "Remastered replaces Vanilla lighting and PostFX.",
+        Some(Row::Theme(Setting::Menus)) => "Mix HUD modules in Studio or pick a full set.",
         Some(Row::Theme(Setting::PanelPalette)) => "Choose the finish for Studio and Broadcast panels.",
         Some(Row::Theme(Setting::Preset)) => "Change HUD, fonts, icons and sounds together.",
         Some(Row::Theme(Setting::Windows)) => "Off locks widths. Fit content follows the text.",
@@ -263,6 +264,9 @@ pub(super) fn font(assets: &Assets) -> Option<&super::Font> {
         })
 }
 
+#[path = "menu_packages.rs"]
+pub(super) mod packages;
+
 #[path = "studio_screens.rs"]
 pub(in crate::marker_ui) mod screens;
 
@@ -306,6 +310,10 @@ fn sheet(
         size,
         out,
     };
+    if prefs.menu_game() != 0 {
+        packages::list(&mut c, tag, title, rows, selected, help, back, wide, paired, prompts);
+        return Ok(());
+    }
     let n = rows.len().min(10);
     let start = selected.saturating_sub(5).min(rows.len() - n);
     let first=c.out.len();
@@ -425,7 +433,7 @@ fn sheet(
     }
     if let Some(buttons) = prompts {
         screens::prompts(&mut c, left, base, width-48., buttons);
-        enter(tag,title,&mut c.out[first..]);
+        enter(assets,tag,title,&mut c.out[first..]);
         return Ok(());
     }
     let action = match rows.get(selected) {
@@ -443,12 +451,12 @@ fn sheet(
         c.prompt(button, bx, base, fill);
         c.text(label, bx + 25., base, 11., 96., WHITE);
     }
-    enter(tag,title,&mut c.out[first..]);
+    enter(assets,tag,title,&mut c.out[first..]);
     Ok(())
 }
 
 // Re-enter on navigation, never as a selection moves or a label changes.
-fn enter(tag:&str,title:&str,out:&mut [Batch]){
+fn enter(assets:&Assets,tag:&str,title:&str,out:&mut [Batch]){
     use std::time::Instant;
     thread_local! {static LAST:std::cell::RefCell<(String,String,Instant,Instant)>=
         std::cell::RefCell::new((String::new(),String::new(),Instant::now(),Instant::now()));}
@@ -458,7 +466,10 @@ fn enter(tag:&str,title:&str,out:&mut [Batch]){
             last.0=tag.into();last.1=title.into();last.2=Instant::now();
         }
         last.3=Instant::now();
-        screens::motion(out,last.2.elapsed().as_secs_f32(),false);
+        let elapsed=last.2.elapsed().as_secs_f32();
+        if packages::animate_list(assets,out,elapsed).is_none() {
+            screens::motion(out,elapsed,false);
+        }
     });
 }
 

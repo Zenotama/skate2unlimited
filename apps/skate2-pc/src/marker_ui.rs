@@ -4,6 +4,7 @@ mod assets;
 mod beta_callout;
 mod beta_profile;
 mod hud_themes;
+mod native_hud;
 mod clips;
 mod score_movie;
 mod classic_motion;
@@ -371,6 +372,7 @@ pub(crate) struct MarkerUi {
     data: PhoneListData,
     /// The game's side of the phone's alerts, as the career last gave it.
     alert_facts: AlertFacts,
+    phone_opened: Option<Instant>,
     previous: MarkerHudSnapshot,
     /// The movies' `Audio.PlaySound` requests of the frames since `take_sounds`.
     pending_sounds: Vec<&'static str>,
@@ -1247,6 +1249,7 @@ impl MarkerUi {
             hud: Default::default(),
             data: Default::default(),
             alert_facts: AlertFacts::default(),
+            phone_opened: None,
             previous: Default::default(),
             pending_sounds: Vec::new(),
             clock: Default::default(),
@@ -1467,6 +1470,11 @@ impl MarkerUi {
                 // which opens Contacts and queues its sound before SIM pauses.
                 HudCommand::PlayPhoneOptionsSound | HudCommand::PushPhoneOptionsState => {}
             }
+        }
+        if self.hud.active() && self.hud.visible() && facts.bumper_held {
+            self.phone_opened.get_or_insert(now);
+        } else {
+            self.phone_opened = None;
         }
         self.previous = facts;
         self.draw(renderer, scene)
@@ -2459,6 +2467,8 @@ impl MarkerUi {
         // Focus_Left826082b0 adds the same landing offset to every 3D HUD
         // matrix's ty before projecting, including the marker phone.
         let hud_matrix = Matrix { ty: self.jolt.offset(), ..IDENTITY };
+        use skate2_core::hud_theme::Setting;
+        let prefs = skate2_core::hud_theme::current();
         let mut dock = hud_themes::Dock::default();
         let hud_hidden = self.hud_hidden();
         if !hud_hidden {
@@ -2468,9 +2478,11 @@ impl MarkerUi {
         batches.extend(navigation);
         dock.navigation=start..batches.len();
         dock.compass=studio && skate2_core::hud_theme::current().index(skate2_core::hud_theme::Setting::MinimapStyle)==1;
+        let custom_challenge = studio && prefs.index(Setting::ChallengeStyle) != 2;
+        let custom_timer = studio && prefs.index(Setting::TimerStyle) != 2;
         let objectives=batches.len();
         // ObjectiveHUD's template places hudobjective2 in g3dHUDRight.
-        if studio {
+        if custom_challenge {
             let mut right=Vec::new();
             let mut info=vec![&self.objective.root,&self.tutorial.root,
                 &self.voting.root,&self.dpo.root,&self.big_black_timer.root];
@@ -2503,15 +2515,19 @@ impl MarkerUi {
             batches.extend(layer);
         }
         dock.objectives=objectives..batches.len();
-        if studio {
+        if custom_challenge {
             let first=batches.len();
             studio_screens::gameplay::board(&self.assets,size,&mut batches,&self.leaderboard)?;
             dock.board=first..batches.len();
+        }
+        if custom_timer {
             let first=batches.len();
             if self.timer.visible==Some(true) {
                 studio_screens::gameplay::captions(&self.assets,size,&mut batches,&[&self.timer.root],studio_screens::gameplay::Anchor::Timer)?;
             }
             dock.timer=first..batches.len();
+        }
+        if custom_challenge {
             let first=batches.len();
             studio_screens::gameplay::history(&self.assets,size,&mut batches,&self.abd)?;
             dock.history=first..batches.len();
@@ -2520,7 +2536,7 @@ impl MarkerUi {
         if studio {
             let mut left=Vec::new();
             if self.hud_binding.trick_display==Some(true) {
-                studio_screens::gameplay::score(&self.assets,size,&mut left,&self.score)?;
+                studio_screens::gameplay::score(&self.assets,size,&mut left,&self.score,hud_matrix)?;
             }
             batches.extend(left);
         } else {
@@ -2532,21 +2548,32 @@ impl MarkerUi {
                     renderer.dimensions(), &mut layer)?;
                 hud_themes::edge(&mut layer[start..], renderer.dimensions(), -1.);
             }
-            // ABDHUD's template (0x82fdb878) places hudabd in HUD layer 5, as the score.
-            let start = layer.len();
-            flatten_hud(&self.assets, &self.abd.root, hud_matrix, Colour::default(), renderer.dimensions(), &mut layer)?;
-            hud_themes::edge(&mut layer[start..], renderer.dimensions(), -1.);
             batches.extend(layer);
         }
         dock.score=score..batches.len();
-        if !studio && !self.hud_hidden() && let Some((_, callout)) = &self.beta_callout {
+        if !custom_challenge {
+            let first = batches.len();
+            let mut layer = Vec::new();
+            // ABDHUD's template (0x82fdb878) places hudabd in HUD layer 5, as the score.
+            let start = layer.len();
+            if studio {
+                native_hud::history(&self.assets,&self.abd,hud_matrix,size,&mut layer)?;
+            } else {
+                flatten_hud(&self.assets, &self.abd.root, hud_matrix, Colour::default(), renderer.dimensions(), &mut layer)?;
+            }
+            hud_themes::edge(&mut layer[start..], renderer.dimensions(), -1.);
+            batches.extend(layer);
+            if studio { dock.history = first..batches.len(); }
+            else { dock.score.end = batches.len(); }
+        }
+        if !custom_challenge && let Some((_, callout)) = &self.beta_callout {
             flatten_projected(&self.assets, callout, hud_matrix, Colour::default(), renderer.dimensions(), &mut batches, false, None)?;
         }
         // HUD2_OnlineEventLog's template (0x82fdb8b8) is placement 5 too.
         if self.online_event_log_open && !self.online_event_log_hidden {
             let start = batches.len();
             let mut events = Vec::new();
-            if studio {
+            if studio && prefs.index(Setting::EventsStyle) != 2 {
                 studio_screens::gameplay::captions(&self.assets, size, &mut events,
                     &[&self.online_event_log.root], studio_screens::gameplay::Anchor::Events)?;
             } else {
@@ -2557,7 +2584,7 @@ impl MarkerUi {
             dock.events=start..batches.len();
         }
         // OnlineSpectatorOverlay's skate.TV overlay, in HUD layer 5 as the event log.
-        if studio {
+        if custom_challenge {
             let mut center=Vec::new();
             let mut roots=vec![&self.spectator.root,&self.activity_overlay.root,&self.central.root,&self.throwdown_message.root,&self.countdown.root];
             if let Some(action)=self.action_overlay.active_panel() {roots.push(action);}
@@ -2571,9 +2598,18 @@ impl MarkerUi {
         flatten(&self.assets,&self.central.root,IDENTITY,Colour::default(),renderer.dimensions(),&mut batches)?;
         // SignUpHUD's template places actionoverlay2 at placement 0, as hudcentral.
         flatten(&self.assets,&self.action_overlay.root,IDENTITY,Colour::default(),renderer.dimensions(),&mut batches)?;
+        }
+        if !custom_timer {
+        let first = batches.len();
         // TimerHUD's (0x82fdb7d8) and ThrowDownMessageHUD's (0x82fdb7f8) templates are
         // placement 0 as well.
         flatten(&self.assets, &self.timer.root, IDENTITY, Colour::default(), renderer.dimensions(), &mut batches)?;
+        if studio {
+            native_hud::timer_stage(&mut batches, first, size);
+            dock.timer = first..batches.len();
+        }
+        }
+        if !custom_challenge {
         // BigBlackTimerHUD template73 (82fdb7e8) uses g3dHUDRight/type6.
         // Keep bbtimer.apt's authored transform/size; only its native layer projects it.
         let start = batches.len();
@@ -2589,9 +2625,23 @@ impl MarkerUi {
         flatten(&self.assets, &self.countdown.root, IDENTITY, Colour::default(), renderer.dimensions(), &mut batches)?;
         }
         let start = batches.len();
-        if self.hud.active() && self.hud.visible() && skate2_core::hud_theme::current().studio_sidekick() {
-            let mut phone=Vec::new();
-            let split=studio_screens::sidekick(&self.assets, size, &mut phone, &self.previous, self.can_show_phone_options, studio && self.minimap.root.visible && match skate2_core::hud_theme::current().index(skate2_core::hud_theme::Setting::MinimapStyle) { 3|4=>true, 0=>self.studio_radar, _=>false })?;
+        let native_phone = studio && prefs.studio_sidekick() && prefs.index(Setting::PhoneStyle) == 2;
+        let active = self.hud.active() && self.hud.visible();
+        if native_phone || (active && prefs.studio_sidekick()) {
+            let mut phone = Vec::new();
+            let split = if native_phone {
+                native_hud::phone(&self.assets, &self.root, hud_matrix, size, &mut phone,
+                    active && self.previous.bumper_held, self.can_show_phone_options, quick_menu_b_row(&self.previous))?;
+                phone.len()
+            } else {
+                studio_screens::sidekick(&self.assets, size, &mut phone, &self.previous, self.can_show_phone_options)?
+            };
+            let overlay = studio && self.minimap.root.visible && match prefs.index(Setting::MinimapStyle) {
+                3 | 4 => true, 0 => self.studio_radar, _ => false,
+            };
+            if active && !overlay {
+                studio_screens::phone_clock(&self.assets, size, &mut phone, self.phone_opened)?;
+            }
             batches.extend(phone);
             dock.phone=start..start+split;
             dock.clock=start+split..batches.len();
@@ -2739,7 +2789,7 @@ impl MarkerUi {
             let mut bar=Vec::new();
             let media=skate2_core::phone_music::custom().then(||crate::studio_media::current().label());
             studio_screens::session_bar(&self.assets, size, &mut bar, media.as_deref().unwrap_or_else(||self.chyron.track()),
-                metrics, self.session_started.elapsed())?;
+                metrics, self.session_started.elapsed(), self.phone_opened)?;
             batches.extend(bar);
             dock.session=start..batches.len();
         }
@@ -2752,9 +2802,16 @@ impl MarkerUi {
                 if self.hom.root.visible {
                     let first=batches.len();
                     let flat=self.flat_since.map_or(0.,|at|(at.elapsed().as_secs_f32()/0.9).min(1.));
-                    let split=studio_screens::gameplay::monitor(&self.assets,size,&mut batches,self.hom.score,flat,self.session_started.elapsed().as_secs_f32())?;
+                    let split = if prefs.index(Setting::MeatStyle) == 2 {
+                        native_hud::meat(&self.assets, size, &mut batches, &self.hom.root, flat, self.session_started.elapsed().as_secs_f32())?
+                    } else {
+                        studio_screens::gameplay::monitor(&self.assets,size,&mut batches,self.hom.score,flat,self.session_started.elapsed().as_secs_f32())?
+                    };
                     dock.bail=first..split;
                     dock.pulse=split..batches.len();
+                    if prefs.index(Setting::MeatStyle) == 2 {
+                        native_hud::stickers(&self.assets, size, &mut batches, &self.hom.root)?;
+                    }
                 }
         } else {
         flatten(&self.assets, &self.hom.root, IDENTITY, Colour::default(),

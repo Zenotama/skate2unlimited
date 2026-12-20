@@ -45,6 +45,19 @@ pub(super) struct Movie {
     pub exit_seconds: f32,
 }
 impl Movie {
+    // The shared control uses a 640x480 authoring stage. Use its GEO
+    // shapes directly, without applying screen or trick timeline rules.
+    pub fn buttons(b:&MountedBig)->Option<Self>{
+        let data=b.read_path(r"data\fe\source\controls\button_item.geo").ok()?;
+        Some(Self {
+            geometry: Geometry::parse(&data).ok()?,
+            tracks: Vec::new(),
+            colours: Vec::new(),
+            fps: 0.,
+            score_seconds: 0.,
+            exit_seconds: 0.,
+        })
+    }
     pub fn load(b: &MountedBig, path: &str, film: bool) -> Option<Self> {
         let read = |ext: &str| {
             b.read_path(&format!(r"data\fe\source\screens\{path}.{ext}"))

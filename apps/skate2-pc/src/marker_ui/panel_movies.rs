@@ -149,11 +149,25 @@ impl<'a> Node<'a> {
         }
     }
     fn label(self, c: &mut Canvas<'_>, value: &str, limit: f32, tint: Option<Color>) -> Option<()> {
+        self.text_run(c, value, limit, tint, false)
+    }
+    fn text_run(
+        self,
+        c: &mut Canvas<'_>,
+        value: &str,
+        limit: f32,
+        tint: Option<Color>,
+        auto: bool,
+    ) -> Option<()> {
         let field = self.movie.tracks.get(self.id)?.text.as_ref()?;
         let font = c.font;
         let cap = font.metrics.mapped_glyph(72)?;
         let b = field.bounds;
-        let max = (b.right - b.left - 4.).min(limit).max(1.);
+        let max = if auto {
+            limit.max(1.)
+        } else {
+            (b.right - b.left - 4.).min(limit).max(1.)
+        };
         let h = field.height * 0.76;
         let width = c.measure(value, h).max(1.);
         let sy = h / cap.height;
@@ -324,6 +338,56 @@ pub(super) fn events(c: &mut Canvas<'_>, lines: &[String]) -> Option<()> {
 
 // Keep one score field for the two-row Spot Battle counter. Longer
 // objectives retain every instruction in the native result slots.
+// Turn HUD data is independent of ObjectiveHUD. Preserve the native
+// current/best split even when both values are identical.
+pub(super) fn turn_score(c: &mut Canvas<'_>, title: &str, now: &str, best: &str) -> Option<()> {
+    match style(Setting::ChallengeStyle) {
+        1 => {
+            let film = stage(c.assets, "s1-goal")?.anim("introInitiate")?;
+            bounds(c, [906., 516., 1186., 580.]);
+            classic::face(c, "studio-tradebldstroke");
+            let score = if best == "0" {
+                now.to_string()
+            } else {
+                format!("{now} / {best}")
+            };
+            film.path(&[25, 1])?.label(c, &score, 272., None)?;
+            film.path(&[31, 1, 1])?.label(c, title, 278., None)?;
+        }
+        3 => {
+            let primary = stage(c.assets, "s3-dpo")?
+                .anim("intro")?
+                .path(&[1, 23])?
+                .anim("idle")?;
+            bounds(c, [1010., 365., 1198., 435.]);
+            primary.at(4)?.art(c);
+            classic::face(c, "studio-futuraheavy");
+            primary.path(&[16, 1])?.label(c, title, 168., None)?;
+            let params = primary.at(21)?;
+            // The exported numeric fields are single-character auto-size
+            // placeholders. Right align the run, retaining each field's
+            // baseline, transform and ink.
+            let mut right = 214.;
+            for (depth, value) in [(3, best), (2, " / "), (1, now)] {
+                if best == "0" && depth != 1 {
+                    continue;
+                }
+                let field = params.at(depth)?;
+                let def = field.movie.tracks.get(field.id)?.text.as_ref()?;
+                let width =
+                    c.measure(value, def.height * 0.76)
+                        .min(if best == "0" { 160. } else { 70. });
+                right -= width;
+                let mut field = field;
+                field.matrix.tx = params.matrix.tx + right;
+                field.text_run(c, value, width, None, true)?;
+            }
+        }
+        _ => return None,
+    }
+    Some(())
+}
+
 pub(super) fn objective(c: &mut Canvas<'_>, rows: &[String]) -> Option<()> {
     let (title, rest) = rows.split_first()?;
     let count = rest.len();
@@ -427,7 +491,12 @@ pub(super) fn board(
             classic::label(
                 c,
                 &movie.studio_title,
-                [title.matrix.tx - 70., y - 23., 17., 300.],
+                [
+                    title.matrix.tx - 70.,
+                    y - 23. + title.matrix.ty - 521.,
+                    17. * title.matrix.d,
+                    300.,
+                ],
                 title.colour.apply(panels::highlight(1)),
             );
             for (i, row) in rows.iter().enumerate() {
@@ -496,8 +565,8 @@ pub(super) fn board(
                 for d in [1, 3, 5] {
                     line.at(d)?.art(c);
                 }
-                line.at(7)?.anim(&format!("p{}", i + 1))?.art(c);
-                if row.active {
+                line.at(7)?.anim(&format!("p{}", row.player + 1))?.art(c);
+                if row.active || row.highlight {
                     table.at(129)?.shift(0., 25. * i as f32).art(c);
                 }
                 let color = Some(if row.active || row.highlight {
@@ -516,8 +585,10 @@ pub(super) fn board(
                 .anim("intro")?
                 .at(1)?
                 .anim("none")?;
-            // Hide optional team and variant slots for single standings.
-            let h = 54. + 24. * count as f32;
+            // mVariant keeps its allocated row only for named contests.
+            let variant = movie.studio_variant.as_deref().filter(|s| !s.is_empty());
+            let gap = if variant.is_some() { 24. } else { 0. };
+            let h = 54. + gap + 24. * count as f32;
             bounds(c, [889., 360., 1184., 360. + h]);
             board_glass(c, table.at(1)?, 284., h)?;
             classic::face(c, "studio-futuraheavy");
@@ -527,30 +598,38 @@ pub(super) fn board(
                     .path(&[98, d])?
                     .label(c, &movie.studio_title, 260., None)?;
             }
+            if let Some(variant) = variant {
+                let band = table.at(93)?;
+                band.at(1)?.scale(268. / 16., 1.).art(c);
+                for d in [3, 4] {
+                    band.shift(16., 0.).at(d)?.label(c, variant, 244., None)?;
+                }
+            }
             for (i, row) in rows.iter().enumerate() {
                 let focus = row.active || row.highlight;
-                let base = table.shift(0., -24.);
+                let base = table.shift(0., gap - 24.);
                 let line = base.at(109 + i as i32 * 16)?;
                 let under = base.at(77 + i as i32 * 2)?;
-                let ink = if focus { panels::highlight(3) } else { WHITE };
-                let [x, y] = ui::point(under.matrix, [0., 0.]);
-                c.rect(
-                    x,
-                    y,
-                    258.,
-                    23.,
-                    if focus {
-                        [0.08, 0.28, 0.42, 0.76]
-                    } else {
-                        [0., 0., 0., 0.24]
-                    },
-                );
-                if row.active {
-                    line.at(5)?.art(c);
+                let ink = if focus { DARK } else { WHITE };
+                let backer = if !focus {
+                    "normal"
+                } else if i == 0 {
+                    "top"
+                } else {
+                    "bot"
+                };
+                let mut under = under.anim(backer)?.scale(258. / 24., 1.);
+                under.colour = under
+                    .colour
+                    .append(if focus { 0xe0ffffff } else { 0x68ffffff }, 0);
+                under.art(c);
+                line.at(1)?.anim(&row.player.to_string())?.art(c);
+                if focus {
+                    line.path(&[5, 1])?.cycle().art(c);
                 }
                 line.at(7)?.label(c, &row.name, 102., Some(ink))?;
                 line.path(&[8, 2])?
-                    .label(c, &row.rank.to_string(), 24., Some(ink))?;
+                    .label(c, &row.rank.to_string(), 24., Some(WHITE))?;
                 if let Some(n) = row.letters {
                     line.at(12)?.anim(&n.min(5).to_string())?.art(c);
                 } else {
@@ -683,31 +762,80 @@ pub(super) fn phone(c: &mut Canvas<'_>, rows: &[(&str, &str, bool)]) -> Option<(
 
 // Skate 1 has an action overlay with two D-pad slots rather than a six
 // command phone. Repeat the paired strips for the extra Unlimited commands.
+// The song card has its own circular stamp and three authored text tracks.
+pub(super) fn song(c: &mut Canvas<'_>, track: &str, fields: &[(&str, String)]) -> Option<()> {
+    let root = stage(c.assets, "s1-song")?.anim("intro")?;
+    let card = root.at(2)?;
+    bounds(c, [95., 550., 459., 679.]);
+    card.at(1)?.art(c);
+    root.at(11)?.art(c);
+    classic::face(c, "studio-tradebld");
+    let (artist, song) = track.split_once(" - ").unwrap_or((track, ""));
+    card.at(4)?.label(c, artist, 207., None)?;
+    card.at(5)?.label(c, song, 207., None)?;
+    card.at(6)?
+        .label(c, &ui::native_hud::stats_line(fields), 207., None)
+}
+
 pub(super) fn action(c: &mut Canvas<'_>, rows: &[(&str, &str, bool)]) -> Option<()> {
     if style(Setting::PhoneStyle) != 1 {
         return None;
     }
     let overlay = stage(c.assets, "s1-action")?.at(1)?;
-    let strip = overlay.at(1)?;
+    let sheet = overlay.at(1)?.anim("two")?;
     classic::face(c, "studio-tradebld");
-    for (i, pair) in rows.chunks(2).enumerate() {
-        let sheet =
-            strip
-                .shift(0., i as f32 * 98.)
-                .anim(if pair.len() == 2 { "two" } else { "one" })?;
-        for d in [1, 3, 5] {
-            if let Some(layer) = sheet.at(d) {
-                layer.art(c);
-            }
+    // One marker sheet, including the left-hand spine. Unlimited commands
+    // use the separate LB paper label, not another pair of marker sheets.
+    let extra = rows.len().saturating_sub(2);
+    let paper = overlay.at(29)?.anim("lb_intro")?.at(1)?;
+    let pitch = sheet.at(27)?.matrix.ty - sheet.at(25)?.matrix.ty;
+    // Register the 256px command slips to the marker sheet. Keep the
+    // spine above all the slips and the button prompts above the spine.
+    let slip = |i: usize| {
+        let mut s = paper;
+        s.matrix = sheet
+            .shift(123., 92. + pitch * i as f32)
+            .scale(1.375, 1.)
+            .matrix;
+        s
+    };
+    for i in (1..=extra).rev() {
+        for depth in [3, 5] {
+            slip(i).at(depth)?.art(c);
         }
-        for (j, &(key, label, on)) in pair.iter().enumerate() {
-            let button = sheet.at(if j == 0 && pair.len() == 2 { 25 } else { 27 })?;
-            let color = if on { DARK } else { DIM };
-            c.prompt(key, button.matrix.tx - 9., button.matrix.ty - 6., color);
-            sheet
-                .at(if j == 0 && pair.len() == 2 { 24 } else { 23 })?
-                .label(c, &localized(c.assets, label), 250., Some(color))?;
+    }
+    for depth in [1, 3, 5] {
+        sheet.at(depth)?.art(c);
+    }
+    let stretch = pitch * extra as f32 / 144.;
+    sheet
+        .at(18)?
+        .shift(0., 90. * stretch)
+        .scale(1., 1. + stretch)
+        .art(c);
+    for (i, &(key, label, on)) in rows.iter().enumerate() {
+        let color = if on { DARK } else { [0.30, 0.31, 0.32, 0.82] };
+        let button = if i == 0 {
+            sheet.at(25)?
+        } else {
+            sheet.at(27)?.shift(0., pitch * (i - 1) as f32)
+        };
+        let text = if i < 2 {
+            sheet.at(if i == 0 { 24 } else { 23 })?
+        } else {
+            let mut label = slip(i - 1).path(&[7, 1])?;
+            label.matrix = sheet
+                .at(23)?
+                .shift(0., pitch * (i - 1) as f32)
+                .scale(20. / 24., 20. / 24.)
+                .matrix;
+            label
+        };
+        let (x, y) = (button.matrix.tx - 9., button.matrix.ty - 6.);
+        if style(Setting::Symbols) != 5 || !c.game_prompt(5, key, x, y, color, 1.45) {
+            c.prompt(key, x, y, color);
         }
+        text.label(c, &localized(c.assets, label), 232., Some(color))?;
     }
     Some(())
 }
@@ -753,7 +881,37 @@ mod tests {
                 "introCycle",
                 &[&[1, 60, 1][..], &[1, 60, 2]][..],
             ),
-            (3, r"hud2\leaderboardhud", "intro", &[&[1][..]][..]),
+            (
+                3,
+                r"hud2\dpo",
+                "intro",
+                &[
+                    &[1, 23, 16, 1][..],
+                    &[1, 23, 21, 1],
+                    &[1, 23, 21, 2],
+                    &[1, 23, 21, 3],
+                ][..],
+            ),
+            (
+                1,
+                r"main\chyron",
+                "intro",
+                &[&[2, 4][..], &[2, 5], &[2, 6]][..],
+            ),
+            (
+                3,
+                r"hud2\leaderboardhud",
+                "intro",
+                &[
+                    &[1][..],
+                    &[1, 93, 3],
+                    &[1, 93, 4],
+                    &[1, 109, 7],
+                    &[1, 109, 11],
+                    &[1, 125, 7],
+                    &[1, 125, 11],
+                ][..],
+            ),
             (3, r"hud2\homscoring", "intro", &[&[1][..]][..]),
         ] {
             let bank = crate::studio_donors::archive(

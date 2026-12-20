@@ -136,7 +136,7 @@ fn track_labels(artist: &str, title: &str) -> [String; 2] {
 /// `FixUpString`: while `testlength`, auto-sized left, is at least as wide as `artist`, the
 /// string loses its last character and gains `...`. `GetSongInfo`'s `#` marks a literal that
 /// `SkateAptString` (`0x82a70b28`) drops before measuring.
-fn fix_up_string(card: &mut Clip, assets: &Assets, text: &str) -> RenderResult<String> {
+pub(super) fn fix_up_string(card: &mut Clip, assets: &Assets, text: &str) -> RenderResult<String> {
     let limit = bounds(card.named(&["artist"])?, assets)?.map_or(0.0, |r| r.right - r.left);
     let mut kept: Vec<char> = text.strip_prefix('#').unwrap_or(text).chars().collect();
     let mut shown: String = kept.iter().collect();

@@ -204,7 +204,7 @@ pub(in crate::marker_ui) fn sidekick(
     size: (u32, u32),
     out: &mut Vec<Batch>,
     facts: &skate2_core::ui::phonelist::MarkerHudSnapshot,
-    contacts: bool, overlay:bool,
+    contacts: bool,
 ) -> RenderResult<usize> {
     let start = out.len();
     let mut c = canvas(a, size, out)?;
@@ -278,13 +278,21 @@ pub(in crate::marker_ui) fn sidekick(
     }
     ui::hud_themes::edge(&mut c.out[start..], size, -1.);
 
-    let start=c.out.len();
-    if !overlay {clock(&mut c,1160.,16.);}
-    ui::hud_themes::edge(&mut c.out[start..], size, 1.);
-    Ok(start)
+    Ok(c.out.len())
 }
 
-pub(super) fn clock(c:&mut Canvas<'_>,mid:f32,y:f32) {
+pub(in crate::marker_ui) fn phone_clock(a:&Assets,size:(u32,u32),out:&mut Vec<Batch>,opened:Option<std::time::Instant>)->RenderResult<()> {
+    let first=out.len();
+    if hud_theme::current().index(Setting::ClockStyle)==2 {
+        ui::native_hud::clock(a,size,out,&clock_text(),1160.,16.,ui::native_hud::phase(opened))?;
+    } else {
+        clock(&mut canvas(a,size,out)?,1160.,16.);
+    }
+    ui::hud_themes::edge(&mut out[first..],size,1.);
+    Ok(())
+}
+
+fn clock_text()->String {
     let (hour,minute)=if let Some(h)=crate::weather::hour(){
         let m=(h.rem_euclid(24.)*60.) as u16;
         (m/60,m%60)
@@ -293,7 +301,13 @@ pub(super) fn clock(c:&mut Canvas<'_>,mid:f32,y:f32) {
         (hour,minute)
     };
     let (h,period)=hud_theme::current().clock_hour(hour);
-    let time=period.map_or_else(||format!("{h:02}:{minute:02}"),|suffix|format!("{h}:{minute:02} {suffix}"));
+    period.map_or_else(||format!("{h:02}:{minute:02}"),|suffix|format!("{h}:{minute:02} {suffix}"))
+}
+
+pub(super) fn clock(c:&mut Canvas<'_>,mid:f32,y:f32) {
+    let time=clock_text();
+    if hud_theme::current().index(Setting::ClockStyle)==2 &&
+        ui::native_hud::clock(c.assets,c.size,c.out,&time,mid,y,24).is_ok() {return;}
     if panels::timepiece(c,mid,y,&time){return;}
     panels::face(c,Setting::ClockStyle);
     let w=c.measure(&time,14.);

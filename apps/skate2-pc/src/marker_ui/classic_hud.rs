@@ -36,15 +36,20 @@ pub(super) fn face(c: &mut Canvas<'_>, name: &str) {
 pub(super) fn label(c: &mut Canvas<'_>, text: &str, [x, y, h, w]: [f32; 4], color: Color) {
     let cap = h * (w / c.measure(text, h).max(1.)).min(1.);
     let top = y + (h - cap) * 0.5;
-    c.text(
-        text,
-        x + 1.,
-        top + 1.5,
-        cap,
-        w,
-        [0., 0., 0., 0.8 * color[3]],
-    );
-    c.text(text, x, top, cap, w, color);
+    let font=c.font;
+    let Some(metric)=font.metrics.mapped_glyph(72) else{return;};
+    let Some(atlas)=c.assets.textures.get(&font.texture) else{return;};
+    let sy=cap/metric.height;
+    let sx=sy*font.scale[0]/font.scale[1]*ui::studio::type_width();
+    let units:Vec<_>=text.trim_start_matches('#').encode_utf16().collect();
+    // Glyph bounds include bearings and outline pixels outside the advance.
+    // Fit the text once, then submit whole glyphs without row scrolling.
+    for (dx,dy,tint) in [(1.,1.5,[0.,0.,0.,0.8*color[3]]),(0.,0.,color)] {
+        let origin=[x+dx,top+dy-(metric.y_offset+font.metrics.ascent)*sy];
+        for (b,uv) in ui::glyph_quads(font,atlas,&units,[sx,sy],origin){
+            c.paint(b,uv,tint,Some(&atlas.name));
+        }
+    }
 }
 
 pub(super) struct Trick<'a> {

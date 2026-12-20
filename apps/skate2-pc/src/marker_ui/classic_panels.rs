@@ -107,6 +107,10 @@ pub(super) fn panel(c: &mut Canvas<'_>, setting: Setting, rect: [f32; 4]) -> usi
     let [x, y, w, h] = rect;
     let a = paper()[3];
     match style {
+        1 if matches!(setting, BarStyle | ClockStyle) => {
+            c.rect(x,y,w,h,[0.018,0.017,0.012,a]);
+            c.rect(x,y+h-1.,w,1.,[0.95,0.84,0.24,a]);
+        }
         1 => {
             c.rect(x, y, w, h, [0.018, 0.017, 0.012, a * 0.85]);
             let ink = h.min(w).min(128.);
@@ -279,9 +283,8 @@ pub(super) fn broadcast_phone(c: &mut Canvas<'_>, rows: &[(&str, &str, bool)]) {
 
 pub(super) fn stats(c: &mut Canvas<'_>, track: &str, fields: &[(&str, String)]) -> bool {
     let layout = hud_theme::current().index(Setting::BarStyle);
-    if !matches!(layout, 1 | 3 | 4) {
-        return false;
-    }
+    if layout==1 {return movies::attempt(c,|c| movies::song(c,track,fields));}
+    if !matches!(layout, 3 | 4) {return false;}
     let style = face(c, Setting::BarStyle);
     let color = highlight(style);
     let wide = layout == 4;
@@ -293,7 +296,7 @@ pub(super) fn stats(c: &mut Canvas<'_>, track: &str, fields: &[(&str, String)]) 
     });
     let mut x = 640. - width * 0.5;
     if !track.is_empty() {
-        let y = if layout == 1 { 653. } else { 605. };
+        let y = 605.;
         panel(c, Setting::BarStyle, [x, y, width, 36.]);
         c.paint(
             [x + 11., y + 9., x + 29., y + 27.],
@@ -304,22 +307,18 @@ pub(super) fn stats(c: &mut Canvas<'_>, track: &str, fields: &[(&str, String)]) 
         c.text(track, x + 38., y + 11., 15., width - 52., WHITE);
     }
     let gap = if layout == 3 { 2. } else { 4. };
-    let y = if layout == 1 { 607. } else { 644. };
+    let y = 644.;
     let col = width / fields.len().max(1) as f32;
     for (label, value) in fields {
         let w = col - gap;
         if wide {
             c.rect(x, y, w, 41., paper());
             c.rect(x, y, 3., 41., color);
-        } else if layout == 3 {
-            card(c, [x, y - 2., w, 46.], false, 1.);
         } else {
-            art(c, "s1-event-1", [x, y - 5., w, 55.], 0.75);
+            card(c, [x, y - 2., w, 46.], false, 1.);
         }
         let tx = |c: &Canvas<'_>, v: &str, h: f32| {
-            if layout == 1 {
-                x + w - 5. - c.measure(v, h).min(w - 12.)
-            } else if wide {
+            if wide {
                 x + 10.
             } else {
                 x + (w - c.measure(v, h).min(w - 12.)) * 0.5
@@ -337,7 +336,6 @@ pub(super) fn timepiece(c: &mut Canvas<'_>, mid: f32, y: f32, time: &str) -> boo
     let style = face(c, Setting::ClockStyle);
     match layout {
         1 => {
-            art(c, "s1-event-1", [mid - 70., y, 140., 48.], 0.86);
             classic::face(c, "studio-skatemonospaced");
             classic::label(
                 c,
