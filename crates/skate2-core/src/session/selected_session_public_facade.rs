@@ -282,6 +282,7 @@ pub struct SelectedVisualSnapshot<'a> {
     pub hom_visual: Option<replay_session::BailVisual>,
     pub fatal_bail: bool,
     pub phone_buttons: u16,
+    pub phone_idle:bool,
     pub minimap: crate::ui::minimap::Frame,
     pub minimap_icons: &'a [crate::ui::minimap::Icon],
     pub marker_hud: crate::ui::phonelist::MarkerHudSnapshot,
@@ -2200,9 +2201,8 @@ impl<T, C> SelectedLiveSession<T, C> {
         let mut packet=None;
         let local_play=interactive && self.online.game.is_none() && self.party_play.game.is_none()
             && self.map_travel.is_none() && !self.main_menu_pending;
-        let persistent=local_play && crate::gore::on(crate::gore::Setting::Persistent);
         let filter=crate::studio_controls::Filter {
-            cuts: if persistent && self.bail_ticks==0 { self.controls.cuts } else { [0;4] },
+            music: local_play && prefs.menus() && prefs.studio_sidekick(),
             walking:local_play && walking,look_only:prefs.index(crate::hud_theme::Setting::LookOnly)!=0,
         };
         input.poll_gamepad(pad,self.passive_bail && interactive,filter,&mut packet)
@@ -3899,7 +3899,7 @@ impl<T, C> SelectedLiveSession<T, C> {
                 let prefs=crate::gore::current();
                 let previous_view = (self.controls.camera.is_some(), self.controls.idle_view);
                 if (respawn || self.bail_ticks>0) && impact.as_ref().is_some_and(|c| !c.p.is_wiping_out) {
-                    self.controls.respawn();
+                    self.controls.cancel_view();
                 }
                 use crate::hud_theme::Setting as CameraSetting;
                 let camera_prefs = crate::hud_theme::current();
@@ -3920,6 +3920,11 @@ impl<T, C> SelectedLiveSession<T, C> {
                     self.controls.cancel_view();
                     self.controls.pressed = packet.map_or(0, |p| p.buttons);
                 }
+                self.controls.phone_idle=local_play && self.bail_ticks==0 && packet.is_some_and(|p|{
+                    let allowed=if crate::phone_music::open(){0x410f}else{0xe103};
+                    p.buttons&!allowed==0 && p.left_trigger<24 && p.right_trigger<24 &&
+                        [p.left_x,p.left_y,p.right_x,p.right_y].iter().all(|v|v.unsigned_abs()<6000)
+                });
                 self.controls.camera_cut = previous_view != (self.controls.camera.is_some(), self.controls.idle_view);
                 if self.completed_frames % 120 == 0 && std::env::var_os("SKATE2_TRACE_STUDIO_CAMERA").is_some() {
                     eprintln!("Studio camera local={local_play} walking={walking} requested={requested} idle={} override={} buttons={:x}",
@@ -3987,7 +3992,6 @@ impl<T, C> SelectedLiveSession<T, C> {
                         w.update_fragments(owner,&mut fragments,self.passive_bail);
                     }
                 }
-                self.controls.observe(prefs.on(G::Persistent) && self.online.game.is_none() && self.party_play.game.is_none(),bail.is_some(),&fragments.pose);
                 self.separation=fragments;
                 if let Some(c)=impact.as_ref(){ self.blood.observe_bail(c.p.centre_of_mass,bail.is_some()); }
                 if let Some(c)=bail {
@@ -5477,6 +5481,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             hom_visual: self.bail_visual(),
             fatal_bail: self.passive_bail,
             phone_buttons: self.controls.pressed,
+            phone_idle:self.controls.phone_idle,
             minimap: self.try_minimap_frame().map_err(|e| SelectedLiveError::failed(Stage::Visual,e))?,
             minimap_icons: &self.inner.assets.as_ref().expect("ready assets").map_catalog.minimap,
             scoring_hud_frames: self.inner.selected_tick.as_ref()

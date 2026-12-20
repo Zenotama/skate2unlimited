@@ -581,6 +581,7 @@ pub struct MusicSystem {
     custom_songs: HashMap<u32, PathBuf>,
     custom_player: Option<CustomSongPlayer>,
     movie_pause: bool,
+    phone_pause: bool,
 }
 
 impl Default for MusicSystem {
@@ -679,6 +680,7 @@ impl MusicSystem {
             custom_songs: HashMap::new(),
             custom_player: None,
             movie_pause: false,
+            phone_pause: false,
         }
     }
 
@@ -704,7 +706,7 @@ impl MusicSystem {
             self.stop_custom_song(core);
             return;
         }
-        let paused = !self.enable_music || !self.music_system_turned_on() || self.paused || self.movie_pause;
+        let paused = !self.enable_music || !self.music_system_turned_on() || self.paused || self.movie_pause || self.phone_pause;
         if let Some(player) = self.custom_player.as_mut() {
             player.set_paused(core, paused);
         }
@@ -2948,11 +2950,18 @@ impl MusicSystem {
         }
     }
 
+    pub fn pause_for_phone(&mut self, pause:bool,core:&mut AudioCore,master:PluginRef) {
+        if self.phone_pause!=pause {
+            self.phone_pause=pause;
+            self.pause_for_movie(self.movie_pause,core,master);
+        }
+    }
+
     /// `PauseForMovie` 0x824f0a18's and `ResumeAfterMovie` 0x824f0a98's `PATH_pause`.
     pub fn pause_for_movie(&mut self, pause: bool, core: &mut AudioCore, master: PluginRef) {
         self.movie_pause = pause;
         if self.active_stream_track != 0 {
-            let pause = pause || !self.enable_music;
+            let pause = pause || self.phone_pause || !self.enable_music;
             let mut snd = SndIo { core, dry_submix: self.path.dry_submix.unwrap_or(master) };
             self.path.pause(u32::MAX, pause, &mut snd);
         }

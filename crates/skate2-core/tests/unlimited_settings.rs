@@ -358,5 +358,70 @@ fn studio_radar_and_camera_defaults() {
     assert_eq!(prefs.label(Setting::AutoCenter), "On");
     assert_eq!(prefs.label(Setting::PhoneZoom), "Off");
     assert_eq!(prefs.label(Setting::IdleView), "Off");
-    assert!(!skate2_core::gore::Preferences::default().on(skate2_core::gore::Setting::Persistent));
+}
+
+#[test]
+fn custom_music_blocks_game_sources_and_restores_playlist() {
+    use skate2_core::ui::music_player::{self, AptState, Manager, ProfileMusicPlayer};
+    let root = std::env::temp_dir().join(format!("music-source-{}", std::process::id()));
+    if std::env::var_os("UNLIMITED_MUSIC_TEST_CHILD").is_none() {
+        std::fs::create_dir(&root).unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "custom_music_blocks_game_sources_and_restores_playlist",
+            ])
+            .env("UNLIMITED_MUSIC_TEST_CHILD", "1")
+            .env("SKATE2_SAVE_ROOT", &root)
+            .current_dir(&root)
+            .status()
+            .unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+        assert!(status.success());
+        return;
+    }
+    assert_eq!(
+        std::env::current_dir().unwrap(),
+        std::path::PathBuf::from(std::env::var_os("SKATE2_SAVE_ROOT").unwrap())
+    );
+    let mut player = music_player::Controller::default();
+    let mut manager = Manager::new(ProfileMusicPlayer::reset(&[12, 25]), vec![12, 25]);
+    let mut settings = ProfileSettings::default();
+    player.open_sources(&mut manager, &settings);
+    player.loaded(&mut manager);
+    player.acknowledge_intro();
+    let down = PauseMenuInput {
+        down: true,
+        ..Default::default()
+    };
+    let select = PauseMenuInput {
+        select: true,
+        ..Default::default()
+    };
+    let back = PauseMenuInput {
+        cancel: true,
+        ..Default::default()
+    };
+    let mut press = |p: &mut music_player::Controller, input| {
+        assert!(!p.update(input, &mut manager, &mut settings).unwrap());
+    };
+    assert_eq!(player.snapshot().source, Some(0));
+    press(&mut player, select);
+    assert_eq!(player.snapshot().state, AptState::Ambient);
+    player.return_to_sources();
+    press(&mut player, down);
+    press(&mut player, select);
+    assert_eq!(player.snapshot().state, AptState::Player);
+    player.return_to_sources();
+    for input in [down, select, select, back, down, select] {
+        press(&mut player, input);
+    }
+    assert!(skate2_core::phone_music::custom());
+    assert_eq!(player.snapshot().source, Some(0));
+    for input in [down, down, select, select] {
+        press(&mut player, input);
+    }
+    assert!(!skate2_core::phone_music::custom());
+    assert_eq!(player.snapshot().source, Some(1));
+    assert_eq!(player.snapshot().state, AptState::Player);
 }

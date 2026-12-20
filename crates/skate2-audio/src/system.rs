@@ -1147,6 +1147,9 @@ impl AudioSystem {
 
     /// `PauseForMovie` 0x824f0a18: the music stream paused (`XMPOverrideBackgroundMusic` has no
     /// user music to override) and `mbPausedForMovie` (NIS input 1).
+    pub fn pause_for_phone(&mut self,pause:bool){
+        self.music.pause_for_phone(pause,&mut self.core,self.master_sub_mix);
+    }
     pub fn pause_for_movie(&mut self) {
         self.music.pause_for_movie(true, &mut self.core, self.master_sub_mix);
         self.paused_for_movie = true;

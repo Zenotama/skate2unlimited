@@ -336,7 +336,7 @@ pub fn skate3_locations() -> Vec<MapLocation> {
             key: spot.key,
             localization_key: format!("#{}", spot.title),
             category,
-            world_position: [0.0; 2],
+            world_position: [spot.transform[12],spot.transform[14]],
             image: crate::skate3::LOCATION_IMAGE.to_owned(),
             icon: String::new(),
         }));
@@ -344,10 +344,10 @@ pub fn skate3_locations() -> Vec<MapLocation> {
     locations
 }
 
-pub(crate) fn skate1_locations() -> impl Iterator<Item = MapLocation> {
+pub fn skate1_locations() -> impl Iterator<Item = MapLocation> {
     crate::skate1_city::destinations().iter().map(|spot| MapLocation {
         key: spot.key, localization_key: spot.label.clone(), category: MapCategory::Skate1,
-        world_position: [0.0; 2], image: spot.image.clone(), icon: String::new(),
+        world_position: [spot.transform[12],spot.transform[14]], image: spot.image.clone(), icon: String::new(),
     })
 }
 

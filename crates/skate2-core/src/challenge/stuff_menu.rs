@@ -1232,6 +1232,9 @@ fn hom_path_view(world: &World, list_id: i32) -> HomPathView {
 /// What the screen shows.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChallengeMapView {
+    /// Studio uses the actual submenu or locator, independent of translated captions.
+    pub preview_world: Option<String>,
+    pub preview_key: Option<u64>,
     /// The Stuff panel's title: the constructor's `ID_CHALLENGE_MAP_STUFF`, then
     /// `GetStuffTitleText` (screen state 80) after each level change.
     pub title: MenuText,
@@ -1609,7 +1612,31 @@ impl ChallengeMap {
 
     #[must_use]
     pub fn view(&self, world: &World) -> ChallengeMapView {
+        let level = self.menu.level();
+        let category = if StuffMenu::num_sub_categories(level) == 0 {
+            level
+        } else {
+            self.menu.mapping.get(self.selected).copied().unwrap_or(level)
+        };
+        let preview_key = match self.info {
+            Some(Info::ImportedLocation(k) | Info::Skate3Location(k) | Info::Location(k)) => Some(k),
+            _ if category == level => self.menu.items(level).get(self.selected).map(|item|item.key),
+            _ => None,
+        };
+        let preview_world = match category {
+            cat::SKATE1_DOWNLOADS | cat::SKATE1 | cat::SKATE1_SPOTS => Some(crate::skate1_city::WORLD.to_owned()),
+            cat::SKATE2_DOWNLOADS | cat::LOCATIONS | cat::LANDMARKS | cat::PLAZAS | cat::SKATEPARKS | cat::SPAWN_POINTS => Some("BAM".into()),
+            cat::DLC_SPAWN_POINTS => preview_key.and_then(|key| crate::ui::freeskate_option::location_world(&world.db,key))
+                .map(|w|crate::challenge::sponsors::world_file_name(&w).into_owned()),
+            n if n==cat::SKATE3_DOWNLOADS || SKATE3_DISTRICTS.contains(&n) => crate::skate3::linked().and_then(|data| {
+                preview_key.and_then(|key|data.spot(key).map(|(d,_)|d))
+                    .or_else(||data.districts.get(SKATE3_DISTRICTS.iter().position(|&v|v==n).unwrap_or(0)))
+                    .map(|d|d.spec.world.to_owned())
+            }),
+            _ => None,
+        };
         ChallengeMapView {
+            preview_world, preview_key,
             title: self
                 .title
                 .clone()

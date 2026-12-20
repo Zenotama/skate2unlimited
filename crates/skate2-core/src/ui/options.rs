@@ -408,6 +408,7 @@ fn theme_rows(prefs: crate::hud_theme::Preferences, in_game: bool) -> &'static [
                 rows.extend([Theme::Anchor, Theme::Opacity, Theme::Backdrop, Theme::Palette,
                     Theme::Type, Theme::Case, Theme::Symbols, Theme::MapIcons, Theme::MinimapStyle].map(Row::Theme));
                 if mask & 4 != 0 { rows.push(Row::Theme(Theme::CompassStyle)); }
+                rows.extend([Theme::TrickPosition, Theme::GoalPosition, Theme::PulsePosition, Theme::BailScorePosition, Theme::RadarPosition, Theme::PhonePosition, Theme::BarPosition, Theme::HelperPosition, Theme::EventsPosition, Theme::ClockPosition].map(Row::Theme));
                 if mask & 8 != 0 { rows.push(Row::Theme(Theme::Location)); }
             }
             rows.extend([Theme::Sidekick, Theme::ClockFormat, Theme::SongOrder,
@@ -573,7 +574,7 @@ impl Snapshot {
                   Row::Graphics(super::graphics::Control::Capture)]
             }
             Page::Gore => {
-                static ROWS:std::sync::LazyLock<[Row;16]>=std::sync::LazyLock::new(||crate::gore::ALL.map(Row::Gore));
+                static ROWS:std::sync::LazyLock<[Row;crate::gore::ALL.len()]>=std::sync::LazyLock::new(||crate::gore::ALL.map(Row::Gore));
                 &*ROWS
             }
             Page::Unlimited => {

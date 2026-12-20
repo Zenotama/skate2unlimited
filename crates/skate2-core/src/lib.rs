@@ -33,6 +33,7 @@ pub mod gore;
 #[path = "session/studio_controls.rs"]
 mod studio_controls;
 pub mod hud_theme;
+pub mod phone_music;
 pub mod skate1_city;
 pub mod skate_lighting;
 pub mod gap_to_meat;

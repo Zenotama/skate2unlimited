@@ -107,7 +107,12 @@ impl ProfileAudio {
                 return Ok(OptionsOutcome::Shown);
             }
             let manager = self.manager.as_mut().ok_or_else(|| error("music player catalogue absent"))?;
+            let was_source=self.menu.snapshot().source.is_some();
             if has_focus && self.menu.update(input, manager, &mut self.settings).map_err(error)? {
+                if !was_source && input.cancel {
+                    self.menu.return_to_sources();
+                    return Ok(OptionsOutcome::Shown);
+                }
                 // PopState: Options' OnEnter reopens its screen.
                 self.menu.close();
                 let video = options.snapshot().video;
@@ -128,7 +133,7 @@ impl ProfileAudio {
                 // Without an audio device the music system never named its songs.
                 if let Some(manager) = self.manager.as_mut() {
                     options.suspend();
-                    self.menu.open(manager, &self.settings);
+                    self.menu.open_sources(manager, &self.settings);
                 }
                 Ok(OptionsOutcome::Shown)
             }
@@ -316,6 +321,16 @@ impl<T, C> SelectedLiveSession<T, C> {
     }
     /// The `MusicSystem` calls the front end made since the last call.
     pub fn take_music_requests(&mut self) -> Vec<MusicRequest> {
+        if !crate::phone_music::custom() {
+            let command=crate::phone_music::take_request();
+            if matches!(command,4|8) && let Some(m)=self.audio.manager.as_mut(){
+                let len=m.current_playlist().len() as i32;
+                if len>0 {
+                    let i=(m.profile.current_song_index+if command==4{-1}else{1}).rem_euclid(len);
+                    m.play_playlist(m.profile.current_playlist,i);
+                }
+            }
+        }
         self.audio.manager.as_mut().map_or_else(Vec::new, Manager::take_requests)
     }
     /// The current playlist's songs and `mCurrentSongIndex`.

@@ -27,6 +27,17 @@ pub enum Setting {
     IdleView,
     IdleDelay,
     PhoneZoom,
+    TrickPosition,
+    GoalPosition,
+    PulsePosition,
+    BailScorePosition,
+    RadarPosition,
+    PhonePosition,
+    BarPosition,
+    HelperPosition,
+    EventsPosition,
+    ClockPosition,
+    WindowsMusic,
 }
 
 impl Setting {
@@ -47,6 +58,17 @@ impl Setting {
             Self::IdleView => "Idle Camera",
             Self::IdleDelay => "Idle Delay",
             Self::PhoneZoom => "Sidekick Zoom",
+            Self::TrickPosition => "Trick HUD Position",
+            Self::GoalPosition => "Challenge HUD Position",
+            Self::PulsePosition => "HoM Monitor Position",
+            Self::BailScorePosition => "HoM Score Position",
+            Self::RadarPosition => "Navigation Position",
+            Self::PhonePosition => "Phone Menu Position",
+            Self::BarPosition => "Session Bar Position",
+            Self::HelperPosition => "Revert Helper Position",
+            Self::EventsPosition => "Event Log Position",
+            Self::ClockPosition => "Clock Position",
+            Self::WindowsMusic => "Custom Music",
             Self::MapIcons => "Map Icons",
             Self::Symbols => "Button Icons",
             Self::Type => "Menu Font",
@@ -71,6 +93,11 @@ impl Setting {
             Self::IdleView => &[("off","Off"),("head","First person"),("scenic","Scenic")],
             Self::IdleDelay => &[("30","30 seconds"),("60","1 minute"),("120","2 minutes"),("10","10 seconds")],
             Self::PhoneZoom => &[("off","Off"),("on","On")],
+            Self::TrickPosition | Self::GoalPosition | Self::PulsePosition | Self::BailScorePosition | Self::RadarPosition | Self::PhonePosition | Self::BarPosition | Self::HelperPosition | Self::EventsPosition | Self::ClockPosition =>
+                &[("auto","Default"),("tl","Top left"),("tc","Top middle"),("tr","Top right"),
+                  ("ml","Middle left"),("mc","Center"),("mr","Middle right"),
+                  ("bl","Bottom left"),("bc","Bottom middle"),("br","Bottom right")],
+            Self::WindowsMusic => &[("off","Off"),("on","On")],
             Self::CompassStyle => &[("standard","Standard"),("thin","Thin")],
             Self::ClockFormat => &[("24","24-hour"),("12","12-hour AM/PM")],
             Self::Sidekick => &[("original","Original"),("studio","Studio")],
@@ -106,6 +133,17 @@ impl Setting {
             Self::IdleView => "skate2-menu-idle.txt",
             Self::IdleDelay => "skate2-menu-delay.txt",
             Self::PhoneZoom => "skate2-menu-zoom.txt",
+            Self::TrickPosition => "skate2-hud-trick-position.txt",
+            Self::GoalPosition => "skate2-hud-goal-position.txt",
+            Self::PulsePosition => "skate2-hud-pulse-position.txt",
+            Self::BailScorePosition => "skate2-hud-bailscore-position.txt",
+            Self::RadarPosition => "skate2-hud-radar-position.txt",
+            Self::PhonePosition => "skate2-hud-phone-position.txt",
+            Self::BarPosition => "skate2-hud-bar-position.txt",
+            Self::HelperPosition => "skate2-hud-helper-position.txt",
+            Self::EventsPosition => "skate2-hud-events-position.txt",
+            Self::ClockPosition => "skate2-hud-clock-position.txt",
+            Self::WindowsMusic => "skate2-windows-music.txt",
             Self::Symbols => "skate2-menu-symbols.txt",
             Self::Type => "skate2-menu-type.txt",
             Self::Palette => "skate2-menu-palette.txt",
@@ -118,9 +156,12 @@ impl Setting {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Preferences([usize; 24]);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Preferences([usize; 35]);
 
+impl Default for Preferences {
+    fn default()->Self{Self([0;35])}
+}
 impl Preferences {
     pub fn index(self,s:Setting)->usize{self.0[s as usize]}
     pub fn clock_hour(self, hour: u16) -> (u16, Option<&'static str>) {
@@ -163,7 +204,8 @@ fn preferences() -> &'static RwLock<Preferences> {
     CURRENT.get_or_init(|| {
         let root = save_root();
         let settings = [Setting::ScreenEdges, Setting::RevertPop, Setting::Studio, Setting::Menus, Setting::Backdrop, Setting::Palette, Setting::Type, Setting::Symbols, Setting::Anchor, Setting::Opacity, Setting::Scale, Setting::MapIcons, Setting::MinimapStyle, Setting::SongOrder, Setting::Sidekick, Setting::ClockFormat, Setting::CompassStyle,
-            Setting::Location, Setting::Case, Setting::AutoCenter, Setting::LookOnly, Setting::IdleView, Setting::IdleDelay, Setting::PhoneZoom];
+            Setting::Location, Setting::Case, Setting::AutoCenter, Setting::LookOnly, Setting::IdleView, Setting::IdleDelay, Setting::PhoneZoom,
+            Setting::TrickPosition, Setting::GoalPosition, Setting::PulsePosition, Setting::BailScorePosition, Setting::RadarPosition, Setting::PhonePosition, Setting::BarPosition, Setting::HelperPosition, Setting::EventsPosition, Setting::ClockPosition, Setting::WindowsMusic];
         RwLock::new(Preferences(settings.map(|setting| {
             std::fs::read_to_string(root.join(setting.file())).ok()
                 .and_then(|saved| {

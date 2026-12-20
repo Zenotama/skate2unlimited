@@ -7,51 +7,27 @@ use crate::{
 
 #[derive(Default, Clone, Copy)]
 pub(crate) struct Filter {
-    pub cuts: [u8; 4],
+    pub music: bool,
     pub walking: bool,
     pub look_only: bool,
 }
 impl Filter {
     pub(crate) fn apply(self, p: &mut XboxPadSample) {
-        if self.cuts[0] != 0 {
-            p.left_trigger = 0;
-        }
-        if self.cuts[1] != 0 {
-            p.right_trigger = 0;
-        }
-        if self.walking {
-            if self.look_only {
-                p.right_x = 0;
-                p.right_y = 0;
-            }
-            if self.cuts[2] != 0 || self.cuts[3] != 0 {
-                p.left_x /= 2;
-                p.left_y /= 2;
-                p.buttons &= !0x4000;
-                if self.cuts[2] != 0 && self.cuts[3] != 0 {
-                    p.left_x = 0;
-                    p.left_y = 0;
-                }
-            }
-        } else {
-            if self.cuts[2] != 0 {
-                p.buttons &= !0x4000;
-            }
-            if self.cuts[3] != 0 {
-                p.buttons &= !0x1000;
-            }
+        crate::phone_music::filter(&mut p.buttons,self.music);
+        if self.walking && self.look_only {
+            p.right_x = 0;
+            p.right_y = 0;
         }
     }
 }
 
 #[derive(Default)]
 pub(crate) struct Controls {
-    pub cuts: [u8; 4],
-    pending: [u8; 4],
     pub camera: Option<NisCamera>,
     pub camera_cut: bool,
     pub idle_view: bool,
     pub pressed: u16,
+    pub phone_idle:bool,
     idle: u32,
     anchor: Option<[f32; 3]>,
     orbit: Option<(f32, f32)>,
@@ -67,24 +43,6 @@ impl Controls {
     }
     pub fn idle_ticks(&self) -> u32 {
         self.idle
-    }
-    pub fn respawn(&mut self) {
-        self.cuts = std::mem::take(&mut self.pending);
-        self.cancel_view();
-    }
-    pub fn observe(&mut self, enabled: bool, bailing: bool, pose: &[[[f32; 4]; 3]; 6]) {
-        if !enabled {
-            self.cuts = [0; 4];
-            self.pending = [0; 4];
-            return;
-        }
-        if bailing {
-            for (i, p) in pose[..4].iter().enumerate() {
-                if self.cuts[i] == 0 && p[0][3] > 0. {
-                    self.pending[i] = p[0][3] as u8;
-                }
-            }
-        }
     }
     pub fn camera_tick(
         &mut self,
@@ -197,23 +155,7 @@ fn view(p: [f32; 3], yaw: f32, pitch: f32, distance: f32, fov: f32) -> NisCamera
 mod tests {
     use super::*;
     #[test]
-    fn loss_survives_one_respawn_and_disabling_clears_it() {
-        let mut c = Controls::default();
-        let mut poses = [[[0.; 4]; 3]; 6];
-        poses[2][0][3] = 18.125;
-        c.observe(true, true, &poses);
-        assert_eq!(c.cuts, [0; 4]);
-        c.respawn();
-        assert_eq!(c.cuts, [0, 0, 18, 0]);
-        c.respawn();
-        assert_eq!(c.cuts, [0; 4]);
-        c.observe(true, true, &poses);
-        c.observe(false, false, &poses);
-        c.respawn();
-        assert_eq!(c.cuts, [0; 4]);
-    }
-    #[test]
-    fn independent_sides_and_board_flick() {
+    fn camera_filter_preserves_board_flick() {
         let mut p = XboxPadSample {
             buttons: 0x5000,
             left_trigger: 255,
@@ -224,14 +166,13 @@ mod tests {
             right_y: 234,
         };
         let mut f = Filter {
-            cuts: [3, 0, 0, 20],
-            walking: false,
+            music: false, walking: false,
             look_only: true,
         };
         f.apply(&mut p);
         assert_eq!(
             (p.buttons, p.left_trigger, p.right_trigger, p.right_x),
-            (0x4000, 0, 255, 16000)
+            (0x5000, 255, 255, 16000)
         );
         f.walking = true;
         f.apply(&mut p);

@@ -26,12 +26,11 @@ pub enum Setting {
     Overlay,
     Score,
     Recovery,
-    Persistent,
 }
 use Setting::*;
-pub const ALL: [Setting; 16] = [
+pub const ALL: [Setting; 15] = [
     Master, Blood, Breaks, Dismember, Split, Head, Eyes, Tissue, Shoes, Hats, Glasses, Passive,
-    Overlay, Score, Recovery, Persistent,
+    Overlay, Score, Recovery,
 ];
 impl Setting {
     pub const fn title(self) -> &'static str {
@@ -51,7 +50,6 @@ impl Setting {
             Overlay => "Hall of Meat FX",
             Score => "Hall of Meat Scoring",
             Recovery => "Auto-Respawn",
-            Persistent => "Persistent Limb Loss",
         }
     }
     fn bit(self) -> u32 {
@@ -70,7 +68,7 @@ impl Preferences {
         s == Master
             || self.0 & Master.bit() != 0
                 && match s {
-                    Split | Persistent => self.0 & Dismember.bit() != 0,
+                    Split => self.0 & Dismember.bit() != 0,
                     Eyes => self.0 & Head.bit() != 0,
                     _ => true,
                 }

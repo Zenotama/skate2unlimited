@@ -41,6 +41,14 @@ impl<T,C> SelectedLiveSession<T,C> {
                 .map(|text|String::from_utf8(text.bytes().to_vec()).map_err(|e|e.to_string())).transpose()?
                 .filter(|text|!text.is_empty())
         };
+        // Use the closest named travel point between sparse district triggers.
+        let district_name = if crate::hud_theme::current().menus() {
+            let distance=|p:[f32;2]| (position[0]-p[0]).hypot(position[1]-p[1]);
+            self.inner.assets.as_ref().and_then(|assets| assets.map_catalog.locations.iter()
+                .filter(|loc| !loc.localization_key.is_empty() && loc.world_position != [0.;2])
+                .min_by(|a,b|distance(a.world_position).total_cmp(&distance(b.world_position)))
+                .map(|loc|loc.localization_key.clone())).or(district_name)
+        } else { district_name };
         // KeyIsNoSkateZoneKey82cea848 compares FULL64-bit keys (cmpld).
         let no_skate_zone_key = ["HighAlert_Area","NoSkateZone_Area"].iter()
             .any(|name|skate2_formats::attrib::string_hash64(name)==security_key);

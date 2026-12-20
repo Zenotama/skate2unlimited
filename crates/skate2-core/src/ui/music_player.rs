@@ -339,6 +339,9 @@ pub const EDIT_LIST_SIZE: usize = 11;
 /// last wrote.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Snapshot {
+    /// Unlimited music source selector and its Custom detail page.
+    pub source: Option<usize>,
+    pub custom_page: bool,
     pub visible: bool,
     pub state: AptState,
     pub selected: usize,
@@ -463,6 +466,13 @@ impl Controller {
     }
     /// The screen linked: `Game.OnScreenLoaded` runs `OnLoaded` 0x8266a968, whose
     /// `UpdateMusicMode(1)` moves an Off profile to the world's music.
+    pub fn return_to_sources(&mut self) {
+        self.view.source=Some(usize::from(self.screen==Screen::On));
+    }
+    pub fn open_sources(&mut self, manager:&mut Manager,settings:&ProfileSettings) {
+        self.open(manager,settings);
+        self.view.source=Some(if crate::phone_music::custom(){2}else{usize::from(self.screen==Screen::On)});
+    }
     pub fn loaded(&mut self, manager: &mut Manager) {
         if std::mem::take(&mut self.world_on_load) {
             self.update_music_mode(manager, profile_music_mode::WORLD);
@@ -480,6 +490,37 @@ impl Controller {
         manager: &mut Manager,
         settings: &mut ProfileSettings,
     ) -> Result<bool, RandomError> {
+        if self.ready && self.visible() && !self.edit {
+            if let Some(mut source)=self.view.source {
+                if input.cancel {
+                    if self.view.custom_page { self.view.custom_page=false; return Ok(false); }
+                    return Ok(true);
+                }
+                if self.view.custom_page {
+                    if input.select || input.left || input.right {
+                        if let Err(err)=crate::hud_theme::adjust(crate::hud_theme::Setting::WindowsMusic,true) {
+                            eprintln!("Custom music preference: {err}");
+                        }
+                        crate::phone_music::reset_playback();
+                        if !crate::phone_music::custom() {
+                            self.view.custom_page=false;
+                            self.view.source=Some(usize::from(self.screen==Screen::On));
+                        }
+                    }
+                } else if input.select {
+                    if source==2 {self.view.custom_page=true;}
+                    else if !crate::phone_music::custom(){
+                        self.view.source=None;
+                        crate::phone_music::reset_playback();
+                        return self.receive_input(PauseMenuInput{left_shift:source==0,right_shift:source==1,..Default::default()},manager,settings);
+                    }
+                } else if input.left || input.right || input.up || input.down {
+                    source=(source+if input.left||input.up{2}else{1})%3;
+                    self.view.source=Some(source);
+                }
+                return Ok(false);
+            }
+        }
         let result = self.receive_input(input, manager, settings);
         self.view.selected_custom =
             self.view.state == AptState::Edit && custom_songs::is_custom(manager.song_id_from_index(self.current_index));
