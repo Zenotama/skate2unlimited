@@ -1,4 +1,5 @@
-use skate2_core::ui::{options::*, pause_menu::PauseMenuInput};
+use skate2_core::ui::{graphics::Group, options::*, pause_menu::PauseMenuInput};
+
 #[test]
 fn unlimited_pages_return_to_their_parent() {
     for in_game in [false, true] {
@@ -13,27 +14,33 @@ fn unlimited_pages_return_to_their_parent() {
                 };
                 assert_eq!(s.rows().last(), Some(&Row::UnlimitedSettings));
                 assert_eq!(s.rows().contains(&Row::PhysicsSettings), skate3_linked);
-                assert!(!s.rows().contains(&Row::CityMapSettings));
-                assert!(!s.rows().contains(&Row::ThemeSettings));
+                for nested in [
+                    Row::ThemeSettings,
+                    Row::CityMapSettings,
+                    Row::WeatherSettings,
+                    Row::HdrCalibration,
+                ] {
+                    assert!(!s.rows().contains(&nested));
+                }
+                s.page = Page::Video;
                 assert!(!s.rows().contains(&Row::WeatherSettings));
                 s.page = Page::Unlimited;
                 assert_eq!(s.title(), "Unlimited Settings");
+                assert!(s.rows().contains(&Row::ThemeSettings));
+                assert_eq!(s.rows().first(), Some(&Row::DayCycle));
                 assert_eq!(s.rows().contains(&Row::CityMapSettings), city_map_installed);
-                assert!(s.rows().contains(&Row::WeatherSettings));
+                assert_eq!(s.rows().contains(&Row::GraphicsSettings), s.clock.dynamic());
+                assert_eq!(s.rows().contains(&Row::WeatherSettings), s.clock.dynamic());
+                assert!(s.rows().contains(&Row::HdrCalibration));
+                assert!(s.rows().contains(&Row::GraphicsGroup(Group::Improvements)));
+                assert!(s.rows().contains(&Row::TravelStyle));
                 assert_eq!(s.rows().last(), Some(&Row::GoreSettings));
-                assert_eq!(s.rows().first(), Some(&Row::ThemeSettings));
-                s.page = Page::Video;
-                assert!(!s.rows().contains(&Row::WeatherSettings));
             }
         }
         let mut p = ProfileSettings::default();
         let mut c = Controller::default();
         c.open(in_game, VideoScreen::Game, &p);
         c.acknowledge_intro();
-        let up = PauseMenuInput {
-            up: true,
-            ..Default::default()
-        };
         let select = PauseMenuInput {
             select: true,
             ..Default::default()
@@ -42,26 +49,41 @@ fn unlimited_pages_return_to_their_parent() {
             cancel: true,
             ..Default::default()
         };
-        c.update(up, &mut p);
-        c.update(select, &mut p);
-        assert_eq!(c.snapshot().page, Page::Unlimited);
-        c.update(up, &mut p);
-        c.update(up, &mut p);
-        c.update(select, &mut p);
-        assert_eq!(c.snapshot().page, Page::Weather);
-        c.update(up, &mut p);
-        c.update(select, &mut p);
-        assert_eq!(c.snapshot().page, Page::Hdr);
-        assert_eq!(c.snapshot().title(), "HDR Calibration");
-        assert_eq!(c.snapshot().rows().len(), 5);
-        c.update(back, &mut p);
-        assert_eq!(c.snapshot().page, Page::Weather);
-        assert_eq!(
-            c.snapshot().rows()[c.snapshot().selected],
-            Row::HdrCalibration
-        );
-        c.update(back, &mut p);
-        assert_eq!(c.snapshot().page, Page::Unlimited);
+        for (row, page) in [
+            (Row::UnlimitedSettings, Page::Unlimited),
+            (Row::HdrCalibration, Page::Hdr),
+            (
+                Row::GraphicsGroup(Group::Improvements),
+                Page::GraphicsGroup(Group::Improvements),
+            ),
+            (Row::GoreSettings, Page::Gore),
+        ] {
+            let s = c.snapshot();
+            assert!(s.rows().contains(&row));
+            for _ in 0..s.rows().len() {
+                if c.snapshot().rows()[c.snapshot().selected] == row {
+                    break;
+                }
+                c.update(
+                    PauseMenuInput {
+                        down: true,
+                        ..Default::default()
+                    },
+                    &mut p,
+                );
+            }
+            c.update(select, &mut p);
+            assert_eq!(c.snapshot().page, page);
+            if page == Page::Hdr {
+                assert_eq!(c.snapshot().title(), "HDR Settings");
+                assert_eq!(c.snapshot().rows().len(), 8);
+            }
+            if page != Page::Unlimited {
+                c.update(back, &mut p);
+                assert_eq!(c.snapshot().page, Page::Unlimited);
+                assert_eq!(c.snapshot().rows()[c.snapshot().selected], row);
+            }
+        }
         c.update(back, &mut p);
         assert_eq!(c.snapshot().page, Page::Options);
         assert_eq!(
@@ -69,4 +91,130 @@ fn unlimited_pages_return_to_their_parent() {
             Row::UnlimitedSettings
         );
     }
+}
+
+// Settings are process-wide and persisted. Give the controller its own empty
+// save directory even when the developer has a real save root configured.
+#[test]
+fn independent_graphics_switches() {
+    use skate2_core::ui::{
+        graphics::{self, Control, Profile},
+        hdr,
+    };
+    let root = std::env::temp_dir().join(format!("unlimited-ui-{}", std::process::id()));
+    if std::env::var_os("UNLIMITED_TEST_CHILD").is_none() {
+        std::fs::create_dir(&root).unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "independent_graphics_switches"])
+            .env("UNLIMITED_TEST_CHILD", "1")
+            .env("SKATE2_SAVE_ROOT", &root)
+            .current_dir(&root)
+            .status()
+            .unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+        assert!(status.success());
+        return;
+    }
+    assert_eq!(
+        std::env::current_dir().unwrap(),
+        std::path::PathBuf::from(std::env::var_os("SKATE2_SAVE_ROOT").unwrap())
+    );
+    let mut settings = ProfileSettings::default();
+    let mut c = Controller::default();
+    c.open(false, VideoScreen::Game, &settings);
+    c.acknowledge_intro();
+    let select = PauseMenuInput {
+        select: true,
+        ..Default::default()
+    };
+    let back = PauseMenuInput {
+        cancel: true,
+        ..Default::default()
+    };
+    let go = |c: &mut Controller, settings: &mut ProfileSettings, row| {
+        for _ in 0..c.snapshot().rows().len() {
+            let s = c.snapshot();
+            if s.rows()[s.selected] == row {
+                c.update(select, settings);
+                return;
+            }
+            c.update(
+                PauseMenuInput {
+                    down: true,
+                    ..Default::default()
+                },
+                settings,
+            );
+        }
+        panic!("Missing {row:?}");
+    };
+    go(&mut c, &mut settings, Row::UnlimitedSettings);
+    assert!(!c.snapshot().rows().contains(&Row::GraphicsSettings));
+    go(
+        &mut c,
+        &mut settings,
+        Row::GraphicsGroup(Group::Improvements),
+    );
+    assert!(
+        c.snapshot()
+            .disabled_reason(Row::Graphics(Control::Sun))
+            .is_some()
+    );
+    go(&mut c, &mut settings, Row::Improvements);
+    assert_eq!(
+        c.snapshot().disabled_reason(Row::Graphics(Control::Sun)),
+        None
+    );
+    c.update(back, &mut settings);
+    Profile::selected().bind();
+    assert_eq!(graphics::active().anisotropy(), 16);
+    assert!(!graphics::active().linear());
+    go(&mut c, &mut settings, Row::HdrCalibration);
+    go(&mut c, &mut settings, Row::Hdr(hdr::Control::Output));
+    assert!(!hdr::current().enabled);
+    assert!(
+        c.snapshot()
+            .disabled_reason(Row::Graphics(Control::Hud))
+            .is_some()
+    );
+    c.update(back, &mut settings);
+    go(&mut c, &mut settings, Row::DayCycle);
+    assert!(c.snapshot().clock.dynamic());
+    assert!(c.snapshot().disabled_reason(Row::PostFx).is_some());
+    go(&mut c, &mut settings, Row::GraphicsSettings);
+    assert_eq!(c.snapshot().rows()[0], Row::GraphicsPreset);
+    c.update(
+        PauseMenuInput {
+            right: true,
+            ..Default::default()
+        },
+        &mut settings,
+    );
+    assert!(c.snapshot().preview_preset.is_some());
+    c.update(select, &mut settings);
+    Profile::selected().bind();
+    assert_eq!(graphics::active().probe_size(), 0);
+    assert!(graphics::active().linear());
+    assert_eq!(graphics::active().anisotropy(), 16);
+    assert!(!hdr::current().enabled);
+    c.update(back, &mut settings);
+    go(&mut c, &mut settings, Row::WeatherSettings);
+    c.update(back, &mut settings);
+    assert_eq!(
+        c.snapshot().rows()[c.snapshot().selected],
+        Row::WeatherSettings
+    );
+    go(&mut c, &mut settings, Row::DayCycle);
+    assert!(!c.snapshot().rows().contains(&Row::WeatherSettings));
+    assert_eq!(c.snapshot().disabled_reason(Row::PostFx), None);
+    go(
+        &mut c,
+        &mut settings,
+        Row::GraphicsGroup(Group::Improvements),
+    );
+    go(&mut c, &mut settings, Row::Improvements);
+    Profile::selected().bind();
+    assert_eq!(graphics::active().anisotropy(), 1);
+    assert!(!graphics::active().linear());
+    assert!(graphics::current().linear());
 }

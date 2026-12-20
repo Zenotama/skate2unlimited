@@ -267,6 +267,20 @@ impl MapMenuController {
             return MapMenuAction::None;
         }
         self.state.selected = self.state.selected.min(rows.len() - 1);
+        // Move a page at a time in long lists. Never accept a destination
+        // on the same frame as a page jump, or change a confirmation.
+        if rows.len() > 6 && self.state.cursor.is_none() && self.state.info_location.is_none() && input.left != input.right {
+            let before = self.state.selected;
+            self.state.selected = if input.right {
+                (before + 6).min(rows.len() - 1)
+            } else {
+                before.saturating_sub(6)
+            };
+            if self.state.selected != before {
+                self.sounds.push(if input.right { "FE_SOUND_CORE_NAV_DOWN" } else { "FE_SOUND_CORE_NAV_UP" });
+            }
+            return MapMenuAction::None;
+        }
         for forward in [input.up.then_some(false), input.down.then_some(true)]
             .into_iter()
             .flatten()
@@ -369,6 +383,20 @@ mod tests {
         snapshot.category = MapCategory::Skate3Area0;
         let teleports: Vec<_> = snapshot.rows(&locations).iter().map(|row| row.location_key).collect();
         assert_eq!(teleports, [Some(2), Some(3)]);
+    }
+
+    #[test]
+    fn page_jumps_stop_at_the_ends_and_do_not_confirm() {
+        let locations: Vec<_> = (0..9).map(|key| location(key, MapCategory::Landmarks)).collect();
+        let mut menu = MapMenuController::default();
+        menu.open();
+        menu.state.category = MapCategory::Landmarks;
+        for (right, expected) in [(true, 6), (true, 8), (false, 2), (false, 0)] {
+            let input = PauseMenuInput { left: !right, right, select: true, ..Default::default() };
+            assert_eq!(menu.update(input, &locations), MapMenuAction::None);
+            assert_eq!(menu.state.selected, expected);
+            assert!(menu.state.info_location.is_none());
+        }
     }
 
     #[test]

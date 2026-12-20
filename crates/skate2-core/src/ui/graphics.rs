@@ -54,11 +54,12 @@ pub enum Group {
     Surfaces,
     Image,
     Output,
+    Improvements,
 }
 impl Group {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::World, Self::Atmosphere, Self::Shadows, Self::Reflections,
-        Self::Surfaces, Self::Image, Self::Output,
+        Self::Surfaces, Self::Image, Self::Output, Self::Improvements,
     ];
     pub const fn title(self) -> &'static str {
         match self {
@@ -68,17 +69,19 @@ impl Group {
             Self::Reflections => "Reflections",
             Self::Surfaces => "Textures & Materials",
             Self::Image => "Image Quality",
-            Self::Output => "HDR & Capture",
+            Self::Output => "HDR Settings",
+            Self::Improvements => "Graphics Improvements",
         }
     }
     pub const fn controls(self) -> &'static [Control] {
         match self {
-            Self::World => &[ViewDistance, BakedDetail],
+            Self::World => &[BakedDetail],
             Self::Atmosphere => &[Volumetrics, FogDensity, MistDetail, LampMist, Aerial, Shafts],
-            Self::Shadows => &[Distance, Sun, Street, Contacts, Occlusion],
+            Self::Shadows => &[Street, Contacts, Occlusion],
             Self::Reflections => &[ScreenReflections, LocalProbes, WetReflections],
-            Self::Surfaces => &[Filtering, Mips, Textures, Materials, LinearSkies],
-            Self::Image => &[TemporalAa, Sharpening, BloomQuality, Dither],
+            Self::Surfaces => &[Textures, Materials, LinearSkies],
+            Self::Image => &[TemporalAa, Sharpening, Dither],
+            Self::Improvements => &[ViewDistance, Distance, Sun, Filtering, Mips, BloomQuality],
             Self::Output => &[Composite, Hud, Capture],
         }
     }
@@ -116,8 +119,8 @@ impl Control {
             ViewDistance => "View Distance",
             FogDensity => "Fog Density",
             MistDetail => "Mist Detail",
-            LampMist => "Lamp Mist (Dynamic)",
-            BakedDetail => "Baked Detail (Dynamic)",
+            LampMist => "Lamp Mist",
+            BakedDetail => "Baked Detail",
         }
     }
     fn choices(self) -> &'static [&'static str] {
@@ -303,7 +306,7 @@ pub fn current() -> Settings {
 use std::sync::atomic::{AtomicU32, Ordering};
 static LIVE: AtomicU32 = AtomicU32::new(0);
 fn live_controls() -> impl Iterator<Item = Control> {
-    Group::ALL.into_iter().filter(|g| g.live()).flat_map(|g| g.controls().iter().copied())
+    std::iter::once(ViewDistance).chain(Group::ALL.into_iter().filter(|g| g.live()).flat_map(|g| g.controls().iter().copied()))
 }
 fn pack(settings: Settings) -> u32 {
     live_controls().enumerate().fold(1 << 31, |bits, (i, c)| {
@@ -330,44 +333,92 @@ fn vanilla() -> Settings {
 /// Immutable resource choices for one renderer generation. The menu may
 /// change on the simulation thread while a city upload is still in flight.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Profile {
-    Vanilla,
-    Remastered(Settings),
+pub struct Profile {
+    remastered: bool,
+    improvements: bool,
+    hdr: bool,
+    revision: u32,
+    settings: Settings,
+}
+static REVISION: AtomicU32 = AtomicU32::new(0);
+fn improvement_flag() -> &'static std::sync::atomic::AtomicBool {
+    static ENABLED: OnceLock<std::sync::atomic::AtomicBool> = OnceLock::new();
+    ENABLED.get_or_init(|| {
+        let value = std::fs::read_to_string(path().with_file_name("graphics-improvements.txt"))
+            .is_ok_and(|text| text.trim() == "on");
+        std::sync::atomic::AtomicBool::new(value)
+    })
+}
+pub fn improvements() -> bool {
+    improvement_flag().load(Ordering::Acquire)
+}
+pub fn toggle_improvements() -> io::Result<bool> {
+    let enabled = !improvements();
+    let file = path().with_file_name("graphics-improvements.txt");
+    std::fs::create_dir_all(file.parent().unwrap())?;
+    let temp = file.with_extension("tmp");
+    std::fs::write(&temp, if enabled { "on" } else { "off" })?;
+    std::fs::rename(temp, file)?;
+    improvement_flag().store(enabled, Ordering::Release);
+    Ok(enabled)
 }
 
 thread_local! {
-    static BOUND: std::cell::Cell<Option<Profile>> = const { std::cell::Cell::new(None) };
+    static BOUND: std::cell::Cell<Option<(Profile, u32, Settings)>> = const { std::cell::Cell::new(None) };
 }
 
 impl Profile {
     pub fn selected() -> Self {
-        if super::world_clock::current().dynamic() {
-            Self::Remastered(current())
-        } else {
-            Self::Vanilla
+        Self {
+            remastered: super::world_clock::current().dynamic(),
+            improvements: improvements(),
+            hdr: super::hdr::current().enabled,
+            revision: REVISION.load(Ordering::Acquire),
+            settings: current(),
         }
     }
-
+    pub fn needs_rebuild(self) -> bool {
+        self.remastered != super::world_clock::current().dynamic()
+            || self.improvements != improvements()
+            || self.hdr != super::hdr::current().enabled
+            || self.revision != REVISION.load(Ordering::Acquire)
+    }
     pub fn remastered(self) -> bool {
-        matches!(self, Self::Remastered(_))
+        self.remastered
     }
 
     /// Called at renderer creation, at a mode boundary and before each
     /// background upload. Worker jobs inherit their creator's resources.
     pub fn bind(self) {
-        BOUND.set(Some(self));
+        let bits = LIVE.load(Ordering::Relaxed);
+        BOUND.set(Some((self, bits, self.settings(bits))));
     }
 
     fn settings(self, live: u32) -> Settings {
-        match self {
-            Self::Vanilla => vanilla(),
-            Self::Remastered(saved) => apply_live(saved, live),
+        let source = apply_live(self.settings, live);
+        let stock = vanilla();
+        let mut result = if self.remastered { source } else { stock };
+        for (group, enabled) in [(Group::Improvements, self.improvements), (Group::Output, self.hdr)] {
+            let from = if enabled { source } else { stock };
+            for &control in group.controls() {
+                result.0[control as usize] = from.0[control as usize];
+            }
         }
+        result
     }
 }
 
 pub fn active() -> Settings {
-    BOUND.get().unwrap_or_else(Profile::selected).settings(LIVE.load(Ordering::Relaxed))
+    let bits = LIVE.load(Ordering::Relaxed);
+    let Some((profile, previous, settings)) = BOUND.get() else {
+        return Profile::selected().settings(bits);
+    };
+    if bits == previous {
+        return settings;
+    }
+    let settings = profile.settings(bits);
+    BOUND.set(Some((profile, bits, settings)));
+    settings
 }
 
 #[test]
@@ -375,11 +426,27 @@ fn switching_lighting_isolates_all_advanced_controls() {
     let max = Settings(ALL.map(|c| (c.choices().len() - 1) as u8));
     let live = pack(Settings::default());
     for saved in [max, Settings::default(), Settings([0; ALL.len()])] {
-        let remastered = Profile::Remastered(saved);
-        assert_eq!(remastered.settings(0), saved);
-        assert_eq!(Profile::Vanilla.settings(live), vanilla());
-        assert_eq!(remastered.settings(live), apply_live(saved, live));
-        assert_eq!(Profile::Vanilla.settings(pack(saved)), vanilla());
+        for remastered in [false, true] {
+            for improvements in [false, true] {
+                for hdr in [false, true] {
+                    let profile = Profile { remastered, improvements, hdr, revision:0, settings:saved };
+                    for bits in [0, live, pack(saved)] {
+                        let actual = profile.settings(bits);
+                        for group in Group::ALL {
+                            let on = match group {
+                                Group::Output => hdr,
+                                Group::Improvements => improvements,
+                                _ => remastered,
+                            };
+                            let expected = if on { apply_live(saved,bits) } else { vanilla() };
+                            for &control in group.controls() {
+                                assert_eq!(actual.label(control), expected.label(control));
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -393,20 +460,95 @@ fn vanilla_uses_original_visibility_and_disables_screen_effects() {
     assert_eq!(s.probe_size(), 0);
     assert_eq!(s.occlusion(), 0);
 }
-pub fn adjust(c: Control, right: bool, reset: bool) -> io::Result<Settings> {
-    let mut old = saved().write().unwrap();
-    let mut next = *old;
-    if reset {
-        next.reset_page(c);
-    } else {
-        next.step(c, right)
+/// Presets never change capture preferences or calibrated output.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Preset { Performance, Balanced, Quality }
+impl Preset {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Performance => "Performance",
+            Self::Balanced => "Balanced",
+            Self::Quality => "Quality",
+        }
     }
+    pub fn cycle(from: Option<Self>, forward: bool) -> Self {
+        use Preset::{Balanced, Performance, Quality};
+        match (from, forward) {
+            (Some(Performance), true) | (Some(Quality), false) => Balanced,
+            (Some(Balanced), true) | (Some(Performance) | None, false) => Quality,
+            _ => Performance,
+        }
+    }
+    fn apply(self, current: Settings) -> Settings {
+        let mut next = Settings::default();
+        // Prioritize frame time at full resolution. Keep linear color on all tiers.
+        for (control, low, mid, high) in [
+            (Street,0,0,1), (Occlusion,0,1,2), (Contacts,0,1,2),
+            (ScreenReflections,0,1,2), (LocalProbes,0,1,2), (WetReflections,0,1,2),
+            (Volumetrics,0,1,2), (Aerial,0,1,2), (Shafts,0,1,2),
+            (MistDetail,0,1,2), (LampMist,0,1,2),
+            (TemporalAa,0,1,2), (Sharpening,0,1,1),
+        ] {
+            next.0[control as usize] = match self {
+                Self::Performance => low, Self::Balanced => mid, Self::Quality => high,
+            };
+        }
+        for &item in Group::Output.controls().iter().chain(Group::Improvements.controls()) {
+            next.0[item as usize] = current.0[item as usize];
+        }
+        next
+    }
+}
+impl Settings {
+    pub fn preset(self) -> Option<Preset> {
+        [Preset::Performance, Preset::Balanced, Preset::Quality]
+            .into_iter().find(|p| p.apply(self) == self)
+    }
+}
+pub fn apply_preset(preset: Preset) -> io::Result<Settings> {
+    let result = update(|settings| preset.apply(settings))?;
+    REVISION.fetch_add(1, Ordering::Release);
+    Ok(result)
+}
+pub fn adjust(c: Control, right: bool, reset: bool) -> io::Result<Settings> {
+    let result = update(|mut next| {
+        if reset { next.reset_page(c); } else { next.step(c, right); }
+        next
+    })?;
+    if Group::Output.controls().contains(&c) {
+        REVISION.fetch_add(1, Ordering::Release);
+    }
+    Ok(result)
+}
+fn update(change: impl FnOnce(Settings) -> Settings) -> io::Result<Settings> {
+    let mut old = saved().write().unwrap();
+    let next = change(*old);
     let file = path();
     std::fs::create_dir_all(file.parent().unwrap())?;
-    std::fs::write(file, next.encode())?;
+    let temp = file.with_extension("tmp");
+    std::fs::write(&temp, next.encode())?;
+    std::fs::rename(temp, file)?;
     *old = next;
     LIVE.store(pack(next), Ordering::Relaxed);
     Ok(next)
+}
+
+#[test]
+fn quality_presets_keep_output_and_round_trip() {
+    let mut custom = Settings::default();
+    for &control in Group::Output.controls().iter().chain(Group::Improvements.controls()) { custom.step(control, true); }
+    for preset in [Preset::Performance, Preset::Balanced, Preset::Quality] {
+        let mut settings = preset.apply(custom);
+        assert_eq!(Settings::decode(&settings.encode()), Some(settings));
+        assert_eq!(settings.preset(), Some(preset));
+        for &control in Group::Output.controls().iter().chain(Group::Improvements.controls()) {
+            assert_eq!(custom.label(control), settings.label(control));
+        }
+        settings.step(Contacts, true);
+        assert_eq!(settings.preset(), None);
+    }
+    let fast = Preset::Performance.apply(custom);
+    assert_eq!((fast.probe_size(),fast.reflection_size(),fast.occlusion()), (0,[0,0],0));
 }
 
 #[test]

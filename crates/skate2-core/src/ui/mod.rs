@@ -32,6 +32,7 @@ pub mod options;
 pub mod gameplay;
 pub mod gameplay_modes;
 pub mod world_clock;
+pub mod travel_style;
 pub mod graphics;
 pub mod hdr;
 pub mod puddle_physics;

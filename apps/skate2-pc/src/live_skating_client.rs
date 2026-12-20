@@ -2496,11 +2496,11 @@ impl LiveSkatingClient {
                     let control = target.starts_with("control");
                     let delay = target == "control_delay";
                     use skate2_core::ui::graphics::{Control as GraphicsControl, Group};
-                    let graphics = matches!(target.as_str(), "graphics" | "graphics_hud" | "graphics_fog");
-                    let group = if target == "graphics_hud" { Group::Output } else { Group::Atmosphere };
-                    let graphics_control = if target == "graphics_hud" { GraphicsControl::Hud } else { GraphicsControl::FogDensity };
+                    let graphics = matches!(target.as_str(), "graphics" | "graphics_fog" | "improvements");
+                    let group = if target == "improvements" { Group::Improvements } else { Group::Atmosphere };
+                    let graphics_control = if target == "improvements" { GraphicsControl::ViewDistance } else { GraphicsControl::FogDensity };
                     let gore = target == "gore";
-                    let hdr = target == "hdr" || graphics || gore;
+                    let hdr = matches!(target.as_str(), "hdr" | "graphics_hud") || graphics || gore;
                     let wanted = if hdr {
                         Row::UnlimitedSettings
                     } else if physics {
@@ -2527,11 +2527,14 @@ impl LiveSkatingClient {
                             if tick % 60 == 0 { eprintln!("Gore Settings row {} of {}", options.selected+1, options.rows().len()); }
                             if tick >= 1260 { 0x0010 } else { 0 }
                         }
+                        Page::Unlimited if target == "improvements" => {
+                            if row == Some(Row::GraphicsGroup(group)) { 0x1000 } else { 0x0002 }
+                        }
                         Page::Unlimited if graphics && row == Some(Row::GraphicsSettings) => 0x1000,
                         Page::Unlimited if graphics => 0x0002,
                         Page::Graphics if graphics && target != "graphics" => {
                             if row == Some(Row::GraphicsGroup(group)) { 0x1000 }
-                            else if group == Group::Output { 0x0001 } else { 0x0002 }
+                            else { 0x0002 }
                         }
                         Page::GraphicsGroup(_) if graphics && row != Some(Row::Graphics(graphics_control)) => 0x0002,
                         Page::GraphicsGroup(_) if graphics && !self.options_page_adjusted => {
@@ -2544,12 +2547,9 @@ impl LiveSkatingClient {
                             if tick % 60 == 0 { eprintln!("Advanced Graphics: {:?}", options.graphics); }
                             if tick >= 1260 { 0x0010 } else { 0 }
                         }
-                        Page::Unlimited if hdr && row == Some(Row::GraphicsSettings) => 0x1000,
+                        Page::Unlimited if hdr && row == Some(Row::HdrCalibration) => 0x1000,
                         Page::Unlimited if hdr => 0x0002,
-                        Page::Graphics if hdr && row == Some(Row::GraphicsGroup(Group::Output)) => 0x1000,
-                        Page::Graphics if hdr => 0x0001,
-                        Page::GraphicsGroup(_) if hdr && row == Some(Row::HdrCalibration) => 0x1000,
-                        Page::GraphicsGroup(_) if hdr => 0x0001,
+                        Page::Hdr if target == "graphics_hud" && row != Some(Row::Graphics(GraphicsControl::Hud)) => 0x0002,
                         Page::Hdr if hdr && options.selected == 0 => 0x0002,
                         Page::Hdr if hdr && !self.options_page_adjusted => {
                             self.options_page_adjusted = true;

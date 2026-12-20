@@ -3,12 +3,7 @@
 use skate2_core::ui::hdr as calibration;
 
 fn settings() -> calibration::Settings {
-    if skate2_core::ui::world_clock::current().dynamic() {
-        calibration::current()
-    } else {
-        // Vanilla retains automatic display detection, with no custom grade.
-        calibration::Settings::default()
-    }
+    calibration::current()
 }
 use std::time::{Duration, Instant};
 use wgpu::util::DeviceExt;

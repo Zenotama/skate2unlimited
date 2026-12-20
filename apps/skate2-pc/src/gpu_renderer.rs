@@ -915,8 +915,8 @@ impl GpuRenderer {
     /// Rebind the entire quality profile before the client builds any
     /// objects for this frame. Retain the window, device and simulation.
     pub(crate) fn follow_lighting(&mut self) {
-        use skate2_core::ui::{graphics, world_clock};
-        if self.profile.remastered() == world_clock::current().dynamic() {
+        use skate2_core::ui::graphics;
+        if !self.profile.needs_rebuild() {
             return;
         }
         self.submit_uploads();

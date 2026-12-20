@@ -2467,7 +2467,9 @@ impl<T, C> SelectedLiveSession<T, C> {
             // or another world's location, such as the training facility's, which the port does not
             // load): the travel ends where the skater is, which the focus holds.
             let destination = [transform[12], transform[13], transform[14]];
-            if !terrain.landable(destination).map_err(|e| SelectedLiveError::failed(Stage::TerrainResident, e))? {
+            if !transform.iter().all(|value| value.is_finite())
+                || !terrain.landable(destination).map_err(|e| SelectedLiveError::failed(Stage::TerrainResident, e))?
+            {
                 let here = terrain.focus_position()
                     .ok_or_else(|| SelectedLiveError::failed(Stage::TerrainResident, "travel destination outside the stream and no focus held"))?;
                 eprintln!("travel: the simulation stream holds nothing at {destination:?}; the travel ends at {here:?}");

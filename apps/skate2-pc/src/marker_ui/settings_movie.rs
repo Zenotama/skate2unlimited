@@ -225,7 +225,7 @@ impl SettingsMovie {
         // visible APT selector clips. A new window needs a fresh highlight.
         let window = |s: &Snapshot| {
             let count = s.rows().len();
-            if matches!(s.page, Page::GraphicsGroup(_) | Page::Gore | Page::Display) {
+            if matches!(s.page, Page::Unlimited | Page::Hdr | Page::Graphics | Page::GraphicsGroup(_) | Page::Gore | Page::Display) {
                 selector_window(count, s.selected)
             } else {
                 0..count
@@ -264,6 +264,12 @@ impl SettingsMovie {
             // GetButtonHelpTextA 0x82644128 names A only over `option` rows.
             let help: &[(&str, &str)] = if selected_item.is_some_and(|row| state.disabled_reason(row).is_some()) {
                 &[("B", "ID_COMMON_BACK")]
+            } else if selected_item == Some(Row::Improvements) {
+                &[("B", "ID_COMMON_BACK"), ("A", "#Toggle Improvements")]
+            } else if selected_item == Some(Row::GraphicsPreset) {
+                &[("B", "ID_COMMON_BACK"), ("A", "#Apply Preset")]
+            } else if selected_item == Some(Row::TravelStyle) {
+                &[("B", "ID_COMMON_BACK"), ("A", "#Change for next trip")]
             } else if selected_item == Some(Row::HdrCalibration) {
                 &[("B", "ID_COMMON_BACK"), ("A", "ID_COMMON_SELECT")]
             } else if let Page::GraphicsGroup(group) = state.page {
@@ -296,7 +302,7 @@ impl SettingsMovie {
         }
         // Static and PC Clock can change a selector into a read-only option
         // without changing its row ID. The option clip has no subtitle.
-        let availability_changed = previous.clock != state.clock && state.rows().iter().any(|&row|
+        let availability_changed = (previous.clock != state.clock || previous.improvements != state.improvements || previous.hdr.enabled != state.hdr.enabled) && state.rows().iter().any(|&row|
             previous.disabled_reason(row) != state.disabled_reason(row));
         if moved || previous.page != state.page || previous.rows() != state.rows() || availability_changed {
             // options.CreateOptions0008e5..ab1: first position is dummy0;
@@ -482,7 +488,15 @@ fn options_row(assets: &Assets, state: &Snapshot, row: Row) -> RenderResult<Edit
     } else if row == Row::ClockHour {
         (state.clock.start(), 0)
     } else if row == Row::DayCycle {
-        (state.clock.label().to_owned(), 0)
+        (if state.clock.dynamic() { "On - Remastered" } else { "Off - Vanilla" }.into(), 0)
+    } else if row == Row::Improvements {
+        (if state.improvements { "On" } else { "Off" }.into(), 0)
+    } else if row == Row::TravelStyle {
+        (state.travel_style.label().to_owned(), 0)
+    } else if row == Row::GraphicsPreset {
+        (state.preview_preset.map_or_else(
+            || state.graphics.preset().map_or("Custom", |p| p.label()).to_owned(),
+            |p| format!("{}  (Preview)", p.label())), 0)
     } else if let Row::Graphics(control) = row {
         (state.graphics.label(control).to_owned(), 0)
     } else if let Row::Hdr(control) = row {

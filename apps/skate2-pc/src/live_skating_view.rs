@@ -132,8 +132,13 @@ impl LiveSkatingView {
             return false;
         }
         if let Some(goal) = target && self.flight.is_none() {
+            use skate2_core::ui::travel_style::{self, Style};
+            let style = travel_style::current();
             let frame = self.retained.as_ref().unwrap();
-            self.flight = Some(travel_camera::Flight::new(frame.camera, frame.local.hips_position, goal));
+            if style == Style::Fade || !goal.into_iter().chain(frame.local.hips_position).all(f32::is_finite) {
+                return false;
+            }
+            self.flight = Some(travel_camera::Flight::new(frame.camera, frame.local.hips_position, goal, style == Style::Quick));
             eprintln!("Map flight departing {:?} for {goal:?}", frame.local.hips_position);
         }
         if let Some(flight) = &mut self.flight {

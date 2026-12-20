@@ -66,18 +66,20 @@ pub(super) struct Flight {
     origin: Point,
     goal: Point,
     time: f32,
+    quick: bool,
 }
 impl Flight {
-    pub(super) fn new(start: CameraView, origin: Point, goal: Point) -> Self {
+    pub(super) fn new(start: CameraView, origin: Point, goal: Point, quick: bool) -> Self {
         Self {
             start,
             origin,
             goal,
             time: 0.,
+            quick,
         }
     }
     pub(super) fn advance(&mut self, dt: f32, target: Option<Point>) -> bool {
-        self.time += dt.clamp(0., 0.065);
+        self.time += dt.clamp(0., 0.065) * if self.quick { 2.5 } else { 1. };
         if let Some(goal) = target {
             self.goal = goal;
             self.time = self.time.min(MIDDLE);
@@ -129,7 +131,13 @@ fn holds_covered_until_publish_and_returns_exact_live_camera() {
         ],
     };
     let goal = [500., 40., 300.];
-    let mut flight = Flight::new(view, [0.; 3], goal);
+    let mut quick = Flight::new(view, [0.; 3], goal, true);
+    for _ in 0..20 { assert!(quick.advance(0.05, Some(goal))); }
+    assert_eq!(quick.effect()[2], 1.);
+    assert!(!quick.holding());
+    for _ in 0..14 { quick.advance(0.05, None); }
+    assert_eq!(quick.camera(view).clip_from_world, view.clip_from_world);
+    let mut flight = Flight::new(view, [0.; 3], goal, false);
     assert_eq!(flight.camera(view).clip_from_world, view.clip_from_world);
     for _ in 0..300 {
         assert!(flight.advance(0.05, Some(goal)));
