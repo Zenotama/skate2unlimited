@@ -180,8 +180,23 @@ impl ResultsList {
             return Ok(());
         }
         let kind = view.current.results_type;
-        let first = blocks(assets, view.current);
         let definition = self.list.definition_array(results, kind)?;
+        let (data, titles) = Self::standings(assets, view)?;
+        self.list.definition = definition;
+        self.list.set_num_visible_rows(players)?;
+        self.list.set_list_data_array(results.named(&["mcList"])?, assets, data)?;
+        self.create_titles(results, assets, view, titles)
+    }
+
+    /// `CreateTitles(num)`: the old titles removed, then each column's `TITLES` in
+    /// `mTitleHolder`, its `mTitle` showing the column title (the team layouts' second half from
+    /// the second board's columns), auto-sized as the column's cells align and at the column's x;
+    /// the first is centred 13 further left, and the team layouts place all four at fixed x.
+    /// Use the same rank order, team pairing, time and distance units on both surfaces.
+    pub(super) fn standings(assets: &Assets, view: &ResultsView) -> RenderResult<(Vec<Vec<Value>>, i32)> {
+        let players = view.current.num_players;
+        let kind = view.current.results_type;
+        let first = blocks(assets, view.current);
         let mut rows: BTreeMap<i32, Vec<Value>> = BTreeMap::new();
         let mut titles = 0;
         if kind > layout::TEAM_LEADER_BOARDS_START {
@@ -275,18 +290,11 @@ impl ResultsList {
                 }
             }
         }
-        self.list.definition = definition;
-        self.list.set_num_visible_rows(players)?;
         let length = rows.range(0..).next_back().map_or(0, |(&last, _)| last + 1);
         let data = (0..length).map(|row| rows.remove(&row).ok_or_else(|| "results rows leave a hole".into())).collect::<RenderResult<Vec<_>>>()?;
-        self.list.set_list_data_array(results.named(&["mcList"])?, assets, data)?;
-        self.create_titles(results, assets, view, titles)
+        Ok((data, titles))
     }
 
-    /// `CreateTitles(num)`: the old titles removed, then each column's `TITLES` in
-    /// `mTitleHolder`, its `mTitle` showing the column title (the team layouts' second half from
-    /// the second board's columns), auto-sized as the column's cells align and at the column's x;
-    /// the first is centred 13 further left, and the team layouts place all four at fixed x.
     fn create_titles(&mut self, results: &mut Clip, assets: &Assets, view: &ResultsView, num: i32) -> RenderResult<()> {
         self.num_titles = num;
         let kind = view.current.results_type;

@@ -9,7 +9,7 @@ pub(super) struct AnnalsMovie {
     pub open: bool,
     pub ready: bool,
     pub sounds: Vec<&'static str>,
-    previous: Option<AnnalsView>,
+    pub previous: Option<AnnalsView>,
 }
 impl AnnalsMovie {
     pub fn update(&mut self, assets: &Assets, view: Option<&AnnalsView>) -> RenderResult<()> {

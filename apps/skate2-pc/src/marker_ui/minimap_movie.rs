@@ -52,6 +52,21 @@ impl super::MarkerUi {
         if !self.minimap.root.visible {
             return Ok(());
         }
+        use skate2_core::hud_theme::{self,Setting};
+        let style = hud_theme::current();
+        if style.menus() {
+            match style.index(Setting::MinimapStyle) {
+                0 if self.studio_radar => {
+                    let start = batches.len();
+                    super::studio_screens::radar(&self.assets,size,batches,&self.minimap_frame,&self.minimap_icons)?;
+                    super::hud_themes::edge(&mut batches[start..], size, 1.);
+                    return Ok(());
+                }
+                1 => return super::studio_screens::compass(&self.assets,size,batches,&self.minimap_frame,
+                    &self.minimap_icons,self.studio_bearing,self.hud.active() && !style.studio_sidekick()),
+                _ => {}
+            }
+        }
         let start=batches.len();
         // Flatten to original stage coordinates, then apply the screen's
         // FocusRight82608748 to ALL vertices, including native custom icons.

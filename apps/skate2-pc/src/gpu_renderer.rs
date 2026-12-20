@@ -59,7 +59,7 @@ mod mesh_arena;
 mod media_capture;
 mod raster_state;
 mod shadow_map;
-mod texture_bc;
+pub(crate) mod texture_bc;
 pub(crate) mod visual_indicator;
 pub(crate) mod particles;
 pub(crate) mod crowd;
@@ -190,7 +190,6 @@ pub struct GpuScene {
     /// `ChaseArrowMan::Render`'s arrows, drawn before the APT levels.
     pub(crate) chase_arrows: Option<marker_ui::DrawList>,
     pub(crate) marker_ui: Option<marker_ui::DrawList>,
-    pub(crate) fps_ui: Option<marker_ui::DrawList>,
     pub(crate) frontend_fade: Option<marker_ui::DrawList>,
     pub(crate) frontend_fade_alpha: f32,
     pub(crate) travel: [f32; 4],
@@ -812,7 +811,7 @@ impl GpuRenderer {
             shadows.world_map(),
             shadows.world_rows(),
         ));
-        let fps = fps::Fps::new(&device, config.format);
+        let fps = fps::Fps::default();
         let pip_composite = pip::Composite::new(&device, config.format);
         let marker_ui = marker_ui::Pipeline::new(&device, &queue, config.format, sample_count);
         let visual_indicators = visual_indicator::Pipelines::new(&device, format, sample_count);
@@ -1379,8 +1378,7 @@ impl GpuRenderer {
         // layer order on the compatible composite during those frames.
         let float_hud = self.hdr.pass.as_ref().is_some_and(|p| p.overlay.is_some())
             && scene.final_blit.is_some() && self.media_capture.is_none()
-            && pip_layout.is_none() && scene.movie.is_none()
-            && (!self.display_settings.get().fps_counter || scene.fps_ui.is_some());
+            && pip_layout.is_none() && scene.movie.is_none();
         let pip_targets = if pip_eye.is_some() { self.pip_targets.take() } else { None };
         let passes: Vec<(Option<stereoscopy::Eye>, bool)> =
             pip_eye.map(|eye| (Some(eye), true)).into_iter().chain(eyes.into_iter().map(|eye| (eye, false))).collect();
@@ -1507,7 +1505,7 @@ impl GpuRenderer {
         self.queue.present(frame);
         self.frame_cap.presented();
         let present = present_start.elapsed();
-        self.fps.presented(&self.queue);
+        self.fps.presented();
         self.last_frame = FrameDiagnostics {
             acquire: record_start.duration_since(acquire_start),
             record: record_duration.saturating_sub(submit),
@@ -2063,13 +2061,6 @@ impl GpuRenderer {
             if let Some(fade) = &scene.frontend_fade { draw_hud(&self.marker_ui, &mut encoder, fade); }
             if let Some(movie) = scene.movie.filter(|movie| movie.foreground) {
                 self.movie.borrow().draw(&self.queue, &mut encoder, view, &movie, size);
-            }
-        }
-        if self.display_settings.get().fps_counter {
-            if let Some(fps) = &scene.fps_ui {
-                draw_hud(&self.marker_ui, &mut encoder, fps);
-            } else {
-                self.fps.draw(&mut encoder, view, self.config.width, self.config.height);
             }
         }
         }

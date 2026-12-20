@@ -44,7 +44,7 @@ pub(super) struct SponsorOverlayMovie {
     /// `mCurrentState`.
     state: i32,
     /// The selector as last shown.
-    shown: Option<SponsorBrowser>,
+    pub shown: Option<SponsorBrowser>,
     /// The logo each image renderer's last `LoadRX2Texture` asked for, and the one it shows.
     wanted: [Option<String>; IMAGES],
     bound: [Option<String>; IMAGES],
@@ -189,7 +189,7 @@ impl SponsorOverlayMovie {
 }
 
 /// The image renderer `index`: a selector thumbnail, or `mMediaThumb9`.
-fn image_path(index: usize) -> Vec<String> {
+pub(super) fn image_path(index: usize) -> Vec<String> {
     if index < BOARD_IMAGE {
         vec!["mHolder".to_owned(), "mSponsorSelector".to_owned(), format!("mMediaThumb{index}")]
     } else {

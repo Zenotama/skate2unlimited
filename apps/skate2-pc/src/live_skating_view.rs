@@ -355,6 +355,9 @@ impl LiveSkatingView {
         self.map.prepare_teleport(renderer, scene, position, disabled, xml_enabled)
     }
     pub(crate) fn new(map: Inspection, mounts: Arc<MountSet>) -> Self {
+        if skate2_core::hud_theme::current().menus() {
+            crate::marker_ui::overhead::start(Arc::clone(&mounts));
+        }
         let dynamic_objects = DmoRender::new(Arc::clone(&mounts), Arc::clone(map.environment()));
         let visual_indicators = crate::visual_indicator_view::VisualIndicatorView::new(Arc::clone(&mounts));
         let vehicles = crate::vehicle_render::VehicleRender::new(
@@ -822,6 +825,9 @@ impl LiveSkatingView {
         if let Some(phone) = &mut scene.held_phone {
             phone.hidden = true;
         }
+        if skate2_core::hud_theme::current().menus() {
+            crate::marker_ui::overhead::start(Arc::clone(&self.mounts));
+        }
         self.marker_ui.as_mut().ok_or("marker UI not initialized")?
             .update_pause(renderer, scene, now, pause, map, locations, player_pose, career)
     }
@@ -856,6 +862,9 @@ impl LiveSkatingView {
         restore: Option<&PresentationRestorer>,
         replay: Option<&PresentationRestorer>,
     ) -> RenderResult<()> {
+        if skate2_core::hud_theme::current().menus() {
+            crate::marker_ui::overhead::start(Arc::clone(&self.mounts));
+        }
         scene.out_of_boundary_amount=visual.out_of_boundary_amount;
         let identity=visual.palette.identity();
         if self.character_palette.as_ref().is_some_and(|old|old!=&identity) {
@@ -1016,7 +1025,8 @@ impl LiveSkatingView {
             .ok_or("marker UI not initialized")?
             .update(renderer, scene, now, visual.marker_hud,
                 &visual.scoring_hud_frames, visual.scoring_hud_tuning, pause, map, locations, player_pose,
-                &visual.minimap, visual.minimap_icons, career)
+                &visual.minimap, visual.minimap_icons, self.map.additional_world_selected().is_none(),
+                &visual.provisional_clip_from_world, career)
     }
 
     pub(crate) fn begin_ui_geometry_batch(&mut self) {

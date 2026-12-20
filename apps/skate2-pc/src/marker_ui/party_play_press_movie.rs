@@ -15,12 +15,14 @@ pub(super) struct PartyPlayPressMovie {
     /// The press-A state is open: `OnEnter` opened the screen and `PopState` has not
     /// closed it.
     pub open: bool,
+    pub shown: Option<PressADialog>,
 }
 
 impl PartyPlayPressMovie {
     /// `OnEnter`'s `OpenScreen(64)` for a newly open state: a fresh screen, constructed,
     /// then its `intro`; the state's pop closes it with its `outro`.
     pub fn update(&mut self, assets: &Assets, view: Option<&PressADialog>) -> RenderResult<()> {
+        self.shown = view.cloned();
         match view {
             Some(view) if !self.open => {
                 self.open = true;

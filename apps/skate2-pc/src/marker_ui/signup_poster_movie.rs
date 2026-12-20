@@ -39,6 +39,7 @@ pub(super) struct SignUpPosterMovie {
     intro_complete: bool,
     /// `mVignette`'s x scale and x as the constructor left them.
     vignette: Option<(f32, f32)>,
+    pub shown: Option<PosterView>,
     last_bet: Option<BetView>,
 }
 
@@ -47,6 +48,7 @@ impl SignUpPosterMovie {
     /// constructed, then its intro; `OnLeave`'s `CloseScreen` once the state
     /// pops: its outro.
     pub fn update(&mut self, assets: &Assets, view: Option<&PosterView>, window: (u32, u32)) -> RenderResult<()> {
+        if self.shown.as_ref() != view { self.shown = view.cloned(); }
         match view {
             Some(view) if !self.open => {
                 self.open = true;
@@ -173,7 +175,7 @@ fn fit_vignette(root: &mut Clip, assets: &Assets, (a, tx): (f32, f32), (width, h
 
 /// A poster native's string as its text field shows it: the localizer's
 /// `FormatStringCustom` output or the native's literal.
-fn poster_text(assets: &Assets, text: &PosterText) -> RenderResult<Vec<u16>> {
+pub(super) fn poster_text(assets: &Assets, text: &PosterText) -> RenderResult<Vec<u16>> {
     if text.formatted { localizer::format_custom(assets, &text.text, "") } else { Ok(assets.initial_text(&text.text)) }
 }
 

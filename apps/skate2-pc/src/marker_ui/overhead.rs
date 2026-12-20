@@ -1,0 +1,513 @@
+//! Read the city's visual stream one section at a time. A parallel, straight
+//! down projection keeps rooftops and roads on the same world grid, including
+//! across tile boundaries. Never change the live camera or streaming focus.
+use skate2_core::{
+    presentation::{PresentationArena, PresentationMaterialValue},
+    ui::city_map::SIZE,
+};
+use skate2_formats::{
+    mount::MountSet,
+    render::{NativeVertexAttributeValues as Values, PRIMITIVE_TYPE_TRIANGLE_LIST, VertexSemantic},
+    stream::{CollectionMap, CollectionPayload, decode_arena},
+};
+use std::collections::HashMap;
+const BASE: &str = r"data\content\world\stream\BAM";
+struct Sheet {
+    height: Vec<i16>,
+    color: Vec<[u8; 4]>,
+}
+
+type Tile = (usize, usize, Vec<u8>);
+fn uv(values: Option<&Values>, i: usize) -> [f32; 2] {
+    match values {
+        Some(Values::Float2(v)) => v.get(i).copied(),
+        Some(Values::Float3(v)) => v.get(i).map(|v| [v[0], v[1]]),
+        Some(Values::Float4(v)) => v.get(i).map(|v| [v[0], v[1]]),
+        _ => None,
+    }
+    .unwrap_or_default()
+}
+impl Sheet {
+    fn project(&mut self, a: &PresentationArena, tiles: &HashMap<u64, Tile>) {
+        for inst in &a.instances {
+            let Some(model) = inst.render_model.and_then(|i| a.models.get(i)) else {
+                continue;
+            };
+            let m = inst.transform;
+            for part in &model.meshes {
+                let Some(mesh) = a.meshes.get(part.mesh_index) else {
+                    continue;
+                };
+                let Some(material) = part
+                    .material
+                    .or(mesh.material)
+                    .and_then(|i| a.materials.get(i))
+                else {
+                    continue;
+                };
+                let effect = material
+                    .effect
+                    .as_ref()
+                    .map_or("", |e| e.serialized_name.as_str());
+                if effect.starts_with("godray.")
+                    || effect.starts_with("glare.")
+                    || effect.starts_with("proxyworld.")
+                {
+                    continue;
+                }
+                let ocean = effect.starts_with("ocean.");
+                let ground = effect.starts_with("terrain.");
+                let texture = material.channels.iter().find_map(|ch| {
+                    let PresentationMaterialValue::Raster { guid, .. } = &ch.value else {
+                        return None;
+                    };
+                    if !ch.shader_input.eq_ignore_ascii_case("diffuse") {
+                        return None;
+                    }
+                    tiles.get(guid)
+                });
+                let geo = &mesh.geometry;
+                let tex = geo
+                    .attributes
+                    .iter()
+                    .find(|v| v.semantic == VertexSemantic::TextureCoordinate(0))
+                    .map(|v| &v.values);
+                let mut vertices = Vec::with_capacity(geo.positions.len());
+                for (i, &[x, y, z]) in geo.positions.iter().enumerate() {
+                    let world = |j: usize| x * m[j] + y * m[4 + j] + z * m[8 + j] + m[12 + j];
+                    let [u, v] = uv(tex, i);
+                    vertices.push([world(0) + 2048., world(2) + 2048., world(1), u, v]);
+                }
+                for d in &geo.draws {
+                    if d.primitive_type != PRIMITIVE_TYPE_TRIANGLE_LIST {
+                        continue;
+                    }
+                    let Some(indices) = geo
+                        .indices
+                        .get(d.start_index as usize..)
+                        .and_then(|v| v.get(..d.index_count as usize))
+                    else {
+                        continue;
+                    };
+                    for tri in indices.chunks_exact(3) {
+                        let get = |k: usize| {
+                            vertices.get((tri[k] as i64 + d.base_vertex_index as i64) as usize)
+                        };
+                        if let (Some(&a), Some(&b), Some(&c)) = (get(0), get(1), get(2)) {
+                            self.triangle(a, b, c, texture, ocean, ground);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn triangle(
+        &mut self,
+        a: [f32; 5],
+        b: [f32; 5],
+        c: [f32; 5],
+        texture: Option<&Tile>,
+        ocean: bool,
+        ground: bool,
+    ) {
+        let (bx, by, cx, cy) = (b[0] - a[0], b[1] - a[1], c[0] - a[0], c[1] - a[1]);
+        let det = bx * cy - cx * by;
+        if det.abs() < 0.001 {
+            return;
+        }
+        let limits = |i: usize| {
+            (a[i].min(b[i]).min(c[i]).ceil() as usize)
+                ..(a[i].max(b[i]).max(c[i]).floor() as usize)
+                    .saturating_add(1)
+                    .min(SIZE)
+        };
+        for y in limits(1) {
+            for x in limits(0) {
+                let (dx, dy) = (x as f32 - a[0], y as f32 - a[1]);
+                let p = (dx * cy - dy * cx) / det;
+                let q = (dy * bx - dx * by) / det;
+                if p.min(q) < -0.00001 || p + q > 1.00001 {
+                    continue;
+                }
+                let interp = |i: usize| a[i] + p * (b[i] - a[i]) + q * (c[i] - a[i]);
+                let idx = y * SIZE + x;
+                let h = (interp(2) * 32.) as i16;
+                if h < self.height[idx] {
+                    continue;
+                }
+                let color = if ocean {
+                    [0; 4]
+                } else if let Some((w, h, pixels)) = texture {
+                    let sample =
+                        |i, n: usize| ((interp(i).rem_euclid(1.) * n as f32) as usize).min(n - 1);
+                    let at = (sample(4, *h) * w + sample(3, *w)) * 4;
+                    if pixels[at + 3] < 105 {
+                        continue;
+                    }
+                    [pixels[at + 2], pixels[at + 1], pixels[at], 255]
+                } else if ground {
+                    [78, 107, 93, 255]
+                } else {
+                    [128, 138, 142, 255]
+                };
+                self.height[idx] = h;
+                self.color[idx] = color;
+            }
+        }
+    }
+}
+
+fn visit(mounts: &MountSet, kind: &str, mut consume: impl FnMut(PresentationArena)) -> Option<()> {
+    let idx =
+        CollectionMap::parse(&mounts.read_path(&format!(r"{BASE}\BAM_{kind}.xsm")).ok()?).ok()?;
+    for entry in idx
+        .collections
+        .iter()
+        .filter(|e| e.filename.ends_with("_high"))
+    {
+        let Ok(xsf) = mounts.read_path(&format!(r"{BASE}\{}.xsf", entry.filename)) else {
+            continue;
+        };
+        let Some(payload) = xsf.get(entry.payload_offset as usize..) else {
+            continue;
+        };
+        let Ok(file) = CollectionPayload::parse(payload, entry.asset_count) else {
+            continue;
+        };
+        for block in &file.assets {
+            let Ok(decoded) = decode_arena(&payload[block.data_range.clone()]) else {
+                continue;
+            };
+            let Ok(a) = skate2_formats::rw4::Arena::parse(&decoded.resources) else {
+                continue;
+            };
+            if let Ok(a) =
+                skate2_core::mounted_character_scene::own_presentation_arena(&a, &decoded.resources)
+            {
+                consume(a);
+            }
+        }
+    }
+    Some(())
+}
+
+fn bake(mounts: &MountSet) -> Option<Vec<u8>> {
+    use skate2_formats::material::{PIXEL_FORMAT_DXT1, PIXEL_FORMAT_DXT5, PIXEL_FORMAT_LIN_DXT5};
+    let mut tiles = HashMap::new();
+    visit(mounts, "Tex", |a| {
+        for t in &a.textures {
+            if tiles.len() >= 8192 || tiles.contains_key(&t.guid) {
+                continue;
+            }
+            let bc3 = match t.pixel_format {
+                PIXEL_FORMAT_DXT1 => false,
+                PIXEL_FORMAT_DXT5 | PIXEL_FORMAT_LIN_DXT5 => true,
+                _ => continue,
+            };
+            let Some(level) = t
+                .linear_levels
+                .iter()
+                .find(|l| l.width.min(l.height) > 0 && l.width.max(l.height) <= 64)
+            else {
+                continue;
+            };
+            if let Ok(pixels) = crate::gpu_renderer::texture_bc::expand(level, bc3) {
+                tiles.insert(
+                    t.guid,
+                    (level.width as usize, level.height as usize, pixels),
+                );
+            }
+        }
+    })?;
+    if tiles.is_empty() {
+        return None;
+    }
+    let mut sheet = Sheet {
+        height: vec![i16::MIN; SIZE * SIZE],
+        color: vec![[0; 4]; SIZE * SIZE],
+    };
+    visit(mounts, "Pres", |a| sheet.project(&a, &tiles))?;
+    drop(tiles);
+    // The edge of the streamed landscape is a grid of rectangular apron
+    // meshes. Fade that untextured apron with distance to actual scenery,
+    // never crop roads or adjust geometry to fit a drawn coastline.
+    let n = sheet.color.len();
+    let mut edge: Vec<u8> = sheet
+        .color
+        .iter()
+        .map(|p| match *p {
+            [128, 138, 142, 255] | [78, 107, 93, 255] | [0, 0, 0, 0] => 255,
+            _ => 0,
+        })
+        .collect();
+    if !edge.contains(&0) {
+        return None;
+    }
+    for i in SIZE + 1..n - 1 {
+        edge[i] = edge[i]
+            .min(edge[i - 1].min(edge[i - SIZE]).saturating_add(2))
+            .min(edge[i - SIZE - 1].min(edge[i - SIZE + 1]).saturating_add(3));
+    }
+    for i in (1..n - SIZE - 1).rev() {
+        edge[i] = edge[i]
+            .min(edge[i + 1].min(edge[i + SIZE]).saturating_add(2))
+            .min(edge[i + SIZE - 1].min(edge[i + SIZE + 1]).saturating_add(3));
+    }
+    // The north edge contains clipped, distant backdrop polygons.
+    // Feather the outer border so a pan cannot expose the texture seam.
+    for (i, d) in edge.iter_mut().enumerate() {
+        let (x, z) = (i % SIZE, i / SIZE);
+        let border = x.min(z).min(SIZE - 1 - x).min(SIZE - 1 - z);
+        let fade = 255usize.saturating_sub(border.saturating_sub(54) * 3);
+        *d = (*d).max(fade as u8);
+    }
+    let land: Vec<bool> = sheet
+        .color
+        .iter()
+        .zip(&edge)
+        .map(|(p, &d)| p[3] != 0 && d < 255)
+        .collect();
+    for (i, p) in sheet.color.iter_mut().enumerate() {
+        if !land[i] {
+            let near = |d: usize| {
+                [1, SIZE, SIZE - 1, SIZE + 1].iter().any(|k| {
+                    [i.wrapping_sub(d * k), i + d * k]
+                        .iter()
+                        .any(|&j| land.get(j) == Some(&true))
+                })
+            };
+            let foam = if edge[i] == 255 {
+                0
+            } else if near(2) {
+                38
+            } else if near(6) {
+                19
+            } else if near(13) {
+                9
+            } else {
+                0
+            };
+            *p = [38 + foam, 34 + foam, 22 + foam, 255];
+            continue;
+        }
+
+        let y = sheet.height[i] as f32;
+        let mut shade = 1.06;
+        if *p == [78, 107, 93, 255] {
+            let dx = (sheet.height[i.saturating_sub(3)] as f32 - y) / 130.;
+            let dy = (sheet.height[i.saturating_sub(3 * SIZE)] as f32 - y) / 130.;
+            shade += ((dx + dy) * 0.38).clamp(-0.32, 0.35)
+                + ((i as u32).wrapping_mul(0x9e3779b9) >> 28) as f32 * 0.009;
+        }
+        for d in [1, 3, 7, 14, 25, 38] {
+            let h = sheet
+                .height
+                .get(i.wrapping_sub((SIZE + 1) * d))
+                .copied()
+                .unwrap_or(i16::MIN);
+            if h as f32 - y > 38. * d as f32 {
+                shade -= 0.075;
+            }
+        }
+        let f = (edge[i] as f32 / 255.).clamp(0., 1.);
+        let blend = f * f * (3. - 2. * f);
+        for (c, bg) in p[0..3].iter_mut().zip([38., 34., 22.]) {
+            *c = (((*c as f32 - 100.) * 1.12 + 100.) * shade * (1. - blend) + bg * blend) as u8;
+        }
+    }
+
+    Some(sheet.color.into_flattened())
+}
+
+use skate2_core::texture::NativeTexture;
+use std::sync::{Arc, Once, OnceLock};
+static START: Once = Once::new();
+static ATLAS: OnceLock<Option<NativeTexture>> = OnceLock::new();
+pub(super) const IMAGE: &str = "studio_overhead.texture";
+
+pub(crate) fn start(mounts: Arc<MountSet>) {
+    START.call_once(|| {
+        if let Err(error) = std::thread::Builder::new()
+            .name("Studio overhead map".into())
+            .spawn(move || {
+                let start = std::time::Instant::now();
+                let image = load(&mounts);
+                eprintln!(
+                    "Studio overhead map: {} in {:.2}s",
+                    if image.is_some() {
+                        "ready"
+                    } else {
+                        "using original"
+                    },
+                    start.elapsed().as_secs_f32()
+                );
+                let _ = ATLAS.set(image);
+            })
+        {
+            eprintln!("Studio overhead map unavailable: {error}");
+        }
+    });
+}
+pub(super) fn ready() -> Option<&'static NativeTexture> {
+    ATLAS.get()?.as_ref()
+}
+
+// Average the one-metre samples before upload. Two metres per texel at
+// maximum zoom, then successively smaller levels for the overview.
+fn downsample(pixels: &[u8], size: usize) -> Vec<u8> {
+    let mut next = Vec::with_capacity(size * size);
+    for pair in pixels.chunks_exact(size * 8) {
+        let (top, bottom) = pair.split_at(size * 4);
+        for (a, b) in top.chunks_exact(8).zip(bottom.chunks_exact(8)) {
+            for k in 0..4 {
+                next.push(
+                    ((a[k] as u16 + a[k + 4] as u16 + b[k] as u16 + b[k + 4] as u16 + 2) / 4) as u8,
+                );
+            }
+        }
+    }
+    next
+}
+fn texture(mut pixels: Vec<u8>) -> NativeTexture {
+    use skate2_formats::material::*;
+    let mut linear_levels = Vec::new();
+    let mut size = SIZE / 2;
+    for level in 0..4 {
+        let width = size as u32;
+
+        linear_levels.push(LinearTextureLevel {
+            level,
+            face: 0,
+            width,
+            height: width,
+            width_in_blocks: width,
+            height_in_blocks: width,
+            bytes_per_block: 4,
+            row_pitch: width * 4,
+            data: pixels,
+        });
+        if level == 3 {
+            break;
+        }
+        pixels = downsample(&linear_levels[level as usize].data, size);
+        size /= 2;
+    }
+    NativeTexture {
+        dictionary_index: 0,
+        guid: 0,
+        name: IMAGE.into(),
+        texture_type: TextureType::TwoDimensional,
+        endian: TextureEndian::None,
+        width: linear_levels[0].width,
+        height: linear_levels[0].height,
+        depth: 1,
+        mip_levels: linear_levels.len() as u32,
+        pixel_format: PIXEL_FORMAT_A8R8G8B8,
+        packed_mips: false,
+        mip_data_offset: 0,
+        encoded_data: Vec::new(),
+        linear_levels,
+    }
+}
+
+use std::path::{Path, PathBuf};
+
+// Version only the artwork recipe. Lighting preferences, UI settings,
+// unrelated archive changes and new executables leave this image alone.
+fn cache_file(mounts: &MountSet) -> Option<PathBuf> {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut key = DefaultHasher::new();
+    "studio-map-v2".hash(&mut key);
+    let dlc = mounts.dlc_archives();
+    let mut sources = std::collections::BTreeSet::new();
+    for kind in ["Pres", "Tex"] {
+        for suffix in ["xsm", "xst"] {
+            let name = format!(r"{BASE}\BAM_{kind}.{suffix}");
+            let Some(bytes) = mounts.read_path(&name).ok() else {
+                continue;
+            };
+            bytes.hash(&mut key);
+            for archive in mounts
+                .archives()
+                .iter()
+                .chain(dlc.iter().map(AsRef::as_ref))
+            {
+                if archive.archive().find_path(&name).is_some() {
+                    let path = archive.data_path();
+                    if let Some(source) = path.ancestors().find(|p| p.is_file()) {
+                        sources.insert(source);
+                    }
+                }
+            }
+        }
+    }
+    for source in sources {
+        let meta = source.metadata().ok()?;
+        meta.len().hash(&mut key);
+        meta.modified().ok()?.hash(&mut key);
+    }
+    let root = std::env::var_os("SKATE2_SAVE_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("saves"));
+    Some(
+        root.join("cache")
+            .join(format!("studio-map-{:016x}.png", key.finish())),
+    )
+}
+
+fn read_image(path: &Path) -> Option<Vec<u8>> {
+    use image::{ImageDecoder, codecs::png::PngDecoder};
+    let file = std::fs::File::open(path).ok()?;
+    if file.metadata().ok()?.len() > 24 * 1024 * 1024 {
+        return None;
+    }
+    let decoder = PngDecoder::new(std::io::BufReader::new(file)).ok()?;
+    if decoder.dimensions() != (2048, 2048) || decoder.color_type() != image::ColorType::Rgba8 {
+        return None;
+    }
+    let mut data = vec![0; 2048 * 2048 * 4];
+    decoder.read_image(&mut data).ok()?;
+    for p in data.chunks_exact_mut(4) {
+        p.swap(0, 2);
+    }
+    Some(data)
+}
+fn store_image(path: &Path, mut pixels: Vec<u8>) -> std::io::Result<()> {
+    use image::ImageEncoder;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let temp = path.with_extension(format!("{}.tmp", std::process::id()));
+    let mut file = std::fs::File::create_new(&temp)?;
+    for p in pixels.chunks_exact_mut(4) {
+        p.swap(0, 2);
+    }
+    let result = image::codecs::png::PngEncoder::new(&mut file)
+        .write_image(&pixels, 2048, 2048, image::ExtendedColorType::Rgba8)
+        .map_err(std::io::Error::other);
+    drop(file);
+    if let Err(e) = result.and_then(|_| std::fs::rename(&temp, path)) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(e);
+    }
+    Ok(())
+}
+fn load(mounts: &MountSet) -> Option<NativeTexture> {
+    let cache = cache_file(mounts);
+    if let Some(path) = &cache
+        && let Some(pixels) = read_image(path)
+    {
+        eprintln!("Studio overhead map: loaded {}", path.display());
+        return Some(texture(pixels));
+    }
+    let data = downsample(&bake(mounts)?, SIZE);
+    if let Some(path) = &cache {
+        if let Err(err) = store_image(path, data.clone()) {
+            eprintln!("Cannot cache {}: {err}", path.display());
+        } else {
+            eprintln!("Studio overhead map: created {}", path.display());
+        }
+    }
+    Some(texture(data))
+}

@@ -19,9 +19,9 @@ type Shown = (String, String, Vec<String>, usize, bool);
 #[derive(Default)]
 pub(super) struct ProgressionPopup {
     pub popup: Option<Clip>,
-    shown: Option<Shown>,
+    pub shown: Option<Shown>,
     /// PC: the first line of a scrolling body (the changelog), as last shown.
-    first: Option<usize>,
+    pub first: Option<usize>,
     /// PC: the last line a scrolling body can start at, from its layout, while one shows.
     pub scroll_limit: Option<usize>,
 }

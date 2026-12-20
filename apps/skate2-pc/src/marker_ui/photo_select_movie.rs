@@ -20,6 +20,7 @@ pub(super) struct PhotoSelectMovie {
     /// The photo state is open: `OnEnter` opened the screen and `PhotoDone`'s `SetState(8)`
     /// has not closed it.
     pub open: bool,
+    pub shown: Option<PhotoSelectView>,
     /// The instance's `mNumPhotos`.
     num_photos: i32,
 }
@@ -29,6 +30,7 @@ impl PhotoSelectMovie {
     /// loaded, then its `intro`; the state's `SetScreenState` calls in order; once it is gone,
     /// `CloseScreen` plays the `outro`.
     pub fn update(&mut self, assets: &Assets, view: Option<&PhotoSelectView>, states: &[i32]) -> RenderResult<()> {
+        self.shown = view.copied();
         if let Some(view) = view
             && !self.open
         {

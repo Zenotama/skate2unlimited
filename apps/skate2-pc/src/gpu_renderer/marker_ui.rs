@@ -337,6 +337,7 @@ impl GpuRenderer {
         scene.marker_ui = self.upload_ui_batches(textures, scale_interface(batches))?;
         Ok(())
     }
+    pub(crate) fn show_metrics(&self) -> bool { self.display_settings.get().fps_counter }
     pub(crate) fn render_fps(&self) -> u32 { self.fps.value }
     pub(crate) fn set_frontend_fade(&self, scene: &mut GpuScene, alpha: f32) -> RenderResult<()> {
         if scene.frontend_fade_alpha == alpha { return Ok(()); }
@@ -420,7 +421,7 @@ pub(super) fn translucent_hud() -> bool {
 
 // Scale the finished screen-space display list, keeping native text, masks and
 // panels together. Never shrink a full-frame fade, movie or background.
-fn scale_interface(mut batches: Vec<Batch>) -> Vec<Batch> {
+pub(crate) fn scale_interface(mut batches: Vec<Batch>) -> Vec<Batch> {
     let factor = skate2_core::hud_theme::current().scale();
     if factor == 1. { return batches; }
     // The editor and survey have a separate full-width help strip. Its

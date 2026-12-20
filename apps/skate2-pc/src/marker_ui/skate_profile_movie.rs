@@ -397,7 +397,7 @@ pub(super) fn construct_slider(slider: &mut Clip, assets: &Assets) -> RenderResu
 /// `Stats.GetStatValueText` and `GetPersonalBestValueText` (`GetStatsValue` `0x82568270`,
 /// `GetPersonalBestsValue` `0x8255f1d8`) as the text boxes take them: the backend's
 /// `#`-prefixed formatting, or `ID_COMMON_HYPHEN` itself, which the text box localizes.
-fn value_text(assets: &Assets, value: StatValue) -> RenderResult<String> {
+pub(super) fn value_text(assets: &Assets, value: StatValue) -> RenderResult<String> {
     let literal = |units: Vec<u16>| -> RenderResult<String> { Ok(format!("#{}", String::from_utf16(&units)?)) };
     match value {
         // FormatTime(.., true, 0), a space and the packed ID_COMMON_METRIC_TIME.

@@ -693,7 +693,6 @@ impl RenderWindowClient for Inspection {
             online_names: None,
             chase_arrows: None,
             marker_ui: None,
-            fps_ui: None,
             frontend_fade: None,
             frontend_fade_alpha: 0.,
             travel: [0.; 4],

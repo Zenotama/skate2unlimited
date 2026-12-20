@@ -5,7 +5,7 @@
 use super::RenderResult;
 use skate2_formats::material::LinearTextureLevel;
 
-pub(super) fn expand(level: &LinearTextureLevel, bc3: bool) -> RenderResult<Vec<u8>> {
+pub(crate) fn expand(level: &LinearTextureLevel, bc3: bool) -> RenderResult<Vec<u8>> {
     let size = usize::try_from(level.width)?.checked_mul(usize::try_from(level.height)?)
         .and_then(|n| n.checked_mul(4)).ok_or("BC expansion size overflow")?;
     let mut rgba = vec![0; size];

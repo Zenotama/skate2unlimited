@@ -7,7 +7,7 @@ use skate2_core::ui::trick_guide::Snapshot;
 pub(super) const ASSET:usize=100;
 pub(super) struct TrickGuideMovie {
     pub root:Clip,
-    shown:Option<Snapshot>,
+    pub shown:Option<Snapshot>,
     pending:bool,
     pub intro:bool,
     pub destroyed:bool,

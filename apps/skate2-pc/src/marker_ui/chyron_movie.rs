@@ -13,6 +13,7 @@ pub(super) struct ChyronMovie {
     pub root: Clip,
     /// `FrontEndManager::mChyron`.
     chyron: Chyron,
+    track: [String; 2],
     /// The front-end state the chyron last entered.
     state: Option<i32>,
 }
@@ -32,7 +33,7 @@ impl ChyronMovie {
                 _ => return Err(format!("untranslated chyron callback {call}").into()),
             }
         }
-        Ok(Self { root, chyron: Chyron::default(), state: None })
+        Ok(Self { root, chyron: Chyron::default(), state: None, track: Default::default() })
     }
 
     /// The front-end state now on top; a new one runs its `UpdateOnEnter`.
@@ -44,8 +45,27 @@ impl ChyronMovie {
         self.apply(assets)
     }
 
+    /// Resolve the preference on demand, including changes during this song.
+    pub(super) fn track(&self) -> &str {
+        use skate2_core::hud_theme::{self, Setting};
+        &self.track[hud_theme::current().index(Setting::SongOrder)]
+    }
+
+    fn song_info(assets: &Assets, song: u32) -> (String, String, String) {
+        // PC port: a custom song shows the names typed for it.
+        match skate2_core::ui::custom_songs::info(song) {
+            Some((artist, title)) => (format!("#{artist}"), format!("#{title}"), "# ".to_owned()),
+            None => skate2_audio::system::AudioSystem::music_player_song_info(song, |id| {
+                assets.localized.get(&id).map(|units| String::from_utf16_lossy(units))
+            }),
+        }
+    }
+
     /// `Chyron::Display(songId)`.
     pub fn display(&mut self, assets: &Assets, song: u32) -> RenderResult<()> {
+        let (artist, title, _) = Self::song_info(assets, song);
+        // Preserve full names before the original narrow fields ellipsize them.
+        self.track = track_labels(&artist, &title);
         self.chyron.display(song);
         self.apply(assets)
     }
@@ -91,13 +111,7 @@ impl ChyronMovie {
     /// `Display(artist, title, album)`: `GetSongInfo`'s strings through `FixUpString` into
     /// `mcChyron`'s artist, song and album fields, then `intro` while visible.
     fn show_song(&mut self, assets: &Assets, song: u32) -> RenderResult<()> {
-        // PC port: a custom song shows the names typed for it.
-        let (artist, title, album) = match skate2_core::ui::custom_songs::info(song) {
-            Some((artist, title)) => (format!("#{artist}"), format!("#{title}"), "# ".to_owned()),
-            None => skate2_audio::system::AudioSystem::music_player_song_info(song, |id| {
-                assets.localized.get(&id).map(|units| String::from_utf16_lossy(units))
-            }),
-        };
+        let (artist, title, album) = Self::song_info(assets, song);
         let card = self.root.named(&["mcChyron"])?;
         for (field, text) in [("artist", artist), ("song", title), ("album", album)] {
             let text = fix_up_string(card, assets, &text)?;
@@ -107,6 +121,15 @@ impl ChyronMovie {
             self.root.goto(assets, "intro")?;
         }
         Ok(())
+    }
+}
+
+fn track_labels(artist: &str, title: &str) -> [String; 2] {
+    let artist = artist.strip_prefix('#').unwrap_or(artist).trim();
+    let title = title.strip_prefix('#').unwrap_or(title).trim();
+    match (artist, title) {
+        ("", name) | (name, "") => [name.to_owned(), name.to_owned()],
+        _ => [format!("{artist} - {title}"), format!("{title} - {artist}")],
     }
 }
 
@@ -149,4 +172,17 @@ pub(super) fn action(clip: &mut Clip, offset: usize) -> RenderResult<()> {
         _ => return Err(format!("untranslated chyron APT action {offset:#x}").into()),
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod session_tests {
+    use super::track_labels;
+
+    #[test]
+    fn artist_first_by_default_and_no_empty_separators() {
+        assert_eq!(track_labels("#Group", "#Track"), ["Group - Track", "Track - Group"]);
+        assert_eq!(track_labels("# ", " Title "), ["Title", "Title"]);
+        assert_eq!(track_labels("#Artist", ""), ["Artist", "Artist"]);
+        assert_eq!(track_labels("", " "), ["", ""]);
+    }
 }

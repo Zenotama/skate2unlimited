@@ -18,7 +18,7 @@ pub(super) struct Skate101Movie {
     /// HUD as it is (`gFEStateInfo[79]`: `mbPause`, `eHUDState_Ignore`).
     pub open: bool,
     intro_complete: bool,
-    shown: Option<(String, String)>,
+    pub shown: Option<(String, String)>,
 }
 
 impl Skate101Movie {

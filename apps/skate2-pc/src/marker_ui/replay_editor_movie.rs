@@ -5,7 +5,7 @@ use super::{assets::Assets, clips::Clip, pause_movie::child, map_movie,
 use crate::gpu_renderer::RenderResult;
 use skate2_core::ui::{edit_skater::EditSkaterRow,replay_editor::{Snapshot,Mode}};
 pub(super) const ASSET:usize=93;
-const ROWS:[(&str,&str);10]=[
+pub(super) const ROWS:[(&str,&str);10]=[
     ("mFollowCam","ID_REPLAYEDITOR_FOLLOW_CAMERA"),("mTripodCam","ID_REPLAYEDITOR_TRIPOD_CAMERA"),
     ("mDefaultCam","ID_REPLAYEDITOR_DEFAULT_CAMERA"),("mFreeCam","ID_REPLAYEDITOR_FREE_CAMERA"),
     ("mAdvFollowCam","ID_REPLAYEDITOR_ADVANCED_FOLLOW_CAMERA"),("mAdvTripodCam","ID_REPLAYEDITOR_ADVANCED_TRIPOD_CAMERA"),
@@ -14,21 +14,21 @@ const ROWS:[(&str,&str);10]=[
 pub(super) struct ReplayEditorMovie {
     pub root:Clip,
     pub popup:ProgressionPopup,
-    shown:Option<Snapshot>,
+    pub shown:Option<Snapshot>,
     pending:bool,
     intro:bool,
     editor_ready:bool,
     outro:bool,
     destroy:bool,
     closing:bool,
-    mode:u32,
-    page:u8,
-    pages:u8,
+    pub mode:u32,
+    pub page:u8,
+    pub pages:u8,
     source_y:f32,
     cursor_offset:f32,
     head_offset:f32,
     over_key:bool,
-    playing:bool,
+    pub playing:bool,
     queued:Vec<u32>,
 }
 impl ReplayEditorMovie {
@@ -224,8 +224,7 @@ impl ReplayEditorMovie {
     fn effects(&mut self,assets:&Assets)->RenderResult<()> {
         let s=self.shown.as_ref().ok_or("replay state absent")?;
         let selected=if !s.film_pack&&s.edit_selection==3 {7} else {s.edit_selection};
-        let values=[s.speed.to_string(),assets.localize(["ID_REPLAY_EDITOR_CAMERASHAKE_OFF","ID_REPLAY_EDITOR_CAMERASHAKE_LOW","ID_REPLAY_EDITOR_CAMERASHAKE_MEDIUM","ID_REPLAY_EDITOR_CAMERASHAKE_HIGH"][s.shake as usize])?,
-            assets.localize(["ID_REPLAYEDITOR_WATERMARK_OFF","ID_REPLAYEDITOR_WATERMARK_DEFAULT","ID_REPLAYEDITOR_WATERMARK_CUSTOM"][s.watermark as usize])?];
+        let values=Self::effect_values(assets,s)?;
         let effects=self.root.named(&["mReplay","mEffects"])?;
         for (i,(name,title)) in ROWS.iter().enumerate() {
             let row=EditSkaterRow {kind:if i<7 {"option"} else {"selector"}.into(),title:assets.localize(title)?,subtitle:if i>=7 {values[i-7].clone()} else {String::new()},..Default::default()};
@@ -236,11 +235,8 @@ impl ReplayEditorMovie {
         buttons(effects.named(&["mButton"])?,assets,&items)
     }
     fn help(&mut self,assets:&Assets)->RenderResult<()> {
-        let (base,pages)=match self.mode {
-            0=>("INSTANTREPLAY",2),9=>("MAINTIMELINE",2),4=>("EDITMENU",2),1=>("FOLLOWCAMERA",1),
-            2=>("TRIPODCAMERA",1),10=>("GAMECAMERA",1),7=>("FREECAMERA",1),12=>("FOLLOWCAMERA_ADVANCED",2),
-            13=>("TRIPODCAMERA_ADVANCED",2),14=>("FREECAMERA_ADVANCED",2),_=>return Err("replay help mode".into()),
-        };self.pages=pages;
+        let (base,pages)=self.help_key()?;
+        self.pages=pages;
         let prefix=format!("ID_REPLAYEDITOR_HELP_TEXT_{base}");
         let help=self.root.named(&["mReplay","mHelp"])?;
         label_pair(help.named(&["mTextTitle"])?,assets,&format!("{prefix}_TITLE"))?;
@@ -338,4 +334,18 @@ pub(super) fn draw_timeline(assets:&Assets,clip:&Clip,m:skate2_formats::apt::Mat
         out.push(super::Batch {texture:Some(texture.name.clone()),wrapped:false,vertices:super::quad(m,[x-6.5,0.,x+6.5,51.],[0.,0.,1.,1.],[1.;4],size,flat)});
     }
     Ok(())
+}
+
+impl ReplayEditorMovie {
+    pub(super) fn effect_values(assets:&Assets,s:&Snapshot)->RenderResult<[String;3]> {
+        Ok([s.speed.to_string(),assets.localize(["ID_REPLAY_EDITOR_CAMERASHAKE_OFF","ID_REPLAY_EDITOR_CAMERASHAKE_LOW","ID_REPLAY_EDITOR_CAMERASHAKE_MEDIUM","ID_REPLAY_EDITOR_CAMERASHAKE_HIGH"][s.shake as usize])?,
+            assets.localize(["ID_REPLAYEDITOR_WATERMARK_OFF","ID_REPLAYEDITOR_WATERMARK_DEFAULT","ID_REPLAYEDITOR_WATERMARK_CUSTOM"][s.watermark as usize])?])
+    }
+    pub(super) fn help_key(&self)->RenderResult<(&'static str,u8)> {
+        Ok(match self.mode {
+            0=>("INSTANTREPLAY",2),9=>("MAINTIMELINE",2),4=>("EDITMENU",2),1=>("FOLLOWCAMERA",1),
+            2=>("TRIPODCAMERA",1),10=>("GAMECAMERA",1),7=>("FREECAMERA",1),12=>("FOLLOWCAMERA_ADVANCED",2),
+            13=>("TRIPODCAMERA_ADVANCED",2),14=>("FREECAMERA_ADVANCED",2),_=>return Err("replay help mode".into()),
+        })
+    }
 }

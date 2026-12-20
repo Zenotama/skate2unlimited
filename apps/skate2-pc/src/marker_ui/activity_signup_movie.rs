@@ -26,7 +26,7 @@ pub(super) struct ActivitySignUpMovie {
     open: bool,
     intro_complete: bool,
     /// What the screen shows.
-    shown: Option<SignUpView>,
+    pub shown: Option<SignUpView>,
     /// The location's small image `mRenderImage0.LoadRX2Texture` names, for the owner to load.
     pub image_request: Option<String>,
 }

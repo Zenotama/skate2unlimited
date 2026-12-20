@@ -50,6 +50,8 @@ struct Screen {
 pub(super) struct SlappysMovie {
     /// The top blog state's screen last, after the screens still playing their outro.
     screens: Vec<Screen>,
+    pub shown: Option<SlappysHud>,
+    pub state: BlogScreen,
     intro_complete: bool,
     /// The timelines' `Audio.PlaySound` requests (none of these movies has one).
     pub sounds: Vec<&'static str>,
@@ -57,6 +59,15 @@ pub(super) struct SlappysMovie {
 
 impl SlappysMovie {
     /// The top blog state is open (its screen hides the HUD and asks for the dimmer).
+    pub fn photo(&self, slot:u32, thumb:bool) -> Option<&str> {
+        fn find(clip:&Clip, request:(u32,bool)) -> Option<&str> {
+            if photo_request(clip)==Some(request) {
+                return clip.properties.get("cac_texture").map(String::as_str);
+            }
+            clip.children.values().find_map(|c| find(&c.clip,request))
+        }
+        self.roots().find_map(|root| find(root,(slot,thumb)))
+    }
     pub fn open(&self) -> bool {
         self.screens.iter().any(|screen| !screen.closing)
     }
@@ -70,6 +81,7 @@ impl SlappysMovie {
     /// opens the new one (`OpenScreen`: the class constructed, then the screen's intro). Then the
     /// state's calls, in order.
     pub fn update(&mut self, assets: &Assets, hud: Option<&SlappysHud>, calls: &[SlappysCall]) -> RenderResult<()> {
+        self.shown = hud.cloned();
         let asset = hud.map(|hud| match hud {
             SlappysHud::Blog { .. } => BLOG,
             SlappysHud::Article { .. } => ARTICLES,
@@ -88,6 +100,7 @@ impl SlappysMovie {
         }
         if let (Some(hud), Some(screen)) = (hud, self.screens.last_mut().filter(|screen| !screen.closing)) {
             for &call in calls {
+                if let SlappysCall::Blog(_, blog) = call { self.state = blog; }
                 apply(screen, assets, hud, call)?;
             }
         }

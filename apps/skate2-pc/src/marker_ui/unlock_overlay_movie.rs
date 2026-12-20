@@ -62,8 +62,8 @@ struct Count {
 
 /// The `unlockoverlay` instance, with the class statics its constructor
 /// resets.
-struct Screen {
-    view: UnlockOverlayView,
+pub(super) struct Screen {
+    pub view: UnlockOverlayView,
     rewards: Rewards,
     /// `mPhoneAnimState == kNUMBER_MAINANIMATION`.
     phone_main: bool,
@@ -96,7 +96,7 @@ pub(super) struct UnlockOverlayMovie {
     /// has not closed it. The state hides the in-game HUD and pauses the game
     /// (`gFEStateInfo[10]`).
     pub open: bool,
-    screen: Option<Screen>,
+    pub screen: Option<Screen>,
     /// `unlockoverlay.numMainRewards`, a class static only the class
     /// definition sets (to 0). The definition runs once (`if
     /// (!_global.unlockoverlay)`) and `_global` keeps the class after the

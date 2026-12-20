@@ -179,6 +179,12 @@ pub(in crate::marker_ui) fn settings(
         Some(Row::Travel(2)) => "Cover shown during animated travel.",
         Some(Row::GraphicsPreset) => "Press A to apply this preset.",
         Some(Row::DayCycle) => "Remastered replaces Vanilla lighting and PostFX.",
+        Some(Row::Theme(Setting::ClockFormat)) => "Show the Sidekick clock in 24-hour or 12-hour time.",
+        Some(Row::Theme(Setting::Sidekick)) => "Hold LB to see quick controls and the clock.",
+        Some(Row::Theme(Setting::SongOrder)) => "Choose which name comes first on the LB session bar.",
+        Some(Row::Theme(Setting::CompassStyle)) => "Thin puts nearby activities beside the compass directions.",
+        Some(Row::Theme(Setting::MinimapStyle)) => "Choose the local map, compass or original minimap.",
+        Some(Row::Theme(Setting::MapIcons)) => "Choose the activity symbols on Studio maps and the compass.",
         Some(Row::Theme(Setting::Backdrop)) => "Live scene behind the main menu.",
         Some(Row::PostFx) => "Off also disables the custom lighting pages.",
         Some(Row::FieldOfView | Row::Brightness | Row::TriggerThreshold | Row::InputDelay) => {
@@ -207,7 +213,7 @@ pub(in crate::marker_ui) fn settings(
     )
 }
 
-pub(super) fn accent() -> Color {
+pub(in crate::marker_ui) fn accent() -> Color {
     let prefs = hud_theme::current();
     let accent: Color = [
         [0.78, 0.98, 0.28, 1.],
@@ -240,6 +246,9 @@ pub(super) fn font(assets: &Assets) -> Option<&super::Font> {
         })
 }
 
+#[path = "studio_screens.rs"]
+pub(in crate::marker_ui) mod screens;
+
 fn panel(
     assets: &Assets,
     size: (u32, u32),
@@ -251,6 +260,22 @@ fn panel(
     help: &str,
     back: bool,
     wide: bool,
+) -> RenderResult<()> {
+    sheet(assets,size,out,tag,title,rows,selected,help,back,wide,None)
+}
+
+fn sheet(
+    assets: &Assets,
+    size: (u32, u32),
+    out: &mut Vec<Batch>,
+    tag: &str,
+    title: &str,
+    rows: &[Line],
+    selected: usize,
+    help: &str,
+    back: bool,
+    wide: bool,
+    prompts: Option<&[(&str,&str)]>,
 ) -> RenderResult<()> {
     let prefs = hud_theme::current();
     let accent = accent();
@@ -353,6 +378,10 @@ fn panel(
     let base = y + height - 31.;
     if !help.is_empty() {
         c.text(help, left, base - 31., 12., width - 48., DIM);
+    }
+    if let Some(buttons) = prompts {
+        screens::prompts(&mut c, left, base, width-48., buttons);
+        return Ok(());
     }
     let action = match rows.get(selected) {
         Some(r) if r.disabled => "Unavailable",

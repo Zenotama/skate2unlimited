@@ -14,7 +14,7 @@ pub(super) struct HomResultsMovie {
     pub root: Option<Clip>,
     pub open: bool,
     pub sounds: Vec<FeSoundRequest>,
-    previous: Option<HomResultsView>,
+    pub previous: Option<HomResultsView>,
     skeleton: Option<Skeleton>,
     cash: f32,
     cash_goal: f32,
@@ -295,7 +295,7 @@ fn points(root: &mut Clip, assets: &Assets, bail: Option<&HomBail>) -> RenderRes
     }
     Ok(())
 }
-fn measures(assets: &Assets, b: &HomBail) -> RenderResult<[String; 9]> {
+pub(super) fn measures(assets: &Assets, b: &HomBail) -> RenderResult<[String; 9]> {
     let time = |v: f32| {
         format!(
             "{} {}",

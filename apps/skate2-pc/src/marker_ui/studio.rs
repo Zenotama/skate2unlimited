@@ -477,6 +477,7 @@ pub(super) fn map(
         out,
     };
     if v.classic {
+        if prefs.menus() { return; }
         if facts
             .snapshot
             .career
@@ -673,11 +674,14 @@ pub(super) fn clock(m: super::Matrix, size: (u32,u32), out: &mut Vec<Batch>, hou
         [1.,0.,9.,2.], [8.,1.,10.,8.], [8.,9.,10.,16.], [1.,15.,9.,17.],
         [0.,9.,2.,16.], [0.,1.,2.,8.], [1.,7.5,9.,9.5],
     ];
-    let minutes = (hour * 60.) as usize % 1440;
-    let digits = [minutes/600,minutes/60%10,minutes%60/10,minutes%10];
+    let minutes = (hour.rem_euclid(24.) * 60.) as usize;
+    let (hour, period) = skate2_core::hud_theme::current().clock_hour((minutes/60) as u16);
+    let digits = [hour as usize/10,hour as usize%10,minutes%60/10,minutes%10];
+    let scale = if period.is_some() {0.76} else {1.};
+    let col = |v:f32| 366. + scale * (v-366.);
     let mut vertices = Vec::with_capacity(180);
     let mut bar = |x:f32, [l,t,r,b]:[f32;4]| {
-        vertices.extend(quad(m,[x+l,62.+t,x+r,62.+b],[0.;4],[0.012,0.105,0.53,1.],size,false));
+        vertices.extend(quad(m,[col(x+l),62.+t,col(x+r),62.+b],[0.;4],[0.012,0.105,0.53,1.],size,false));
     };
     for (digit,x) in digits.into_iter().zip([366.,379.,400.,413.]) {
         for (i,bounds) in BARS.into_iter().enumerate() {
@@ -686,6 +690,20 @@ pub(super) fn clock(m: super::Matrix, size: (u32,u32), out: &mut Vec<Batch>, hou
     }
     bar(393.,[0.,4.,2.5,6.5]);
     bar(393.,[0.,11.,2.5,13.5]);
+    // A compact AM/PM indicator within the original LCD bounds.
+    if let Some(period) = period {
+        let first = if period == "AM" { [2,5,7,5,5] } else { [6,5,6,4,4] };
+        for (origin, width, rows) in [(412.,3,first),(416.,5,[17,27,21,17,17])] {
+            for (row,bits) in rows.into_iter().enumerate() {
+                for i in 0..width {
+                    if bits & (1 << (width-1-i)) == 0 {continue;}
+                    let x=origin+i as f32;
+                    let y=66.+row as f32*1.7;
+                    vertices.extend(quad(m,[x,y,x+1.1,y+1.8],[0.;4],[0.012,0.105,0.53,1.],size,false));
+                }
+            }
+        }
+    }
     out.push(Batch{texture:None,wrapped:false,vertices});
 }
 

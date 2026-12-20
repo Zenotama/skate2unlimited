@@ -1,4 +1,4 @@
-//! Optional placement at the screen edge on ultrawide displays.
+//! HUD placement on the full output surface, independent of the menu safe area.
 use super::Batch;
 
 pub(super) fn extra(size:(u32,u32))->f32 {
@@ -40,5 +40,96 @@ pub(super) fn edge(batches: &mut [Batch], size: (u32, u32), side: f32) {
     for vertex in batches.iter_mut().flat_map(|batch| &mut batch.vertices) {
         let w = vertex[3];
         vertex[0] += shift * w;
+    }
+}
+
+/// Ranges in draw order. Dock after interface scaling so smaller UI sizes
+/// cannot reintroduce a margin. Clip-space offsets preserve perspective.
+#[derive(Default)]
+pub(super) struct Dock {
+    pub navigation: std::ops::Range<usize>,
+    pub phone: std::ops::Range<usize>,
+    pub clock: std::ops::Range<usize>,
+    pub session: std::ops::Range<usize>,
+    pub pop: std::ops::Range<usize>,
+    pub events: std::ops::Range<usize>,
+    pub score: std::ops::Range<usize>,
+    pub objectives: std::ops::Range<usize>,
+    pub compass: bool,
+}
+
+impl Dock {
+    pub fn apply(self, batches: &mut [Batch]) {
+        if !skate2_core::hud_theme::current().screen_edges() {return;}
+        let phone=snap(&mut batches[self.phone],-1.,1.,0.);
+        snap(&mut batches[self.events],-1.,1.,phone);
+        let clock = snap(&mut batches[self.clock],1.,1.,0.);
+        let map = if self.compass {
+            snap(&mut batches[self.navigation],0.,1.,0.);
+            0.
+        } else {
+            snap(&mut batches[self.navigation],1.,1.,clock)
+        };
+        let session=snap(&mut batches[self.session],0.,-1.,0.);
+        snap(&mut batches[self.pop],0.,-1.,session);
+        snap(&mut batches[self.score],-1.,-1.,0.);
+        snap(&mut batches[self.objectives],1.,1.,map+clock);
+    }
+}
+
+fn snap(batches:&mut [Batch], horizontal:f32, vertical:f32, inset:f32)->f32 {
+    let mut low=[f32::INFINITY;2];
+    let mut high=[f32::NEG_INFINITY;2];
+    for v in batches.iter().flat_map(|b|&b.vertices) {
+        if v[3]<=0. {return 0.;}
+        if v[9]<=0. {continue;}
+        for i in 0..2 {
+            let p=v[i]/v[3];
+            low[i]=low[i].min(p);
+            high[i]=high[i].max(p);
+        }
+    }
+    let height=high[1]-low[1];
+    if !(0.0..=2.).contains(&height) || high[0]-low[0]>2. {return 0.;}
+    let x=if horizontal<0. {-1.-low[0]} else if horizontal>0. {1.-high[0]} else {-(low[0]+high[0])*0.5};
+    let y=if vertical>0. {1.-high[1]-inset} else {-1.-low[1]+inset};
+    for v in batches.iter_mut().flat_map(|b|&mut b.vertices) {
+        v[0]+=x*v[3];
+        v[1]+=y*v[3];
+    }
+    height
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn panel() -> Batch {
+        Batch {texture:None, wrapped:false, vertices:vec![
+            [-0.5,0.25,0.,1.,0.,0.,1.,1.,1.,1.],
+            [0.5,-0.5,0.,2.,0.,0.,1.,1.,1.,1.],
+        ]}
+    }
+
+    #[test]
+    fn corners_and_center_use_physical_edges_after_projection() {
+        for side in [-1.,0.,1.] {
+            for vertical in [-1.,1.] {
+                let mut group=[panel()];
+                assert_eq!(snap(&mut group,side,vertical,0.),0.5);
+                let v=&group[0].vertices;
+                assert_eq!(v[0][0], if side<0. {-1.} else if side>0. {0.25} else {-0.375});
+                assert_eq!(v[1][0]/2.-v[0][0],0.75);
+                assert_eq!(v[0][1],if vertical>0. {1.} else {-0.5});
+            }
+        }
+    }
+    #[test]
+    fn map_stacks_below_clock_and_empty_panels_take_no_space(){
+        let mut group=[panel()];
+        let height=snap(&mut [panel()],1.,1.,0.);
+        snap(&mut group,1.,1.,height);
+        assert_eq!(group[0].vertices[0][1],1.-height);
+        assert_eq!(snap(&mut [],1.,1.,0.),0.);
     }
 }

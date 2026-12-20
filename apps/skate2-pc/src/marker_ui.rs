@@ -86,6 +86,9 @@ mod colour_picker;
 mod screen_manager;
 mod edit_skater_movie;
 mod studio;
+pub(crate) mod overhead;
+mod studio_pins;
+use studio::menus::screens::{self as studio_screens, PageKey};
 use crate::gpu_renderer::{
     GpuRenderer, GpuScene, RenderResult,
     marker_ui::{Batch, Textures},
@@ -321,6 +324,8 @@ pub(crate) struct MarkerUi {
     minimap_direction: skate2_core::ui::minimap::Direction,
     minimap_frame: skate2_core::ui::minimap::Frame,
     minimap_icons: Vec<skate2_core::ui::minimap::Icon>,
+    studio_bearing: studio_screens::Bearing,
+    studio_radar: bool,
     minimap_heading: f32,
     district_key: Option<u64>,
     /// `FrontEndManager::mZoneKey` (+0x25E0): the default key from the constructor, then the
@@ -342,6 +347,7 @@ pub(crate) struct MarkerUi {
     editor: edit_skater_movie::EditSkaterMovie,
     editor_view: Option<skate2_core::ui::edit_skater::EditSkaterView>,
     jacked_request: bool,
+    studio_pages: studio_screens::Screens,
     map_facts: MapRenderFacts,
     pause_state: skate2_core::ui::pause_menu::PauseMenuSnapshot,
     hom_hud: skate2_core::ui::hom_scoring::HomScoringHud,
@@ -352,7 +358,7 @@ pub(crate) struct MarkerUi {
     textures: Textures,
     fps_font: String,
     revert_pop: revert_pop::Tracker,
-    fps_cached: Option<(u32, (u32, u32), Option<u64>)>,
+    session_started: std::time::Instant,
     pub(crate) memory: crate::memory_meter::Meter,
     /// The career's HUD state (objective, sign-up prompt, poster, choice).
     career: Option<skate2_core::CareerHud>,
@@ -733,6 +739,7 @@ impl MarkerUi {
         self.district_key = None;
         self.minimap_enabled = true;
         self.jacked_request = false;
+        self.studio_pages = Default::default();
         self.map_facts = MapRenderFacts { snapshot: Default::default(), locations: Vec::new(), player: None };
         self.pause_state = Default::default();
         self.hom_hud = Default::default();
@@ -944,7 +951,6 @@ impl MarkerUi {
             || frame.skate_reel.as_ref().is_some_and(|s|matches!(s.page,skate2_core::ui::skate_reel::Page::Photo(_))) {
             flatten_masked(&self.assets,&main.letterbox.clip,IDENTITY,Colour::default(),renderer.dimensions(),&mut overlay,true,None,&mut main_mask)?;
         }
-        flatten_projected(&self.assets,&self.chyron.root,IDENTITY,Colour::default(),renderer.dimensions(),&mut overlay,true,None)?;
         flatten_projected(&self.assets,&self.extras.credits.root,IDENTITY,Colour::default(),renderer.dimensions(),&mut overlay,true,None)?;
         if let Some(tutorial) = &self.fmv.tutorial {
             flatten_projected(&self.assets,tutorial,fmv_tutorial_movie::PLACEMENT,Colour::default(),renderer.dimensions(),&mut overlay,true,None)?;
@@ -1048,10 +1054,11 @@ impl MarkerUi {
             sounds.append(list);
         }
     }
-    /// The tail of every frame: its sound requests, then the FPS overlay.
-    fn finish_frame(&mut self, renderer: &GpuRenderer, scene: &mut GpuScene) -> RenderResult<()> {
+    /// Keep spike logging active even while the Sidekick is closed.
+    fn finish_frame(&mut self, renderer: &GpuRenderer, _scene: &mut GpuScene) -> RenderResult<()> {
         self.collect_sounds();
-        self.update_fps(renderer, scene)
+        self.memory.sample(renderer);
+        Ok(())
     }
     pub fn load(mounts: &MountSet, renderer: &GpuRenderer) -> RenderResult<Self> {
         let mut assets = Assets::load(mounts)?;
@@ -1098,6 +1105,8 @@ impl MarkerUi {
             return Err("trick name font absent".into());
         };
         let fps_font = name.clone();
+        studio_screens::register_note(&mut assets)?;
+        studio_pins::register(&mut assets);
         let textures = renderer.upload_ui_textures(assets.textures.values())?;
         Ok(Self {
             defer_geometry: false,
@@ -1191,6 +1200,8 @@ impl MarkerUi {
             minimap_direction: Default::default(),
             minimap_frame: Default::default(),
             minimap_icons: Vec::new(),
+            studio_bearing: Default::default(),
+            studio_radar: false,
             minimap_heading: 0.,
             district_key: None,
             zone_key: DEFAULT_ZONE,
@@ -1202,6 +1213,7 @@ impl MarkerUi {
             editor,
             editor_view: None,
             jacked_request:false,
+            studio_pages: Default::default(),
             map_facts: MapRenderFacts { snapshot: Default::default(), locations: Vec::new(), player: None },
             pause_state: Default::default(),
             hom_hud: Default::default(),
@@ -1210,7 +1222,7 @@ impl MarkerUi {
             textures,
             fps_font,
             revert_pop: Default::default(),
-            fps_cached: None,
+            session_started: std::time::Instant::now(),
             memory: Default::default(),
             career: None,
             hud: Default::default(),
@@ -1237,6 +1249,8 @@ impl MarkerUi {
         player_pose: Option<([f32; 2], [f32; 2])>,
         minimap_frame: &skate2_core::ui::minimap::Frame,
         minimap_icons: &[skate2_core::ui::minimap::Icon],
+        base_city: bool,
+        clip_from_world: &[f32;16],
         career: Option<&skate2_core::CareerHud>,
     ) -> RenderResult<()> {
         self.editor_view = None;
@@ -1333,6 +1347,8 @@ impl MarkerUi {
         self.minimap.show(&self.assets,facts.visible && !pause.visible && minimap_shown)?;
         self.minimap.no_skate_zone(&self.assets,minimap_frame.no_skate_zone)?;
         self.minimap_heading=self.minimap_direction.update(minimap_frame);
+        self.studio_radar &= base_city;
+        self.studio_bearing.update(clip_from_world);
         self.minimap_frame=minimap_frame.clone();
         if self.minimap_icons.is_empty() {self.minimap_icons=minimap_icons.to_vec();}
         if self.district_key != Some(minimap_frame.district_key) {
@@ -1590,6 +1606,9 @@ impl MarkerUi {
         self.failed_small.update(&self.assets, failed_small, &mut self.random)?;
         let lobby = skate2_core::challenge::system::MissionTitle::Lobby;
         let title = career.map_or(&lobby, |c| &c.mission_title);
+        self.studio_pages.result = if let Some(v) = view.filter(|_| skate2_core::hud_theme::current().menus()) {
+            Some((v.clone(), String::from_utf16_lossy(&localizer::mission_title(&self.assets, title)?)))
+        } else { None };
         let throwdown = view.filter(|v| v.options.screen == screen::THROWDOWN);
         self.throwdown_results.update(&self.assets, throwdown, title, &mut self.spin)?;
         let small = view.filter(|v| v.options.screen == screen::RESULTS_SMALL);
@@ -1805,8 +1824,6 @@ impl MarkerUi {
             studio::draw(&self.assets,font,renderer.dimensions(),&mut batches,localized);
             hud_themes::edge(&mut batches[start..],renderer.dimensions(),-1.);
         }
-        flatten_projected(&self.assets,&self.chyron.root,IDENTITY,Colour::default(),
-            renderer.dimensions(),&mut batches,true,None)?;
         if let Some(receipt) = &self.receipt.root {
             flatten_projected(&self.assets,receipt,IDENTITY,Colour::default(),
                 renderer.dimensions(),&mut batches,true,None)?;
@@ -1861,6 +1878,12 @@ impl MarkerUi {
     ) -> RenderResult<()> {
         // GetCategoryHAL8261cb48 formats the authored category count after
         // localization; destination names are direct original HAL strings.
+        if skate2_core::hud_theme::current().menus() && snapshot.map.is_none()
+            && !self.textures.contains_key(overhead::IMAGE) && let Some(texture)=overhead::ready()
+        {
+            self.textures.extend(renderer.upload_ui_textures(std::iter::once(texture))?);
+        }
+        self.studio_radar = snapshot.map.is_none() && self.textures.contains_key(overhead::IMAGE);
         if !snapshot.visible && !self.map_facts.snapshot.visible { return Ok(()); }
         if !snapshot.visible {
             self.map.update(&self.assets, false, &[], 0, "", None)?;
@@ -1870,7 +1893,8 @@ impl MarkerUi {
             return Ok(());
         }
         use skate2_core::ui::city_map::{survey, SIZE, IMAGE};
-        if snapshot.cursor.is_some_and(|c|!c.classic) && !self.textures.contains_key(IMAGE)
+        if snapshot.cursor.is_some_and(|c|!c.classic)
+            && !self.textures.contains_key(IMAGE)
             && let Some(survey)=survey(){
             let level = skate2_formats::material::LinearTextureLevel {
                 level: 0, face: 0, width: SIZE as u32, height: SIZE as u32,
@@ -2332,6 +2356,14 @@ impl MarkerUi {
 
     fn draw_geometry(&mut self, renderer: &GpuRenderer, scene: &mut GpuScene) -> RenderResult<()> {
         let mut batches = Vec::new();
+        let studio = skate2_core::hud_theme::current().menus();
+        let size = renderer.dimensions();
+        let mut presented = None;
+        if studio && self.trick_guide.open() {
+            studio_screens::tricks(&self.assets, size, &mut batches, &self.trick_guide)?;
+            self.studio_pages.animate(PageKey::Trick, &mut batches);
+            return renderer.update_marker_ui(scene,&self.textures,batches);
+        }
         if self.trick_guide.open() {
             for clip in [&self.trick_guide.root,&self.trick_guide_letterbox.clip] {
                 flatten_projected(&self.assets,clip,IDENTITY,Colour::default(),renderer.dimensions(),&mut batches,true,None)?;
@@ -2344,16 +2376,24 @@ impl MarkerUi {
             let footage=(&self.replay_footage.root,&self.replay_footage.popup);
             let screens=if self.screens.over(Screen::ReplayEditor,Screen::ReplayFootage) {[footage,editor]} else {[editor,footage]};
             for (root,popup) in screens {
-                if skate2_core::hud_theme::current().menus() && std::ptr::eq(root,&self.replay_footage.root) {
-                    if let Some(f)=&self.replay_footage.shown {
-                        studio::menus::library(&self.assets,renderer.dimensions(),&mut batches,f)?;
+                let first = batches.len();
+                if studio {
+                    if std::ptr::eq(root, &self.replay_footage.root) {
+                        if let Some(f) = &self.replay_footage.shown {
+                            studio::menus::library(&self.assets,size,&mut batches,f)?;
+                            presented = Some((PageKey::Library,first,batches.len()));
+                        }
+                    } else if self.replay_editor.open() {
+                        let page = studio_screens::editor(&self.assets,size,&mut batches,&self.replay_editor)?;
+                        presented = Some((page,first,batches.len()));
                     }
                 } else {
-                    flatten_projected(&self.assets,root,IDENTITY,Colour::default(),renderer.dimensions(),&mut batches,true,None)?;
+                    flatten_projected(&self.assets,root,IDENTITY,Colour::default(),size,&mut batches,true,None)?;
                 }
-                if let Some(popup)=&popup.popup {
-                    flatten_projected(&self.assets,popup,IDENTITY,Colour::default(),renderer.dimensions(),&mut batches,true,None)?;
-                }
+                studio_screens::popup(&self.assets,size,&mut batches,popup)?;
+            }
+            if let Some((key,first,end)) = presented {
+                self.studio_pages.animate(key,&mut batches[first..end]);
             }
             return renderer.update_marker_ui(scene,&self.textures,batches);
         }
@@ -2369,9 +2409,16 @@ impl MarkerUi {
         // Focus_Left826082b0 adds the same landing offset to every 3D HUD
         // matrix's ty before projecting, including the marker phone.
         let hud_matrix = Matrix { ty: self.jolt.offset(), ..IDENTITY };
+        let mut dock = hud_themes::Dock::default();
         let hud_hidden = self.hud_hidden();
         if !hud_hidden {
-        self.draw_minimap(renderer.dimensions(),hud_matrix,&mut batches)?;
+        let start=batches.len();
+        let mut navigation=Vec::new();
+        self.draw_minimap(size,hud_matrix,&mut navigation)?;
+        batches.extend(navigation);
+        dock.navigation=start..batches.len();
+        dock.compass=studio && skate2_core::hud_theme::current().index(skate2_core::hud_theme::Setting::MinimapStyle)==1;
+        let objectives=batches.len();
         // ObjectiveHUD's template places hudobjective2 in g3dHUDRight.
         let start = batches.len();
         flatten_projected(&self.assets, &self.objective.root, hud_matrix, Colour::default(),
@@ -2389,6 +2436,8 @@ impl MarkerUi {
             flatten_projected(&self.assets, root, hud_matrix, Colour::default(), (1280, 720), &mut batches, true, None)?;
             project_gameplay_hud_right(renderer.dimensions(), &mut batches[start..]);
         }
+        dock.objectives=objectives..batches.len();
+        let score=batches.len();
         if self.hud_binding.trick_display == Some(true) {
             let start = batches.len();
             flatten_hud(&self.assets, &self.score.root, hud_matrix, Colour::default(),
@@ -2399,6 +2448,7 @@ impl MarkerUi {
         let start = batches.len();
         flatten_hud(&self.assets, &self.abd.root, hud_matrix, Colour::default(), renderer.dimensions(), &mut batches)?;
         hud_themes::edge(&mut batches[start..], renderer.dimensions(), -1.);
+        dock.score=score..batches.len();
         if !self.hud_hidden() && let Some((_, callout)) = &self.beta_callout {
             flatten_projected(&self.assets, callout, hud_matrix, Colour::default(), renderer.dimensions(), &mut batches, false, None)?;
         }
@@ -2406,6 +2456,7 @@ impl MarkerUi {
         if self.online_event_log_open && !self.online_event_log_hidden {
             let start = batches.len();
             flatten_hud(&self.assets, &self.online_event_log.root, hud_matrix, Colour::default(), renderer.dimensions(), &mut batches)?;
+            dock.events=start..batches.len();
             hud_themes::edge(&mut batches[start..], renderer.dimensions(), -1.);
         }
         // OnlineSpectatorOverlay's skate.TV overlay, in HUD layer 5 as the event log.
@@ -2432,25 +2483,33 @@ impl MarkerUi {
         flatten(&self.assets, &self.distance.root, IDENTITY, Colour::default(), renderer.dimensions(), &mut batches)?;
         flatten(&self.assets, &self.countdown.root, IDENTITY, Colour::default(), renderer.dimensions(), &mut batches)?;
         let start = batches.len();
-        flatten_hud(
-            &self.assets,
-            &self.root,
-            hud_matrix,
-            Colour::default(),
-            renderer.dimensions(),
-            &mut batches,
-        )?;
-        if self.hud.visible() && self.hud.state()==PhoneListState::Maximized
-            && let Some(hour)=crate::weather::hour()
-        {
-            studio::clock(hud_matrix,renderer.dimensions(),&mut batches,hour);
+        if self.hud.active() && self.hud.visible() && skate2_core::hud_theme::current().studio_sidekick() {
+            let mut phone=Vec::new();
+            let split=studio_screens::sidekick(&self.assets, size, &mut phone, &self.previous, self.can_show_phone_options)?;
+            batches.extend(phone);
+            dock.phone=start..start+split;
+            dock.clock=start+split..batches.len();
+        } else {
+            flatten_hud(
+                &self.assets,
+                &self.root,
+                hud_matrix,
+                Colour::default(),
+                renderer.dimensions(),
+                &mut batches,
+            )?;
+            if self.hud.visible() && self.hud.state()==PhoneListState::Maximized
+                && let Some(hour)=crate::weather::hour()
+            {
+                studio::clock(hud_matrix,renderer.dimensions(),&mut batches,hour);
+            }
+            hud_themes::edge(&mut batches[start..], renderer.dimensions(), -1.);
+            dock.phone=start..batches.len();
         }
-        hud_themes::edge(&mut batches[start..], renderer.dimensions(), -1.);
         }
         // StartHub layer2 uses the same FocusLeft matrix as HUD layer5; main.swf's _level0
         // screens draw over it.
         // FrontEndManager::ShowScreen(false) hides the hub's screen during its quit's save.
-        let studio = skate2_core::hud_theme::current().menus();
         let modern_settings = studio;
         if studio && !self.pause_state.screen_hidden {
             studio::menus::pause(&self.assets,renderer.dimensions(),&mut batches,&self.pause)?;
@@ -2477,8 +2536,12 @@ impl MarkerUi {
             }
         }
         // FreeskateActivity_SignUp's template entry (0x82fdba18) is placement 0.
-        if let Some(root) = &self.activity_signup.root {
-            flatten_projected(&self.assets, root, IDENTITY, Colour::default(), renderer.dimensions(), &mut batches, true, None)?;
+        if studio {
+            studio_screens::activity(&self.assets,size,&mut batches,&self.activity_signup)?;
+        } else {
+            if let Some(root) = &self.activity_signup.root {
+                flatten_projected(&self.assets, root, IDENTITY, Colour::default(), renderer.dimensions(), &mut batches, true, None)?;
+            }
         }
         if studio {
             if let Some(view)=&self.contacts.shown {
@@ -2494,13 +2557,22 @@ impl MarkerUi {
                 flatten(&self.assets, root, IDENTITY, Colour::default(), renderer.dimensions(), &mut batches)?;
             }
         }
-        flatten_projected(&self.assets, &self.map.root, IDENTITY, Colour::default(),
-            renderer.dimensions(), &mut batches, true, Some(&self.map_facts))?;
+        if studio {
+            if self.map_facts.snapshot.visible && self.map_facts.snapshot.cursor.is_none_or(|c| c.classic) {
+                let first = batches.len();
+                let key = studio_screens::atlas(&self.assets,size,&mut batches,&self.map,&self.map_facts,self.textures.contains_key(overhead::IMAGE))?;
+                presented = Some((key,first,batches.len()));
+            }
+        } else {
+            flatten_projected(&self.assets, &self.map.root, IDENTITY, Colour::default(),
+                renderer.dimensions(), &mut batches, true, Some(&self.map_facts))?;
+        }
         // Options' screen 120, the music player's 35 and skate.Profile's 93 are flat screens in
         // gScreenManager (depth 12), each at the depth its ReadyScreen gave it, so the one opened
         // later draws over the others; gLetterBox (14) and gChyron (15) are above.
 
-        if let Some(popup)=&self.contacts.popup.popup {flatten_projected(&self.assets,popup,IDENTITY,Colour::default(),renderer.dimensions(),&mut batches,true,None)?;}
+        studio_screens::popup(&self.assets,size,&mut batches,&self.contacts.popup)?;
+        let studio_profile = studio && self.skate_profile.view().is_some_and(|v| v.beta.is_none());
         let mut projected_profile = None;
         if let Some(asset) = self.beta_profile_movie
             && let (Some(root), Some(view)) = (self.skate_profile.root.as_ref(), self.skate_profile.view())
@@ -2527,18 +2599,34 @@ impl MarkerUi {
             (Screen::SkateProfile, projected_profile.as_ref().or(self.skate_profile.root.as_ref()))];
         screens.sort_by(|(a, _), (b, _)| if self.screens.over(*a, *b) {std::cmp::Ordering::Greater}
             else if self.screens.over(*b, *a) {std::cmp::Ordering::Less} else {std::cmp::Ordering::Equal});
-        for clip in screens.into_iter().filter_map(|(_, clip)| clip) {
+        for (screen, clip) in screens {
+            if screen == Screen::SkateProfile && studio_profile {
+                if let Some(view) = self.skate_profile.view() {
+                    studio_screens::profile(&self.assets,size,&mut batches,view)?;
+                }
+                continue;
+            }
+            let Some(clip) = clip else { continue };
             flatten_projected(&self.assets, clip, IDENTITY, Colour::default(),
                 renderer.dimensions(), &mut batches, true, None)?;
         }
-        flatten(&self.assets, &self.map.letterbox, IDENTITY, Colour::default(),
-            renderer.dimensions(), &mut batches)?;
+        if !studio {
+            flatten(&self.assets, &self.map.letterbox, IDENTITY, Colour::default(),size, &mut batches)?;
+        }
         if !self.settings.in_front_end() && !modern_settings {
             flatten_projected(&self.assets, &self.settings.letterbox.clip, IDENTITY, Colour::default(),
                 renderer.dimensions(), &mut batches, true, None)?;
         }
-        flatten_projected(&self.assets, &self.chyron.root, IDENTITY, Colour::default(),
-            renderer.dimensions(), &mut batches, true, None)?;
+        if self.hud.active() && self.hud.visible() && self.previous.bumper_held
+            && !hud_hidden && !self.map_facts.snapshot.visible && !self.replay_editor.open() {
+            let metrics = renderer.show_metrics().then(|| (renderer.render_fps(), self.memory.sample(renderer)));
+            let start=batches.len();
+            let mut bar=Vec::new();
+            studio_screens::session_bar(&self.assets, size, &mut bar, self.chyron.track(),
+                metrics, self.session_started.elapsed())?;
+            batches.extend(bar);
+            dock.session=start..batches.len();
+        }
         flatten(&self.assets,&self.jacked.root,IDENTITY,Colour::default(),
             renderer.dimensions(),&mut batches)?;
         if skate2_core::gore::on(skate2_core::gore::Setting::Score) && !hud_hidden
@@ -2547,44 +2635,78 @@ impl MarkerUi {
             flatten(&self.assets, &self.hom.root, IDENTITY, Colour::default(),
                 renderer.dimensions(), &mut batches)?;
         }
-        if let Some(root) = &self.signup_poster.root {
-            flatten(&self.assets, root, IDENTITY, Colour::default(), renderer.dimensions(), &mut batches)?;
+        if studio {
+            if self.skate101.shown.is_none() && let Some(v) = &self.signup_poster.shown {
+                let first = batches.len();
+                studio_screens::signup(&self.assets,size,&mut batches,v)?;
+                presented = Some((PageKey::SignUp,first,batches.len()));
+            }
+        } else {
+            if let Some(root) = &self.signup_poster.root {
+                flatten(&self.assets, root, IDENTITY, Colour::default(), renderer.dimensions(), &mut batches)?;
+            }
         }
         // Skate101's template entry places skate101 at placement 0, drawn
         // flat; its state leaves the HUD as it is.
-        if let Some(root) = &self.skate101.root {
+        if !studio && let Some(root) = &self.skate101.root {
             flatten(&self.assets, root, IDENTITY, Colour::default(), renderer.dimensions(), &mut batches)?;
         }
         // PhotoSelect's template entry (0x82fdba98) places photoselect in g3dHUDRight; its
         // state hides the HUD (gFEStateInfo[5], HudManagerShow(0)).
-        if let Some(root)=&self.hom_results.root {
-            flatten(&self.assets,root,IDENTITY,Colour::default(),renderer.dimensions(),&mut batches)?;
+        if studio {
+            if let Some(v) = &self.hom_results.previous {
+                let first = batches.len();
+                studio_screens::meat(&self.assets,size,&mut batches,v)?;
+                presented = Some((PageKey::Results,first,batches.len()));
+            }
+            if let Some(v) = &self.photo_select.shown {
+                let first = batches.len();
+                studio_screens::photo(&self.assets,size,&mut batches,v)?;
+                presented = Some((PageKey::Photo,first,batches.len()));
+            }
+            if let Some(v) = &self.party_play_press.shown {
+                let first = batches.len();
+                studio_screens::party(&self.assets,size,&mut batches,v)?;
+                presented = Some((PageKey::SignUp,first,batches.len()));
+            }
+        } else {
+            if let Some(root)=&self.hom_results.root {
+                flatten(&self.assets,root,IDENTITY,Colour::default(),renderer.dimensions(),&mut batches)?;
+            }
+            if let Some(root) = &self.photo_select.root {
+                let start = batches.len();
+                flatten_projected(&self.assets, root, IDENTITY, Colour::default(), (1280, 720), &mut batches, true, None)?;
+                project_focus_right(renderer.dimensions(), &mut batches[start..]);
+            }
+            // PartyPlayPressA's template entry (0x82fdb758) is eFEScreenType_2D as well.
+            if let Some(root) = &self.party_play_press.root {
+                flatten(&self.assets, root, IDENTITY, Colour::default(), renderer.dimensions(), &mut batches)?;
+            }
         }
-        if let Some(root) = &self.photo_select.root {
-            let start = batches.len();
-            flatten_projected(&self.assets, root, IDENTITY, Colour::default(), (1280, 720), &mut batches, true, None)?;
-            project_focus_right(renderer.dimensions(), &mut batches[start..]);
-        }
-        // PartyPlayPressA's template entry (0x82fdb758) is eFEScreenType_2D as well.
-        if let Some(root) = &self.party_play_press.root {
-            flatten(&self.assets, root, IDENTITY, Colour::default(), renderer.dimensions(), &mut batches)?;
-        }
-        // ThrowDownEndChallengeOptions' (0x82fdb648), EndChallengeOptions' (0x82fdb5e8) and
-        // EndChallengeOptions_Small's (0x82fdb5f8) template entries place their screens at
-        // placement 4, the g3dSpinContainer, turned by AptIntegration's one spin.
-        for root in [&self.throwdown_results.root, &self.end_challenge.root, &self.end_small.root].into_iter().flatten() {
-            let start = batches.len();
-            flatten_projected(&self.assets, root, IDENTITY, Colour::default(), (1280, 720), &mut batches, true, None)?;
-            project_spin(renderer.dimensions(), self.spin.angle, &mut batches[start..]);
-        }
-        // RankedOnlineEndChallengeOptions' template entry (0x82fdbaa8) is placement 0.
-        if let Some(root) = &self.online_results.root {
-            flatten(&self.assets, root, IDENTITY, Colour::default(), renderer.dimensions(), &mut batches)?;
-        }
-        // EndChallengeOptionsFail's (0x82fdb618) and EndChallengeOptionsFail_Small's (0x82fdb628)
-        // template entries are placement 0.
-        for root in [&self.failed.root, &self.failed_small.root].into_iter().flatten() {
-            flatten(&self.assets, root, IDENTITY, Colour::default(), renderer.dimensions(), &mut batches)?;
+        if studio {
+            if let Some((view,title)) = &self.studio_pages.result {
+                let first = batches.len();
+                studio_screens::results(&self.assets,size,&mut batches,view,title)?;
+                presented = Some((PageKey::Results,first,batches.len()));
+            }
+        } else {
+            // ThrowDownEndChallengeOptions' (0x82fdb648), EndChallengeOptions' (0x82fdb5e8) and
+            // EndChallengeOptions_Small's (0x82fdb5f8) template entries place their screens at
+            // placement 4, the g3dSpinContainer, turned by AptIntegration's one spin.
+            for root in [&self.throwdown_results.root, &self.end_challenge.root, &self.end_small.root].into_iter().flatten() {
+                let start = batches.len();
+                flatten_projected(&self.assets, root, IDENTITY, Colour::default(), (1280, 720), &mut batches, true, None)?;
+                project_spin(renderer.dimensions(), self.spin.angle, &mut batches[start..]);
+            }
+            // RankedOnlineEndChallengeOptions' template entry (0x82fdbaa8) is placement 0.
+            if let Some(root) = &self.online_results.root {
+                flatten(&self.assets, root, IDENTITY, Colour::default(), renderer.dimensions(), &mut batches)?;
+            }
+            // EndChallengeOptionsFail's (0x82fdb618) and EndChallengeOptionsFail_Small's (0x82fdb628)
+            // template entries are placement 0.
+            for root in [&self.failed.root, &self.failed_small.root].into_iter().flatten() {
+                flatten(&self.assets, root, IDENTITY, Colour::default(), renderer.dimensions(), &mut batches)?;
+            }
         }
         if self.map_facts.snapshot.visible && let Some(cursor)=self.map_facts.snapshot.cursor {
             let font=self.assets.fonts.values().find(|font|font.file.eq_ignore_ascii_case("helvetica_presto")).unwrap_or(&self.assets.fonts[&self.fps_font]);
@@ -2595,26 +2717,62 @@ impl MarkerUi {
         for root in self.nis_screens.values().filter_map(NisScreen::root) {
             flatten(&self.assets, root, IDENTITY, Colour::default(), renderer.dimensions(), &mut batches)?;
         }
-        // UnlockOverlay's template places unlockoverlay at placement 4, the
-        // g3dSpinContainer: flattened on the stage, then turned by the spin.
-        if let Some(root) = &self.unlock_overlay.root {
-            let start = batches.len();
-            flatten_projected(&self.assets, root, IDENTITY, Colour::default(), (1280, 720), &mut batches, true, None)?;
-            project_spin(renderer.dimensions(), self.spin.angle, &mut batches[start..]);
+        if studio {
+            if let Some(v) = &self.skate101.shown {
+                let first = batches.len();
+                studio_screens::tutorial(&self.assets,size,&mut batches,v)?;
+                presented = Some((PageKey::SignUp,first,batches.len()));
+            } else if let Some(v) = &self.unlock_overlay.screen {
+                let first = batches.len();
+                studio_screens::unlock(&self.assets,size,&mut batches,v)?;
+                presented = Some((PageKey::Rewards,first,batches.len()));
+            }
+            if self.sponsor_overlay.open {
+                let first = batches.len();
+                studio_screens::sponsor(&self.assets,size,&mut batches,&self.sponsor_overlay)?;
+                presented = Some((PageKey::Rewards,first,batches.len()));
+            }
+        } else {
+            // UnlockOverlay's template places unlockoverlay at placement 4, the
+            // g3dSpinContainer: flattened on the stage, then turned by the spin.
+            if let Some(root) = &self.unlock_overlay.root {
+                let start = batches.len();
+                flatten_projected(&self.assets, root, IDENTITY, Colour::default(), (1280, 720), &mut batches, true, None)?;
+                project_spin(renderer.dimensions(), self.spin.angle, &mut batches[start..]);
+            }
+            // Sponsor's template entry places sponsoroverlay at placement 4 as well.
+            if let Some(root) = &self.sponsor_overlay.root {
+                let start = batches.len();
+                flatten_projected(&self.assets, root, IDENTITY, Colour::default(), (1280, 720), &mut batches, true, None)?;
+                project_spin(renderer.dimensions(), self.spin.angle, &mut batches[start..]);
+            }
+            // SlappysBlog's, SlappysArticles' and SlappysCovers' template entries are placement 0.
         }
-        // Sponsor's template entry places sponsoroverlay at placement 4 as well.
-        if let Some(root) = &self.sponsor_overlay.root {
-            let start = batches.len();
-            flatten_projected(&self.assets, root, IDENTITY, Colour::default(), (1280, 720), &mut batches, true, None)?;
-            project_spin(renderer.dimensions(), self.spin.angle, &mut batches[start..]);
-        }
-        // SlappysBlog's, SlappysArticles' and SlappysCovers' template entries are placement 0.
-        for root in self.slappys.roots() {
-            flatten(&self.assets, root, IDENTITY, Colour::default(), renderer.dimensions(), &mut batches)?;
+        if studio && self.slappys.open() {
+            let first = batches.len();
+            studio_screens::blog(&self.assets, size, &mut batches, &self.slappys)?;
+            presented = Some((PageKey::Library,first,batches.len()));
+        } else if !studio {
+            for root in self.slappys.roots() {
+                flatten(&self.assets, root, IDENTITY, Colour::default(), renderer.dimensions(), &mut batches)?;
+            }
         }
         // Annals screen128: template82fdbb58 placement0, above its parent screen.
-        if let Some(root)=&self.hom_annals.root {
-            flatten(&self.assets,root,IDENTITY,Colour::default(),renderer.dimensions(),&mut batches)?;
+        if studio {
+            if let Some(v) = &self.hom_annals.previous {
+                let first = batches.len();
+                studio_screens::annals(&self.assets,size,&mut batches,v)?;
+                presented = Some((PageKey::Annals,first,batches.len()));
+            }
+        } else {
+            if let Some(root)=&self.hom_annals.root {
+                flatten(&self.assets,root,IDENTITY,Colour::default(),renderer.dimensions(),&mut batches)?;
+            }
+        }
+        if let Some((key,first,end)) = presented {
+            self.studio_pages.animate(key,&mut batches[first..end]);
+        } else {
+            self.studio_pages.reset();
         }
         if let Some(popup)=&self.pause.popup {
             flatten_projected(&self.assets,popup,IDENTITY,Colour::default(),renderer.dimensions(),&mut batches,true,None)?;
@@ -2622,18 +2780,16 @@ impl MarkerUi {
         if let Some(popup)=&self.online_hub.popup {
             flatten_projected(&self.assets,popup,IDENTITY,Colour::default(),renderer.dimensions(),&mut batches,true,None)?;
         }
-        if let Some(popup)=&self.progression_popup.popup {
-            flatten_projected(&self.assets,popup,IDENTITY,Colour::default(),renderer.dimensions(),&mut batches,true,None)?;
+        studio_screens::popup(&self.assets,size,&mut batches,&self.progression_popup)?;
+        studio_screens::popup(&self.assets,size,&mut batches,&self.sign_up_choice)?;
+        if studio {
+            if let Some((template,index)) = self.map.popup_shown {
+                studio_screens::dialog(&self.assets,size,&mut batches,template.title(),template.description(),template.options(),index,false)?;
+            }
+        } else if let Some(popup) = &self.map.popup {
+            flatten_projected(&self.assets, popup, IDENTITY, Colour::default(),size,&mut batches,true,None)?;
         }
-        if let Some(popup) = &self.sign_up_choice.popup {
-            flatten_projected(&self.assets, popup, IDENTITY, Colour::default(), renderer.dimensions(), &mut batches, true, None)?;
-        }
-        if let Some(popup) = &self.map.popup {
-            flatten_projected(&self.assets, popup, IDENTITY, Colour::default(), renderer.dimensions(), &mut batches, true, None)?;
-        }
-        if let Some(popup) = &self.chat_popup.popup {
-            flatten_projected(&self.assets, popup, IDENTITY, Colour::default(), renderer.dimensions(), &mut batches, true, None)?;
-        }
+        studio_screens::popup(&self.assets,size,&mut batches,&self.chat_popup)?;
         if let Some(tutorial) = &self.fmv.tutorial {
             flatten_projected(&self.assets,tutorial,fmv_tutorial_movie::PLACEMENT,Colour::default(),renderer.dimensions(),&mut batches,true,None)?;
         }
@@ -2641,10 +2797,15 @@ impl MarkerUi {
             .or_else(|| self.assets.fonts.get(&self.fps_font))
         {
             if skate2_core::hud_theme::current().revert_pop() {
+                let first=batches.len();
                 self.revert_pop.draw(&self.assets, font, renderer.dimensions(), &mut batches);
+                dock.pop=first..batches.len();
             }
         }
-        renderer.update_marker_ui(scene, &self.textures, batches)
+        let mut batches=crate::gpu_renderer::marker_ui::scale_interface(batches);
+        dock.apply(&mut batches);
+        scene.marker_ui=renderer.upload_ui_batches(&self.textures,batches)?;
+        Ok(())
     }
     /// The front end screen manager's work on a NIS overlay screen.
     fn apply_nis_screen(&mut self, command: ScreenCommand, title: &MissionTitle, pro: &[String; 3]) -> RenderResult<()> {
@@ -2680,17 +2841,6 @@ impl MarkerUi {
                 }
                 self.nis_screens.remove(&id);
             }
-        }
-        Ok(())
-    }
-    fn update_fps(&mut self, renderer: &GpuRenderer, scene: &mut GpuScene) -> RenderResult<()> {
-        let fps_key = (renderer.render_fps(), renderer.dimensions(), self.memory.sample(renderer));
-        if self.fps_cached != Some(fps_key) || scene.fps_ui.is_none() {
-            let font = &self.assets.fonts[&self.fps_font];
-            let atlas = &self.assets.textures[&font.texture];
-            scene.fps_ui = renderer.upload_ui_batches(&self.textures,
-                vec![fps_batch(font, atlas, fps_key.0, fps_key.1, fps_key.2)?])?;
-            self.fps_cached = Some(fps_key);
         }
         Ok(())
     }
@@ -3707,7 +3857,6 @@ fn render_map_component(assets: &Assets, clip: &Clip, m: Matrix,
     size: (u32, u32), out: &mut Vec<Batch>, flat: bool,
     facts: Option<&MapRenderFacts>,
 ) -> RenderResult<()> {
-    use skate2_core::ui::{map_menu::MapCategory, map_viewport::MapViewport};
     let shape_clip = clip.children.values().find(|child| {
         assets.movies[child.clip.asset].geometry.shape(child.clip.character as i32).is_some()
     }).ok_or("MapRenderComponent has no authored shape")?;
@@ -3723,6 +3872,16 @@ fn render_map_component(assets: &Assets, clip: &Clip, m: Matrix,
     out.push(Batch { texture: Some(texture.name.clone()), wrapped: false,
         vertices: quad(m, bounds, [0.,0.,1.,1.], [1.;4], size, flat) });
     let Some(facts) = facts else { return Ok(()); };
+    draw_map_icons(assets, facts, point(m, [0., 0.]), 1., size, out, flat, None)
+}
+
+// Keep the authored viewport for imported and Original maps. The overhead map is in world metres.
+fn draw_map_icons(assets: &Assets, facts: &MapRenderFacts, center: [f32; 2], scale: f32,
+    size: (u32, u32), out: &mut Vec<Batch>, flat: bool,
+    overhead: Option<studio_screens::SurveyView>,
+) -> RenderResult<()> {
+    use skate2_core::ui::{map_menu::MapCategory, map_viewport::MapViewport};
+    let info = assets.map(facts.snapshot.map.as_ref());
     let viewport = MapViewport { x_max: info.extents[0], x_min: info.extents[1],
         y_max: info.extents[2], y_min: info.extents[3],
         texture_width: info.pixels[0], texture_height: info.pixels[1] };
@@ -3734,16 +3893,27 @@ fn render_map_component(assets: &Assets, clip: &Clip, m: Matrix,
         row.map_or(MapCategory::Locations, |row| row.category)
     } else { facts.snapshot.category };
     let selected = facts.snapshot.info_location.or_else(|| row.and_then(|row| row.location_key));
-    let center = point(m, [0., 0.]);
+
     // RenderIconOnScreenMap8262e350 uses identity matrix and adds map translation
     // to native texture-pixel offsets. It does not scale by the map quad matrix.
-    let mut icon = |name: &str, world: [f32;2], width: f32, heading: Option<f32>| -> RenderResult<()> {
-        let offset = viewport.screen_offset(world, MapViewport::DEFAULT_ICON_SCALE);
+    let custom = studio_pins::enabled();
+    let mut icon = |name: &str, world: [f32;2], width: f32, heading: Option<f32>, focus: bool| -> RenderResult<()> {
+        let (center, scale) = if let Some(view) = overhead {
+            let Some(point) = view.pin(world) else {return Ok(())};
+            (point, 0.78)
+        } else { (center, scale) };
+        let offset = if overhead.is_some() { [0.,0.] } else { viewport.screen_offset(world, MapViewport::DEFAULT_ICON_SCALE) };
+        let width = width * scale;
         let half = width * 0.5;
         if offset[0] < -(info.pixels[0] as f32 * 0.5)
             || offset[0] > info.pixels[0] as f32 * 0.5
             || offset[1] < -(info.pixels[1] as f32 * 0.5)
             || offset[1] > info.pixels[1] as f32 * 0.5 { return Ok(()); }
+        if custom {
+            let point = [center[0]+scale*offset[0], center[1]+scale*offset[1]];
+            studio_pins::draw(out, size, name, point, focus, heading, 1., 1.);
+            return Ok(());
+        }
         let t = assets.texture(name)?;
         let mut vertices = Vec::with_capacity(6);
         let p = [[-half,-half],[half,-half],[half,half],[-half,half]];
@@ -3755,32 +3925,37 @@ fn render_map_component(assets: &Assets, clip: &Clip, m: Matrix,
                 let (sin,cos) = (heading + std::f32::consts::PI).sin_cos();
                 q = [cos*q[0]+sin*q[1],cos*q[1]-sin*q[0]];
             }
-            q[0] += center[0] + offset[0]; q[1] += center[1] + offset[1];
+            q[0] += center[0] + scale * offset[0]; q[1] += center[1] + scale * offset[1];
             vertices.push(vertex(IDENTITY, q, uv[i], [1.;4], size, flat));
         }
         out.push(Batch { texture: Some(t.name.clone()), wrapped:false, vertices });
         Ok(())
     };
-    // Local skater is constructed before backend location icons.
-    if let Some((position,heading)) = facts.player {
-        icon(&assets.local_player_icon, position, 32., Some(heading))?;
+    // Keep original draw order for game icons. Group the Studio selection
+    // last so it stays readable in a cluster of nearby spots.
+    if !custom && let Some((position,heading)) = facts.player {
+        icon(&assets.local_player_icon, position, 32., Some(heading), false)?;
     }
-    // RenderMapIcons82631138: the career's map-visible mSimIcons. An unregistered texture draws
-    // the native's "missingtexture", which none of the loaded arenas holds.
-    if let Some(career) = facts.snapshot.career.as_deref() {
-        for map_icon in &career.icons {
-            if assets.texture(&map_icon.texture).is_ok() {
-                icon(&map_icon.texture, map_icon.position, map_icon.size, None)?;
+    for focus in [false,true] {
+        if focus && !custom { break; }
+        if let Some(career) = facts.snapshot.career.as_deref() {
+            for pin in &career.icons {
+                if (custom && pin.highlighted == focus) || (!custom && assets.texture(&pin.texture).is_ok()) {
+                    icon(&pin.texture, pin.position, pin.size, None, pin.highlighted)?;
+                }
+            }
+        } else {
+            for location in facts.locations.iter().filter(|location| !location.icon.is_empty()) {
+                let active = selected == Some(location.key);
+                if custom && active != focus { continue; }
+                if category == MapCategory::Locations || location.category == category {
+                    icon(&location.icon, location.world_position, if active {64.} else {32.}, None, active)?;
+                }
             }
         }
-        return Ok(());
     }
-    // A Skate 3 district's teleport has no icon on this map (`map_menu::skate3_locations`).
-    for location in facts.locations.iter().filter(|location| !location.icon.is_empty()) {
-        if category == MapCategory::Locations || location.category == category {
-            icon(&location.icon, location.world_position,
-                if selected == Some(location.key) {64.} else {32.}, None)?;
-        }
+    if custom && let Some((position,heading)) = facts.player {
+        icon(&assets.local_player_icon, position, 32., Some(heading), false)?;
     }
     Ok(())
 }
@@ -3802,38 +3977,6 @@ fn glyph_quads<'a>(font: &'a assets::Font, atlas: &'a skate2_core::texture::Nati
         })
 }
 
-/// Diagnostic FPS uses the trick-name font, kept white and flat in screen space.
-/// Geometry changes only with the half-second FPS sample or window dimensions.
-fn fps_batch(font: &assets::Font, atlas: &skate2_core::texture::NativeTexture,
-    fps: u32, size: (u32, u32), memory: Option<u64>,
-) -> RenderResult<Batch> {
-    let cap = font.metrics.mapped_glyph(u16::from(b'F')).ok_or("FPS font has no F")?;
-    let factor = skate2_core::hud_theme::current().scale();
-    let sy = 24. * factor / cap.height;
-    let scale = [sy * font.scale[0] / font.scale[1], sy];
-    let origin = [10. - cap.x_offset * scale[0], 10. - (cap.y_offset + font.metrics.ascent) * sy];
-    let mut vertices = Vec::new();
-    let mut line = |text: String, offset: f32| {
-        let units: Vec<u16> = text.encode_utf16().collect();
-        for (b, uv) in glyph_quads(font, atlas, &units, scale, [origin[0],origin[1]+offset]) {
-            let points = [[b[0],b[1],uv[0],uv[1]], [b[2],b[1],uv[2],uv[1]],
-                [b[2],b[3],uv[2],uv[3]], [b[0],b[3],uv[0],uv[3]]];
-            for index in [0,1,2,0,2,3] {
-                let [x,y,u,v] = points[index];
-                vertices.push([x * 2. / size.0.max(1) as f32 - 1.,
-                    1. - y * 2. / size.1.max(1) as f32, 0., 1., u, v, 1., 1., 1., 1.]);
-            }
-        }
-    };
-    line(format!("FPS: {fps}"), 0.);
-    if let Some(mib) = memory {
-        line(format!("MEM: {mib} MiB"), 31. * factor);
-    }
-    Ok(Batch { texture: Some(atlas.name.clone()), wrapped: false, vertices })
-}
-
-/// `SetApt3DFocusRightMatrix` (`0x82608748`) for the `g3dHUDRight` screens:
-/// flattened on the 1280x720 stage, then every vertex is projected.
 fn project_focus_right(size: (u32, u32), batches: &mut [Batch]) {
     static RIGHT: std::sync::OnceLock<skate2_core::ui::apt_projection::FocusLeftProjection> = std::sync::OnceLock::new();
     let projection = RIGHT.get_or_init(|| skate2_core::ui::apt_projection::FocusLeftProjection::focus_right(11.25, 624.));

@@ -45,19 +45,20 @@ pub(super) struct MapMovie {
     pub intro_complete: bool,
     pub outro_complete: bool,
     pub sounds: Vec<&'static str>,
+    pub title: String,
     visible: bool,
     window_start: usize,
-    previous_rows: Vec<(String, bool)>,
-    previous_selected: Option<usize>,
-    previous_info: Option<InfoPanel>,
-    previous_hom: Option<[HomPathPanel; 4]>,
+    pub previous_rows: Vec<(String, bool)>,
+    pub previous_selected: Option<usize>,
+    pub previous_info: Option<InfoPanel>,
+    pub previous_hom: Option<[HomPathPanel; 4]>,
     letter_info: bool,
     /// The bottom menu's buttons as `UpdateLetterBox` last added them.
-    buttons: Vec<(&'static str, &'static str)>,
+    pub buttons: Vec<(&'static str, &'static str)>,
     /// `FrontEndState_Popup`'s sk8popup (asset 25) over the map, and the template and option it
     /// shows.
     pub popup: Option<Clip>,
-    popup_shown: Option<(MapPopup, usize)>,
+    pub popup_shown: Option<(MapPopup, usize)>,
 }
 
 impl MapMovie {
@@ -76,6 +77,7 @@ impl MapMovie {
             sounds: Vec::new(),
             visible: false,
             window_start: 0,
+            title: String::new(),
             previous_rows: Vec::new(),
             previous_selected: None,
             previous_info: None,
@@ -132,6 +134,7 @@ impl MapMovie {
             }
         }
         if visible {
+            if self.title != title { self.title = title.to_owned(); }
             if info.is_none() {
                 let changed = self.previous_rows.len() != rows.len()
                     || self
