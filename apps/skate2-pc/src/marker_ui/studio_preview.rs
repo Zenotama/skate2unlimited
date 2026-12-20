@@ -1,0 +1,348 @@
+//! Theme preview is a separate group so a wide compass or trick never
+//! changes the dimensions of its parent menu.
+use super::*;
+use skate2_core::hud_theme::Setting::*;
+
+impl ui::MarkerUi {
+    // Drive only the post-process preview. Real travel takes precedence.
+    pub(in crate::marker_ui) fn preview_cover(&self) -> [f32; 4] {
+        let state = &self.settings.state;
+        let prefs = hud_theme::current();
+        if prefs.menus()
+            && state.page == Page::Theme
+            && matches!(
+                state.rows().get(state.selected),
+                Some(Row::Theme(RoundFade))
+            )
+        {
+            let mode = prefs.transition();
+            if mode != 4 {
+                let phase = self.session_started.elapsed().as_secs_f32() % 2.8;
+                let cover = (1. - (phase - 1.4).abs()).max(0.);
+                // Mode 5 is the gentle white preview, capped to avoid a flash.
+                return [
+                    if mode == 0 { 5. } else { mode as f32 },
+                    0.,
+                    cover * cover,
+                    0.,
+                ];
+            }
+        }
+        [0.; 4]
+    }
+
+    pub(in crate::marker_ui) fn theme_preview(
+        &mut self,
+        size: (u32, u32),
+        out: &mut Vec<Batch>,
+    ) -> RenderResult<()> {
+        let state = &self.settings.state;
+        if state.page != Page::Theme {
+            return Ok(());
+        }
+        let prefs = hud_theme::current();
+        let Some(row) = state.rows().get(state.selected) else {
+            return Ok(());
+        };
+        let setting = match *row {
+            Row::Theme(key) => key,
+            Row::Hud if state.hud => HudScale,
+            Row::MiniMap if state.mini_map => MinimapStyle,
+            _ => return Ok(()),
+        };
+        let mut sample = Vec::new();
+        let t = self.session_started.elapsed().as_secs_f32();
+        let a = &self.assets;
+        let mut target = None;
+        let mut scale = 1.;
+        match setting {
+            MinimapStyle | CompassStyle | Location | RadarPosition => {
+                target = Some(if prefs.index(MinimapStyle) == 1 { 2 } else { 3 });
+                match prefs.index(MinimapStyle) {
+                    0 if self.studio_radar => radar(
+                        a,
+                        size,
+                        &mut sample,
+                        &self.minimap_frame,
+                        if self.district_sheet.is_some() {
+                            &[]
+                        } else {
+                            &self.minimap_icons
+                        },
+                        self.district_sheet,
+                        prefs.studio_sidekick(),
+                    )?,
+                    0 if self.textures.contains_key(ui::overhead::IMAGE) => {
+                        let frame = skate2_core::ui::minimap::Frame {
+                            position: [915.84, 19.41],
+                            look: [0.63, -0.777],
+                            district_name: Some("Dueling Snakes".into()),
+                            ..Default::default()
+                        };
+                        radar(
+                            a,
+                            size,
+                            &mut sample,
+                            &frame,
+                            &[],
+                            None,
+                            prefs.studio_sidekick(),
+                        )?;
+                    }
+                    1 => compass(
+                        a,
+                        size,
+                        &mut sample,
+                        &self.minimap_frame,
+                        &self.minimap_icons,
+                        self.studio_bearing,
+                        false,
+                    )?,
+                    2 => {
+                        // Give the original movie its own settled timeline. Never
+                        // change visibility or fire HUD sounds in the live session.
+                        let mut map = ui::minimap_movie::MiniMapMovie::new(a)?;
+                        map.show(a, true)?;
+                        for _ in 0..24 {
+                            map.tick(a)?;
+                        }
+                        std::mem::swap(&mut self.minimap, &mut map);
+                        let result = self.draw_minimap(size, ui::IDENTITY, &mut sample);
+                        std::mem::swap(&mut self.minimap, &mut map);
+                        result?;
+                    }
+                    _ => {}
+                }
+            }
+            TrickStyle | TrickPosition | Windows | WindowWidth | HudScale | Scale | ScreenEdges => {
+                target = Some(7);
+                gameplay::trick(
+                    a,
+                    size,
+                    &mut sample,
+                    true,
+                    false,
+                    "Varial Kickflip",
+                    t % 3.,
+                    1.,
+                    200,
+                    1.5,
+                    1424,
+                    1. - t % 5. / 5.,
+                    true,
+                )?;
+            }
+            PulsePosition | BailScorePosition => {
+                let split = gameplay::monitor(a, size, &mut sample, 18630, 0., t)?;
+                if setting == PulsePosition {
+                    sample.drain(..split);
+                    target = Some(9);
+                } else {
+                    sample.truncate(split);
+                    target = Some(7);
+                }
+            }
+            GoalPosition => {
+                let mut c = canvas(a, size, &mut sample)?;
+                c.rect(0., 0., 234., 71., paper());
+                c.text("Target", 91., 10., 14., 90., accent());
+                c.rect(12., 32., 210., 1., DIM);
+                c.text("0 / 7,261", 72., 41., 19., 140., WHITE);
+                target = Some(9);
+            }
+            TimerPosition => {
+                gameplay::timer(&mut canvas(a, size, &mut sample)?, "00:28");
+                target = Some(2);
+            }
+            HelperPosition | RevertPop if prefs.revert_pop() => {
+                gameplay::pop(a, size, &mut sample, "Revert", t.fract());
+                target = Some(8);
+            }
+            ClockFormat | ClockPosition => {
+                navigation::clock(&mut canvas(a, size, &mut sample)?, 100., 30.);
+                target = Some(3);
+            }
+            PhonePosition | Sidekick if prefs.studio_sidekick() || setting == PhonePosition => {
+                let split = sidekick(a, size, &mut sample, &self.previous, true, true)?;
+                sample.truncate(split);
+                target = Some(1);
+            }
+            BarPosition | SongOrder => {
+                let track = if prefs.index(SongOrder) == 0 {
+                    "Artist - Song"
+                } else {
+                    "Song - Artist"
+                };
+                session_bar(
+                    a,
+                    size,
+                    &mut sample,
+                    track,
+                    Some((60, None)),
+                    self.session_started.elapsed(),
+                )?;
+                target = Some(8);
+            }
+            Sidekick => {
+                let mut original = self.root.clone();
+                let quick = original.named(&["mcQuickMenu"])?;
+                quick.goto(a, "maximized")?;
+                quick.named(&["mQuickOpen"])?.goto(a, "main")?;
+                std::mem::swap(&mut self.root, &mut original);
+                let result = self.refresh(self.previous.permissions.unwrap_or_default(), None);
+                std::mem::swap(&mut self.root, &mut original);
+                result?;
+                let a = &self.assets;
+                for _ in 0..18 {
+                    original.tick(a)?;
+                }
+                ui::flatten_hud(
+                    a,
+                    &original,
+                    ui::IDENTITY,
+                    ui::Colour::default(),
+                    size,
+                    &mut sample,
+                )?;
+                target = Some(1);
+            }
+            Symbols => {
+                let mut c = canvas(a, size, &mut sample)?;
+                c.rect(0., 0., 320., 78., paper());
+                for (i, button) in ["A", "B", "X", "Y", "LB", "UP", "DOWN"].iter().enumerate() {
+                    c.prompt(button, 20. + i as f32 * 43., 31., accent());
+                }
+            }
+            MapIcons => {
+                let mut c = canvas(a, size, &mut sample)?;
+                c.rect(0., 0., 254., 60., paper());
+                for (i, key) in [
+                    "mini_hom",
+                    "mini_spotfound",
+                    "mini_spotphoto",
+                    "mini_deathrace",
+                    "mini_casowned",
+                ]
+                .iter()
+                .enumerate()
+                {
+                    let x = 28. + i as f32 * 49.;
+                    if ui::studio_pins::enabled() {
+                        ui::studio_pins::draw(c.out, size, key, [x, 30.], false, None, 1., 1.);
+                    } else if let Some(icon) = self
+                        .minimap_icons
+                        .iter()
+                        .filter(|v| a.texture(&v.texture).is_ok())
+                        .nth(i)
+                    {
+                        c.image(&icon.texture, x - 16., 14., 32., 32.);
+                    } else {
+                        c.image(&a.local_player_icon, x - 16., 14., 32., 32.);
+                    }
+                }
+            }
+            _ => {}
+        }
+        let mut c = canvas(&self.assets, size, &mut sample)?;
+        if sample_empty(c.out) {
+            let label = match setting {
+                EventsPosition => {
+                    target = Some(1);
+                    "Player joined the session"
+                }
+                Sidekick => "Original Sidekick",
+                MinimapStyle | Location | RadarPosition => "Map available during gameplay",
+                Backdrop => "Main menu scenery",
+                _ => setting.title(),
+            };
+            c.rect(0., 0., 314., 100., paper());
+            let example = match setting {
+                Case | Type if prefs.index(Case) == 1 => "Dueling snakes   360",
+                Case | Type => "DUELING SNAKES   360",
+                _ => label,
+            };
+            c.text(example, 16., 13., 17., 280., WHITE);
+            c.rect(16., 42., 282., 1., DIM);
+            c.prompt("A", 16., 65., accent());
+            c.text(prefs.label(setting), 46., 65., 14., 250., accent());
+        }
+        let center = prefs.menu_slot() % 3 == 1;
+        let mid = if center {
+            1088.
+        } else if prefs.right() {
+            350.
+        } else {
+            930.
+        };
+        if target.is_some() {
+            scale = prefs.hud_scale();
+        }
+        fit(
+            &mut sample,
+            size,
+            [mid, 340.],
+            if center { 336. } else { 540. },
+            scale,
+        );
+        if setting == Animation || setting == MotionSpeed {
+            motion(&mut sample, t % 1.6, false);
+        }
+        out.extend(sample);
+        if let Some(default) = target {
+            let slot = match setting {
+                TrickPosition | GoalPosition | TimerPosition | PulsePosition
+                | BailScorePosition | RadarPosition | PhonePosition | BarPosition
+                | HelperPosition | EventsPosition | ClockPosition => prefs.index(setting),
+                _ => 0,
+            };
+            let index = if slot == 0 { default } else { slot };
+            let mut c = canvas(&self.assets, size, out)?;
+            c.rect(mid - 57., 490., 114., 72., paper());
+            let gap = if prefs.screen_edges() { 0. } else { 6. };
+            for i in 0..9 {
+                c.rect(
+                    mid - 57. + gap + (i % 3) as f32 * (39. - gap),
+                    490. + gap + (i / 3) as f32 * (25. - gap),
+                    36.,
+                    22.,
+                    if i + 1 == index {
+                        accent()
+                    } else {
+                        [0.5, 0.6, 0.7, 0.33]
+                    },
+                );
+            }
+        }
+        Ok(())
+    }
+}
+
+fn sample_empty(batches: &[Batch]) -> bool {
+    batches.iter().all(|b| b.vertices.is_empty())
+}
+
+fn fit(batches: &mut [Batch], size: (u32, u32), center: [f32; 2], width: f32, scale: f32) {
+    let project = |p| ui::vertex(ui::IDENTITY, p, [0.; 2], WHITE, size, true);
+    let at = project(center);
+    let limit = project([640. + width / 2., 240.]);
+    let mut lo = [f32::INFINITY; 2];
+    let mut hi = [f32::NEG_INFINITY; 2];
+    for v in batches
+        .iter()
+        .flat_map(|b| &b.vertices)
+        .filter(|v| v[3] > 0.)
+    {
+        for i in 0..2 {
+            lo[i] = lo[i].min(v[i] / v[3]);
+            hi[i] = hi[i].max(v[i] / v[3]);
+        }
+    }
+    let factor = scale
+        .min(2. * limit[0] / (hi[0] - lo[0]).max(0.001))
+        .min(2. * limit[1] / (hi[1] - lo[1]).max(0.001));
+    for v in batches.iter_mut().flat_map(|b| &mut b.vertices) {
+        for i in 0..2 {
+            v[i] = (v[i] - (lo[i] + hi[i]) * 0.5 * v[3]) * factor + at[i] * v[3];
+        }
+    }
+}

@@ -916,7 +916,7 @@ impl MarkerUi {
         // SkateLighting hides the running dimmer movie while showing the live preview.
         if !studio && self.settings.state.page == skate2_core::ui::options::Page::Hdr {
             overlay.push(calibration_panel(renderer.dimensions()));
-        } else if !self.settings.state.page.lighting_preview() {
+        } else if !studio && !self.settings.state.page.lighting_preview() {
             flatten_projected(&self.assets,&self.dimmer.clip,IDENTITY,Colour::default(),renderer.dimensions(),&mut overlay,true,None)?;
         }
         if main_studio {
@@ -971,7 +971,20 @@ impl MarkerUi {
         if let Some(popup) = &self.update_popup.popup {
             flatten_projected(&self.assets,popup,IDENTITY,Colour::default(),renderer.dimensions(),&mut overlay,true,None)?;
         }
-        renderer.update_marker_ui(scene,&self.textures,overlay)?;
+        if settings_studio {
+            if self.settings.state.page==skate2_core::ui::options::Page::Theme
+                && !self.textures.contains_key(overhead::IMAGE)
+                && let Some(texture)=overhead::ready() {
+                self.textures.extend(renderer.upload_ui_textures(std::iter::once(texture))?);
+            }
+            let start=overlay.len();
+            self.theme_preview(renderer.dimensions(),&mut overlay)?;
+            crate::gpu_renderer::marker_ui::scale_group(&mut overlay[..start]);
+            crate::gpu_renderer::marker_ui::scale_group(&mut overlay[start..]);
+            scene.marker_ui=renderer.upload_ui_batches(&self.textures,overlay)?;
+        } else {
+            renderer.update_marker_ui(scene,&self.textures,overlay)?;
+        }
         self.finish_frame(renderer,scene)?;
         Ok((intro,freeskate_intro,party_play_intro))
     }
@@ -1059,7 +1072,8 @@ impl MarkerUi {
         }
     }
     /// Keep spike logging active even while the Sidekick is closed.
-    fn finish_frame(&mut self, renderer: &GpuRenderer, _scene: &mut GpuScene) -> RenderResult<()> {
+    fn finish_frame(&mut self, renderer: &GpuRenderer, scene: &mut GpuScene) -> RenderResult<()> {
+        scene.preview_cover=self.preview_cover();
         self.collect_sounds();
         self.memory.sample(renderer);
         Ok(())
@@ -2433,7 +2447,7 @@ impl MarkerUi {
         // gDimmer: mainmisc.swf's _level8, which AptRenderingIntegration::Render2D (0x82631a98)
         // draws first, under the 3D levels and main.swf's screens.
         if self.settings.state.page != skate2_core::ui::options::Page::Hdr
-            && !(studio && self.map_facts.snapshot.visible)
+            && !studio
         {
             flatten_projected(&self.assets, &self.dimmer.clip, IDENTITY, Colour::default(),
                 renderer.dimensions(), &mut batches, true, None)?;
@@ -2457,9 +2471,9 @@ impl MarkerUi {
         // ObjectiveHUD's template places hudobjective2 in g3dHUDRight.
         if studio {
             let mut right=Vec::new();
-            let mut info=vec![&self.objective.root,&self.tutorial.root,&self.leaderboard.root,
+            let mut info=vec![&self.objective.root,&self.tutorial.root,
                 &self.voting.root,&self.dpo.root,&self.big_black_timer.root];
-            if self.timer.visible==Some(true) {info.push(&self.timer.root);}
+
             if self.distance.visible==Some(true) {info.push(&self.distance.root);}
             if let Some((_, callout)) = &self.beta_callout { info.push(callout); }
             studio_screens::gameplay::captions(&self.assets,size,&mut right,&info,studio_screens::gameplay::Anchor::Objectives)?;
@@ -2486,6 +2500,19 @@ impl MarkerUi {
             batches.extend(layer);
         }
         dock.objectives=objectives..batches.len();
+        if studio {
+            let first=batches.len();
+            studio_screens::gameplay::board(&self.assets,size,&mut batches,&self.leaderboard)?;
+            dock.board=first..batches.len();
+            let first=batches.len();
+            if self.timer.visible==Some(true) {
+                studio_screens::gameplay::captions(&self.assets,size,&mut batches,&[&self.timer.root],studio_screens::gameplay::Anchor::Timer)?;
+            }
+            dock.timer=first..batches.len();
+            let first=batches.len();
+            studio_screens::gameplay::history(&self.assets,size,&mut batches,&self.abd)?;
+            dock.history=first..batches.len();
+        }
         let score=batches.len();
         if studio {
             let mut left=Vec::new();
@@ -2529,10 +2556,10 @@ impl MarkerUi {
         // OnlineSpectatorOverlay's skate.TV overlay, in HUD layer 5 as the event log.
         if studio {
             let mut center=Vec::new();
-            let mut roots=vec![&self.abd.root,&self.spectator.root,&self.activity_overlay.root,&self.central.root,&self.throwdown_message.root,&self.countdown.root];
+            let mut roots=vec![&self.spectator.root,&self.activity_overlay.root,&self.central.root,&self.throwdown_message.root,&self.countdown.root];
             if let Some(action)=self.action_overlay.active_panel() {roots.push(action);}
             if let Some(movie)=&self.skate3_throwdown_message {roots.push(&movie.root);}
-            studio_screens::gameplay::captions(&self.assets,size,&mut center,&roots,studio_screens::gameplay::Anchor::Center)?;
+            studio_screens::gameplay::captions(&self.assets,size,&mut center,&roots,studio_screens::gameplay::Anchor::Center(&self.abd.root))?;
             batches.extend(center);
         } else {
         flatten(&self.assets, &self.spectator.root, hud_matrix, Colour::default(), renderer.dimensions(), &mut batches)?;
@@ -2586,6 +2613,7 @@ impl MarkerUi {
         // StartHub layer2 uses the same FocusLeft matrix as HUD layer5; main.swf's _level0
         // screens draw over it.
         // FrontEndManager::ShowScreen(false) hides the hub's screen during its quit's save.
+        let mut sample=0..0;
         let modern_settings = studio;
         if studio && !self.pause_state.screen_hidden {
             studio::menus::pause(&self.assets,renderer.dimensions(),&mut batches,&self.pause)?;
@@ -2671,6 +2699,9 @@ impl MarkerUi {
         }
         if modern_settings {
             studio::menus::settings(&self.assets,renderer.dimensions(),&mut batches,&self.settings.state,self.settings.stick_raw)?;
+            let start=batches.len();
+            self.theme_preview(size,&mut batches)?;
+            sample=start..batches.len();
         }
         let music_studio=studio || self.music_player.target.source.is_some();
         if music_studio {
@@ -2905,13 +2936,15 @@ impl MarkerUi {
             }
         }
         // Scale each widget around its own bounds before edge docking.
-        let mut spans=[&dock.navigation,&dock.phone,&dock.clock,&dock.session,&dock.pop,&dock.events,&dock.score,&dock.objectives,&dock.pulse,&dock.bail];
+        let mut spans=[&dock.navigation,&dock.phone,&dock.clock,&dock.session,&dock.pop,&dock.events,&dock.score,&dock.objectives,&dock.pulse,&dock.bail,&dock.history,&dock.timer,&dock.board,&sample];
         spans.sort_by_key(|r|r.start);
         let mut end=0;
         for span in spans {
             if span.is_empty() || span.start<end {continue;}
             crate::gpu_renderer::marker_ui::scale_group(&mut batches[end..span.start]);
-            crate::gpu_renderer::marker_ui::scale_group(&mut batches[span.clone()]);
+            let style=skate2_core::hud_theme::current();
+            let factor=style.scale()*if studio && *span!=sample {style.hud_scale()} else {1.};
+            crate::gpu_renderer::marker_ui::scale_by(&mut batches[span.clone()],factor);
             end=span.end;
         }
         crate::gpu_renderer::marker_ui::scale_group(&mut batches[end..]);

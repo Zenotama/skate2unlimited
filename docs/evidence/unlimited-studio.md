@@ -80,7 +80,7 @@ layout. World markers and central notifications keep their own positions.
 ### Gameplay and controls
 
 **Theme Settings** offers nine positions plus the default for each of
-ten HUD elements. The square map and its clock move together. The clock
+eleven HUD elements. The square map and its clock move together. The clock
 position applies when it appears separately. Panels at the same anchor
 stack inwards from the top or bottom.
 
@@ -384,3 +384,59 @@ Up displayed the thumbnail on the phone with normal zoom disabled.
 Playback commands were not sent to the live media app. The waveform
 test sampled 55 frames through the transition without inducing a fatal
 bail during gameplay.
+
+## Stable windows and game-of-S.K.A.T.E. presentation
+
+Studio is a PC presentation option. Off in Dynamic Windows uses a fixed
+width per panel family. Always largest and Always smallest select the
+family's bounds. Custom set size exposes Window Width for a percentage
+of that family's standard width, limited by its available space. Fit
+content opts back into measuring captions. Height still depends on the
+number of rows. UI Scale scales the whole presentation. Gameplay HUD Scale applies
+a second multiplier to individually docked gameplay groups. The menu
+anchor index preserves the old left and right choices on disk.
+
+Theme previews use independent batches so a long compass or track cannot
+resize the settings menu. The preview uses the session map where loaded,
+example values for transient information like a running line, and a
+nine-cell diagram for placement. The original minimap preview runs a
+separate instance of the movie. Stack keeps the trick above the points.
+Ticket puts points first. Rail shows the remaining line in segments.
+Name only omits points and Off suppresses the Studio trick panel.
+
+The game screen diagrams and scoring sections in the Skate, Skate 2 and
+Skate 3 manuals informed the separation of line status, multiplier,
+objectives and navigation. The installed Skate 3 Community Edition
+configuration separates HUD sizing and placement. Studio follows that
+principle without importing its resources. The original Skate 2 movies
+remain the authority for trick attempts, standings and time. In S.K.A.T.E.
+the already-done list and set/copy prompt share the trick position. Player
+names and penalty letters use the objective position. The round timer
+has its own position. Adjacent widgets sharing a slot stack in draw order.
+
+Studio menu motion and speed affect presentation only. The home camera
+uses the settled projection during submenu handoffs. Studio omits the
+original dimmer during the map outro. Game Transition can keep the
+original white, use the travel renderer's blur, pixelation or black
+cover, or skip the cover with None. It retains the original event timing.
+Actual travel takes precedence and the online black handoff stays intact.
+
+Sidekick body and display surround use independent UV axes measured
+against the donor atlas. This is a visual calibration, with medium
+confidence. The separate album-art surface retains its existing placement.
+
+### Windows checks
+
+The release core passed eight settings tests, including a fresh process
+per saved anchor. Twelve focused geometry and controls checks covered
+window limits and docking. A muted controller sweep at 1440 by 810 held
+the settings panel at x=61 through x=602 while switching Clean, Bold and
+Condensed with Window Width at 110% and UI Scale at 100%. Captures cover
+the live blur preview, minimap selection, original phone preview, a raised
+Sidekick, a kickflip and two-player Party Play at Dueling Snakes.
+The scripted player did not land a qualifying set trick. The top timer,
+left prompt, turn highlight and empty letter slots were visible. A full
+history and earned letters still need a successful match.
+In a separate 125-image sweep from the challenge map to pause and back
+to skating, five fixed points in the sky retained their blue color across
+the two handoffs. Captures were spaced about 75 milliseconds apart.

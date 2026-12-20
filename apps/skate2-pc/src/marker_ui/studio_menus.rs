@@ -106,7 +106,7 @@ pub(in crate::marker_ui) fn pause(
         .as_deref()
         .map(String::from_utf16_lossy)
         .unwrap_or_default();
-    panel(
+    sheet(
         assets,
         size,
         out,
@@ -117,6 +117,8 @@ pub(in crate::marker_ui) fn pause(
         &wallet,
         true,
         false,
+        hub.layout.challenge.is_some(),
+        None,
     )
 }
 
@@ -183,6 +185,10 @@ pub(in crate::marker_ui) fn settings(
         Some(Row::Travel(2)) => "Cover shown during animated travel.",
         Some(Row::GraphicsPreset) => "Press A to apply this preset.",
         Some(Row::DayCycle) => "Remastered replaces Vanilla lighting and PostFX.",
+        Some(Row::Theme(Setting::Windows)) => "Off locks widths. Fit content follows the text.",
+        Some(Row::Theme(Setting::WindowWidth)) => "Change panel width without resizing text.",
+        Some(Row::Theme(Setting::HudScale)) => "Adjust gameplay widgets independently of menus.",
+        Some(Row::Theme(Setting::RoundFade)) => "Round endings and player changes.",
         Some(Row::Theme(Setting::ClockFormat)) => "Show the Sidekick clock in 24-hour or 12-hour time.",
         Some(Row::Theme(Setting::Sidekick)) => "Hold LB to see quick controls and the clock.",
         Some(Row::Theme(Setting::SongOrder)) => "Choose which name comes first on the LB session bar.",
@@ -203,7 +209,7 @@ pub(in crate::marker_ui) fn settings(
         }
         _ => "",
     };
-    panel(
+    sheet(
         assets,
         size,
         out,
@@ -214,6 +220,8 @@ pub(in crate::marker_ui) fn settings(
         help,
         true,
         true,
+        state.stick_page(),
+        None,
     )
 }
 
@@ -268,7 +276,7 @@ fn panel(
     back: bool,
     wide: bool,
 ) -> RenderResult<()> {
-    sheet(assets,size,out,tag,title,rows,selected,help,back,wide,None)
+    sheet(assets,size,out,tag,title,rows,selected,help,back,wide,tag=="HALL OF MEAT",None)
 }
 
 fn sheet(
@@ -282,6 +290,7 @@ fn sheet(
     help: &str,
     back: bool,
     wide: bool,
+    paired: bool,
     prompts: Option<&[(&str,&str)]>,
 ) -> RenderResult<()> {
     let prefs = hud_theme::current();
@@ -297,15 +306,20 @@ fn sheet(
     };
     let n = rows.len().min(10);
     let start = selected.saturating_sub(5).min(rows.len() - n);
-    let limit=if wide {490.}else{370.};
+    let first=c.out.len();
+    let limit=if wide {530.}else{414.};
     let needed=rows.iter().map(|r|c.measure(&r.text,15.)+if r.value.is_empty(){76.}else{112.+c.measure(&r.value,15.)})
         .fold(c.measure(title,26.)+118.,f32::max);
     let width=needed.max(c.measure(help,12.)+50.).max(prompts.map_or(310.,|p|140.*p.len() as f32+48.)).min(limit);
+    let width=if wide {prefs.window(width,350.,438.,limit)} else {prefs.window(width,310.,344.,limit)};
+    let slot=prefs.menu_slot();
     let phone=tag=="CONTACTS";
-    let x=if phone {32.} else if prefs.right(){1226.-width}else{54.};
+    // Leave the other column free for the photograph or detail sheet.
+    let middle=if paired { (620.-width)*0.5 } else {640.-width*0.5};
+    let x=if phone {32.} else { [54.,middle,1226.-width][slot%3] };
     let pitch = 41.;
-    let height = 148. + pitch * n as f32 + if help.is_empty() { 0. } else { 29. };
-    let y=if phone {16.}else{(720.-height)*0.5};
+    let height = 148. + pitch * n as f32 + if help.is_empty() && tag!="SETTINGS" { 0. } else { 29. };
+    let y=if phone {16.}else{[34.,(720.-height)*0.5,686.-height][slot/3]};
     let left = x + 24.;
     let right = x + width - 24.;
     c.rect(x, y, width, height, [0.022, 0.034, 0.055, prefs.opacity()]);
@@ -325,6 +339,13 @@ fn sheet(
     for (i, row) in rows.iter().skip(start).take(n).enumerate() {
         let active = i + start == selected;
         let line_y = y + 96. + i as f32 * pitch;
+        if !active {
+            match prefs.index(Setting::RowStyle) {
+                0 if i>0=>c.rect(left,line_y-2.,width-48.,1.,[0.77,0.87,1.,0.14]),
+                1 if i%2==1=>c.rect(x+10.,line_y,width-20.,37.,[0.73,0.84,1.,0.075]),
+                _=>{}
+            }
+        }
         let mut color = if row.disabled {
             [0.55, 0.61, 0.65, 1.]
         } else {
@@ -402,6 +423,7 @@ fn sheet(
     }
     if let Some(buttons) = prompts {
         screens::prompts(&mut c, left, base, width-48., buttons);
+        enter(tag,title,&mut c.out[first..]);
         return Ok(());
     }
     let action = match rows.get(selected) {
@@ -419,7 +441,23 @@ fn sheet(
         c.prompt(button, bx, base, fill);
         c.text(label, bx + 25., base, 11., 96., WHITE);
     }
+    enter(tag,title,&mut c.out[first..]);
     Ok(())
+}
+
+// Re-enter on navigation, never as a selection moves or a label changes.
+fn enter(tag:&str,title:&str,out:&mut [Batch]){
+    use std::time::Instant;
+    thread_local! {static LAST:std::cell::RefCell<(String,String,Instant,Instant)>=
+        std::cell::RefCell::new((String::new(),String::new(),Instant::now(),Instant::now()));}
+    LAST.with(|slot|{
+        let mut last=slot.borrow_mut();
+        if last.0!=tag || last.1!=title || last.3.elapsed().as_secs_f32()>0.6 {
+            last.0=tag.into();last.1=title.into();last.2=Instant::now();
+        }
+        last.3=Instant::now();
+        screens::motion(out,last.2.elapsed().as_secs_f32(),false);
+    });
 }
 
 impl Line {
@@ -608,7 +646,7 @@ pub(in crate::marker_ui) fn front(
     } else {
         return Ok(());
     };
-    panel(
+    sheet(
         assets,
         size,
         out,
@@ -619,6 +657,8 @@ pub(in crate::marker_ui) fn front(
         &help,
         true,
         true,
+        image.is_some(),
+        None,
     )?;
     if let Some(key) = image
         && let Some(font) = font(assets)

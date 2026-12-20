@@ -58,6 +58,9 @@ pub(super) struct Dock {
     pub pulse: std::ops::Range<usize>,
     pub bail: std::ops::Range<usize>,
     pub compass: bool,
+    pub timer: std::ops::Range<usize>,
+    pub history: std::ops::Range<usize>,
+    pub board: std::ops::Range<usize>,
 }
 
 impl Dock {
@@ -89,7 +92,10 @@ impl Dock {
             (self.bail, BailScorePosition, 7),
             (self.pulse, PulsePosition, 9),
             (self.score, TrickPosition, 7),
+            (self.history, TrickPosition, 7),
+            (self.board, GoalPosition, 9),
             (self.objectives, GoalPosition, 9),
+            (self.timer, TimerPosition, 2),
             (self.events, EventsPosition, 1),
         ] {
             if range.is_empty() {

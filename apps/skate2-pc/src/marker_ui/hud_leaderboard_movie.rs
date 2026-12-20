@@ -73,6 +73,14 @@ const VOIP_ICON_SIZE: f32 = 30.;
 /// the port has no voice chat.
 const VOIP_DISABLED: i32 = 0;
 
+pub(super) struct Standing {
+    pub rank: i32,
+    pub name: String,
+    pub score: String,
+    pub letters: Option<usize>,
+    pub active: bool,
+    pub highlight: bool,
+}
 pub(super) struct LeaderboardMovie {
     pub root: Clip,
     num_players: i32,
@@ -94,6 +102,8 @@ pub(super) struct LeaderboardMovie {
     switch_goofy_regular: bool,
     /// `mNameArray`.
     names: Vec<String>,
+    pub(super) studio_title: String,
+    pub(super) studio_rows: Vec<Standing>,
     /// Whether the rows show Skate 3's letters, and the transform from Skate 3's letter strips
     /// into this board's `mcSkate` rows once made.
     skate3_letters: bool,
@@ -120,6 +130,8 @@ impl LeaderboardMovie {
             use_variant: false,
             switch_goofy_regular: false,
             names: Vec::new(),
+            studio_title: String::new(),
+            studio_rows: Vec::new(),
             skate3_letters: false,
             skate3_letters_transform: None,
             condensed: BTreeMap::new(),
@@ -323,6 +335,7 @@ impl LeaderboardMovie {
     /// the title's `_width`.
     fn setup_title(&mut self, assets: &Assets, title: &MissionTitle, throwdown: bool) -> RenderResult<f32> {
         let text = localizer::mission_title(assets, title)?;
+        self.studio_title=String::from_utf16_lossy(&text);
         let holder = self.root.named(&[board(throwdown), "mBackground", "mcTitle"])?;
         for field in ["labelTitle", "labelGlow"] {
             let label = holder.named(&[field])?;
@@ -373,8 +386,18 @@ impl LeaderboardMovie {
     fn refresh_all(&mut self, assets: &Assets, data: &LeaderboardHud, regular: bool) -> RenderResult<f32> {
         let throwdown = self.throwdown();
         let mut widest = 0.0_f32;
+        self.studio_rows.clear();
         for (i, player) in (0..self.num_players).zip(&data.players) {
             let name = self.names.get(usize::try_from(i).unwrap_or(usize::MAX)).cloned().unwrap_or_default();
+            self.studio_rows.push(Standing {
+                rank: if throwdown {i+1} else {player.rank},
+                name: String::from_utf16_lossy(&assets.initial_text(&name)),
+                active: player.is_turn,
+                highlight: player.highlighted,
+                letters: throwdown.then_some(player.int_var.clamp(0,5) as usize),
+                score: if throwdown {String::new()} else if player.int_var<0 {"--".into()}
+                    else {String::from_utf16_lossy(&score_text(assets,data,i)?)},
+            });
             let row_width = if throwdown {
                 let row = find(&mut self.root, &["mcThrowdownHUD", &format!("playerName{i}")]);
                 let name_width = match row.and_then(|row| find(row, &["name_txt"])) {
@@ -399,6 +422,7 @@ impl LeaderboardMovie {
             };
             widest = as_max(row_width, widest);
         }
+        self.studio_rows.sort_by_key(|row|row.rank);
         if self.layout_type == LAYOUT_GVR {
             widest = 240.;
             self.update_gvr_score_special_case(assets, regular);

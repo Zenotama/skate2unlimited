@@ -4723,7 +4723,10 @@ impl LiveSkatingClient {
         // in a linked Skate 3 game's round both fades go to black instead, over the same amount.
         let black_fades = self.session.online_skate3_round();
         view.set_black_fades(black_fades);
-        let screen_fade = self.session.nis_bloom_to_white().max(view.challenge_fade_white());
+        let original = skate2_core::hud_theme::current().transition()==0;
+        let screen_fade = if original || black_fades {
+            self.session.nis_bloom_to_white().max(view.challenge_fade_white())
+        } else { 0. };
         renderer.set_nis_white(scene, if black_fades { 0. } else { screen_fade })?;
         renderer.set_fade_black(scene, if black_fades { screen_fade } else { 0. })?;
         // AptRenderingIntegration::Render2D's AptMovieIntegration::Render, each render.
@@ -5333,6 +5336,13 @@ impl RenderWindowClient for LiveSkatingWindow {
         client.session.hold_flight_departure(hold);
         let flying = scene.travel[0] > 0.;
         let time_travel = client.session.time_travel_in_progress() && !flying;
+        // Reuse the travel compositing pass, without initiating a flight or
+        // holding simulation. None bypasses the cover and keeps the HUD.
+        let mode=skate2_core::hud_theme::current().transition();
+        if !flying && !time_travel && (1..=3).contains(&mode) && !client.session.online_skate3_round() {
+            let cover=client.session.nis_bloom_to_white().max(self.view.challenge_fade_white()).clamp(0.,1.);
+            if cover>0. {scene.travel=[mode as f32,0.,cover,0.];}
+        }
         let pending_draw = (self.view.take_pending_draw() || flying) && !time_travel;
         if time_travel {
             self.restorer.reset();

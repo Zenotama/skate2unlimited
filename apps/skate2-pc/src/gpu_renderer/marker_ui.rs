@@ -426,7 +426,9 @@ pub(crate) fn scale_interface(mut batches: Vec<Batch>) -> Vec<Batch> {
     batches
 }
 pub(crate) fn scale_group(batches:&mut [Batch]) {
-    let factor = skate2_core::hud_theme::current().scale();
+    scale_by(batches,skate2_core::hud_theme::current().scale());
+}
+pub(crate) fn scale_by(batches:&mut [Batch],factor:f32) {
     if factor == 1. || batches.is_empty() {return;}
     // The editor and survey have a separate full-width help strip. Its
     // width must not limit the scale of the picker above it.

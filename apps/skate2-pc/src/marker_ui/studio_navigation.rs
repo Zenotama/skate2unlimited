@@ -274,7 +274,7 @@ pub(in crate::marker_ui) fn sidekick(
     Ok(start)
 }
 
-fn clock(c:&mut Canvas<'_>,mid:f32,y:f32) {
+pub(super) fn clock(c:&mut Canvas<'_>,mid:f32,y:f32) {
     let (hour,minute)=if let Some(h)=crate::weather::hour(){
         let m=(h.rem_euclid(24.)*60.) as u16;
         (m/60,m%60)

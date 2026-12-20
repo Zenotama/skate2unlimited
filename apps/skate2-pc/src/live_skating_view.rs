@@ -1203,7 +1203,7 @@ impl LiveSkatingView {
                 assets.apply_hom(postfx, bail, view.planes);
             } else if result.success.is_some() || result.failed.is_some() {
                 challenge_result(postfx);
-            } else if let Some(fade) = retained.challenge_fade.filter(|_| !self.black_fades) {
+            } else if let Some(fade) = retained.challenge_fade.filter(|_| !self.black_fades && skate2_core::hud_theme::current().transition()==0) {
                 challenge_fade(postfx, fade);
             }
             if let Some(nis) = retained.nis.as_ref() {
@@ -1905,7 +1905,7 @@ fn challenge_result(postfx: &mut crate::render_postfx::Frame) {
 /// blocks' `bloomToWhiteValue` lowers the bloom threshold by twice its
 /// value (`VisualFX_Animation` `0x82848718`), on the ICE path too.
 fn nis_postfx(postfx: &mut crate::render_postfx::Frame, nis: &skate2_core::nis::manager::NisView, planes: [f32; 2]) {
-    let white = nis.bloom_to_white;
+    let white = if skate2_core::hud_theme::current().transition()==0 {nis.bloom_to_white} else {0.};
     let fade = (2. * white).min(1.);
     match nis.ice_postfx {
         Some(ice) => {

@@ -16,7 +16,7 @@ const PANELS: [&str; 3] = ["mcTitle", "mcTrick_set", "mcTrick_copy"];
 pub(super) struct AbdMovie {
     pub root: Clip,
     /// `mNumActiveTricks`.
-    num_active_tricks: i32,
+    pub(super) num_active_tricks: i32,
     /// `mMasterGestureVisibility`.
     master_gesture_visibility: bool,
     pub sounds: Vec<&'static str>,

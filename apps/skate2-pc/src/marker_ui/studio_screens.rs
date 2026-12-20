@@ -37,26 +37,28 @@ impl Screens {
             *last = page;
             *start = std::time::Instant::now();
         }
-        let remaining = (1. - start.elapsed().as_secs_f32() / 0.19).max(0.).powi(3);
-        if remaining == 0. {
-            return;
-        }
-        let dx = if hud_theme::current().right() {
-            0.032
-        } else {
-            -0.032
-        };
-        for v in batches.iter_mut().flat_map(|b| &mut b.vertices) {
-            if matches!(page, PageKey::Replay(_)) {
-                v[1] -= 0.045 * remaining;
-            } else {
-                v[0] += dx * remaining;
-            }
-            v[9] *= 1. - 0.62 * remaining;
-        }
+        motion(batches,start.elapsed().as_secs_f32(),matches!(page,PageKey::Replay(_)));
     }
     pub(in crate::marker_ui) fn reset(&mut self) {
         self.entered = None;
+    }
+}
+
+pub(super) fn motion(batches:&mut [Batch], elapsed:f32, replay:bool) {
+    let prefs=hud_theme::current();
+    let speed=[0.19,0.1,0.36][prefs.index(Setting::MotionSpeed)];
+    let phase=(1.-elapsed/speed).max(0.).powi(3);
+    let style=prefs.index(Setting::Animation);
+    if phase==0. || style==4 {return;}
+    let dx=if prefs.right() {0.04} else {-0.04};
+    for v in batches.iter_mut().flat_map(|b| &mut b.vertices) {
+        match style {
+            0 if !replay=>v[0]+=dx*phase*v[3],
+            0|2=>v[1]-=0.055*phase*v[3],
+            3=>{v[0]*=1.-0.06*phase;v[1]*=1.-0.06*phase;}
+            _=>{}
+        }
+        v[9]*=1.-0.85*phase;
     }
 }
 
@@ -126,20 +128,30 @@ fn heading(c: &mut Canvas<'_>, x: f32, y: f32, w: f32, h: f32, tag: &str, title:
     c.text(title,x+24.,y+68.-title_h,title_h,w-47.,WHITE);
     c.rect(x + 24., y + 81., w - 48., 1., [0.72, 0.82, 0.91, 0.24]);
 }
+enum Column { Single, Primary, Secondary }
 fn summary(
     c: &mut Canvas<'_>,
-    other: bool,
+    column: Column,
     tag: &str,
     title: &str,
     lines: &[String],
     buttons: &[(&str, &str)],
 ) {
+    let other=matches!(column,Column::Secondary);
     let width=lines.iter().map(|s|c.measure(s,15.)+54.).fold(c.measure(title,26.)+54.,f32::max)
         .max(c.measure(tag,10.)+54.).max(buttons.len() as f32*145.).clamp(320.,if other {604.}else{656.});
-    let x = side(width, other);
+    let width=hud_theme::current().window(width,330.,440.,if other {604.} else {656.});
+    let slot=hud_theme::current().menu_slot();
+    let x=if slot%3!=1 {side(width,other)} else {
+        match column {
+            Column::Single=>640.-width*0.5,
+            Column::Primary=>352.-width*0.5,
+            Column::Secondary=>side(width,true),
+        }
+    };
     let pitch = (490. / lines.len().max(1) as f32).min(26.);
     let h = 116. + lines.len() as f32 * pitch + if buttons.is_empty() { 0. } else { 36. };
-    let y = 360. - h / 2.;
+    let y = [34.,360.-h/2.,686.-h][slot/3];
     heading(c, x, y, width, h, tag, title);
     for (i, t) in lines.iter().enumerate() {
         c.text(
@@ -176,7 +188,7 @@ pub(in crate::marker_ui) fn editor(
         let buttons = [("B", "Back"), ("A", "Next")];
         summary(
             &mut c,
-            false,
+            Column::Single,
             &format!("REPLAY   /   HELP    {} / {pages}", movie.page + 1),
             &localized(a, &format!("{prefix}_TITLE")),
             &wrap(&localized(a, &body), 64),
@@ -215,6 +227,7 @@ pub(in crate::marker_ui) fn editor(
             },
             true,
             true,
+            false,
             Some(&buttons[..if select { 3 } else { 2 }]),
         )?;
         return Ok(page);
@@ -724,6 +737,7 @@ pub(in crate::marker_ui) fn tricks(
         "",
         true,
         true,
+        true,
         Some(&buttons[..if s.has_submenu { 2 } else { 1 }]),
     )?;
     let x = side(604., true);
@@ -998,7 +1012,7 @@ pub(in crate::marker_ui) fn signup(
     buttons.push(("B", "ID_COMMON_DECLINE"));
     summary(
         &mut canvas(a, size, out)?,
-        false,
+        Column::Single,
         "CHALLENGE",
         &title,
         &lines,
@@ -1020,7 +1034,7 @@ pub(in crate::marker_ui) fn activity(
     }
     summary(
         &mut c,
-        false,
+        Column::Primary,
         &localized(a, v.type_description),
         &localized(a, &v.title),
         &lines,
@@ -1132,7 +1146,7 @@ pub(in crate::marker_ui) fn meat(
     }
     summary(
         &mut canvas(a, size, out)?,
-        true,
+        Column::Secondary,
         "RESULTS",
         if v.points_page || v.challenges.is_empty() {
             "Score breakdown"
@@ -1202,7 +1216,7 @@ pub(in crate::marker_ui) fn annals(
     };
     summary(
         &mut canvas(a, size, out)?,
-        false,
+        Column::Single,
         &format!("ANNALS OF MEAT   /   {} OF 3", v.tab + 1),
         &title,
         &lines,
@@ -1241,6 +1255,7 @@ pub(in crate::marker_ui) fn profile(
         &format!("Total cash earned     {}", cash.trim_start_matches('#')),
         true,
         true,
+        false,
         Some(&[("LB", "Previous tab"), ("RB", "Next tab"), ("B", "Back")]),
     )
 }
@@ -1313,7 +1328,7 @@ pub(in crate::marker_ui) fn party(
 ) -> RenderResult<()> {
     summary(
         &mut canvas(a, size, out)?,
-        false,
+        Column::Single,
         &format!("PARTY PLAY   /   ROUND {}", v.round),
         &v.name,
         &[format!(
@@ -1390,7 +1405,7 @@ pub(in crate::marker_ui) fn unlock(
     }
     summary(
         &mut canvas(a, size, out)?,
-        false,
+        Column::Single,
         "CAREER",
         "Rewards",
         &lines,
@@ -1429,7 +1444,7 @@ pub(in crate::marker_ui) fn sponsor(
     }
     summary(
         &mut c,
-        false,
+        Column::Primary,
         "SPONSOR",
         &title,
         &lines,
@@ -1584,7 +1599,7 @@ pub(in crate::marker_ui) fn tutorial(
     let lines = wrap(&String::from_utf16_lossy(&a.initial_text(text)), 62);
     summary(
         &mut c,
-        false,
+        Column::Single,
         "SKATE 101",
         &title,
         &lines,
@@ -1649,6 +1664,7 @@ pub(in crate::marker_ui) fn blog(
                 },
                 true,
                 true,
+                true,
                 Some(&buttons[..if accept { 2 } else { 1 }]),
             )?;
             if let Some(item) = view.rows.get(if nav { 0 } else { selected }) {
@@ -1684,7 +1700,7 @@ pub(in crate::marker_ui) fn blog(
             let title = localized(a, &view.title);
             summary(
                 &mut c,
-                false,
+                Column::Primary,
                 &format!("ARTICLE   /   {} OF {}", index + 1, view.photo_slots.len()),
                 &title,
                 &wrap(&text, 66),
@@ -1721,4 +1737,6 @@ pub(in crate::marker_ui) fn blog(
 /// Keep diagnostics independent of panel size, scrolling and animation.
 #[path = "studio_navigation.rs"]
 mod navigation;
+#[path="studio_preview.rs"]
+mod preview;
 pub(in crate::marker_ui) use navigation::{compass, radar, sidekick};
