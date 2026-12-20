@@ -1,25 +1,72 @@
 //! Live front-end shots. Rotate the native lens into a new camera basis.
 use skate2_core::ui::main_menu::Frame;
 type Vec3 = [f32; 3];
-pub(super) fn focus(scene: usize) -> Vec3 {
-    match scene {
-        1 => [887.0, -58.2, 912.0],
-        2 => [786.05, -58.45, 882.47],
-        _ => [954.32, -58.20, 921.55],
+pub(super) type Destination = (String, Option<u64>, [f32; 16]);
+pub(super) struct Shot {
+    pub focus: Vec3,
+    pub world: String,
+    pub render: Option<u64>,
+    yaw: f32,
+}
+pub(super) fn choices(mode: usize, locations: Vec<Destination>) -> Vec<Shot> {
+    // Diagnostic captures may pin a mounted district without changing saves.
+    let requested = std::env::var("SKATE2_DIAGNOSTIC_STUDIO_WORLD").ok();
+    let mut groups = std::collections::BTreeMap::new();
+    for (world, render, m) in locations {
+        if requested
+            .as_ref()
+            .is_some_and(|name| !world.eq_ignore_ascii_case(name))
+        {
+            continue;
+        }
+        let base = world.eq_ignore_ascii_case("BAM");
+        if (mode == 1 && !base) || (mode == 2 && base) || !m.iter().all(|v| v.is_finite()) {
+            continue;
+        }
+        let focus = [m[12], m[13], m[14]];
+        if dot(focus, focus) < 1. {
+            continue;
+        }
+        groups
+            .entry(world.clone())
+            .or_insert_with(Vec::new)
+            .push(Shot {
+                focus,
+                world,
+                render,
+                yaw: m[8].atan2(m[10]),
+            });
     }
+    let mut seed = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos() as u64;
+    let mut pick = |n: usize| {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+        (seed >> 32) as usize % n
+    };
+    let mut worlds: Vec<_> = groups.into_values().collect();
+    let mut shots = Vec::new();
+    while !worlds.is_empty() && shots.len() < 4 {
+        let mut spots = worlds.swap_remove(pick(worlds.len()));
+        shots.push(spots.swap_remove(pick(spots.len())));
+    }
+    // Keep a known native shot if a pack isn't mounted or has no usable tiles.
+    shots.push(Shot {
+        focus: [954.32, -58.20, 921.55],
+        world: "BAM".into(),
+        render: None,
+        yaw: -1.34,
+    });
+    shots
 }
 fn dot(a: Vec3, b: Vec3) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
-pub(super) fn view(scene: usize, t: f32, frame: &Frame) -> ([f32; 16], [f32; 16]) {
-    let anchor = focus(scene);
-    let (yaw, pitch, radius, height) = match scene {
-        // Keep the towers in frame. Farther south the front-end scene
-        // ends before the terrain beneath the mountain backdrop.
-        1 => (-1.61 - 0.12 * (t * 0.11).cos(), -0.24, 9., 41.),
-        2 => (0.52 + 0.68 * (t * 0.072).sin(), -0.16, 3., 2.5),
-        _ => (-1.34 + 0.58 * (t * 0.069).sin(), -0.20, 4., 4.5),
-    };
+pub(super) fn view(scene: &Shot, t: f32, frame: &Frame) -> ([f32; 16], [f32; 16]) {
+    let anchor = scene.focus;
+    // Stay close to the authored spawn so indoor shots stay inside walls.
+    let (yaw, pitch, radius, height) = (scene.yaw + 0.46 * (t * 0.085).sin(), -0.13, 0.35, 1.85);
     let (s, c) = yaw.sin_cos();
     let (p, q) = (pitch as f32).sin_cos();
     let mut camera = frame.camera;
@@ -33,7 +80,7 @@ pub(super) fn view(scene: usize, t: f32, frame: &Frame) -> ([f32; 16], [f32; 16]
     ];
     let eye = [
         anchor[0] - radius * s,
-        anchor[1] + height + 0.38 * (t * 0.18).sin(),
+        anchor[1] + height + 0.12 * (t * 0.18).sin(),
         anchor[2] - radius * c,
     ];
     let old = [camera[12], camera[13], camera[14]];

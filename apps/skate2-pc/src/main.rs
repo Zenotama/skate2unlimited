@@ -12625,15 +12625,30 @@ fn load_runtime_texture_scene(
     load_runtime_texture_scene_at(mounts,location_name,focus)
 }
 fn load_runtime_texture_scene_at(mounts:&MountSet,location_name:&str,focus:[f32;3])->Result<TextureScene,Box<dyn std::error::Error>>{
-    let base = "data\\content\\world\\stream\\BAM\\BAM_Tex";
-    let collections = render_streams::RenderStreams::single(render_streams::RenderStreamFile::bam(
-        CollectionMap::parse(&mounts.read_path(&format!("{base}.xsm"))?)?, "Tex"));
-    let space = CollectionSpace::parse(&mounts.read_path(&format!("{base}.xss"))?)?;
-    let selected = space.focus_collections(
-        focus,
-        TEXTURE_FOCUS_RADIUS,
-        DEFAULT_TEXTURE_FOCUS_COLLECTIONS,
-    );
+    load_menu_texture(mounts,location_name,focus,"BAM")
+}
+// Read the visual stream directly. Front-end shots must never register a
+// second simulation world or disturb the player's streaming focus.
+fn menu_collections(mounts:&MountSet,world:&str,focus:[f32;3],kind:skate2_core::game_stream::StreamKind)
+    -> Result<(render_streams::RenderStreams,Vec<skate2_formats::stream::FocusCollection>),Box<dyn std::error::Error>> {
+    use skate2_core::game_stream::{StreamKind,StreamPaths};
+    let paths = StreamPaths::derive(skate2_core::game::WORLD_STREAM_PATH,world,kind)?;
+    let map = CollectionMap::parse(&mounts.read_path(&format!("{}.xsm",paths.manifest_stem))?)?;
+    let space = CollectionSpace::parse(&mounts.read_path(&paths.collection_space)?)?;
+    let file = render_streams::RenderStreamFile::from_paths(std::sync::Arc::new(map), &paths);
+    let selected = if skate2_core::skate3::is_district_world(world) {
+        skate2_core::skate3::world_records(world,&space,kind.suffix()).focus_collections(&space,focus)
+    } else if skate2_core::skate1_city::is_world(world) {
+        skate2_core::skate1_city::streaming::focus_collections(&space,focus)
+    } else if kind == StreamKind::Texture {
+        space.focus_collections(focus,TEXTURE_FOCUS_RADIUS,DEFAULT_TEXTURE_FOCUS_COLLECTIONS)
+    } else {
+        space.focus_collections(focus,WORLD_FOCUS_RADIUS,DEFAULT_PRESENTATION_FOCUS_COLLECTIONS)
+    };
+    Ok((render_streams::RenderStreams::single(file),selected))
+}
+fn load_menu_texture(mounts:&MountSet,location_name:&str,focus:[f32;3],world:&str)->Result<TextureScene,Box<dyn std::error::Error>>{
+    let (collections,selected) = menu_collections(mounts,world,focus,skate2_core::game_stream::StreamKind::Texture)?;
     let mut stream_focus = StreamFocusState::new(focus, false);
     let transition = stream_focus.reconcile(&selected);
     let mut queue = CollectionRequestQueue::default();
@@ -12793,15 +12808,10 @@ fn load_runtime_presentation_scene(
     load_runtime_presentation_scene_at(mounts,location_name,focus)
 }
 fn load_runtime_presentation_scene_at(mounts:&MountSet,location_name:&str,focus:[f32;3])->Result<PresentationScene,Box<dyn std::error::Error>>{
-    let base = "data\\content\\world\\stream\\BAM\\BAM_Pres";
-    let collections = render_streams::RenderStreams::single(render_streams::RenderStreamFile::bam(
-        CollectionMap::parse(&mounts.read_path(&format!("{base}.xsm"))?)?, "Pres"));
-    let space = CollectionSpace::parse(&mounts.read_path(&format!("{base}.xss"))?)?;
-    let selected = space.focus_collections(
-        focus,
-        WORLD_FOCUS_RADIUS,
-        DEFAULT_PRESENTATION_FOCUS_COLLECTIONS,
-    );
+    load_menu_presentation(mounts,location_name,focus,"BAM")
+}
+fn load_menu_presentation(mounts:&MountSet,location_name:&str,focus:[f32;3],world:&str)->Result<PresentationScene,Box<dyn std::error::Error>>{
+    let (collections,selected) = menu_collections(mounts,world,focus,skate2_core::game_stream::StreamKind::Presentation)?;
     let mut stream_focus = StreamFocusState::new(focus, false);
     let transition = stream_focus.reconcile(&selected);
     let mut queue = CollectionRequestQueue::default();
@@ -12840,6 +12850,10 @@ fn load_runtime_presentation_scene_at(mounts:&MountSet,location_name:&str,focus:
         stream_focus,
         collections: runtime_collections,
     };
+    if !world.eq_ignore_ascii_case("BAM") {
+        sync_loose_world(&mut scene, mounts, skate2_core::skate3::district_spec(world),
+            skate2_core::skate1_city::is_world(world));
+    }
     bind_runtime_material_attributes(mounts, &mut scene)?;
     Ok(scene)
 }

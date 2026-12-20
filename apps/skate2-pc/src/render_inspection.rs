@@ -1816,6 +1816,17 @@ impl Inspection {
         let (clip, view_position) = self
             .external_view
             .unwrap_or_else(|| self.camera(renderer.dimensions()));
+        // A Studio backdrop has resident collections but no CityStreaming.
+        // Keep the district shader and texture family on that path too.
+        let skate3_collections = if let Some(stream) = &self.streaming {
+            stream.skate3_collections()
+        } else if self.additional_world.as_deref().is_some_and(skate2_core::skate3::is_district_world) {
+            self.scene.iter().flat_map(|scene| scene.collections.iter().map(|entry|entry.id))
+                .chain(self.textures.iter().flat_map(|scene|scene.collections.iter().map(|entry|entry.id)))
+                .collect()
+        } else {
+            BTreeSet::new()
+        };
         Ok(MapBuild {
             clip,
             view_position,
@@ -1832,7 +1843,7 @@ impl Inspection {
             texture_cache: std::mem::take(&mut self.texture_cache),
             material_cache: std::mem::take(&mut self.material_cache),
             diagnostic_pipelines: std::mem::take(&mut self.diagnostic_pipelines),
-            skate3_collections: self.streaming.as_ref().map(crate::city_streaming::CityStreaming::skate3_collections).unwrap_or_default(),
+            skate3_collections,
             skate3_proxy_textures: self.district_proxy_textures.iter().flat_map(|proxy| proxy.entries().map(|(guid, _)| guid)).collect(),
         })
     }

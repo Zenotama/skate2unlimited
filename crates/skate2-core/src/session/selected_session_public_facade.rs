@@ -4361,6 +4361,17 @@ impl<T, C> SelectedLiveSession<T, C> {
         crate::challenge::stuff_menu::location_map(&db, location)
     }
     #[must_use]
+    pub fn studio_locations(&self) -> Vec<(String, Option<u64>, [f32; 16])> {
+        let Some(assets) = self.inner.assets.as_ref() else {return Vec::new()};
+        let mut shots = crate::ui::freeskate_option::studio_locations(&assets.mounts);
+        let catalog = &assets.map_catalog;
+        shots.extend(catalog.locations.iter().filter_map(|loc| {
+            catalog.transform(loc.key).map(|m| ("BAM".to_owned(), None, m))
+        }));
+        shots
+    }
+
+    #[must_use]
     pub fn map_locations(&self) -> &[crate::ui::map_menu::MapLocation] {
         match &self.map_locations {
             Some(locations) => locations.as_slice(),

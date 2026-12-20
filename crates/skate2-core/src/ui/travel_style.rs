@@ -9,18 +9,16 @@ pub enum Style {
     Full,
     Quick,
     Dust,
-    Launch,
     Fade,
 }
-const ALL: [Style; 5] = [
+const ALL: [Style; 4] = [
     Style::Full,
     Style::Quick,
     Style::Dust,
-    Style::Launch,
     Style::Fade,
 ];
-const NAMES: [&str; 5] = ["Full Flight", "Quick Flight", "Dust", "Launch", "Off"];
-const COVERS: [&str; 3] = ["Night Sky", "Contours", "Black"];
+const NAMES: [&str; 4] = ["Full Flight", "Quick Flight", "Dust", "Off"];
+const COVERS: [&str; 4] = ["Blur", "Pixelate", "Black", "None"];
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Settings([usize; 3]);
 impl Settings {
@@ -34,7 +32,7 @@ impl Settings {
         let mut lines = file.lines().map(str::trim);
         let parse = |s: &str| {
             if s == "Original Fade" {
-                4
+                3
             } else {
                 NAMES.iter().position(|&v| v == s).unwrap_or_default()
             }
@@ -90,6 +88,10 @@ pub fn adjust(index: usize, forward: bool) -> io::Result<Settings> {
 }
 #[test]
 fn legacy_and_independent_choices() {
+    let old = Settings::parse("Launch\nDust\nNight Sky");
+    assert_eq!(old.mode(false), Style::Full);
+    assert_eq!(old.mode(true), Style::Dust);
+    assert_eq!(old.label(2), "Blur");
     let mut s = Settings::parse("Original Fade");
     assert_eq!(s.mode(true), Style::Fade);
     for i in 0..3 {

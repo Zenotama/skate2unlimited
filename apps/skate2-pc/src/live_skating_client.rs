@@ -4503,7 +4503,7 @@ impl LiveSkatingClient {
             viewer.extend(self.session.party_play_viewer_visuals());
             let ai=self.session.frontend_ai_skater_visuals()?;
             let (intro,freeskate_intro,party_play_intro)=
-                view.update_main_menu(renderer,scene,now,focus,&frame,&states,&party_play_states,&viewer,&ai)?;
+                view.update_main_menu(renderer,scene,now,focus,||self.session.studio_locations(),&frame,&states,&party_play_states,&viewer,&ai)?;
             view.release_left_additional_world(renderer, self.session.map_travel_stream_policy()?.1)?;
             self.session.acknowledge_main_menu(intro);
             let (extras, credits, done) = view.take_extras_events();

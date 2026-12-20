@@ -138,6 +138,40 @@ pub fn location_world(db: &AttribDb, key: u64) -> Option<String> {
     db.attribute(FE_LOCATIONS, key, WORLD).and_then(|world| world.text(0)).map(str::to_owned)
 }
 
+/// Presentation-only candidates. This never changes the session's world,
+/// unlocks or spawn. The renderer checks the presentation streams separately.
+pub fn studio_locations(mounts: &MountSet) -> Vec<(String, Option<u64>, [f32;16])> {
+    let mut result = Vec::new();
+    if let Ok(db) = AttribDb::load_career(mounts) {
+        for key in db.leaf_collections(FE_LOCATIONS) {
+            let Some(raw) = location_world(&db, key) else {continue};
+            let world = crate::challenge::sponsors::world_file_name(&raw);
+            if world.eq_ignore_ascii_case("BAM") || !valid_location(&db, mounts, key)
+                || crate::skate3::is_district_world(&world) || crate::skate1_city::is_world(&world) {
+                continue;
+            }
+            let Some(spawn) = db.layout_text(FE_LOCATIONS, key, 1) else {continue};
+            let path = format!(r"data\content\world\stream\{world}\{world}_Sim.loc");
+            if let Ok(bytes) = mounts.read_path(&path)
+                && let Ok(table) = skate2_formats::location::LocationTable::parse(&bytes)
+                && let Some(spot) = table.find(spawn) {
+                result.push((world.into_owned(),Some(key),spot.transform));
+            }
+        }
+    }
+    for spot in crate::skate1_city::destinations() {
+        result.push((crate::skate1_city::WORLD.to_owned(),None,spot.transform));
+    }
+    if let Some(data) = crate::skate3::linked() {
+        for district in data.districts.iter() {
+            for spot in district.spots.iter() {
+                result.push((district.spec.stream.to_owned(),Some(district.render_location),spot.transform));
+            }
+        }
+    }
+    result
+}
+
 /// `FELocationManager::AddLocationsFromGroup` 0x82635018.
 fn add_locations(db: &AttribDb, unlockables: &Unlockables, mounts: &MountSet, group: u64, locked: bool, keys: &mut Vec<u64>) {
     for key in ref_keys(db, FE_LOCATION_GROUP, group, LOCATION) {
