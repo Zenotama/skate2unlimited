@@ -18,6 +18,8 @@ use std::sync::Arc;
 mod custom_colour;
 #[path = "edit_skater_outfits.rs"]
 mod outfits;
+#[path = "edit_skater_randomize.rs"]
+mod randomize;
 use custom_colour::ColourPicker;
 use crate::appearance_finish::{Finish, GRIP_STYLES};
 #[path = "edit_skater_colour_filter.rs"]
@@ -170,7 +172,7 @@ mod parity_tests {
         let mut mounts = MountSet::new();
         for spec in SKATE2_ARCHIVES {
             let path = spec.path_under(&root);
-            if path.is_file() { mounts.push(MountedBig::open(path, spec.use_external_header).unwrap()); }
+            if skate2_formats::host_path::is_file(&path) { mounts.push(MountedBig::open(path, spec.use_external_header).unwrap()); }
         }
         let db = Arc::new(CacPartDb::parse(&mounts.read_path(skate2_formats::cac_parts::DATABASE_PATH).unwrap()).unwrap());
         let vault = AttributeRuntimeVault::try_load_mounted(&mounts, "data/db/skater.vlt",
@@ -209,6 +211,45 @@ mod parity_tests {
             }
         }
     }
+    #[test]
+    #[ignore = "requires original SKATE2_GAME_ROOT assets"]
+    fn randomize_keeps_other_categories_and_the_receipt() {
+        use skate2_formats::mount::{MountSet, MountedBig, SKATE2_ARCHIVES};
+        let root = std::path::PathBuf::from(std::env::var_os("SKATE2_GAME_ROOT").expect("game root"));
+        let mut mounts = MountSet::new();
+        for spec in SKATE2_ARCHIVES {
+            let path = spec.path_under(&root);
+            if skate2_formats::host_path::is_file(&path) { mounts.push(MountedBig::open(path, spec.use_external_header).unwrap()); }
+        }
+        let db = Arc::new(CacPartDb::parse(&mounts.read_path(skate2_formats::cac_parts::DATABASE_PATH).unwrap()).unwrap());
+        let vault = AttributeRuntimeVault::try_load_mounted(&mounts, "data/db/skater.vlt",
+            &[record_ops::COLOUR_CLASS, record_ops::COLOUR_ZONE_CLASS, MORPH_CLASS, SPONSOR]).unwrap();
+        for male in [true, false] {
+            let record = record_ops::fresh_record(&db, &vault, male).unwrap();
+            let shop = EditSkaterShop::new(&db, 0, &|_, _| true, &|_, _| false).unwrap();
+            let mut frontend = EditSkaterFrontend::new(db.clone(), vault.clone(), record,
+                EditSkaterPolicy { unlock_all_clothing: true }, shop, false).unwrap();
+            use EditSkaterOption as O;
+            for (option, allowed) in [
+                (O::RandomBody, &[2][..]),
+                (O::RandomOutfit, &[5, 15, 17, 23]),
+                (O::RandomBoard, &[11, 12, 13]),
+            ] {
+                let before = frontend.record.installed_parts;
+                let scales = frontend.current_body_scales().values();
+                assert!(frontend.randomize(option).unwrap());
+                for (slot, old) in before.iter().enumerate() {
+                    if !allowed.contains(&slot) {
+                        assert_eq!(*old, frontend.record.installed_parts[slot]);
+                    }
+                }
+                if option != O::RandomBody {
+                    assert_eq!(scales, frontend.current_body_scales().values());
+                }
+                assert!(frontend.shop.receipt().is_empty());
+            }
+        }
+    }
     /// PC port: the colour picker opens on a hair colour (a row of tints; an eye colour is a part)
     /// and the skater wears the colour it picks, which stands for the nearest of the row's own
     /// colours; the row keeps its own colours, lit on that one. B puts the old colour back; after
@@ -221,7 +262,7 @@ mod parity_tests {
         let mut mounts = MountSet::new();
         for spec in SKATE2_ARCHIVES {
             let path = spec.path_under(&root);
-            if path.is_file() { mounts.push(MountedBig::open(path, spec.use_external_header).unwrap()); }
+            if skate2_formats::host_path::is_file(&path) { mounts.push(MountedBig::open(path, spec.use_external_header).unwrap()); }
         }
         let db = Arc::new(CacPartDb::parse(&mounts.read_path(skate2_formats::cac_parts::DATABASE_PATH).unwrap()).unwrap());
         let vault = AttributeRuntimeVault::try_load_mounted(&mounts, "data/db/skater.vlt",
@@ -296,7 +337,7 @@ mod parity_tests {
         let mut mounts = MountSet::new();
         for spec in SKATE2_ARCHIVES {
             let path = spec.path_under(&root);
-            if path.is_file() { mounts.push(MountedBig::open(path, spec.use_external_header).unwrap()); }
+            if skate2_formats::host_path::is_file(&path) { mounts.push(MountedBig::open(path, spec.use_external_header).unwrap()); }
         }
         let db = Arc::new(CacPartDb::parse(&mounts.read_path(skate2_formats::cac_parts::DATABASE_PATH).unwrap()).unwrap());
         let vault = AttributeRuntimeVault::try_load_mounted(&mounts, "data/db/skater.vlt",
@@ -421,7 +462,7 @@ mod parity_tests {
         let mut mounts = MountSet::new();
         for spec in SKATE2_ARCHIVES {
             let path = spec.path_under(&root);
-            if path.is_file() { mounts.push(MountedBig::open(path, spec.use_external_header).unwrap()); }
+            if skate2_formats::host_path::is_file(&path) { mounts.push(MountedBig::open(path, spec.use_external_header).unwrap()); }
         }
         let screens = MountedBig::open(root.join("data/fe/screens.big"), false).unwrap();
         let db = Arc::new(CacPartDb::parse(&mounts.read_path(skate2_formats::cac_parts::DATABASE_PATH).unwrap()).unwrap());
@@ -1023,7 +1064,8 @@ impl EditSkaterFrontend {
         {
             // Show what Save Current will actually write. Returning to the slot
             // or highlighting Load previews it again without committing it.
-            if self.controller.selected_option() == Some(EditSkaterOption::OutfitSave) {
+            if !matches!(self.controller.selected_option(),
+                Some(EditSkaterOption::OutfitSlot | EditSkaterOption::OutfitLoad)) {
                 self.preset_preview = None;
                 self.outfit_status = None;
                 e.recipe_changed |= self.preview.take().is_some();
@@ -1540,6 +1582,19 @@ impl EditSkaterFrontend {
                         ..Default::default()
                     }) {
                         self.action(a, e)?;
+                    }
+                }
+                O::RandomBody | O::RandomOutfit | O::RandomBoard => {
+                    self.confirm_save = false;
+                    self.preset_preview = None;
+                    e.recipe_changed |= self.preview.take().is_some();
+                    match self.randomize(o) {
+                        Ok(true) => e.recipe_changed = true,
+                        Ok(false) => self.sounds.push(FeSoundRequest::Play("FE_SOUND_CORE_ERROR")),
+                        Err(error) => {
+                            eprintln!("Skater randomization cancelled: {error}");
+                            self.sounds.push(FeSoundRequest::Play("FE_SOUND_CORE_ERROR"));
+                        }
                     }
                 }
                 O::OutfitSave | O::OutfitLoad => {

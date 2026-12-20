@@ -165,6 +165,20 @@ are referenced, so replacing artwork changes the appearance of saved skaters.
 A missing required asset can prevent a load. Old category preset files stay
 on disk and are ignored. RB favorites and the X filter in clothing grids remain.
 
+### Randomizing the equipped skater
+
+The three actions below Load Skater always work from the equipped record.
+Select the same action again for another roll.
+
+- **Randomize Body** changes proportions, face sliders and available hair.
+  Paired limbs share a scale. The character model stays selected.
+- **Randomize Outfit** mixes a top, pants, socks and shoes.
+- **Randomize Board** changes the deck, trucks and wheels.
+
+Each roll uses the current catalog and unlock setting. A slot with no
+eligible alternative stays as it was. No purchase or preset save is made.
+Use Save Current if you want to keep a separate copy.
+
 ## Travel Camera
 
 Set **Map Travel** and **Time Travel** separately in Unlimited Settings →
