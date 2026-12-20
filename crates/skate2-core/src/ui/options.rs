@@ -398,8 +398,8 @@ const CONTROL: &[Row] = &[
 /// PC port addition: when a tick's poll reads the pads, and how long before it.
 use crate::hud_theme::Setting as Theme;
 fn theme_rows(prefs: crate::hud_theme::Preferences, in_game: bool) -> &'static [Row] {
-    // The same order in game and at home. Only Compass has a second layout.
-    static PAGES: std::sync::LazyLock<[Vec<Row>; 32]> = std::sync::LazyLock::new(||
+    // Keep the style selector at the same index when a package hides the Studio rows.
+    static PAGES: std::sync::LazyLock<[Vec<Row>; 64]> = std::sync::LazyLock::new(||
         std::array::from_fn(|mask| {
             let mut rows = Vec::new();
             if mask & 1 != 0 { rows.extend([Row::Hud, Row::MiniMap]); }
@@ -409,17 +409,22 @@ fn theme_rows(prefs: crate::hud_theme::Preferences, in_game: bool) -> &'static [
                 if mask & 16 != 0 { rows.push(Row::Theme(Theme::WindowWidth)); }
                 rows.extend([Theme::Anchor, Theme::Opacity, Theme::RowStyle, Theme::Animation, Theme::MotionSpeed, Theme::RoundFade, Theme::HudScale, Theme::TrickStyle, Theme::TrickAccent, Theme::MenuSounds, Theme::Backdrop, Theme::Palette,
                     Theme::Type, Theme::Case, Theme::Symbols, Theme::MapIcons, Theme::MinimapStyle].map(Row::Theme));
-                rows.extend([Theme::PanelPalette, Theme::ChallengeStyle, Theme::TimerStyle, Theme::PhoneStyle, Theme::MeatStyle, Theme::BarStyle, Theme::ClockStyle, Theme::EventsStyle, Theme::HelperStyle].map(Row::Theme));
+                rows.extend([Theme::PanelPalette, Theme::ChallengeStyle, Theme::TimerStyle, Theme::PhoneStyle, Theme::MeatStyle, Theme::BarStyle, Theme::BarLayout, Theme::ClockStyle, Theme::EventsStyle, Theme::HelperStyle].map(Row::Theme));
                 if mask & 4 != 0 { rows.push(Row::Theme(Theme::CompassStyle)); }
                 rows.extend([Theme::TrickPosition, Theme::GoalPosition, Theme::TimerPosition, Theme::PulsePosition, Theme::BailScorePosition, Theme::RadarPosition, Theme::PhonePosition, Theme::BarPosition, Theme::HelperPosition, Theme::EventsPosition, Theme::ClockPosition].map(Row::Theme));
                 if mask & 8 != 0 { rows.push(Row::Theme(Theme::Location)); }
             }
-            rows.extend([Theme::Sidekick, Theme::ClockFormat, Theme::SongOrder,
+            if mask & 32 != 0 {
+                rows.extend([Theme::BarLayout, Theme::Location].map(Row::Theme));
+            } else {
+                rows.push(Row::Theme(Theme::Sidekick));
+            }
+            rows.extend([Theme::ClockFormat, Theme::SongOrder,
                 Theme::ScreenEdges, Theme::RevertPop].map(Row::Theme));
             rows
         })
     );
-    &PAGES[usize::from(in_game) + 2 * usize::from(prefs.menus())
+    &PAGES[usize::from(in_game) + 2 * usize::from(prefs.index(Theme::Menus)==0) + 32 * usize::from(prefs.menu_game()!=0)
         + 4 * usize::from(prefs.index(Theme::MinimapStyle) == 1) + 8 * usize::from(matches!(prefs.index(Theme::MinimapStyle),0|3|4))
         + 16 * usize::from(prefs.index(Theme::Windows)==3)]
 }
