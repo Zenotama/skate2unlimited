@@ -6,7 +6,7 @@ mod classic;
 #[path="classic_panels.rs"]
 mod panels;
 #[path="panel_movies.rs"]
-mod movies;
+pub(in crate::marker_ui) mod movies;
 #[path = "studio_gameplay.rs"]
 pub(in crate::marker_ui) mod gameplay;
 use crate::marker_ui::{self as ui, localizer as loc, replay_editor_movie as replay, results_list};
@@ -655,11 +655,16 @@ pub(in crate::marker_ui) fn dialog(
     cancel: bool,
 ) -> RenderResult<()> {
     let mut c = canvas(a, size, out)?;
+    let buttons = [("A", "Select"), ("B", "Back")];
+    let begin = usize::from(options.is_empty());
+    let end = 1 + usize::from(cancel);
+    let lines = wrap(&localized(a, description).replace('^', "\n"), 62);
+    if movies::attempt(&mut c, |c| movies::modal(c, &localized(a, title), &lines, options, selected, &buttons[begin..end])) {
+        return Ok(());
+    }
     c.rect(-1500., -550., 4280., 1850., [0.01, 0.02, 0.035, 0.7]);
     let count = options.len().min(7);
     let start = selected.saturating_sub(3).min(options.len() - count);
-    // The original popup template encodes a forced line break with a caret.
-    let lines = wrap(&localized(a, description).replace('^', "\n"), 62);
     let pitch = ((448. - count as f32 * 38.) / lines.len().max(1) as f32).min(22.);
     let h = 157. + pitch * lines.len() as f32 + 38. * count as f32;
     let y = 360. - h / 2.;
@@ -684,9 +689,6 @@ pub(in crate::marker_ui) fn dialog(
         );
         top += 38.;
     }
-    let buttons = [("A", "Select"), ("B", "Back")];
-    let begin = usize::from(options.is_empty());
-    let end = 1 + usize::from(cancel);
     prompts(&mut c, 366., y + h - 31., 548., &buttons[begin..end]);
     Ok(())
 }
@@ -915,6 +917,10 @@ pub(in crate::marker_ui) fn results(
     } else {
         title.to_string()
     };
+    if v.online.is_none() && b.results_type < layout::TEAM_LEADER_BOARDS_START
+        && movies::attempt(&mut c, |c| movies::standings(c, &tag, &heading_text, &heads, &data, b.player_to_highlight, &buttons)) {
+        return Ok(());
+    }
     heading(&mut c, x, y, width, h, &tag, &heading_text);
     let mut top = y + 101.;
     if !total.is_empty() {
@@ -1342,6 +1348,9 @@ pub(in crate::marker_ui) fn party(
     out: &mut Vec<Batch>,
     v: &skate2_core::PressADialog,
 ) -> RenderResult<()> {
+    if movies::attempt(&mut canvas(a, size, out)?, |c| movies::handoff(c, v)) {
+        return Ok(());
+    }
     summary(
         &mut canvas(a, size, out)?,
         Column::Single,
@@ -1349,7 +1358,7 @@ pub(in crate::marker_ui) fn party(
         &v.name,
         &[format!(
             "Player {}     Controller {}",
-            v.player_turn, v.controller
+            v.player_turn, v.controller + 1
         )],
         &[("A", "Accept")],
     );

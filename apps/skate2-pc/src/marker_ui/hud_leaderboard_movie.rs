@@ -106,6 +106,9 @@ pub(super) struct LeaderboardMovie {
     pub(super) studio_title: String,
     pub(super) studio_variant: Option<String>,
     pub(super) studio_rows: Vec<Standing>,
+    /// Player identity, new penalty count and onset. Lives on the board so
+    /// hide/show, sorting and preview rendering cannot replay a penalty.
+    pub(super) penalty: Option<(i32, usize, std::time::Instant)>,
     /// Whether the rows show Skate 3's letters, and the transform from Skate 3's letter strips
     /// into this board's `mcSkate` rows once made.
     skate3_letters: bool,
@@ -135,6 +138,7 @@ impl LeaderboardMovie {
             studio_title: String::new(),
             studio_variant: None,
             studio_rows: Vec::new(),
+            penalty: None,
             skate3_letters: false,
             skate3_letters_transform: None,
             condensed: BTreeMap::new(),
@@ -390,6 +394,23 @@ impl LeaderboardMovie {
     fn refresh_all(&mut self, assets: &Assets, data: &LeaderboardHud, regular: bool) -> RenderResult<f32> {
         let throwdown = self.throwdown();
         let mut widest = 0.0_f32;
+        if !throwdown || self.last_num_players != self.num_players || self.last_layout_type != self.layout_type {
+            self.penalty = None;
+        } else {
+            for row in &self.studio_rows {
+                let Some(current) = usize::try_from(row.player).ok().and_then(|p| data.players.get(p)) else {
+                    continue;
+                };
+                let letters = current.int_var.clamp(0, 5) as usize;
+                if let Some(previous) = row.letters {
+                    if letters < previous {
+                        self.penalty = None;
+                    } else if letters == previous + 1 {
+                        self.penalty = Some((row.player, letters, std::time::Instant::now()));
+                    }
+                }
+            }
+        }
         self.studio_rows.clear();
         for (i, player) in (0..self.num_players).zip(&data.players) {
             let name = self.names.get(usize::try_from(i).unwrap_or(usize::MAX)).cloned().unwrap_or_default();

@@ -2519,6 +2519,7 @@ impl MarkerUi {
             let first=batches.len();
             studio_screens::gameplay::board(&self.assets,size,&mut batches,&self.leaderboard)?;
             dock.board=first..batches.len();
+            studio_screens::movies::penalty_overlay(&self.assets,size,&mut batches,&self.leaderboard)?;
         }
         if custom_timer {
             let first=batches.len();

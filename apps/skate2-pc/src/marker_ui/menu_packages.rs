@@ -108,7 +108,7 @@ pub(in crate::marker_ui) fn select(c: &mut Canvas<'_>, [x, y, w, h]: [f32; 4]) {
     }
 }
 
-fn arrow(c: &mut Canvas<'_>, x: f32, y: f32) {
+pub(in crate::marker_ui) fn arrow(c: &mut Canvas<'_>, x: f32, y: f32) {
     // menupicker arrow1 uses a reversed 64x64 quad. The idle loop
     // traverses -3..0 twice over 20 frames after the initial kick.
     if c.assets.textures.contains_key("s1-picker-11") {
@@ -213,19 +213,45 @@ pub(super) fn list(
     paired: bool,
     prompts: Option<&[(&str, &str)]>,
 ) {
-    let first = c.out.len();
     let one = hud_theme::current().menu_game() == 1;
+    let main = tag == "SKATE 2" && title == "Unlimited";
+    let party = tag == "PARTY PLAY";
+    let scene = one && (main || party) && screens::movies::backdrop(c, party).is_some();
+    let first = c.out.len();
     // Preserve the free column for the career photo or secondary sheet.
-    let w = if wide { 514. } else { 424. };
-    let x = if paired || matches!(tag, "CONTACTS" | "SETTINGS") {
+    let card = scene && party;
+    let w = if card {
+        340.
+    } else if wide {
+        514.
+    } else {
+        424.
+    };
+    let x = if scene && main {
+        318.
+    } else if card {
+        246.
+    } else if paired || matches!(tag, "CONTACTS" | "SETTINGS") {
         56.
     } else if one {
         (1280. - w) / 2.
     } else {
         184.
     };
-    let pitch = if one { 40. } else { 51. };
-    let count = rows.len().min(if one { 10 } else { 8 });
+    let pitch = if card {
+        46.
+    } else if one {
+        40.
+    } else {
+        51.
+    };
+    let count = rows.len().min(if card {
+        6
+    } else if one {
+        10
+    } else {
+        8
+    });
     let start = selected.saturating_sub(count / 2).min(rows.len() - count);
     let icons = !one
         && rows
@@ -238,14 +264,28 @@ pub(super) fn list(
         } else {
             31.
         };
-    let y = if tag == "CONTACTS" {
+    let y = if card {
+        79.
+    } else if tag == "CONTACTS" {
         38.
     } else {
         (720. - h) * 0.5
     };
     let tint = accent();
-    let bottom = y + h;
-    if one {
+    let bottom = if card { 589. } else { y + h };
+    if card {
+        // The mounted card already supplies its header, red player
+        // area and footer. Split the live rows within that area.
+        for i in 1..count {
+            c.rect(
+                x + 21.,
+                y + 104. + pitch * i as f32,
+                w - 42.,
+                1.,
+                [1., 1., 1., 0.22],
+            );
+        }
+    } else if one {
         paper(c, [x, y, w, h]);
         c.rect(x, y, w, 3., tint);
         c.rect(x + 22., y + 79., w - 44., 1., [1., 1., 1., 0.34]);
@@ -260,12 +300,15 @@ pub(super) fn list(
             [0.009, 0.036, 0.068, 0.89],
         );
     }
-    c.text(tag, x + 21., y + 13., 10., w - 140., tint);
+    let breadcrumb = !one && screens::movies::breadcrumb(c, tag, title, x + 20., y + 26.).is_some();
+    if !breadcrumb && !card {
+        c.text(tag, x + 21., y + 13., 10., w - 140., tint);
+    }
     let page = format!("{:02} / {:02}", (selected + 1).min(rows.len()), rows.len());
     c.text(
         &page,
         x + w - 23. - c.measure(&page, 11.),
-        y + 13.,
+        y + if card { 34. } else { 13. },
         11.,
         110.,
         DIM,
@@ -276,10 +319,12 @@ pub(super) fn list(
         title.to_owned()
     };
     let size = 28. * ((w - 47.) / c.measure(&title, 28.).max(1.)).clamp(0.6, 1.);
-    c.text(&title, x + 20., y + 62. - size, size, w - 40., WHITE);
+    if !breadcrumb {
+        c.text(&title, x + 20., y + 62. - size, size, w - 40., WHITE);
+    }
     for (i, row) in rows.iter().skip(start).take(count).enumerate() {
         let active = i + start == selected;
-        let cy = y + 84. + pitch * (i as f32 + 0.5);
+        let cy = y + (if card { 104. } else { 84. }) + pitch * (i as f32 + 0.5);
         let left = if one {
             x + 32.
         } else if icons {
@@ -358,7 +403,14 @@ pub(super) fn list(
     }
     if !help.is_empty() {
         let size = (12. * (w - 44.) / c.measure(help, 12.).max(1.)).min(12.);
-        c.text(help, x + 20., bottom - 66., size, w - 40., DIM);
+        c.text(
+            help,
+            x + 20.,
+            bottom - if card { 111. } else { 66. },
+            size,
+            w - 40.,
+            DIM,
+        );
     }
     let action = match rows.get(selected) {
         Some(r) if r.disabled => "Unavailable",
@@ -373,7 +425,9 @@ pub(super) fn list(
         w - 40.,
         prompts.unwrap_or(&defaults[..if back { 2 } else { 1 }]),
     );
-    enter(c.assets, tag, title.as_str(), &mut c.out[first..]);
+    if !card || screens::movies::party_card(c, first).is_none() {
+        enter(c.assets, tag, title.as_str(), &mut c.out[first..]);
+    }
 }
 
 #[cfg(test)]

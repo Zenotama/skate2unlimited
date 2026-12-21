@@ -663,7 +663,7 @@ pub(in crate::marker_ui) fn front(
         assets,
         size,
         out,
-        "UNLIMITED",
+        if frame.party_play.is_some() && hud_theme::current().menu_game() != 0 { "PARTY PLAY" } else { "UNLIMITED" },
         &title,
         &rows,
         selected,

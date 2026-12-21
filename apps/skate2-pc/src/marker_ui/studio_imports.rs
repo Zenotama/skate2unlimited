@@ -8,6 +8,32 @@ type Images = BTreeMap<String, NativeTexture>;
 fn import(bank: &MountedBig, path: &str, prefix: &str, images: &mut Images) -> Option<()> {
     let bytes = bank.read_path(path).ok()?;
     let atlas = textures(&bytes).ok()?;
+    if prefix == "s1-results" && atlas.iter().all(|t| t.name.is_empty()) {
+        // The first game's endchallengeoptions bank has an unnamed TOC.
+        // The dictionary is in filename order ("10", "100", ... "8",
+        // "82"). Match the APT shape tiles only on this exact layout.
+        // In particular shape 49 has four adjacent tiles at 0/256/384/448.
+        const TILES: [(u32, u32, u32); 37] = [
+            (10, 64, 64), (100, 128, 128), (103, 64, 64), (12, 64, 64), (15, 64, 32),
+            (17, 64, 64), (19, 64, 64), (22, 64, 32), (24, 16, 32), (25, 64, 64),
+            (27, 16, 32), (28, 64, 64), (31, 64, 32), (33, 64, 64), (35, 64, 64),
+            (45, 64, 128), (46, 128, 128), (47, 32, 128), (48, 256, 128), (54, 128, 128),
+            (55, 64, 128), (56, 256, 128), (68, 256, 64), (69, 256, 32), (72, 64, 128),
+            (73, 256, 128), (76, 512, 64), (77, 64, 128), (78, 64, 64), (79, 512, 128),
+            (8, 32, 32), (82, 256, 64), (85, 128, 64), (88, 128, 64), (91, 128, 64),
+            (94, 128, 64), (97, 128, 64),
+        ];
+        if atlas.len() != TILES.len() || atlas.iter().zip(TILES).any(|(t, (_, w, h))|
+            t.width as u32 != w || t.height as u32 != h)
+        {
+            return None;
+        }
+        for (mut t, (id, _, _)) in atlas.into_iter().zip(TILES) {
+            t.name = format!("{prefix}-{id}");
+            images.insert(t.name.clone(), t);
+        }
+        return Some(());
+    }
     for mut t in atlas {
         let suffix = t
             .name
@@ -161,6 +187,11 @@ pub(super) fn load(
         for (key, file) in [
             ("s1-picker", r"controls\menupicker"),
             ("s1-menu", r"screens\options\pause_options"),
+            ("s1-main", r"screens\main\mainmenu"),
+            ("s1-party", r"screens\main\partyplay"),
+            ("s1-turn", r"screens\challenge\partyplaypresscontinue"),
+            ("s1-popup", r"screens\popup\sk8popup"),
+            ("s1-results", r"screens\hudcomponents\endchallengeoptions"),
             ("s1-song", r"screens\main\chyron"),
             ("s1-center", r"screens\hudcomponents\centralhud"),
             ("s1-event", r"screens\hud\hud_online_eventlog"),
@@ -193,6 +224,7 @@ pub(super) fn load(
             "skatemonospaced",
             "tradebldstroke",
             "newcourierblotstroke",
+            "newcourierblot",
         ] {
             if let Some((metrics, t)) = b
                 .read_path(&format!(r"data\fonts\{face}.gfn"))
@@ -230,6 +262,8 @@ pub(super) fn load(
         motion[1] = Movie::load(&b, r"hud2\trickdisplay2", false);
         for (key, file) in [
             ("s3-menu", r"screens\main\core_menu"),
+            ("s3-popup", r"screens\popup\sk8popup"),
+            ("s3-results", r"screens\hudcomponents\endchallengeoptions"),
             ("s3-pad", r"images\buttons\xbox360\buttons"),
             ("s3-trick", r"screens\hud2\trickdisplay2"),
             ("s3-time", r"screens\hud2\hudtimer"),
@@ -305,6 +339,10 @@ fn mounted_package_assets_and_entry_tracks() {
     for key in [
         "s1-menu-18",
         "s1-picker-11",
+        "s1-results-45",
+        "s1-results-48",
+        "s1-results-56",
+        "s1-results-68",
         "s3-menu-80",
         "s3-menu-83",
         "s3-menu-112",
@@ -313,6 +351,20 @@ fn mounted_package_assets_and_entry_tracks() {
         "s3-menu-154",
     ] {
         assert!(images.contains_key(key), "{key}");
+    }
+    for (key, label, depths) in [
+        ("s1-main", "from_mainintro", &[27, 42, 50][..]),
+        ("s1-party", "from_menu", &[27, 31]),
+        ("s1-turn", "intro", &[1, 4, 7, 9]),
+        ("s1-results", "intro", &[3, 24, 26, 36]),
+        ("s3-results", "intro", &[1]),
+        ("s3-menu", "animatein", &[43, 74]),
+    ] {
+        let track = &panels[key].tracks[0];
+        let settled = track.span(label).unwrap().last().unwrap();
+        for depth in depths {
+            assert!(settled.iter().any(|item| item.depth == *depth), "{key} depth {depth}");
+        }
     }
     let category = &panels["s3-menu"].tracks[164];
     for frame in &category.frames[..20] {

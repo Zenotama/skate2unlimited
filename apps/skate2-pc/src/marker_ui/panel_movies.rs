@@ -109,15 +109,25 @@ impl<'a> Node<'a> {
         self
     }
     fn art(self, c: &mut Canvas<'_>) {
-        self.draw(c, 0);
+        self.draw(c, 0, None);
     }
-    fn draw(self, c: &mut Canvas<'_>, level: u8) {
+
+    // The two Skate strike sprites reveal a strip from left to right.
+    // Their masks are untextured shapes, not visible red artwork.
+    fn strike(self, c: &mut Canvas<'_>, mask_width: f32) -> Option<()> {
+        let mask = self.at(21)?.matrix;
+        let edge = mask.tx + mask.a * mask_width;
+        self.at(23)?.draw(c, 0, Some(edge));
+        Some(())
+    }
+
+    fn draw(self, c: &mut Canvas<'_>, level: u8, right: Option<f32>) {
         if level > 8 || self.colour.apply(WHITE)[3] <= 0.001 {
             return;
         }
         if let Some(entries) = self.entries() {
             for e in entries {
-                self.place(e).draw(c, level + 1);
+                self.place(e).draw(c, level + 1, right);
             }
             return;
         }
@@ -134,7 +144,12 @@ impl<'a> Node<'a> {
             let vertices = e
                 .positions
                 .iter()
-                .map(|&p| {
+                .map(|point| {
+                    let mut p = *point;
+                    if let Some(edge) = right.filter(|_| self.matrix.a > 0.) {
+                        p[0] = p[0]
+                            .min((edge - self.matrix.tx - self.matrix.c * p[1]) / self.matrix.a);
+                    }
                     let [u, v] = ui::point(e.texture_matrix, p);
                     let uv =
                         texture.map_or([0., 0.], |t| [u / t.width as f32, v / t.height as f32]);
@@ -352,6 +367,7 @@ pub(super) fn turn_score(c: &mut Canvas<'_>, title: &str, now: &str, best: &str)
                 format!("{now} / {best}")
             };
             film.path(&[25, 1])?.label(c, &score, 272., None)?;
+            classic::face(c, "studio-newcourierblotstroke");
             film.path(&[31, 1, 1])?.label(c, title, 278., None)?;
         }
         3 => {
@@ -361,13 +377,15 @@ pub(super) fn turn_score(c: &mut Canvas<'_>, title: &str, now: &str, best: &str)
                 .anim("idle")?;
             bounds(c, [1010., 365., 1198., 435.]);
             primary.at(4)?.art(c);
-            classic::face(c, "studio-futuraheavy");
-            primary.path(&[16, 1])?.label(c, title, 168., None)?;
+            classic::face(c, "studio-futurashadow");
+            let heading = primary.path(&[16, 1])?;
+            heading.label(c, title, 168., None)?;
             let params = primary.at(21)?;
             // The exported numeric fields are single-character auto-size
             // placeholders. Right align the run, retaining each field's
             // baseline, transform and ink.
-            let mut right = 214.;
+            let title_box = heading.movie.tracks.get(heading.id)?.text.as_ref()?.bounds;
+            let mut right = heading.matrix.tx + (title_box.right - 2.) * heading.matrix.a;
             for (depth, value) in [(3, best), (2, " / "), (1, now)] {
                 if best == "0" && depth != 1 {
                     continue;
@@ -379,7 +397,7 @@ pub(super) fn turn_score(c: &mut Canvas<'_>, title: &str, now: &str, best: &str)
                         .min(if best == "0" { 160. } else { 70. });
                 right -= width;
                 let mut field = field;
-                field.matrix.tx = params.matrix.tx + right;
+                field.matrix.tx = right;
                 field.text_run(c, value, width, None, true)?;
             }
         }
@@ -465,6 +483,50 @@ fn board_glass(c: &mut Canvas<'_>, frame: Node<'_>, w: f32, h: f32) -> Option<()
     Some(())
 }
 
+// mcLG_SkateAnimation lives in stage space. Docking it with the player
+// strips would drag the entire scoreboard across the screen on every letter.
+pub(in crate::marker_ui) fn penalty_overlay(
+    a: &Assets,
+    size: (u32, u32),
+    out: &mut Vec<Batch>,
+    movie: &ui::hud_leaderboard_movie::LeaderboardMovie,
+) -> RenderResult<()> {
+    if style(Setting::ChallengeStyle) != 1 || !movie.root.visible {
+        return Ok(());
+    }
+    let Some((_, n, start)) = movie.penalty else {
+        return Ok(());
+    };
+    let Some(bank) = a.panel_motion.get("s1-skate") else {
+        return Ok(());
+    };
+    let age = start.elapsed().as_secs_f32();
+    if !(1..=5).contains(&n) {
+        return Ok(());
+    }
+    let mut c = canvas(a, size, out)?;
+    attempt(&mut c, |c| {
+        let mut burst = stage(a, "s1-skate")?.at(113)?;
+        if age * bank.fps >= bank.tracks.get(burst.id)?.span("skate")?.len() as f32 {
+            return None;
+        }
+        burst.time = age;
+        let burst = burst.anim("skate")?;
+        for e in burst.entries()? {
+            // E,T,A,K,S occupy odd depths 11..19 in reverse order.
+            // Only show letters earned so far. Keep the authored ink layers.
+            if e.depth < 11 || (21 - 2 * n as i32..=19).contains(&e.depth) {
+                burst.place(e).art(c);
+            }
+        }
+        if n == 5 {
+            burst.strike(c, 518.)?;
+        }
+        Some(())
+    });
+    Ok(())
+}
+
 pub(super) fn board(
     c: &mut Canvas<'_>,
     movie: &ui::hud_leaderboard_movie::LeaderboardMovie,
@@ -502,21 +564,13 @@ pub(super) fn board(
             for (i, row) in rows.iter().enumerate() {
                 let mut line = root.at(85 - i as i32 * 28)?;
                 let n = row.letters.unwrap_or(0).min(5);
-                // The first portion of each letter label waits for the full
-                // screen effect. Start at the in-row landing on a new penalty.
-                thread_local! {
-                    static LETTERS: std::cell::Cell<[(usize, f32); 4]> = const { std::cell::Cell::new([(0,0.);4]) };
-                }
-                let age = LETTERS.with(|state| {
-                    let mut slots = state.get();
-                    if root.time == 0. || slots[i].0 != n {
-                        slots[i] = (n, if root.time == 0. { -10. } else { root.time });
-                        state.set(slots);
-                    }
-                    root.time - slots[i].1
-                });
+                // Row labels wait while sprite 77 plays on stage. An existing
+                // penalty should already be settled when the panel reopens.
                 if n > 0 {
-                    line.time = 150. / root.movie.fps + age;
+                    line.time = movie
+                        .penalty
+                        .filter(|(p, count, _)| *p == row.player && *count == n)
+                        .map_or(f32::MAX, |(_, _, t)| t.elapsed().as_secs_f32());
                     line =
                         line.anim(["", "letterS", "letterK", "letterA", "letterT", "letterE"][n])?;
                 }
@@ -531,7 +585,14 @@ pub(super) fn board(
                     .path(&[1, 1])?
                     .label(c, &row.name, 180., Some(WHITE))?;
                 for k in 0..n {
-                    line.at(11 + 2 * k as i32)?.art(c);
+                    let letter = line.at(11 + 2 * k as i32)?;
+                    // Unawarded glyphs are parked off the right of the stage.
+                    if letter.matrix.tx < line.matrix.tx + 300. * line.matrix.a {
+                        letter.art(c);
+                    }
+                }
+                if n == 5 {
+                    line.strike(c, 2.)?;
                 }
             }
         }
@@ -628,8 +689,11 @@ pub(super) fn board(
                     line.path(&[5, 1])?.cycle().art(c);
                 }
                 line.at(7)?.label(c, &row.name, 102., Some(ink))?;
-                line.path(&[8, 2])?
-                    .label(c, &row.rank.to_string(), 24., Some(WHITE))?;
+                let rank = row.rank.to_string();
+                classic::face(c, "studio-futuraglow");
+                line.path(&[8, 1])?.label(c, &rank, 24., None)?;
+                classic::face(c, "studio-futuraheavy");
+                line.path(&[8, 2])?.label(c, &rank, 24., None)?;
                 if let Some(n) = row.letters {
                     line.at(12)?.anim(&n.min(5).to_string())?.art(c);
                 } else {
@@ -840,6 +904,401 @@ pub(super) fn action(c: &mut Canvas<'_>, rows: &[(&str, &str, bool)]) -> Option<
     Some(())
 }
 
+// Menu artwork is separate from the list, so scrolling and changing
+// selection never restart the scene. Leave the preview column unobstructed.
+pub(in crate::marker_ui::studio::menus) fn backdrop(c: &mut Canvas<'_>, party: bool) -> Option<()> {
+    let start = c.out.len();
+    if party {
+        let root = stage(c.assets, "s1-party")?.anim("from_menu")?;
+        for d in [1, 6, 14, 17, 19, 22, 25, 27, 31] {
+            if let Some(layer) = root.at(d) {
+                layer.art(c);
+            }
+        }
+    } else {
+        let root = stage(c.assets, "s1-main")?.anim("from_mainintro")?;
+        for depth in [27, 42, 50] {
+            if let Some(layer) = root.at(depth) {
+                layer.cycle().art(c);
+            }
+        }
+    }
+    (c.out.len() > start).then_some(())
+}
+
+// Carry the live rows on mcBackground. In the last frame of from_menu
+// its origin is (225, 208). Convert the offset in NDC back to movie space
+// before applying the frame's rotation, scale and translation.
+pub(in crate::marker_ui::studio::menus) fn party_card(
+    c: &mut Canvas<'_>,
+    first: usize,
+) -> Option<()> {
+    let card = stage(c.assets, "s1-party")?.anim("from_menu")?.at(27)?;
+    for v in c.out[first..].iter_mut().flat_map(|b| &mut b.vertices) {
+        let x = v[0] * 640. + (640. - 225.) * v[3];
+        let y = -v[1] * 360. + (360. - 208.) * v[3];
+        let m = card.matrix;
+        v[0] = (m.a * x + m.c * y + (m.tx - 640.) * v[3]) / 640.;
+        v[1] = -(m.b * x + m.d * y + (m.ty - 360.) * v[3]) / 360.;
+    }
+    Some(())
+}
+
+pub(in crate::marker_ui::studio::menus) fn breadcrumb(
+    c: &mut Canvas<'_>,
+    mode: &str,
+    title: &str,
+    x: f32,
+    y: f32,
+) -> Option<()> {
+    let root = stage(c.assets, "s3-menu")?.anim("animatein")?;
+    let mut bar = root.at(43)?;
+    bar.matrix.tx = x;
+    bar.matrix.ty += y - 131.;
+    // Both text boxes are auto-sized in core_menu. Keep the arrow
+    // between them and let the subcolumn bounce on entry.
+    bar.time = root.time;
+    let bar = bar.anim("bounce")?;
+    let mode = if mode.eq_ignore_ascii_case(title) {
+        "UNLIMITED"
+    } else {
+        mode
+    };
+    let width = c.measure(mode, 16.72).min(155.);
+    bar.path(&[4, 1])?
+        .text_run(c, mode, width, Some(DIM), true)?;
+    bar.shift(width - 75., 0.).at(6)?.art(c);
+    bar.shift(width - 75., 0.)
+        .path(&[1, 1])?
+        .text_run(c, title, 340. - width, Some(WHITE), true)
+}
+
+// The first game has a dedicated player handoff. Its paper changes colour
+// by player, independently of the assigned physical controller.
+pub(super) fn handoff(c: &mut Canvas<'_>, v: &skate2_core::PressADialog) -> Option<()> {
+    let name = v.name.trim_start_matches('#');
+    let round = format!("Round {}", v.round);
+    let pad = format!("Controller {}", v.controller + 1);
+    match hud_theme::current().menu_game() {
+        1 => {
+            let root = stage(c.assets, "s1-turn")?.anim("intro")?;
+            root.at(1)?
+                .anim(&format!("p{}", v.player_turn.clamp(1, 4)))?
+                .art(c);
+            root.at(4)?.art(c);
+            classic::face(c, "studio-newcourierblot");
+            root.path(&[9, 1])?.label(c, &round, 316., None)?;
+            classic::face(c, "studio-tradebld");
+            let turn = root.path(&[7, 1])?;
+            // Clear the slanted bottom edge of the round strip.
+            let text = turn.at(1)?.shift(0., 15.);
+            text.label(c, name, 295., Some(WHITE))?;
+            text.shift(0., 28.).label(c, &pad, 295., None)?;
+            let button = turn.at(2)?;
+            c.prompt("A", button.matrix.tx - 10., button.matrix.ty - 6., WHITE);
+            turn.at(4)?.label(c, "Continue", 154., None)?;
+        }
+        3 => {
+            // No Party Play movie in the third game. Use sk8popup's
+            // expanding frame and keep its button row separate.
+            popup_frame(c, 250., 220.)?;
+            centered(c, &round, 275., 16., 466., accent());
+            centered(c, name, 310., 30., 466., WHITE);
+            centered(c, &pad, 360., 16., 466., DIM);
+            prompts(c, 580., 417., 170., &[("A", "Continue")]);
+        }
+        _ => return None,
+    }
+    Some(())
+}
+
+fn centered(c: &mut Canvas<'_>, s: &str, y: f32, h: f32, width: f32, ink: Color) {
+    let x = 640. - c.measure(s, h).min(width) / 2.;
+    c.text(s, x, y, h, width, ink);
+}
+
+fn popup_frame(c: &mut Canvas<'_>, y: f32, height: f32) -> Option<()> {
+    let game = hud_theme::current().menu_game();
+    let key = match game {
+        1 => "s1-popup",
+        3 => "s3-popup",
+        _ => return None,
+    };
+    let root = stage(c.assets, key)?.anim("intro")?;
+    let panel = root.at(3)?;
+    root.at(1)?.art(c);
+    if game == 1 {
+        // mcPanel_Bottom shares 192 px of transparent overlap with the cap.
+        let panel = panel.shift(0., y - panel.matrix.ty);
+        panel.at(1)?.art(c);
+        panel.shift(0., height - 256.).path(&[2, 1])?.art(c);
+    } else {
+        for (depth, edge) in [(21, y), (1, y + height)] {
+            let border = panel.at(depth)?;
+            border
+                .shift(0., edge - border.matrix.ty)
+                .scale(1.42, 1.)
+                .art(c);
+        }
+    }
+    Some(())
+}
+
+pub(super) fn modal(
+    c: &mut Canvas<'_>,
+    title: &str,
+    lines: &[String],
+    options: &[impl AsRef<str>],
+    selected: usize,
+    buttons: &[(&str, &str)],
+) -> Option<()> {
+    let film = hud_theme::current().menu_game() == 1;
+    let count = options.len().min(7);
+    let start = selected.saturating_sub(3).min(options.len() - count);
+    let pitch = ((450. - count as f32 * 34.) / lines.len().max(1) as f32).min(23.);
+    let h = (154. + pitch * lines.len() as f32 + 34. * count as f32).max(256.);
+    let y = 360. - h * 0.5;
+    popup_frame(c, y, h)?;
+    if film {
+        classic::face(c, "studio-newcourierblotstroke");
+    }
+    centered(
+        c,
+        title,
+        y + 15.,
+        24.,
+        500.,
+        if film { accent() } else { WHITE },
+    );
+    classic::face(
+        c,
+        if film {
+            "studio-tradebld"
+        } else {
+            "studio-futurashadow"
+        },
+    );
+    let mut top = y + 64.;
+    for line in lines {
+        centered(c, line, top, pitch * 0.73, 510., WHITE);
+        top += pitch;
+    }
+    top += 12.;
+    for (i, item) in options.iter().enumerate().skip(start).take(count) {
+        let text = localized(c.assets, item.as_ref());
+        if film {
+            let x = 640. - c.measure(&text, 18.).min(416.) / 2.;
+            if i == selected {
+                super::super::packages::arrow(c, x - 4., top + 10.);
+            }
+            c.text(
+                &text,
+                x,
+                top,
+                18.,
+                416.,
+                if i == selected { accent() } else { WHITE },
+            );
+        } else {
+            if i == selected {
+                super::super::packages::select(c, [401., top - 7., 478., 31.]);
+            }
+            centered(
+                c,
+                &text,
+                top,
+                16.,
+                450.,
+                if i == selected { DARK } else { WHITE },
+            );
+        }
+        top += 34.;
+    }
+    prompts(
+        c,
+        640. - 74. * buttons.len() as f32,
+        y + h - 35.,
+        148. * buttons.len() as f32,
+        buttons,
+    );
+    Some(())
+}
+
+// The results list is an external component of endchallengeoptions.
+// Keep its live rows and bindings while using the movie for presentation.
+// mcMiddleInfo overshoots at 210% while the external leaderboard
+// remains at normal size. Reserve the full table before the prompt strip.
+fn film_table(top: f32, scale: f32, count: usize) -> (f32, f32, f32) {
+    let pitch = (142. / count as f32).min(37.);
+    let y = top + 72. * scale;
+    let footer = 537_f32.max(y + 54. + pitch * count as f32);
+    (y, pitch, footer)
+}
+
+pub(super) fn standings(
+    c: &mut Canvas<'_>,
+    tag: &str,
+    title: &str,
+    heads: &[String],
+    rows: &[Vec<String>],
+    highlight: i32,
+    buttons: &[(&str, &str)],
+) -> Option<()> {
+    if rows.is_empty() || rows.len() > 8 || heads.len() > 4 {
+        return None;
+    }
+    let first = c.out.len();
+    let (x, y, width, pitch, footer, transition) = match hud_theme::current().menu_game() {
+        1 => {
+            let root = stage(c.assets, "s1-results")?.anim("intro")?;
+            // The first depth is the authored fade behind the paper. The
+            // host can hold its white transition until the dialog closes.
+            root.at(1)?.art(c);
+            let middle = root.at(26)?;
+            let m = middle.matrix;
+            let (y, pitch, footer) = film_table(m.ty, m.d, rows.len());
+            let sheet = root.at(3)?;
+            let lift = (m.ty - 64. * m.d - sheet.matrix.ty - 58.).min(0.);
+            // mcWhite_main and the splatters sit alongside the title in
+            // the root. Move the entire header in stage coordinates so the
+            // black letters never separate from their white ink backing.
+            let header = root.shift(0., lift);
+            let sheet = header.at(3)?;
+            let before = c.out.len();
+            sheet.art(c);
+            let mounted_sheet = before < c.out.len();
+            if !mounted_sheet {
+                c.rect(
+                    sheet.matrix.tx,
+                    sheet.matrix.ty - 63.,
+                    476.,
+                    114.,
+                    [0.95, 0.92, 0.83, 0.96],
+                );
+            }
+            let before_ink = c.out.len();
+            for d in (8..=22).step_by(2) {
+                if let Some(ink) = header.at(d) {
+                    ink.art(c);
+                }
+            }
+            classic::face(c, "studio-newcourierblot");
+            let tint = (before_ink == c.out.len() && mounted_sheet).then_some(WHITE);
+            header.path(&[24, 1])?.label(c, tag, 366., tint)?;
+            let paper = root.at(36)?;
+            paper.at(1)?.art(c);
+            paper.at(8)?.art(c);
+            let before = c.out.len();
+            middle.at(1)?.art(c);
+            // Some banks supply the timeline without its tiled backing.
+            // Keep the backing and the score table on mcMiddleInfo as it
+            // slides in from below at 210% and settles at (415, 283).
+            if before == c.out.len() {
+                super::super::packages::surface(
+                    c,
+                    [m.tx - 13. * m.a, m.ty - 49. * m.d, 482. * m.a, 104. * m.d],
+                );
+            }
+            classic::face(c, "studio-newcourierblotstroke");
+            middle.path(&[5, 1])?.label(c, title, 324., None)?;
+            classic::face(c, "studio-tradebld");
+            (402., y, 482., pitch, footer, None)
+        }
+        3 => {
+            let root = stage(c.assets, "s3-results")?.anim("intro")?.at(1)?;
+            let anchor = root.at(52)?;
+            let x = (anchor.matrix.tx - root.matrix.tx) / root.matrix.a;
+            let y = (anchor.matrix.ty - root.matrix.ty) / root.matrix.d;
+            let width = 536.;
+            // mResults is inset 16 px from the 568 px panel.
+            let frame = stage(c.assets, "s3-board")?.at(1)?.at(1)?;
+            let mut frame = frame;
+            frame.matrix = IDENTITY;
+            frame.matrix.tx = x - 16.;
+            frame.matrix.ty = y - 16.;
+            // The host can still be showing a white end-of-round flash.
+            // Keep a dark inset behind the translucent glass until it clears.
+            c.rect(
+                x - 10.,
+                y - 10.,
+                width + 20.,
+                164. + 39. * rows.len() as f32,
+                [0.006, 0.022, 0.049, 0.86],
+            );
+            board_glass(c, frame, width + 32., 176. + 39. * rows.len() as f32)?;
+            classic::face(c, "studio-futurashadow");
+            c.text(tag, x, y, 14., width, accent());
+            c.text(title, x, y + 24., 26., width, WHITE);
+            (
+                x,
+                y + 70.,
+                width,
+                39.,
+                y + 119. + rows.len() as f32 * 39.,
+                Some(root),
+            )
+        }
+        _ => return None,
+    };
+    let film = transition.is_none();
+    let label = |c: &mut Canvas<'_>, row: &[String], top: f32, h: f32, colour| {
+        let stops = if row.len() == 3 {
+            [0., 0.16, 0.68, 1., 1.]
+        } else {
+            [0., 0.15, 0.54, 0.77, 1.]
+        };
+        for (i, value) in row.iter().take(4).enumerate() {
+            let left = stops[i] * width + 9.;
+            let right = if i + 1 == row.len() {
+                width
+            } else {
+                stops[i + 1] * width
+            };
+            c.text(value, x + left, top, h, right - left - 7., colour);
+        }
+    };
+    if film {
+        c.rect(
+            x,
+            y - 7.,
+            width,
+            38. + rows.len() as f32 * pitch,
+            [0., 0., 0., 0.78],
+        );
+    }
+    label(c, heads, y, 13., accent());
+    for (i, row) in rows.iter().enumerate() {
+        let active = i as i32 == highlight;
+        let top = y + 24. + i as f32 * pitch;
+        if active {
+            super::super::packages::select(c, [x, top, width, pitch - 2.]);
+        } else {
+            c.rect(x, top, width, pitch - 2., [0., 0., 0., 0.35]);
+        }
+        let height = (pitch - 6.).min(17.);
+        label(
+            c,
+            row,
+            top + (pitch - height) * 0.5,
+            height,
+            if active { DARK } else { WHITE },
+        );
+    }
+    if film {
+        // Preserve the live controls even while the paper is flying in.
+        c.rect(x, footer - 11., width, 38., [0., 0., 0., 0.86]);
+    }
+    prompts(c, x + 8., footer, width - 16., buttons);
+    if let Some(root) = transition {
+        for v in c.out[first..].iter_mut().flat_map(|b| &mut b.vertices) {
+            v[0] *= root.matrix.a;
+            v[1] *= root.matrix.d;
+            v[9] *= root.colour.apply(WHITE)[3];
+        }
+    }
+    Some(())
+}
+
 pub(super) fn meat(c: &mut Canvas<'_>, score: &str) -> Option<()> {
     if style(Setting::MeatStyle) != 3 {
         return None;
@@ -869,6 +1328,26 @@ mod tests {
     fn mounted_challenge_paths_survive_the_whole_intro() {
         let root = std::path::Path::new(".");
         for (game, file, label, paths) in [
+            (
+                1,
+                r"challenge\partyplaypresscontinue",
+                "intro",
+                &[&[7, 1, 1][..], &[7, 1, 4], &[9, 1]][..],
+            ),
+            (
+                1,
+                r"hudcomponents\endchallengeoptions",
+                "intro",
+                &[&[24, 1][..], &[26, 5, 1]][..],
+            ),
+            (1, r"popup\sk8popup", "intro", &[&[3][..]][..]),
+            (3, r"popup\sk8popup", "intro", &[&[3][..]][..]),
+            (
+                3,
+                r"hudcomponents\endchallengeoptions",
+                "intro",
+                &[&[1][..]][..],
+            ),
             (
                 1,
                 r"hudcomponents\objectivehud",
@@ -907,6 +1386,8 @@ mod tests {
                     &[1, 93, 3],
                     &[1, 93, 4],
                     &[1, 109, 7],
+                    &[1, 109, 8, 1],
+                    &[1, 109, 8, 2],
                     &[1, 109, 11],
                     &[1, 125, 7],
                     &[1, 125, 11],
@@ -939,6 +1420,17 @@ mod tests {
                 }
                 .anim(label)
                 .unwrap();
+                if game == 1 && file == r"hudcomponents\endchallengeoptions" {
+                    let m = stage.at(26).unwrap().matrix;
+                    for count in 2..=8 {
+                        let (top, pitch, footer) = film_table(m.ty, m.d, count);
+                        assert!(top - 7. >= m.ty + 64. * m.d, "title at frame {i}");
+                        assert!(
+                            top + 31. + pitch * (count as f32) < footer - 11.,
+                            "buttons at frame {i}, {count} rows"
+                        );
+                    }
+                }
                 for &path in paths {
                     let node = stage.path(path).expect(file);
                     if path.len() > 1 {
