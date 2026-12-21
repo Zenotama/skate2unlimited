@@ -20,7 +20,15 @@ pub(super) fn hub(
     }
 }
 
-fn outlined(c: &mut Canvas<'_>, label: &str, x: f32, y: f32, h: f32, width: f32, fg: Color) {
+pub(super) fn outlined(
+    c: &mut Canvas<'_>,
+    label: &str,
+    x: f32,
+    y: f32,
+    h: f32,
+    width: f32,
+    fg: Color,
+) {
     for (dx, dy) in [(-1., -1.), (2., 2.), (-1., 2.), (2., -1.)] {
         c.text(label, x + dx, y + dy, h, width, INK);
     }
@@ -35,7 +43,146 @@ pub(super) fn backdrop(c: &mut Canvas<'_>) {
     }
 }
 
+// mainmenu.Update 0xd1bf4, GetNextSkater 0xd1d54. Frame actions in
+// skater1..5 send "twitch" to all three scenery clips on the same tick.
+const CUTS: [(&str, usize); 5] = [
+    ("s1-skater1", 140),
+    ("s1-skater2", 150),
+    ("s1-skater3", 144),
+    ("s1-skater4", 144),
+    ("s1-skater5", 136),
+];
+
+fn reel_frame(tick: usize, first: usize, lengths: [usize; 5]) -> (usize, usize) {
+    let mut offset = tick % (lengths.iter().sum::<usize>() + 5 * (60 + 120));
+    let mut index = first % 5;
+    while offset >= lengths[index] + 180 {
+        offset -= lengths[index] + 180;
+        index = (index + 1) % 5;
+    }
+    (index, offset)
+}
+
+#[test]
+fn reel_frame_waits_for_load_and_completion() {
+    let spans = [158, 165, 154, 159, 151];
+    assert_eq!(reel_frame(60, 0, spans), (0, 60));
+    assert_eq!(reel_frame(337, 0, spans), (0, 337));
+    assert_eq!(reel_frame(338, 0, spans), (1, 0));
+    assert_eq!(reel_frame(331, 4, spans), (0, 0));
+    assert_eq!(reel_frame(1687, 3, spans), (3, 0));
+}
+
+fn skater<'a>(a: &'a Assets, scene: Node<'a>) -> Option<(i32, Node<'a>, Option<usize>)> {
+    let mut lengths = [0; 5];
+    for (length, (key, _)) in lengths.iter_mut().zip(CUTS) {
+        *length = a
+            .panel_motion
+            .get(key)?
+            .tracks
+            .first()?
+            .span("active")?
+            .len();
+    }
+    let player = &a.package_motion;
+    let request = player.selection("skater").unwrap_or_default();
+    let elapsed = player.age("skater", None).min(scene.time);
+    // B also advances an automatically rotated reel, without resetting
+    // the picker, the camera or the shared letterbox.
+    let mut first = player.selection("first-cut").unwrap_or_default();
+    if player
+        .selection("last-request")
+        .is_some_and(|n| n != request)
+    {
+        first = (player.selection("current-cut").unwrap_or(first) + 1) % 5;
+    }
+    player.focus("last-request", request);
+    player.focus("first-cut", first);
+    let tick = (elapsed * scene.movie.fps) as usize;
+    let (i, offset) = reel_frame(tick, first, lengths);
+    player.focus("current-cut", i);
+    let (key, impact) = CUTS[i];
+    let mut clip = stage(a, key)?;
+    if offset >= 60 {
+        let track = &clip.movie.tracks[0];
+        clip.frame = track.start("active")? + (offset - 60).min(lengths[i] - 1);
+    }
+    Some((
+        if matches!(i, 2 | 3) { 48 } else { 52 },
+        clip,
+        offset.checked_sub(60 + impact - 2),
+    ))
+}
+
+// LetterBox is shared across the front end. Contents follow the two
+// moving bands independently, including when returning from a child.
+pub(super) fn letterbox(c: &mut Canvas<'_>, title: &str, buttons: &[(&str, &str)]) -> Option<()> {
+    let mut clip = stage(c.assets, "s1-letterbox")?.at(1)?;
+    if let Some((_, time)) = c.assets.package_motion.open(c.assets, clip.key, "intro") {
+        clip.time = time;
+    }
+    let stage = Entrance {
+        now: clip.anim("intro")?,
+        rest: Node {
+            time: f32::MAX,
+            ..clip
+        }
+        .anim("intro")?,
+        depth: None,
+    };
+    let top = stage.at(4)?;
+    let bottom = stage.at(1)?;
+    top.art(c);
+    bottom.art(c);
+    let [x, y] = location(stage.rest.at(7)?);
+    let start = begin(c);
+    outlined(c, title, x, y, 31., 865., WHITE);
+    top.carry(c, start);
+    let start = begin(c);
+    let [right, y] = location(stage.rest.path(&[21, 1])?);
+    let w = 185. * buttons.len() as f32;
+    for (i, &(button, label)) in buttons.iter().enumerate() {
+        let bx = right + 80. - w + i as f32 * 185.;
+        c.prompt(button, bx, y + 9., WHITE);
+        let gap = if button.len() > 1 { 46. } else { 27. };
+        c.text(
+            &localized(c.assets, label),
+            bx + gap,
+            y + 7.,
+            17.,
+            180. - gap,
+            INK,
+        );
+    }
+    bottom.carry(c, start);
+    Some(())
+}
+
 fn street(c: &mut Canvas<'_>, items: &[Line], selected: usize) -> Option<()> {
+    // ScreenManager receives IntroComplete on frame 241 (0x31c08).
+    // The PC controller remains live. Any move, action or B skips the pan.
+    let player = &c.assets.package_motion;
+    if player.opening()
+        && selected == 0
+        && player.selection("skater") == Some(0)
+        && let Some(mut pan) = stage(c.assets, "s1-intro")
+        && let Some((_, time)) = player.open(c.assets, "s1-intro", "from_other")
+    {
+        let track = &pan.movie.tracks[0];
+        let cue = 240 - track.start("from_other")?;
+        let tick = (time * pan.movie.fps) as usize;
+        let outro = track.span("to_mainmenu")?.len();
+        if tick < cue + outro {
+            pan.frame = if tick < cue {
+                track.start("from_other")? + tick
+            } else {
+                track.start("to_mainmenu")? + tick - cue
+            };
+            backdrop(c);
+            pan.art(c);
+            return Some(());
+        }
+    }
     let scene = Entrance::new(c.assets, "s1-main", "from_mainintro")?;
     c.assets.package_motion.destination(
         "s1-main",
@@ -51,10 +198,28 @@ fn street(c: &mut Canvas<'_>, items: &[Line], selected: usize) -> Option<()> {
     backdrop(c);
     // The city, fence and stairway pan at different rates, including on
     // the shorter return paths. Their child loops keep running at rest.
-    for d in [27, 42, 50] {
-        if let Some(n) = scene.now.at(d) {
+    let cut = skater(c.assets, scene.now);
+    for d in [1, 6, 8, 10, 12, 14, 16, 18, 20, 27, 42, 48, 50, 52] {
+        if let Some(mut n) = scene.now.at(d) {
             let start = begin(c);
-            n.cycle().art(c);
+            if d < 27 {
+                n.cycle().art(c);
+            } else if matches!(d, 48 | 52) {
+                if let Some((_, mut clip, _)) = cut.filter(|(depth, ..)| *depth == d) {
+                    clip.matrix = n.matrix;
+                    clip.colour = n.colour;
+                    clip.art(c);
+                }
+            } else {
+                let track = &n.movie.tracks[n.id];
+                let cycle = track.start("twitch").unwrap_or(track.frames.len()).max(1);
+                n.frame = match cut.and_then(|(_, _, landing)| landing) {
+                    Some(t) if cycle + t < track.frames.len() => cycle + t,
+                    Some(t) => (cycle + t - track.frames.len()) % cycle,
+                    None => (n.time * n.movie.fps) as usize % cycle,
+                };
+                n.art(c);
+            }
             c.assets
                 .package_motion
                 .save(scene.now.key, d, &c.out[start..]);
@@ -65,6 +230,7 @@ fn street(c: &mut Canvas<'_>, items: &[Line], selected: usize) -> Option<()> {
     let start = begin(c);
     picker(c, items, selected, [x, y, 485., 42.], 8, false)?;
     holder.carry(c, start);
+    letterbox(c, "Main Menu", &[("A", "Proceed"), ("B", "Change Skater")]);
     Some(())
 }
 
@@ -263,6 +429,15 @@ pub(in crate::marker_ui::studio::menus) fn core_menu(
     let scene = Entrance::new(c.assets, "s3-menu", "animatein")?;
     let player = &c.assets.package_motion;
     let main = pause.is_none();
+    // GetProgressionData has no team-sales record in Unlimited.
+    // Use the negative-tier branch (0xc120), never invented progress.
+    if let Some(welcome) = scene.at(1) {
+        let first = begin(c);
+        let mut panel = welcome.rest;
+        panel.time = scene.now.time;
+        panel.anim("welcome")?.art(c);
+        welcome.carry(c, first);
+    }
     let front = [
         "start",
         "skatereel",

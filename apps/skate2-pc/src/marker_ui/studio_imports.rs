@@ -187,7 +187,7 @@ fn screens(
             let Ok(bytes) = bank.read_path(&format!(r"data\fe\source\{file}.rx2")) else {continue};
             let Ok(mut atlas) = textures(&bytes) else {continue};
             if atlas.iter().all(|t| t.name.is_empty()) {
-                if !matches!((key, ids.len()), ("s1-map",118) | ("s1-rewards",79) | ("s1-sponsor",84))
+                if !matches!((key, ids.len()), ("s1-map",118) | ("s1-rewards",79) | ("s1-sponsor",84) | ("s1-intro",158))
                     || atlas.len()!=ids.len() {continue;}
                 for (t, id) in atlas.iter_mut().zip(&ids) {t.name=id.clone();}
             }
@@ -226,6 +226,13 @@ pub(super) fn load(
             ("s1-audio", r"screens\sidekick\music\musicmenu"),
             ("s1-edit", r"screens\sidekick\music\playlistedit"),
             ("s1-backdrop", r"screens\main\FE_root"),
+            ("s1-letterbox", r"screens\main\letterbox"),
+            ("s1-intro", r"screens\main\mainmenu_intro"),
+            ("s1-skater1", r"screens\main\skater1"),
+            ("s1-skater2", r"screens\main\skater2"),
+            ("s1-skater3", r"screens\main\skater3"),
+            ("s1-skater4", r"screens\main\skater4"),
+            ("s1-skater5", r"screens\main\skater5"),
             ("s1-free", r"screens\main\freeskate_options"),
             ("s1-settings", r"screens\main\main_options"),
             ("s1-extras", r"screens\extras\extrasmenu"),
@@ -316,6 +323,9 @@ pub(super) fn load(
             ("s3-dimmer", r"screens\main\dimmer"),
             ("s3-dlc", r"screens\main\dlc"),
             ("s3-glow", r"controls\menu_part_glow"),
+            ("s3-option", r"controls\highlight_option"),
+            ("s3-selector", r"controls\highlight_selector"),
+            ("s3-slider", r"controls\highlight_slider"),
             ("s3-hilite", r"controls\menu_part_text_hilite"),
             ("s3-picker", r"controls\menu_picker"),
             ("s3-panel", r"controls\panel"),
@@ -425,6 +435,16 @@ fn mounted_specialized_menu_movies() {
         "s1-extras",
         "s1-phone",
         "s1-sponsor",
+        "s1-intro",
+        "s1-letterbox",
+        "s1-skater1",
+        "s1-skater2",
+        "s1-skater3",
+        "s1-skater4",
+        "s1-skater5",
+        "s3-option",
+        "s3-slider",
+        "s3-selector",
         "s3-panel",
         "s3-tabs",
         "s3-info",

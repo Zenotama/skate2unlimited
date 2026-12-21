@@ -167,6 +167,7 @@ pub struct Frame {
     /// The camera's near and far planes.
     pub planes: [f32; 2],
     /// Row 0 reads New Career (`labels`).
+    pub skater_request: u32,
     pub new_profile: bool,
     pub screen: Screen,
     /// The open FreeSkateOption screen.
@@ -296,6 +297,7 @@ impl Presentation {
             menu_visible: (state.settled || direct) && state.screen == Screen::MainMenu && state.extras.is_none() && state.dlc.is_none(),
             ice_postfx,
             planes: [near, self.far],
+            skater_request: state.skater_request,
             new_profile: state.new_profile,
             screen: state.screen,
             extras: state.extras.as_ref().map(super::extras::Controller::snapshot),
@@ -328,6 +330,7 @@ pub struct Controller {
     pub ready: bool,
     pub input_paused: bool,
     /// `ProfileBackEnd.mNewProfile` when the menu opened.
+    pub skater_request: u32,
     pub new_profile: bool,
     pub screen: Screen,
     /// `FrontEndState_FreeSkateOption`, built when its NIS starts and shown when it ends.
@@ -375,6 +378,7 @@ impl Controller {
             leaving: false,
             ready: false,
             input_paused: !startup,
+            skater_request: 0,
             new_profile: false,
             screen: Screen::MainMenu,
             freeskate: None,
@@ -680,6 +684,11 @@ impl Controller {
             };
         }
         if !focused || !self.intro_complete {
+            return Selection::None;
+        }
+        // Skate 1 mainmenu's Change Skater cycles the background movie only.
+        if input.cancel && crate::hud_theme::current().menu_game() == 1 {
+            self.skater_request = self.skater_request.wrapping_add(1);
             return Selection::None;
         }
         // Existing PRES repeat events; menu_picker Prev/Next wraps and sounds the move,

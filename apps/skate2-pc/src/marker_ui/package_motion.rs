@@ -25,6 +25,7 @@ struct Page {
     target: Option<Key>,
     section: Option<String>,
     visible: bool,
+    captured: bool,
     layers: Vec<Layer>,
 }
 struct Layer {
@@ -95,27 +96,70 @@ impl Player {
             f.seen = false;
         }
     }
-    pub(super) fn open(&self, key: Key, default: Key) -> Option<(Key, f32)> {
+    pub(super) fn opening(&self) -> bool {
+        let s = self.0.lock().unwrap();
+        s.now.is_some() && matches!(s.previous, None | Some("s1-intro"))
+    }
+    pub(super) fn open(&self, a: &Assets, key: Key, default: Key) -> Option<(Key, f32)> {
         let mut s = self.0.lock().unwrap();
         let now = s.now?;
         let intro = incoming(key, s.previous, default);
+        // ScreenTransitionManager waits for the previous outro before
+        // PlayIntro. Only serialize direct front-screen handoffs, never
+        // popups, shared chrome or controls on a still-visible parent.
+        let mut start = now;
         if !s.pages.contains_key(key) {
             s.leaving.retain(|e| e.key != key);
+            if let Some(old) = s.previous
+                && matches!(
+                    (old, key),
+                    (
+                        "s1-main",
+                        "s1-free" | "s1-settings" | "s1-extras" | "s1-party"
+                    ) | (
+                        "s1-free" | "s1-settings" | "s1-extras" | "s1-party",
+                        "s1-main"
+                    ) | (
+                        "s3-menu",
+                        "s3-free" | "s3-settings" | "s3-extras" | "s3-dlc"
+                    ) | (
+                        "s3-free" | "s3-settings" | "s3-extras" | "s3-dlc",
+                        "s3-menu"
+                    ) | ("s3-settings", "s3-audio")
+                        | ("s3-audio", "s3-settings")
+                        | ("s1-main" | "s1-settings", "s1-phone")
+                        | ("s1-phone", "s1-main" | "s1-settings")
+                )
+                && s.pages
+                    .get(old)
+                    .is_some_and(|p| !p.visible && !p.layers.is_empty() && p.start <= now)
+                && let Some(movie) = a.panel_motion.get(old)
+                && let Some(span) = movie.tracks[0].span(outgoing(old, Some(key)))
+            {
+                start += std::time::Duration::from_secs_f32(span.len() as f32 / movie.fps);
+            }
         }
-        s.current = Some(key);
+        if key != "s1-letterbox" {
+            s.current = Some(key);
+        }
         let page = s.pages.entry(key).or_insert_with(|| Page {
-            start: now,
+            start,
             intro,
             target: None,
             section: None,
             visible: false,
+            captured: false,
             layers: Vec::new(),
         });
         if !page.visible {
-            page.layers.clear();
+            // section() still needs the outgoing vertices until the first new draw.
+            page.captured = false;
             page.visible = true;
         }
-        Some((page.intro, now.duration_since(page.start).as_secs_f32()))
+        Some((
+            page.intro,
+            now.saturating_duration_since(page.start).as_secs_f32(),
+        ))
     }
     // Settings and setup drill down through several pages sharing one
     // stage. The page title is stable while the values or focus change.
@@ -133,8 +177,14 @@ impl Player {
             if old == title {
                 return;
             }
-            p.start = now;
             focus.remove("picker");
+            // GameSettings deletes and reattaches the mItems in place.
+            // The panel's authored intro/outro belongs to the screen.
+            if key == "s3-settings" {
+                p.section = Some(title.to_owned());
+                return;
+            }
+            p.start = now;
             leaving.retain(|e| e.key != key);
             leaving.push(Exit {
                 key,
@@ -156,6 +206,10 @@ impl Player {
         }
         let mut s = self.0.lock().unwrap();
         if let Some(p) = s.pages.get_mut(key).filter(|p| p.visible) {
+            if !p.captured {
+                p.layers.clear();
+                p.captured = true;
+            }
             p.layers.push(Layer {
                 depth,
                 batches: batches
@@ -184,6 +238,9 @@ impl Player {
         }
         f.seen = true;
     }
+    pub(super) fn selection(&self, group: Key) -> Option<usize> {
+        Some(self.0.lock().unwrap().focus.get(group)?.current)
+    }
     pub(super) fn previous(&self, group: Key) -> Option<usize> {
         self.0.lock().unwrap().focus.get(group)?.last
     }
@@ -206,12 +263,15 @@ impl Player {
             s.previous = next;
         }
         s.focus.retain(|_, f| f.seen);
+        let waiting = next
+            .and_then(|k| s.pages.get(k))
+            .is_some_and(|p| p.start > now);
         let State { pages, leaving, .. } = &mut *s;
         pages.retain(|&key, p| {
             if p.visible {
                 return true;
             }
-            if !p.layers.is_empty() {
+            if !p.layers.is_empty() && p.start <= now {
                 leaving.push(Exit {
                     key,
                     label: outgoing(key, next.or(p.target)),
@@ -225,7 +285,7 @@ impl Player {
         // long core-menu dimmer. Dialogs stay above their parent screen.
         let mut behind = Vec::new();
         leaving.retain(|exit| {
-            if next.is_some() && !exit.key.ends_with("-popup") {
+            if !waiting && next.is_some() && !exit.key.ends_with("-popup") {
                 exit.draw(a, size, now, &mut behind)
             } else {
                 exit.draw(a, size, now, out)
@@ -248,7 +308,17 @@ impl Exit {
         let Some(root) = stage(a, self.key) else {
             return false;
         };
-        let Some(span) = root.movie.tracks[0].span(self.label) else {
+        let track = if self.key == "s1-letterbox" {
+            root.at(1).map_or(0, |n| n.id)
+        } else {
+            0
+        };
+        let Some(span) = root
+            .movie
+            .tracks
+            .get(track)
+            .and_then(|t| t.span(self.label))
+        else {
             return false;
         };
         let index = (now.duration_since(self.start).as_secs_f32() * root.movie.fps) as usize;

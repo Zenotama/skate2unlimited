@@ -62,10 +62,21 @@ impl<'a> Entrance<'a> {
         let mut root = stage(a, key)?;
         let (label, time) = a
             .package_motion
-            .open(key, label)
+            .open(a, key, label)
             .unwrap_or((label, root.time));
-        root.time = time;
-        let now = root.anim(label)?;
+        // core_menu signals IntroComplete on frame 5. SetCategory then
+        // dispatches animatein (0xc5ce), rather than starting it on load.
+        let lead = if key == "s3-menu" && label == "animatein" {
+            root.movie.tracks[0].span("intro")?.len() as f32 / root.movie.fps
+        } else {
+            0.
+        };
+        root.time = (time - lead).max(0.);
+        let now = if time < lead {
+            Node { time, ..root }.anim("intro")?
+        } else {
+            root.anim(label)?
+        };
         let rest = Node {
             time: f32::MAX,
             ..root
@@ -351,6 +362,8 @@ fn book<'a>(c: &mut Canvas<'a>) -> Option<Entrance<'a>> {
 
 fn phone<'a>(c: &mut Canvas<'a>) -> Option<Entrance<'a>> {
     let stage = Entrance::new(c.assets, "s1-phone", "from_game")?;
+    // Sidekick registration enables the shared backdrop, without bands.
+    hubs::backdrop(c);
     stage.at(1)?.art(c);
     let case = stage.at(11)?;
     let front = case.now.anim("intro")?;
@@ -563,30 +576,134 @@ fn songs(
 // movie. Set their live offsets here, as for the external preview feed.
 // The host exposes four world options. Keep the three animated slider
 // slots in their original order and put Security below the last slot.
+fn slider_bars(
+    c: &mut Canvas<'_>,
+    instance: Node<'_>,
+    i: usize,
+    active: bool,
+    count: f32,
+) -> Option<()> {
+    let [vx, vy] = location(instance.at(1)?);
+    let mut bar = instance.at(6)?.at(1)?;
+    bar.time = c.assets.package_motion.age("picker", Some(i));
+    for index in 0..10 {
+        bar.matrix.tx = vx + index as f32 * 21.;
+        bar.matrix.ty = vy + 3.;
+        bar.anim(if (index as f32) < count {
+            if active { "on" } else { "on_noglow" }
+        } else {
+            "off"
+        })?
+        .art(c);
+    }
+    Some(())
+}
+
 pub(in crate::marker_ui::studio::menus) fn free_skate(
     c: &mut Canvas<'_>,
     items: &[Line],
     selected: usize,
-    help: &str,
+    can_switch: bool,
     preview: Option<&str>,
 ) -> Option<()> {
     let split = items.len().checked_sub(4)?;
     if !(2..=3).contains(&split) {
         return None;
     }
+    let switch_skater = can_switch && selected == split - 2;
     let player = &c.assets.package_motion;
     player.focus("picker", selected);
     if game() == 3 {
-        list(c, "UNLIMITED", "Free Skate", items, selected, help, None)?;
-        if let Some(key) = preview {
-            let stage = Entrance::new(c.assets, "s3-free", "intro")?.at(1)?;
-            let start = begin(c);
-            c.image(key, 688., 216., 512., 288.);
-            stage.carry(c, start);
+        // freeskate_options 0x924 disables auto-centering. The original
+        // mContent contains just traffic, pedestrians and AI skaters.
+        let stage = Entrance::new(c.assets, "s3-free", "intro")?.at(1)?;
+        let first = begin(c);
+        let [x, y] = location(stage.rest.at(1)?);
+        let mut content = stage.rest.at(86)?;
+        content.matrix.tx = x + 16.;
+        content.matrix.ty = y + 58.;
+        const WIDTH: f32 = 260. + 32.;
+        const HEIGHT: f32 = 204. + 58. + 52.;
+        panel3(c, [x, y, WIDTH, HEIGHT], "Free Skate")?;
+        for (j, depth) in [67, 33, 1].into_iter().enumerate() {
+            let index = split + j;
+            let item = &items[index];
+            let active = selected == index;
+            let control = content.at(depth)?;
+            let mut instance =
+                self::stage(c.assets, if j < 2 { "s3-slider" } else { "s3-selector" })?.at(1)?;
+            instance.matrix = control.matrix;
+            if j < 2 {
+                instance.time = player.age("picker", Some(index));
+                instance = instance.anim(if active { "selected" } else { "unselected" })?;
+            }
+            let label = instance.at(3)?;
+            let left = label.matrix.tx;
+            let top = label.matrix.ty;
+            if active {
+                glow(
+                    c,
+                    [
+                        x + 11.,
+                        top - 2.,
+                        WIDTH - 22.,
+                        if j == 2 { 50. } else { 60. },
+                    ],
+                )?;
+            }
+            c.row_text(&item.text, left + 6., top + 3., 18., 216., WHITE, active);
+            if j < 2 {
+                slider_bars(c, instance, index, active, item.value.parse().ok()?)?;
+                c.text(&item.value, left + 220., top + 33., 15., 40., WHITE);
+            } else {
+                c.text(&item.value, left + 6., top + 25., 15., 214., BLUE);
+            }
         }
+        prompts(
+            c,
+            x + 20.,
+            y + HEIGHT - 29.,
+            WIDTH - 40.,
+            &[("A", "Start"), ("B", "Back")],
+        );
+        // The host adds Security and character/location selection. Keep
+        // these out of the three registered rows, retaining host order.
+        let side = x + WIDTH + 24.;
+        panel3(c, [side, y, 742., HEIGHT], "Skater / Location")?;
+        let row_width = if preview.is_some() { 312. } else { 694. };
+        for (j, index) in (0..split).chain([split + 3]).enumerate() {
+            rows(
+                c,
+                &items[index..=index],
+                usize::from(index != selected),
+                [side + 18., y + 68. + j as f32 * 45., row_width, 45.],
+                1,
+                false,
+            );
+        }
+        if let Some(key) = preview {
+            c.image(key, side + 342., y + 65., 384., 216.);
+        }
+        // Start already has a button in the original world panel. Keep
+        // the per-choice hint inside the narrow column beside the photo.
+        let base = y + HEIGHT - 46.;
+        if switch_skater {
+            prompts(c, side + 21., base, row_width, &[("X", "Switch skater")]);
+        } else {
+            c.text(
+                "Left / Right   Change",
+                side + 21.,
+                base,
+                13.,
+                row_width,
+                WHITE,
+            );
+        }
+        stage.carry(c, first);
         return Some(());
     }
     let scene = Entrance::new(c.assets, "s1-free", "from_other")?;
+    hubs::backdrop(c);
     layers(c, scene.now, &[1, 3, 5, 7, 9, 11, 13, 15, 17])?;
     let menu = scene.at(19)?;
     let first = begin(c);
@@ -683,9 +800,155 @@ pub(in crate::marker_ui::studio::menus) fn free_skate(
             if active { INK } else { WHITE },
         );
     }
-    c.text(help, 239., 570., 16., 752., WHITE);
-    footer(c, [220., 603., 765., 40.], &[("A", "Start"), ("B", "Back")]);
+    let help = if switch_skater {
+        "X   Switch skater"
+    } else {
+        "Left / Right   Change"
+    };
+    hubs::outlined(c, help, 239., 570., 16., 752., WHITE);
     menu.carry(c, first);
+    let buttons = [("B", "Back"), ("A", "Start")];
+    if hubs::letterbox(c, "Free Skate", &buttons).is_none() {
+        footer(c, [220., 603., 765., 40.], &buttons);
+    }
+    Some(())
+}
+
+// GameSettings CreateOptions (options 0x1047..0x13fb) stacks controls
+// by GetHeight. Keep a sliding window for longer Unlimited-only pages.
+fn settings3(
+    c: &mut Canvas<'_>,
+    title: &str,
+    items: &[Line],
+    selected: usize,
+    help: &str,
+    buttons: &[(&str, &str)],
+) -> Option<()> {
+    let scene = Entrance::new(c.assets, "s3-settings", "intro")?.at(1)?;
+    let [x, y] = location(scene.rest.at(1)?);
+    let [left, top] = location(scene.rest.path(&[88, 1])?);
+    let option = stage(c.assets, "s3-option")?.at(1)?;
+    let selector = stage(c.assets, "s3-selector")?.at(1)?;
+    let slider = stage(c.assets, "s3-slider")?.at(1)?;
+    let width = 1280. - x * 2.;
+    let height = 720. - y * 2.;
+    let start = begin(c);
+    panel3(c, [x, y, width, height], title)?;
+    let controls: Vec<_> = items
+        .iter()
+        .map(|item| {
+            let fraction = item
+                .value
+                .trim_end()
+                .strip_suffix('%')
+                .and_then(|n| n.trim().parse::<f32>().ok())
+                .filter(|v| (0.0..=100.0).contains(v));
+            let (component, pitch) = if item.child || item.value.is_empty() {
+                (option, 36.)
+            } else if fraction.is_some() {
+                (slider, 72.)
+            } else {
+                (selector, 58.)
+            };
+            (component, pitch, fraction)
+        })
+        .collect();
+    let bottom = y + height - 82.;
+    let mut first = selected;
+    let mut available = bottom - top - controls.get(selected)?.1;
+    while first > 0 && available >= controls[first - 1].1 {
+        first -= 1;
+        available -= controls[first].1;
+    }
+    let mut pos = top;
+    for (i, &(mut instance, pitch, fraction)) in controls.iter().enumerate().skip(first) {
+        if pos + pitch > bottom {
+            break;
+        }
+        let active = i == selected;
+        let item = &items[i];
+        instance.matrix = Matrix {
+            tx: left,
+            ty: pos,
+            ..IDENTITY
+        };
+        let text = instance.at(if pitch == 36. { 1 } else { 3 })?;
+        let tx = text.matrix.tx;
+        let right = x + width - 36.;
+        if active {
+            glow(c, [left - 13., pos, right - left + 17., pitch])?;
+        }
+        let color = if item.disabled {
+            DIM
+        } else if active {
+            WHITE
+        } else {
+            [0.77, 0.85, 0.91, 1.]
+        };
+        c.row_text(
+            &item.text,
+            tx,
+            text.matrix.ty + 6.,
+            18.,
+            right - tx,
+            color,
+            active,
+        );
+        if pitch > 36. {
+            let line = instance.at(if fraction.is_some() { 1 } else { 4 })?;
+            let [vx, vy] = location(line);
+            if let Some(percent) = fraction {
+                slider_bars(c, instance, i, active, percent / 10.)?;
+                c.text(
+                    &item.value,
+                    vx + 227.,
+                    vy - 12.,
+                    16.,
+                    right - vx - 227.,
+                    color,
+                );
+            } else {
+                // Keep the two selector end caps at native size.
+                let len = (c.measure(&item.value, 15.) + 28.).clamp(94., right - vx - 16.);
+                let rail = line.at(1)?;
+                rail.at(1)?.art(c);
+                rail.shift(len - 16., 0.).at(5)?.art(c);
+                rail.at(3)?.scale((len - 16.) / 8., 1.).art(c);
+                c.text(
+                    &item.value,
+                    vx + 10.,
+                    vy - 11.,
+                    15.,
+                    len - 20.,
+                    if active { BLUE } else { color },
+                );
+            }
+        }
+        pos += pitch;
+    }
+    if first > 0 || pos < top + controls.iter().map(|v| v.1).sum::<f32>() {
+        let tick = (bottom - top) / items.len() as f32;
+        c.rect(
+            x + width - 15.,
+            top + selected as f32 * tick,
+            3.,
+            tick,
+            BLUE,
+        );
+    }
+    if !help.is_empty() {
+        let helper = scene.rest.path(&[88, 69, 3])?;
+        c.text(
+            help,
+            helper.matrix.tx,
+            bottom + 9.,
+            14.,
+            x + width - helper.matrix.tx - 25.,
+            WHITE,
+        );
+    }
+    prompts(c, left, bottom + 43., width - 92., buttons);
+    scene.carry(c, start);
     Some(())
 }
 
@@ -731,12 +994,19 @@ pub(in crate::marker_ui::studio::menus) fn list(
             | (false, "ONLINE", _) => "s3-reel",
             _ => return None,
         };
+    // options intro frame 2 calls ScreenManager.EnableDimmer(true).
+    if key == "s3-settings"
+        && tag == "SETTINGS"
+        && let Some(dimmer) = Entrance::new(c.assets, "s3-dimmer", "intro").and_then(|n| n.at(1))
+    {
+        dimmer.art(c);
+    }
     if tag == "SETTINGS" || tag == "PARTY PLAY" || key == "s3-dlc" {
         // Set the initial section before the first layer is saved.
         if c.assets.panel_motion.contains_key(key) {
             c.assets
                 .package_motion
-                .open(key, if film { "from_other" } else { "intro" });
+                .open(c.assets, key, if film { "from_other" } else { "intro" });
             c.assets.package_motion.section(key, title);
             c.assets.package_motion.focus("picker", selected);
         }
@@ -750,6 +1020,9 @@ pub(in crate::marker_ui::studio::menus) fn list(
     };
     let default = [("A", action), ("B", "Back")];
     let buttons = buttons.unwrap_or(&default);
+    if key == "s3-settings" && tag == "SETTINGS" {
+        return settings3(c, title, items, selected, help, buttons);
+    }
     if key == "s3-dlc" {
         // mMainDLC contains two external controls. Bind the list and offer
         // description independently. Never play the console storefront.
@@ -864,11 +1137,20 @@ pub(in crate::marker_ui::studio::menus) fn list(
     if key == "s1-extras" || key == "s1-settings" && tag == "SETTINGS" {
         let [px, py] = location(track.rest);
         classic::face(c, "studio-newcourierblotstroke");
-        c.text(title, px, py - 50., 26., w - 62., INK);
+        let shared = c.assets.panel_motion.contains_key("s1-letterbox");
+        if !shared {
+            c.text(title, px, py - 50., 26., w - 62., INK);
+        }
         hubs::picker(c, items, selected, [px, py, w - 64., 40.], 10, false)?;
         c.text(help, px, py + 405., 14., w - 64., INK);
-        footer(c, [px - 32., py + 430., w, 40.], buttons);
+        if !shared {
+            footer(c, [px - 32., py + 430., w, 40.], buttons);
+        }
         track.carry(c, start);
+        if shared {
+            classic::face(c, "studio-tradebld");
+            hubs::letterbox(c, title, buttons);
+        }
         return Some(());
     }
     if key == "s1-phone" {
@@ -1878,13 +2160,21 @@ fn mounted_specialized_layouts() {
             }
             if ms == 2500 {
                 if game() == 1 {
-                    stage(&a, "s1-backdrop").unwrap().at(1).expect("front background");
+                    stage(&a, "s1-backdrop")
+                        .unwrap()
+                        .at(1)
+                        .expect("front background");
                     pointer(&mut c, 340., 210.).expect("menu pointer");
                     picker_arrow(&mut c, 340., 210., "arrow2").expect("pause pointer");
                 } else {
                     glow(&mut c, [260., 150., 300., 36.]).expect("menu glow");
                     let label = stage(&a, "s3-hilite").expect("HighlightText");
-                    assert_eq!(label.at(1).unwrap().at(2).unwrap().movie.tracks[5].frames.len(), 300);
+                    assert_eq!(
+                        label.at(1).unwrap().at(2).unwrap().movie.tracks[5]
+                            .frames
+                            .len(),
+                        300
+                    );
                     hubs::crossbar_label(&mut c, label, &items[0], true).expect("animated title");
                 }
             }
@@ -1902,6 +2192,31 @@ fn mounted_specialized_layouts() {
                 .flat_map(|b| &b.vertices)
                 .all(|v| v.iter().all(|f| f.is_finite()))
         );
+    }
+    if game() == 1 {
+        for (ms, request, movie) in [
+            (0, 0, "s1-intro"),
+            (3300, 0, "s1-intro"),
+            (8400, 0, "s1-main"),
+            (10000, 0, "s1-skater1"),
+            (10100, 1, "s1-main"),
+            (11700, 1, "s1-skater2"),
+        ] {
+            vertices.clear();
+            player.begin_at(1, (1280, 720), t + std::time::Duration::from_millis(ms));
+            player.focus("skater", request);
+            let mut c = canvas(&a, (1280, 720), &mut vertices).unwrap();
+            list(&mut c, "SKATE 2", "Unlimited", &items, 0, "", None).unwrap();
+            player.finish(&a, &mut vertices);
+            if ms != 0 {
+                assert!(
+                    vertices
+                        .iter()
+                        .any(|b| b.texture.as_deref().is_some_and(|k| k.starts_with(movie))),
+                    "missing {movie} at {ms}"
+                );
+            }
+        }
     }
     let mut out = Vec::new();
     let buttons = [("A", "Select"), ("B", "Back")];
@@ -1937,7 +2252,15 @@ fn mounted_specialized_layouts() {
             let rows: &[Line] = if tag == "AUDIO" { &sources } else { &items };
             if title == "Paused" && game() == 3 {
                 use skate2_core::ui::pause_menu::PauseMenuOption as O;
-                let actions = [O::Replay, O::Map, O::Profile, O::EditSkater, O::TrickGuide, O::Settings, O::Quit];
+                let actions = [
+                    O::Replay,
+                    O::Map,
+                    O::Profile,
+                    O::EditSkater,
+                    O::TrickGuide,
+                    O::Settings,
+                    O::Quit,
+                ];
                 let rows = actions.map(|o| Line::link(o.localization_key().into()));
                 let bindings = actions.map(O::crossbar);
                 for i in 0..rows.len() {
@@ -1971,10 +2294,31 @@ fn mounted_specialized_layouts() {
             )
         });
     }
-    for selected in 0..7 {
+    let world = [
+        Line::option("Area", "San Vanelona"),
+        Line::option("Skater", "Player"),
+        Line::option("Location", "Downtown"),
+        Line::option("Traffic", "10"),
+        Line::option("Pedestrians", "5"),
+        Line::option("AI Skaters", "On"),
+        Line::option("Security", "Off"),
+    ];
+    for selected in 0..world.len() {
         check("Free Skate world controls", &|c| {
-            free_skate(c, &items[..7], selected, "", None)
+            free_skate(c, &world, selected, true, None)
         });
+    }
+    if game() == 3 {
+        let mixed = [
+            Line::link("Video".into()),
+            Line::option("Music", "60%"),
+            Line::option("Camera", "High"),
+        ];
+        for selected in 0..mixed.len() {
+            check("Settings controls", &|c| {
+                settings3(c, "Options", &mixed, selected, "Adjust", &buttons)
+            });
+        }
     }
     check("paired", &|c| {
         report(

@@ -46,6 +46,9 @@ pub(in crate::marker_ui) fn main(
     out: &mut Vec<Batch>,
     frame: &main_menu::Frame,
 ) -> RenderResult<()> {
+    if hud_theme::current().menu_game() == 1 {
+        assets.package_motion.focus("skater", frame.skater_request as usize);
+    }
     let lines = main_menu::labels(frame.new_profile).map(|key| {
         Line::link(if key == "ID_SCREEN_GAME_MODE_ONLINE" {
             main_movie::ONLINE_TITLE.to_owned()
@@ -675,9 +678,9 @@ pub(in crate::marker_ui) fn front(
     } else {
         return Ok(());
     };
-    if frame.freeskate.is_some() && hud_theme::current().menu_game()!=0 && let Some(font)=font(assets) {
+    if let Some(free) = &frame.freeskate && hud_theme::current().menu_game()!=0 && let Some(font)=font(assets) {
         let mut c=Canvas{assets,font,size,out,offset:0.};
-        if screens::movies::attempt(&mut c,|c|screens::movies::specialized::free_skate(c,&rows,selected,&help,image)) {
+        if screens::movies::attempt(&mut c,|c|screens::movies::specialized::free_skate(c,&rows,selected,free.can_switch_character,image)) {
             return Ok(());
         }
     }

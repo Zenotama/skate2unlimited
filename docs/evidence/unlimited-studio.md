@@ -1211,3 +1211,93 @@ the crossbar-to-settings path. Periodic captures at 0.12 seconds from
 44 seconds in the music diagnostic showed Single Player, Create, Learn
 and Options with separate lists before the settings page appeared.
 Both mounted layout cases and the 30 focused client checks passed.
+
+## Front-end motion and nested controls
+
+The evidence here comes from the local games' APT actions, display lists,
+GEO and RX2 tables. Offsets below are action offsets in the named movies.
+The runtime interprets none of the foreign script. All artwork is read
+from the mounted data. The PC controller continues to own the selections.
+
+### Skate 1
+
+* High confidence in the opening's frame order. In
+  `screens/main/mainmenu_intro`, frame 2 enables the background.
+  Frame 241 reports IntroComplete at 0x31c08. Use the 33 ms frames from
+  `from_other` to the callback and then `to_mainmenu`. The unnamed RX2
+  contains 158 entries, paired with the 158 distinct nonzero GEO texture
+  IDs in filename order. Skip the opening on navigation. Hand off to the
+  16 ms `mainmenu` street, including the rear layers at depths 1 through 20.
+* `mainmenu` sets the title and two button hints at 0xd1b50–0xd1ba2.
+  The letterbox uses its own intro and outro on the child at depth 1.
+  Carry text with the two paper strips at depths 4 and 1. The shared movie
+  stays alive on Free Skate, Extras and Options. The PC labels use ink
+  over the light paper. Their typesetting is an adaptation. Sidekick
+  registration at 0x129c8–0x129d4 enables the backdrop and turns off
+  the letterbox.
+* Update at 0xd1c08 and 0xd1c38 waits 60 ticks before the active label
+  and 120 ticks after completion. GetNextSkater at 0xd1d54 cycles five
+  clips. The branch at 0xd1c55 puts the third and fourth behind the
+  steps. Landing actions on frames 140, 150, 144, 144 and 136 respectively
+  start the five-frame twitch in the city, fence and steps. The regular
+  loop returns at frame 300. The PC B shortcut advances the visual reel
+  only. Its mapping to the original Change Skater prompt and using a movie
+  tick for each Update are medium confidence.
+
+### Skate 3
+
+* `screens/main/core_menu` runs intro through frame 5 before
+  SetCategory and gotoAndPlay at 0xc5cc–0xc5d5. The welcome animation
+  belongs to mProgressionPanel at depth 1, the negative-tier branch
+  near 0xc120. Unlimited has no team sales progression. The camera
+  behind this stage is still the host scene. No console 3D spline has
+  been identified in these screen controls.
+* `screens/options/options` enables the dimmer at 0x15d0. CreateOptions
+  (0x1047–0x13fb) attaches items under mContent and advances by the
+  previous item's GetHeight. The 640 by 480 highlight_option,
+  highlight_selector and highlight_slider movies give heights 36, 58
+  and 72 at 0x1158, 0x18be and 0x11db. The slider uses ten bars.
+  Rebuild rows in place on drill-down. Selecting control types from
+  the host link and percent fields, scrolling extra rows and fitting
+  the text are PC adaptations.
+* `screens/main/freeskate_options` disables centering at 0x924. Its
+  content size is 260 by 204 (0x10a6, 0x10ae). Place traffic,
+  pedestrians and AI skaters at mContent depths 67, 33 and 1.
+  The adjacent preview and host-only choices have no direct equivalent.
+  The crossbar's mSubColumn instead queries GetNumSubOptions and
+  GetSubOptionName at 0xc94f and 0xc97c. Dedicated options screens do not
+  establish that an action has suboptions. This pass leaves that routing
+  unchanged.
+* Medium confidence in sequencing. ScreenTransitionManager distinguishes
+  waiting for an outro from playing an intro. On direct front-screen
+  changes the player holds the incoming track for the duration of the
+  departing label, computed from its own frame period. Shared chrome,
+  dialogs and same-stage content changes do not use this delay. The
+  renderer retains outgoing batches until the next section has taken
+  its snapshot. There is no global input delay.
+
+### Validation scope
+
+Both scratch package profiles passed `mounted_specialized_layouts`.
+The fixture advances a deterministic clock through the first game's
+opening, street and skater change, checks all seven Free Skate choices
+and renders mixed third-game options. The focused group passed 31 checks.
+The larger Original-profile marker UI run passed 79 of 81 checks.
+The Edit Skater filter label and objective literal assertions failed.
+The latter expects a blank where the existing imported challenge
+localizer explicitly returns literal text. The original settings sound
+test passes with the Original profile and fails with Studio selected.
+A separate settled-controller probe exercised cancel at the root and
+inside the DLC screen in all four menu profiles. It checked that the
+request count changed only at the first game's root and the selected
+row was preserved. The probe excluded camera construction and the
+local reel constructor. The mounted fixture separately checked the
+request's visual effect. These checks do not establish frame-for-frame
+console parity.
+
+Four silent Windows release runs used scratch profiles and saves.
+Free Skate returned to MainMenu in both packages and both music
+routes reached the playlist editor (visible, Edit at diagnostic 3300).
+Captured frames cover the street opening, the world controls with
+eight illuminated Traffic bars at eight, and the Settings to Music
+transition including the rotating Sidekick.

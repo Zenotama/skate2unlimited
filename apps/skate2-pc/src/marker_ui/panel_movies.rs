@@ -914,7 +914,7 @@ pub(in crate::marker_ui::studio::menus) fn backdrop(c: &mut Canvas<'_>, party: b
     let start = c.out.len();
     if party {
         let mut root = stage(c.assets, "s1-party")?;
-        if let Some((_,t))=c.assets.package_motion.open(root.key,"from_menu"){root.time=t;}
+        if let Some((_,t))=c.assets.package_motion.open(c.assets, root.key,"from_menu"){root.time=t;}
         let root=root.anim("from_menu")?;
         for d in [1, 6, 14, 17, 19, 22, 25, 27, 31] {
             if let Some(layer) = root.at(d) {
@@ -942,7 +942,7 @@ pub(in crate::marker_ui::studio::menus) fn party_card(
     first: usize,
 ) -> Option<()> {
     let mut root=stage(c.assets,"s1-party")?;
-    if let Some((_,t))=c.assets.package_motion.open(root.key,"from_menu"){root.time=t;}
+    if let Some((_,t))=c.assets.package_motion.open(c.assets, root.key,"from_menu"){root.time=t;}
     let card=root.anim("from_menu")?.at(27)?;
     let rest=Node{time:f32::MAX,..root}.anim("from_menu")?.at(27)?;
     motion::transform(&mut c.out[first..],c.size,card.matrix,rest.matrix,card.colour.apply(WHITE)[3]);
@@ -1036,7 +1036,7 @@ fn popup_frame(c: &mut Canvas<'_>, y: f32, height: f32) -> Option<(&'static str,
         _ => return None,
     };
     let mut root = stage(c.assets,key)?;
-    if let Some((_,time))=c.assets.package_motion.open(key,"intro"){root.time=time;}
+    if let Some((_,time))=c.assets.package_motion.open(c.assets, key,"intro"){root.time=time;}
     let root = root.anim("intro")?;
     let panel = root.at(3)?;
     let first=c.out.len();
