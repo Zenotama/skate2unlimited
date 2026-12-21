@@ -27,8 +27,76 @@ pub enum PauseMenuOption {
     EnterChallenge = 16,
 }
 
+// Crossbar categories, row order and core_menu icon labels. Keep the host
+// action index for dispatch, even when the mounted language changes.
+impl PauseMenuOption {
+    #[must_use]
+    pub const fn crossbar(self) -> (usize, usize, &'static str) {
+        match self {
+            Self::Map => (0, 0, "map"),
+            Self::RestartChallenge => (0, 1, "restart"),
+            Self::QuitChallenge => (0, 2, "quitsession"),
+            Self::Profile => (0, 3, "profile"),
+            Self::Blog => (0, 4, "skatefeed"),
+            Self::EnterChallenge => (1, 0, "start"),
+            Self::LeaveChallenge | Self::EndChallenge => (1, 1, "quitsession"),
+            Self::Replay => (2, 0, "replay"),
+            Self::SaveReplay => (2, 1, "replay"),
+            Self::EditSkater => (2, 2, "profile"),
+            Self::CreateASpotSpotInfo => (2, 3, "challengeeditor"),
+            Self::QuitCreateASpot => (2, 4, "quitsession"),
+            Self::TrickGuide => (3, 0, "trickguide"),
+            Self::Settings => (4, 0, "settings"),
+            Self::Quit => (4, 1, "quit"),
+        }
+    }
+}
+
+impl PauseMenuSnapshot {
+    fn crossbar_move(self, horizontal: i32, vertical: i32) -> usize {
+        let options = self.options();
+        let mut rows: Vec<_> = (0..options.len()).filter(|&i| self.item_enabled(options[i])).collect();
+        rows.sort_by_key(|&i| options[i].crossbar());
+        let Some(&first) = rows.first() else { return self.selected };
+        if horizontal == 0 && vertical == 0 { return first }
+        let Some(current) = rows.iter().position(|&i| i == self.selected) else { return first };
+        // Vertical wrap continues into the next populated column as on the front hub.
+        if horizontal == 0 {
+            return rows[(current as i32 + vertical).rem_euclid(rows.len() as i32) as usize];
+        }
+        let category = options[self.selected].crossbar().0;
+        for step in 1..5 {
+            let next = (category as i32 + step * horizontal).rem_euclid(5) as usize;
+            if let Some(&i) = rows.iter().find(|&&i| options[i].crossbar().0 == next) {
+                return i;
+            }
+        }
+        self.selected
+    }
+}
+
 #[cfg(test)]
 mod quit_tests {
+    #[test]
+    fn crossbar_preserves_action_indices_and_skips_unavailable_rows() {
+        let mut state = PauseMenuController::default().snapshot();
+        for replay in [false, true] {
+            state.replay_available = replay;
+            state.selected = state.crossbar_move(0, 0);
+            assert_eq!(state.options()[state.selected], PauseMenuOption::Map);
+            let create = state.crossbar_move(1, 0);
+            assert_eq!(state.options()[create], if replay { PauseMenuOption::Replay } else { PauseMenuOption::EditSkater });
+            assert_eq!(state.options()[state.crossbar_move(-1, 0)], PauseMenuOption::Settings);
+            let mut visited = Vec::new();
+            while !visited.contains(&state.selected) {
+                visited.push(state.selected);
+                let previous = state.selected;
+                state.selected = state.crossbar_move(0, 1);
+                assert_eq!(state.crossbar_move(0, -1), previous);
+            }
+            assert_eq!(visited.len(), state.options().iter().filter(|&&o| state.item_enabled(o)).count());
+        }
+    }
     use super::*;
     #[test]
     fn quit_confirmation_defaults_to_no_and_requires_yes() {
@@ -690,6 +758,9 @@ impl PauseMenuSnapshot {
     /// The first row `IsItemEnabled` allows, where the hub's picker opens.
     #[must_use]
     pub fn first_enabled(self) -> usize {
+        if crate::hud_theme::current().menu_game() == 3 {
+            return self.crossbar_move(0, 0);
+        }
         self.options().iter().position(|&option| self.item_enabled(option)).unwrap_or(0)
     }
 
@@ -973,26 +1044,39 @@ impl PauseMenuController {
             self.state.visible = false;
             return self.state;
         }
-        // The original input table dispatches AptUp before AptDown.
-        for forward in [input.up.then_some(false), input.down.then_some(true)]
-            .into_iter()
-            .flatten()
-        {
-            let previous = self.state.selected;
-            loop {
-                let options = self.options();
-                self.state.selected = if forward {
-                    (self.state.selected + 1) % options.len()
-                } else {
-                    (self.state.selected + options.len() - 1) % options.len()
-                };
-                if self.state.item_enabled(options[self.state.selected]) {
-                    break;
+        if crate::hud_theme::current().menu_game() == 3 {
+            let horizontal = i32::from(input.right || input.right_shift) - i32::from(input.left || input.left_shift);
+            let vertical = i32::from(input.down) - i32::from(input.up);
+            if horizontal != 0 || vertical != 0 {
+                let next = self.state.crossbar_move(horizontal, vertical);
+                if self.state.selected != next {
+                    self.state.selected = next;
+                    let reverse = if horizontal != 0 { horizontal < 0 } else { vertical < 0 };
+                    self.sounds.push(if reverse { "FE_SOUND_CORE_NAV_UP" } else { "FE_SOUND_CORE_NAV_DOWN" });
                 }
             }
-            // menu_picker Next/PrevValue sound only a value that changed.
-            if self.state.selected != previous {
-                self.sounds.push(if forward { "FE_SOUND_CORE_NAV_DOWN" } else { "FE_SOUND_CORE_NAV_UP" });
+        } else {
+            // The original input table dispatches AptUp before AptDown.
+            for forward in [input.up.then_some(false), input.down.then_some(true)]
+                .into_iter()
+                .flatten()
+            {
+                let previous = self.state.selected;
+                loop {
+                    let options = self.options();
+                    self.state.selected = if forward {
+                        (self.state.selected + 1) % options.len()
+                    } else {
+                        (self.state.selected + options.len() - 1) % options.len()
+                    };
+                    if self.state.item_enabled(options[self.state.selected]) {
+                        break;
+                    }
+                }
+                // menu_picker Next/PrevValue sound only a value that changed.
+                if self.state.selected != previous {
+                    self.sounds.push(if forward { "FE_SOUND_CORE_NAV_DOWN" } else { "FE_SOUND_CORE_NAV_UP" });
+                }
             }
         }
         // AptNext dispatches OnMenuSelect82644478. Runtime owns the destination
