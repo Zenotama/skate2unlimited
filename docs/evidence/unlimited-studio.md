@@ -1093,7 +1093,8 @@ scripts ship with the executable.
   66, and column at 74. Sprites 79 and 164 provide the paired selected
   and unselected animations. Left and right or the bumpers switch main
   categories. Up and down step through all actions in category order.
-  The debug category stays hidden. Pause keeps the host action order.
+  The debug category stays hidden. The pause crossbar retains the host
+  action IDs and groups them as described below.
   The shared `menu_part_glow` animates the selection light. The fills
   stretch independently of the caps. The store and Mods share the DLC
   list and description placement. Local Party Play uses the Free Skate
@@ -1129,3 +1130,84 @@ map teleport and the Free Skate return for each package with the
 companion mods and scratch saves. Party Play Back and music playlist
 editing were checked in both packages before the final pause contrast
 and icon adjustment. No complete career or workspace-wide run was made.
+
+## Comparing the two front ends with the mounted menus
+
+### First game
+
+The main screen was missing a layer. The main script at 0x822 creates
+`gBackground` at depth 12, then at 0x82b loads `screens/main/FE_root`.
+The main menu's `EnableBackground` call at 0xd20ac is separate from the
+moving city, fence and stairway. Read this control for the front page,
+options and extras. Leave the pause ink over live gameplay.
+
+The instance scripts in `mainmenu` (0xd2d78), `pause_options` (0x1b1f4),
+`main_options` (0x3709c) and `extrasmenu` (0x2d278) define these bindings.
+
+| Page | Rows | Arrow | TradeBld colors, normal / selected |
+| --- | ---: | --- | --- |
+| Main | 8 | arrow1 | #78864A / #36420D |
+| Pause | 8 | arrow2 | #C3BCA6 / #FFF991 |
+| Options and extras | 10 | arrow1 | #78864A / #36420D |
+
+The four colors come from ScreenManager at 0x27f4–0x2832. The picker
+targets 50% at 0x4c13 and 80% at 0x7622. The PC renderer uses those
+proportions with fitted pitch and a contrast edge. It interpolates over
+ten movie frames using the authored speed as a duration approximation.
+Its scrolling window keeps the extra PC actions reachable.
+
+### Third game
+
+The recovered TU3 category and item descriptors (0x8302751C and
+0x83027558) and the retail menu table tests distinguish the Career and
+Free Play lists. The Career accessors at 0x825E8368 and 0x825E8380
+read different tables for the categories and the rows. In the mounted
+`core_menu` script the loop at 0xc4ff hides unused categories. The
+`UpdateColumn` function at 0xc5dc queries the current option, sets the
+category title, triggers its bounce and binds only that category's rows.
+
+Use the order Single Player, Multiplayer, Create, Learn, Options. Omit
+columns without enabled destinations. Map, Profile and Blog map to the
+offline column, Replay and Edit Skater to Create, Trick Guide to Learn
+and Game Settings and Quit to Options. Live challenge actions use the
+same host eligibility rules as before. Left/right and trigger presses
+change columns on pause. Up/down continue into the adjacent populated
+column when the current one is exhausted. This wrap is a PC choice.
+The nine startup actions still belong to Unlimited. Unsupported online
+services and extra donor destinations aren't offered.
+
+Character 163 imports `controls/menu_part_text_hilite` on the 640 by
+480 control stage. Bind sprite 45 at the live row's depth 9. Its script
+sets the glow length from the measured title at 0x74d1, shows the three
+lights for selected rows at 0x7730 and specifies the on, off and disabled
+colors at 0x7924–0x793a. The text uses the mounted Futura faces with the
+two flicker timelines. Composite both glow passes behind the title
+and add a contrasting edge because the PC glyph atlas has filled centers.
+In the first comparison the inner layer washed out Challenge Map over
+bright sky before the dimmer finished. If this control is missing, keep
+the fitted row text.
+
+### Navigation and rendering checks
+
+The isolated pause controller suite passes eight tests. A separate
+Skate 3 scratch-profile run exercised all nine StartHub variants with
+Replay available and unavailable. It walked every enabled row forward
+and back and compared left and right navigation with the populated
+columns. The mounted layout test binds both first-game arrows, the
+front background, the imported third-game title, the 300-frame outer
+flicker track and the supported pause columns.
+
+Live diagnostics use the existing Free Skate Back test, map teleport
+and the music package path through the playlist editor. They check
+routing, not reference-game frame alignment. Unverified areas include
+the original games' camera scenes and controller repeat rates, the
+first game's letterbox and skater cutouts and the third game's nested
+subcolumns. No full career or workspace-wide sweep was run.
+
+Both packages reached playlist editing, returned to gameplay from map
+travel and reopened the main menu after Free Skate. The final contrast
+pass repeated Skate 3 map travel, the Skate 1 Free Skate return and
+the crossbar-to-settings path. Periodic captures at 0.12 seconds from
+44 seconds in the music diagnostic showed Single Player, Create, Learn
+and Options with separate lists before the settings page appeared.
+Both mounted layout cases and the 30 focused client checks passed.

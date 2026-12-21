@@ -1891,7 +1891,7 @@ impl MarkerUi {
         let rows = pause.options().iter()
             .map(|&option| {
                 let (label, count) = pause.option_label(option, new_challenges, new_blogs);
-                pause_movie::HubRow { label, count, enabled: pause.item_enabled(option) }
+                pause_movie::HubRow { option, label, count, enabled: pause.item_enabled(option) }
             })
             .collect::<Vec<_>>();
         let hub = pause.visible && !pause.jacked && !self.settings.on_stack() && !map

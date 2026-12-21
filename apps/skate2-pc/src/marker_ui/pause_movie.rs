@@ -25,6 +25,7 @@ const VIEW_Y: f32 = 577.;
 /// `GetOptionText` prints into it (a "new" label's `%d`), and whether it is enabled.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct HubRow {
+    pub option: skate2_core::ui::pause_menu::PauseMenuOption,
     pub label: &'static str,
     pub count: Option<i32>,
     pub enabled: bool,

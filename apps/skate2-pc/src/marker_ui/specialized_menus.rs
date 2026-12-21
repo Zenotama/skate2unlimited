@@ -2,13 +2,17 @@
 //! layers. Host controllers still own every selection, preview and action.
 use super::*;
 #[path = "package_hubs.rs"]
-mod hubs;
+pub(in crate::marker_ui::studio::menus) mod hubs;
 
 pub(in crate::marker_ui::studio::menus) fn pointer(
     c: &mut Canvas<'_>,
     x: f32,
     y: f32,
 ) -> Option<()> {
+    picker_arrow(c, x, y, "arrow1")
+}
+
+fn picker_arrow(c: &mut Canvas<'_>, x: f32, y: f32, label: &str) -> Option<()> {
     let root = stage(c.assets, "s1-picker")?;
     let frame = (c.assets.package_motion.age("picker", None) * root.movie.fps) as usize;
     let mut arrow = Node {
@@ -17,7 +21,7 @@ pub(in crate::marker_ui::studio::menus) fn pointer(
         ..root
     }
     .at(1)?
-    .anim("arrow1")?
+    .anim(label)?
     .at(1)?;
     arrow.frame = if frame < 60 { frame } else { 20 + frame % 40 };
     arrow.matrix = concatenate(
@@ -808,6 +812,9 @@ pub(in crate::marker_ui::studio::menus) fn list(
             _ => ("from_other", 53, [458., 74., 614., 572.]),
         };
         let scene = Entrance::new(c.assets, key, label)?;
+        if key == "s1-extras" || key == "s1-settings" && tag == "SETTINGS" {
+            hubs::backdrop(c);
+        }
         for e in scene
             .now
             .entries()?
@@ -854,6 +861,16 @@ pub(in crate::marker_ui::studio::menus) fn list(
         w
     };
     let start = begin(c);
+    if key == "s1-extras" || key == "s1-settings" && tag == "SETTINGS" {
+        let [px, py] = location(track.rest);
+        classic::face(c, "studio-newcourierblotstroke");
+        c.text(title, px, py - 50., 26., w - 62., INK);
+        hubs::picker(c, items, selected, [px, py, w - 64., 40.], 10, false)?;
+        c.text(help, px, py + 405., 14., w - 64., INK);
+        footer(c, [px - 32., py + 430., w, 40.], buttons);
+        track.carry(c, start);
+        return Some(());
+    }
     if key == "s1-phone" {
         c.rect(x, y, w, h, [0.02, 0.055, 0.09, 0.89]);
         c.rect(x, y, w, 51., [0.1, 0.31, 0.5, 1.]);
@@ -1861,9 +1878,14 @@ fn mounted_specialized_layouts() {
             }
             if ms == 2500 {
                 if game() == 1 {
+                    stage(&a, "s1-backdrop").unwrap().at(1).expect("front background");
                     pointer(&mut c, 340., 210.).expect("menu pointer");
+                    picker_arrow(&mut c, 340., 210., "arrow2").expect("pause pointer");
                 } else {
                     glow(&mut c, [260., 150., 300., 36.]).expect("menu glow");
+                    let label = stage(&a, "s3-hilite").expect("HighlightText");
+                    assert_eq!(label.at(1).unwrap().at(2).unwrap().movie.tracks[5].frames.len(), 300);
+                    hubs::crossbar_label(&mut c, label, &items[0], true).expect("animated title");
                 }
             }
         }
@@ -1913,6 +1935,16 @@ fn mounted_specialized_layouts() {
         check(title, &|c| {
             let sources = ["Ambient", "Playlist", "Custom"].map(|s| Line::link(s.into()));
             let rows: &[Line] = if tag == "AUDIO" { &sources } else { &items };
+            if title == "Paused" && game() == 3 {
+                use skate2_core::ui::pause_menu::PauseMenuOption as O;
+                let actions = [O::Replay, O::Map, O::Profile, O::EditSkater, O::TrickGuide, O::Settings, O::Quit];
+                let rows = actions.map(|o| Line::link(o.localization_key().into()));
+                let bindings = actions.map(O::crossbar);
+                for i in 0..rows.len() {
+                    hubs::core_menu(c, Some(&bindings), &rows, i, "", None)?;
+                }
+                return Some(());
+            }
             list(c, tag, title, rows, 2, "Choose a music source.", None)
         });
     }

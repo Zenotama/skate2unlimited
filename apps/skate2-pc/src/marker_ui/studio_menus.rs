@@ -106,6 +106,16 @@ pub(in crate::marker_ui) fn pause(
         .as_deref()
         .map(String::from_utf16_lossy)
         .unwrap_or_default();
+    if hud_theme::current().menu_game() == 3 && let Some(font) = font(assets) {
+        use screens::movies;
+        let mut c = Canvas { offset: 0., assets, font, size, out };
+        let bindings = hub.rows.iter().map(|row| row.option.crossbar()).collect::<Vec<_>>();
+        if movies::attempt(&mut c, |c| movies::specialized::hubs::core_menu(
+            c, Some(&bindings), &rows, hub.target, &wallet, None,
+        )) {
+            return Ok(());
+        }
+    }
     sheet(
         assets,
         size,

@@ -377,7 +377,7 @@ mod tests {
             player: MusicPlayerMovie::new(&assets).unwrap(),
             rows: SINGLE_PLAYER_OPTIONS
                 .iter()
-                .map(|o| HubRow { label: o.localization_key(), count: None, enabled: o.enabled() })
+                .map(|o| HubRow { option: *o, label: o.localization_key(), count: None, enabled: o.enabled() })
                 .collect(),
             assets,
         };
