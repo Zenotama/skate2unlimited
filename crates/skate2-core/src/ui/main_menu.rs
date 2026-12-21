@@ -3,6 +3,8 @@
 //! Skate.Reel footage from the row that normally opens Online Options.
 //! PC additions: the Exit to Desktop row, and the Downloadable Content screen listing the linked
 //! downloadable content in place of the Marketplace (`dlc_menu`).
+#[path = "menu_camera.rs"]
+mod menu_camera;
 use super::{freeskate_option, party_play};
 use crate::attribute_runtime::AttributeRuntimeVault;
 use skate2_formats::{attrib::string_hash64, ice_camera::CameraSet, mount::MountSet};
@@ -57,11 +59,14 @@ pub fn labels(new_profile: bool) -> [&'static str; LABELS.len()] {
 
 // core_menu's five public categories. Keep the host action IDs stable for
 // callbacks, diagnostics and returning from a sub-screen.
-pub const CORE_CATEGORIES: [&[usize]; 5] = [&[0, 2], &[1, 3], &[4, 5], &[7], &[6, 8]];
+pub const CORE_CATEGORIES: [&[usize]; 5] = [&[0, 2], &[3], &[1, 4, 5], &[], &[6, 7, 8]];
 
 fn navigate_core(selected: usize, horizontal: i32, vertical: i32) -> usize {
     let category = CORE_CATEGORIES.iter().position(|items| items.contains(&selected)).unwrap_or(0);
-    let next = |dir: i32| (category as i32 + dir).rem_euclid(CORE_CATEGORIES.len() as i32) as usize;
+    // As in the movie, compact categories without any supported actions.
+    let next = |dir: i32| (1..=CORE_CATEGORIES.len() as i32)
+        .map(|step| (category as i32 + step * dir).rem_euclid(CORE_CATEGORIES.len() as i32) as usize)
+        .find(|&i| !CORE_CATEGORIES[i].is_empty()).unwrap_or(category);
     if horizontal != 0 {
         return CORE_CATEGORIES[next(horizontal)][0];
     }
@@ -86,7 +91,10 @@ fn core_menu_reaches_every_action_and_reverses() {
     }
     assert_eq!(i, 0);
     assert_eq!(navigate_core(0,-1,0),6);
-    assert_eq!(navigate_core(2,1,0),1);
+    assert_eq!(navigate_core(2,1,0),3);
+    assert_eq!(navigate_core(3,1,0),1);
+    assert_eq!(navigate_core(1,1,0),6);
+    assert_eq!(navigate_core(6,-1,0),1);
 }
 
 /// The front end state the camera serves: the main menu (state 22), FreeSkateOption (state 40),
@@ -146,6 +154,7 @@ pub enum Selection {
 }
 
 pub struct Presentation {
+    package_cameras: std::sync::OnceLock<Option<CameraSet>>,
     cameras: CameraSet,
     /// The main menu's, FreeSkate's and PartyPlay's `fe_3d_screen` quads and scales: the APT
     /// screen's, then the secondary texture's.
@@ -154,6 +163,8 @@ pub struct Presentation {
 }
 #[derive(Clone, Debug)]
 pub struct Frame {
+    pub package_camera: bool,
+    pub reel_folder: Option<usize>,
     pub camera: [f32; 16],
     pub clip: [f32; 16],
     pub wall: [[f32; 4]; 4],
@@ -249,7 +260,13 @@ impl Presentation {
                 return Err(format!("frontend ICE take {hash:08x} absent").into());
             }
         }
-        Ok(Self { cameras, walls, far })
+        Ok(Self { cameras, walls, far, package_cameras: Default::default() })
+    }
+    fn package_cameras(&self) -> Option<&CameraSet> {
+        if crate::hud_theme::current().menu_game() != 3 || !crate::skate3::is_linked() {
+            return None;
+        }
+        self.package_cameras.get_or_init(menu_camera::mounted).as_ref()
     }
     pub fn duration(&self, hash: u32) -> f32 {
         self.cameras.groups[&(0x80000006, hash)][0].length
@@ -265,13 +282,19 @@ impl Presentation {
         } else {
             state.time
         };
-        // The Studio orbit borrows only the projection of the settled home shot.
-        let (camera, fov) = if crate::hud_theme::current().menus() {
+        let package = self.package_cameras();
+        let (cameras, key, seconds) = if let Some(set) = package {
+            let (key, seconds) = state.route.sample(set, fraction);
+            (set, key, seconds)
+        } else {
+            (&self.cameras, state.track, time)
+        };
+        let (camera, fov) = if package.is_none() && crate::hud_theme::current().menus() {
             self.cameras.world_camera(ENTER, self.duration(ENTER))?
         } else {
-            self.cameras.world_camera(state.track, time)?
+            cameras.world_camera(key, seconds)?
         };
-        let playback = self.cameras.world_playback(state.track, time)?;
+        let playback = cameras.world_playback(key, seconds)?;
         let mut ice_postfx = crate::nis::manager::IcePostfx::default();
         ice_postfx.apply_take(playback.bloom(), playback.fade(), crate::nis::manager::PostfxChannels::read(&playback));
         let matrix = crate::skeleton_root_transforms::SkeletonRootMatrix::known(camera);
@@ -288,6 +311,8 @@ impl Presentation {
         };
         let [(wall, scale), secondary] = self.walls[wall];
         Ok(Frame {
+            package_camera: package.is_some(),
+            reel_folder: state.reel_folder,
             camera,
             clip,
             wall,
@@ -321,6 +346,8 @@ impl Presentation {
     }
 }
 pub struct Controller {
+    route: menu_camera::Route,
+    reel_folder: Option<usize>,
     pub track: u32,
     pub time: f32,
     pub selected: usize,
@@ -370,6 +397,8 @@ impl Controller {
 
     pub fn new(startup: bool) -> Self {
         Self {
+            route: menu_camera::Route::new(startup),
+            reel_folder: None,
             track: if startup { ENTER } else { RETURN },
             time: if startup { STARTUP_ALLEY_TIME } else { 0. },
             selected: 0,
@@ -409,6 +438,7 @@ impl Controller {
             && self.name_prompt.is_none()
             && self.nickname_prompt.is_none()
             && self.code_prompt.is_none()
+            && self.reel_folder.is_none()
             && self.skate_reel.is_none()
             && self.dlc.is_none()
     }
@@ -498,6 +528,9 @@ impl Controller {
         if !self.ready || self.leaving {
             return Selection::None;
         }
+        if let Some(set) = assets.package_cameras() {
+            self.route.advance(set, self.screen, self.extras.is_some(), dt);
+        }
         if !self.settled {
             self.time = if self.direct_home() { assets.duration(self.track) } else { self.time + dt };
             if self.time >= assets.duration(self.track) {
@@ -515,7 +548,7 @@ impl Controller {
                         Screen::ToPartyPlay => Screen::PartyPlay,
                         Screen::ToOnline=>{
                             if !skate2_net::ONLINE_PLAY_ENABLED {
-                                self.skate_reel = Some(super::skate_reel::Controller::new_local());
+                                self.skate_reel = Some(super::skate_reel::Controller::new_local(self.reel_folder != Some(1)));
                             }
                             if std::mem::take(&mut self.nickname_needed) {
                                 self.nickname_prompt=Some(super::profile_name::Prompt::nickname_replacing(&super::online_config::OnlineConfig::load().nickname));
@@ -523,7 +556,9 @@ impl Controller {
                             Screen::Online
                         }
                         Screen::FromFreeSkate | Screen::FromPartyPlay | Screen::FromOnline => {
-                            self.selected = 0;
+                            if crate::hud_theme::current().menu_game() != 3 {
+                                self.selected = 0;
+                            }
                             Screen::MainMenu
                         }
                         screen => screen,
@@ -658,6 +693,9 @@ impl Controller {
         if let Some(reel)=&mut self.skate_reel {
             let action=reel.update(input,focused);
             if action==super::skate_reel::Action::Back {
+                if self.reel_folder.is_some() && let Some(replay) = reel.local_media() {
+                    self.reel_folder = Some(usize::from(!replay));
+                }
                 self.sounds.extend(reel.take_sounds());self.skate_reel=None;self.run_nis(FROM_ONLINE,Screen::FromOnline);
             } else if action==super::skate_reel::Action::EditNickname {
                 self.nickname_prompt=Some(super::profile_name::Prompt::nickname_with(&super::online_config::OnlineConfig::load().nickname));
@@ -676,7 +714,9 @@ impl Controller {
                 // OnUpdate 0x8265b990's SetState(22): the main menu again, its picker at row 0.
                 super::dlc_menu::Action::Back => {
                     self.sounds.extend(dlc.take_sounds());
-                    self.selected = if dlc.state.mods { MODS_ROW } else { 0 };
+                    if crate::hud_theme::current().menu_game() != 3 {
+                        self.selected = if dlc.state.mods { MODS_ROW } else { 0 };
+                    }
                     self.dlc = None;
                     self.intro_complete = false;
                     Selection::None
@@ -685,6 +725,24 @@ impl Controller {
         }
         if !focused || !self.intro_complete {
             return Selection::None;
+        }
+        if crate::hud_theme::current().menu_game() == 3 && !skate2_net::ONLINE_PLAY_ENABLED {
+            if let Some(folder) = &mut self.reel_folder {
+                if input.cancel {
+                    self.reel_folder = None;
+                    self.sounds.push("FE_SOUND_CORE_B_BUTTON");
+                } else if input.up != input.down {
+                    // Only the two local media sources are available offline.
+                    *folder ^= 1;
+                    self.sounds.push(if input.up { "FE_SOUND_CORE_NAV_UP" } else { "FE_SOUND_CORE_NAV_DOWN" });
+                } else if input.select {
+                    self.sounds.push("FE_SOUND_CORE_A_BUTTON");
+                    self.run_nis(TO_ONLINE, Screen::ToOnline);
+                }
+                return Selection::None;
+            }
+        } else {
+            self.reel_folder = None;
         }
         // Skate 1 mainmenu's Change Skater cycles the background movie only.
         if input.cancel && crate::hud_theme::current().menu_game() == 1 {
@@ -722,6 +780,10 @@ impl Controller {
         match self.selected {
             0 => Selection::ContinueCareer,
             1 => {
+                if crate::hud_theme::current().menu_game() == 3 && !skate2_net::ONLINE_PLAY_ENABLED {
+                    self.reel_folder = Some(0);
+                    return Selection::None;
+                }
                 self.run_nis(TO_ONLINE, Screen::ToOnline);
                 if skate2_net::ONLINE_PLAY_ENABLED {
                     self.skate_reel = Some(super::skate_reel::Controller::new());
@@ -763,6 +825,7 @@ mod tests {
     fn press(menu: &mut Controller, input: PauseMenuInput) -> Selection {
         // A settled menu never reads its cameras.
         let assets = Presentation {
+            package_cameras: Default::default(),
             cameras: CameraSet { groups: std::collections::BTreeMap::new(), order: Vec::new() },
             walls: [[([[0.; 4]; 4], 0.); 2]; 4],
             far: 1.,

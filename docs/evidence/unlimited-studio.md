@@ -1301,3 +1301,103 @@ routes reached the playlist editor (visible, Edit at diagnostic 3300).
 Captured frames cover the street opening, the world controls with
 eight illuminated Traffic bars at eight, and the Settings to Music
 transition including the rotating Sidekick.
+
+## Skate 3 front-end camera and nested Skate.Reel
+
+### Camera evidence
+
+High confidence in the mounted track identities and sampling. The disc
+scene directory in miscboot, data/scene/scene_000.bin, has thirteen
+front-end records. Each has a big-endian scene hash at +0, type 1 at
++4, and name at +40. The same hashes identify first takes in context
+0x80000006 of scene.big's data/scene/ice_000.bin. Read them with the
+Skate 3 element schema including the insertions at 102 and 106.
+The existing world-camera sampler handles the SPACE controls, lens
+and orientation. Use the same time for the user channels and projection.
+
+| Disc scene | Key | Duration in seconds (rounded) |
+| --- | --- | --- |
+| From Boot To PressStart | da792ba5 | 1.889 |
+| From PressStart To MainMenu | 30a969ab | 3 |
+| From Game To MainMenu | 3dcbc1ca | 1 |
+| From MainMenu To FreeSkate | 3ad9cfca | 2 |
+| From FreeSkate To MainMenu | ad533c2a | 1.525 |
+| From MainMenu To PartyPlay | 25aa8f76 | 2 |
+| From PartyPlay To MainMenu | 8c14ddd6 | 2 |
+| From MainMenu To Extras | 2b361307 | 2.005 |
+| From Extras To Mainmenu | f0a38de7 | 1.678 |
+
+The comparison probe evaluated the camera matrix and lens at 121
+evenly spaced samples per take including both endpoints. The maximum
+absolute difference from Skate 2's matching world-camera samples was
+zero for all nine. The common MainMenu endpoint is near
+(-2656.08, 107.14, -37.08) in world coordinates. Keep the matching
+front-end set, lights and particles loaded for these paths. An arbitrary
+district spawn would leave the camera outside its scenery. All four
+remaining records (FreeSkate to Game, Game to PressStart, MainMenu
+to Game and PartyPlay to Game) require player space and were stationary
+across the probe. The 58 context 0x80000007 flythrough groups match
+challenge, park, billboard and test names in the directory. There is
+no verified crossbar route to those shots.
+
+Medium confidence in the PC bindings. The disc contains the tracks.
+A matching live console call sequence has not been established. The
+crossbar remains responsive while the independent camera clock samples
+the linked data. Boot leads directly into Enter. Return is for a new
+front end from gameplay. A route finishes at a common endpoint and
+carries overshoot into the next take, using the latest requested screen
+if input changed during playback. The Extras shots follow Extras.
+Opening the local media browser keeps the camera at home. Pause retains
+the skating view. If linked cameras are unavailable, the previous
+Studio scene remains the fallback.
+
+### Nested navigation
+
+High confidence in the disc descriptors. At 0x82fcb7a8 the item records
+are 20 bytes, with name, label, icon, signed sub-option type and help.
+Item 9 SkateReel has type 3. At 0x82fcbbd8 the four label pointers
+are 0x822034c0, 0x822034e4, 0x82203504 and 0x8220352c, in order.
+The Career Create row at 0x82201b08 includes item 9 after ReplayEditor.
+Options at 0x82201b48 contains GameSettings, MusicPlayer, Extras and
+SignIn. Items 4, 27, 28 and 34 use type -1. Keep their own screens.
+The Unlimited front hub combines supported actions, places Party Play
+under Multiplayer and omits empty columns. Other sub-option owners
+(park editing, contacts, host controls, help tools, online team and
+party invitations) have no corresponding host crossbar action here.
+
+The core_menu movie creates its secondary picker under mColumnAnim
+at depth 73. InitializeSubOption at 0xc923–0xcadc clears the picker,
+adds the returned labels in order, sets the current index, enables
+wrapping, updates, positions the picker and hides parent text and
+help. At 0xce11 and 0xce18 the constants are 30 for line spacing
+and 50 for horizontal offset. Clamp the parent row Y minus half
+the list height minus six to the top of mColumn. Bind the mounted
+picker's text slots to the highlight movie. The PC version keeps
+the two community labels dimmed and wraps between the two working
+local browsers. Back restores the current media type even after an
+X toggle, then returns to the parent icon. Other menu packages keep
+their direct local browser.
+
+### Reproduction
+
+Retain the shake context in file order when reducing the camera set.
+Some tracks reference it by index. Without those dependencies the
+sampler rejects the set and the fallback scene masks the problem.
+The mounted regression checks all 1,089 world-camera and playback
+samples. The routing test changes destination twice during a move
+and checks that the fractional time survives both joins.
+
+With the third package and linked game selected, run the live controls
+demo `main-menu-freeskate` with `SKATE2_DIAGNOSTIC_CROSSBAR=1` and
+`SKATE2_DIAGNOSTIC_FREESKATE_BACK=1`. Expect ICE true, folder 0,
+folder 1, local photos, folder 1, folder 0, local replays, folder 0
+and finally row 1 without a folder. Use `SKATE2_TRACE_FRONTEND_CAMERA=1`
+to compare camera positions on separate Free Skate and Party Play
+round trips. The album test opens browsers only and leaves media alone.
+
+The release checks reached both local browsers and returned to the
+expected selections. Free Skate and Party Play reached their respective
+disc endpoints and returned to the common home position with their
+rows selected. A separate pause test reached Music Player and Playlist
+Edit. Extras and return from gameplay were sampled in the route harness
+only. These checks establish host behavior, not a console timing match.

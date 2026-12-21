@@ -37,10 +37,13 @@ pub struct Controller {
 impl Controller {
     pub fn new()->Self {Self {page:Page::Online,ready:false,pending:Action::None,selected:2,online_selected:2,
         footage:None,popup:None,sounds:Vec::new(),busy:false,rating:false,stars:5,signed_in:false,online:None}}
-    pub(super) fn new_local() -> Self {
-        let mut reel = Self { page: Page::Footage, pending: Action::Browse(true), selected: 0, ..Self::new() };
+    pub(super) fn local_media(&self) -> Option<bool> {
+        self.footage.as_ref().map(|items| items.replay)
+    }
+    pub(super) fn new_local(replay: bool) -> Self {
+        let mut reel = Self { page: Page::Footage, pending: Action::Browse(replay), selected: 0, ..Self::new() };
         // Keep the browser available to show an error and go back if the first read fails.
-        reel.loaded(true, Vec::new());
+        reel.loaded(replay, Vec::new());
         reel.busy = true;
         reel
     }

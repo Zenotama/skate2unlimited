@@ -2707,6 +2707,7 @@ impl LiveSkatingClient {
                     // third join), so a game of three rounds ends after six turns.
                     let two=std::env::var_os("SKATE2_DIAGNOSTIC_PARTY_PLAY_TWO").is_some();
                     sample.buttons=match tick {
+                        420 if skate2_core::hud_theme::current().menu_game()==3 => 0,
                         360|390|420=>0x0002,
                         1000 if back=>0x2000,
                         _ if back && tick>1000=>0,
@@ -3140,12 +3141,29 @@ impl LiveSkatingClient {
                             }
                         }
                     }
+                    // Third package: Create -> Skate.Reel -> Photos -> back -> Replays -> back twice.
+                    // Do not select a file or change any saved media.
+                    if std::env::var_os("SKATE2_DIAGNOSTIC_CROSSBAR").is_some() {
+                        sample.buttons = match tick {
+                            360 | 420 => 0x0008,
+                            480 | 660 | 1080 => 0x1000,
+                            570 | 990 => 0x0002,
+                            900 | 1320 | 1470 => 0x2000,
+                            _ => 0,
+                        };
+                        if tick % 60 == 0 && let Some(frame) = self.session.main_menu_frame()? {
+                            let replay = frame.skate_reel.and_then(|r| r.footage.map(|f| f.replay));
+                            eprintln!("Crossbar {tick}: {:?} row {} folder {:?} replay {replay:?} ICE {}",
+                                frame.screen, frame.selected, frame.reel_folder, frame.package_camera);
+                        }
+                    }
                     if tick==1250 {
                         let freeskate=self.session.main_menu_frame()?.and_then(|frame|frame.freeskate);
                         eprintln!("Free Skate: {freeskate:?}");
                     }
                     // Back instead: B at the screen, then the main menu after its NIS.
-                    if std::env::var_os("SKATE2_DIAGNOSTIC_FREESKATE_BACK").is_some() {
+                    if std::env::var_os("SKATE2_DIAGNOSTIC_FREESKATE_BACK").is_some()
+                        && std::env::var_os("SKATE2_DIAGNOSTIC_CROSSBAR").is_none() {
                         if tick==1260 { sample.buttons=0x2000; }
                         if tick==1700 {
                             let frame=self.session.main_menu_frame()?;

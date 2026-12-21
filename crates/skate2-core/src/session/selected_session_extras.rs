@@ -39,7 +39,9 @@ impl<T, C> SelectedLiveSession<T, C> {
                 if let Some(menu) = self.main_menu.as_mut() {
                     // PopState re-enters MainMenu, whose picker starts at zero.
                     menu.extras = None;
-                    menu.selected = 0;
+                    if crate::hud_theme::current().menu_game() != 3 {
+                        menu.selected = 0;
+                    }
                     menu.intro_complete = false;
                 }
             }

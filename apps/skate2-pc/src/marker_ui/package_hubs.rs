@@ -15,7 +15,7 @@ pub(super) fn hub(
     match game() {
         1 if main => street(c, items, selected),
         1 => pause(c, items, selected, help, buttons),
-        3 if main => core_menu(c, None, items, selected, help, buttons),
+        3 if main => core_menu(c, None, items, selected, help, buttons, None),
         _ => None,
     }
 }
@@ -397,7 +397,9 @@ pub(super) fn crossbar_label(
         // The host glow face includes filled glyphs. Composite the moving
         // light behind the sharp title so it cannot erase strokes over sky
         // while the 83 ms/frame dimmer is still entering.
-        let edge = if state == "selected" {
+        let edge = if item.disabled {
+            [0.01, 0.02, 0.03, 0.72]
+        } else if state == "selected" {
             [0.015, 0.07, 0.13, 0.93]
         } else {
             [0.9, 0.96, 1., 0.92]
@@ -414,6 +416,45 @@ pub(super) fn crossbar_label(
     result
 }
 
+// Disc item table 0x82fcb7a8, SkateReel #9, sub-option kind 3.
+// Four consecutive string pointers at 0x82fcbbd8. Local browsing can
+// serve the first pair. Do not route community requests to local saves.
+pub(in crate::marker_ui::studio::menus) fn reel_choices() -> [Line; 4] {
+    let game = skate2_core::skate3::linked();
+    [
+        ("ID_CROSSBAR_SKATEREEL_MY_REPLAYS", "My Replays"),
+        ("ID_CROSSBAR_SKATEREEL_MY_PHOTOS", "My Photos"),
+        ("ID_CROSSBAR_SKATEREEL_COMMUNITY_VIDEOS", "Community Videos"),
+        ("ID_CROSSBAR_SKATEREEL_COMMUNITY_PHOTOS", "Community Photos"),
+    ].map(|(key, fallback)| {
+        let mut line = Line::link(game.as_ref().and_then(|data| data.text(key))
+            .filter(|text| !text.is_empty()).unwrap_or(fallback).to_owned());
+        line.disabled = key.contains("COMMUNITY");
+        line
+    })
+}
+
+// InitializeSubOption, core_menu.apt 0xc923..0xcadc. Register the
+// imported picker against the selected icon, keeping its parent visible.
+fn reel_column(c: &mut Canvas<'_>, column: Node<'_>, parent: Node<'_>, selected: usize) -> Option<()> {
+    let rows = reel_choices();
+    let motion = &c.assets.package_motion;
+    motion.focus("reel-folder", selected);
+    let mut sub = column.at(73)?;
+    let top = column.at(1)?.matrix.ty;
+    sub.matrix.tx = parent.matrix.tx + 50.;
+    sub.matrix.ty = (parent.matrix.ty - (30. * rows.len() as f32 / 2. + 6.)).max(top);
+    let picker = stage(c.assets, "s3-picker")?.path(&[1, 1])?;
+    for (i, line) in rows.iter().enumerate() {
+        let mut slot = picker.at(1 + 2 * i as i32)?;
+        slot.matrix = sub.shift(0., i as f32 * 30.).matrix;
+        slot.colour = sub.colour;
+        slot.time = motion.age("reel-folder", Some(i));
+        crossbar_label(c, slot.at(1)?, line, i == selected)?;
+    }
+    Some(())
+}
+
 // Bind mCat and mSubcat by action, independent of translated display text.
 pub(in crate::marker_ui::studio::menus) fn core_menu(
     c: &mut Canvas<'_>,
@@ -422,6 +463,7 @@ pub(in crate::marker_ui::studio::menus) fn core_menu(
     selected: usize,
     help: &str,
     buttons: Option<&[(&str, &str)]>,
+    folder: Option<usize>,
 ) -> Option<()> {
     if let Some(dimmer) = Entrance::new(c.assets, "s3-dimmer", "intro").and_then(|n| n.at(1)) {
         dimmer.art(c);
@@ -441,7 +483,7 @@ pub(in crate::marker_ui::studio::menus) fn core_menu(
     let front = [
         "start",
         "skatereel",
-        "freeskate",
+        "solofreesakte", // Disc item 27 and icon frame 322 share this spelling.
         "players",
         "uploadpark",
         "parkeditor",
@@ -518,7 +560,8 @@ pub(in crate::marker_ui::studio::menus) fn core_menu(
             Some(bindings) => bindings[index].2,
             None => *front.get(index)?,
         };
-        let mut row = anchor.at(d)?;
+        let holder = anchor.at(d)?;
+        let mut row = holder;
         row.time = player.age("picker", Some(index));
         let active = index == selected;
         let row = row.anim(if item.disabled {
@@ -531,6 +574,12 @@ pub(in crate::marker_ui::studio::menus) fn core_menu(
         row.at(1)?.art(c);
         row.at(3)?.art(c);
         row.at(5)?.anim(icon)?.art(c);
+        if let Some(choice) = folder {
+            if active {
+                reel_column(c, column.rest, holder, choice)?;
+            }
+            continue;
+        }
         let label = row.at(9)?;
         let saved = begin(c);
         if crossbar_label(c, label, item, active).is_none() {
@@ -573,7 +622,9 @@ pub(in crate::marker_ui::studio::menus) fn core_menu(
         x,
         660.,
         740.,
-        buttons.unwrap_or(if main {
+        buttons.unwrap_or(if folder.is_some() {
+            &[("A", "Select"), ("B", "Back")]
+        } else if main {
             &[("A", "Select"), ("LB", "Previous"), ("RB", "Next")]
         } else {
             &[

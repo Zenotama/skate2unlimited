@@ -602,8 +602,9 @@ impl LiveSkatingView {
             self.main_menu=Some(menu);
         }
         let style=skate2_core::hud_theme::current();
-        if self.studio_active && (!style.menus() || self.studio_scene.as_ref().is_some_and(|s|s.0!=style.index(skate2_core::hud_theme::Setting::Backdrop))) {self.leave_studio(scene);}
-        if style.menus() {
+        let studio_world = style.menus() && !frame.package_camera;
+        if self.studio_active && (!studio_world || self.studio_scene.as_ref().is_some_and(|s|s.0!=style.index(skate2_core::hud_theme::Setting::Backdrop))) {self.leave_studio(scene);}
+        if studio_world {
             let index=style.index(skate2_core::hud_theme::Setting::Backdrop);
             if self.studio_scene.as_ref().is_none_or(|s|s.0!=index) {
                 self.studio_scene=None;

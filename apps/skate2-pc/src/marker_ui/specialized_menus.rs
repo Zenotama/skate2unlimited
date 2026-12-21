@@ -1795,12 +1795,11 @@ pub(in crate::marker_ui::studio::menus) fn library(
         let [x, y] = location(track.rest.at(1)?);
         (x, y, 826., 576.)
     };
-    let title = format!(
-        "Skate.Reel    /    {}      {} / {}",
-        if f.replay { "Videos" } else { "Photos" },
-        (f.selected + 1).min(f.items.len()),
-        f.items.len()
-    );
+    let kind = if !f.replay { "Photos" } else if film { "Videos" } else { "Replays" };
+    let mut title = format!("Skate.Reel    /    {kind}");
+    if !f.items.is_empty() {
+        title.push_str(&format!("      {} / {}", f.selected + 1, f.items.len()));
+    }
     if film {
         c.rect(x, y, w, h, [0.025, 0.075, 0.13, 0.96]);
         c.text(&title, x + 24., y + 20., 19., w - 48., WHITE);
@@ -1838,7 +1837,15 @@ pub(in crate::marker_ui::studio::menus) fn library(
             if active { INK } else { WHITE },
         );
     }
-    footer(c, [x, y + h - 46., w, 46.], &[("A", "View"), ("B", "Back")]);
+    let switch = ("X", if f.replay { "Photos" } else { "Replays" });
+    let bar = [x, y + h - 46., w, 46.];
+    if f.items.is_empty() {
+        let empty = if f.replay { "No saved replays" } else { "No saved photos" };
+        c.text(empty, x + (w - c.measure(empty, 20.)) * 0.5, y + h * 0.5 - 10., 20., w, WHITE);
+        footer(c, bar, &[switch, ("B", "Back")]);
+    } else {
+        footer(c, bar, &[("A", "View"), switch, ("B", "Back")]);
+    }
     track.carry(c, start);
     Some(())
 }
@@ -2235,6 +2242,11 @@ fn mounted_specialized_layouts() {
             "{name}"
         );
     };
+    if game() == 3 {
+        for folder in 0..2 {
+            check("reel column", &|c| hubs::core_menu(c, None, &items, 1, "", None, Some(folder)));
+        }
+    }
     for (tag, title) in [
         ("UNLIMITED", "Paused"),
         ("UNLIMITED", "Mods"),
@@ -2264,7 +2276,7 @@ fn mounted_specialized_layouts() {
                 let rows = actions.map(|o| Line::link(o.localization_key().into()));
                 let bindings = actions.map(O::crossbar);
                 for i in 0..rows.len() {
-                    hubs::core_menu(c, Some(&bindings), &rows, i, "", None)?;
+                    hubs::core_menu(c, Some(&bindings), &rows, i, "", None, None)?;
                 }
                 return Some(());
             }

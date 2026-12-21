@@ -56,6 +56,16 @@ pub(in crate::marker_ui) fn main(
             localized(assets, key)
         })
     });
+    if let Some(folder) = frame.reel_folder && hud_theme::current().menu_game() == 3 {
+        use screens::movies::{attempt, specialized::hubs};
+        if let Some(font) = font(assets) {
+            let mut c = Canvas { assets, font, size, out, offset: 0. };
+            if attempt(&mut c, |c| hubs::core_menu(c, None, &lines, frame.selected, "", None, Some(folder))) {
+                return Ok(());
+            }
+        }
+        return panel(assets, size, out, "UNLIMITED", "Skate.Reel", &hubs::reel_choices(), folder, "", true, false);
+    }
     panel(
         assets,
         size,
@@ -114,7 +124,7 @@ pub(in crate::marker_ui) fn pause(
         let mut c = Canvas { offset: 0., assets, font, size, out };
         let bindings = hub.rows.iter().map(|row| row.option.crossbar()).collect::<Vec<_>>();
         if movies::attempt(&mut c, |c| movies::specialized::hubs::core_menu(
-            c, Some(&bindings), &rows, hub.target, &wallet, None,
+            c, Some(&bindings), &rows, hub.target, &wallet, None, None,
         )) {
             return Ok(());
         }
