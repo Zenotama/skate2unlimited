@@ -1011,3 +1011,64 @@ not change the compiler's exit status.
   workspace test and lint suites. The accelerated diagnostic controls
   do not benchmark normal play speed. The rendered result controls use
   Unlimited's action list, including a numerical score column.
+
+## Specialized menus in the Skate 1 and Skate 3 packages
+
+The PC menu selection gates these layouts. Choosing individual HUD styles
+in Studio keeps Studio's menu flow. The native Skate 2 path is unchanged.
+No additional archive is distributed. The importer reads the mounted
+Skate 1 `data/fe/screens.big` and Skate 3 `data/big/fedynamic.big` under
+the same conditions as the existing package assets.
+
+* **High confidence** for the sampled display lists. The PC client reads
+  APT/CONST labels and placements, GEO shapes and RX2 dictionaries for
+  15 Skate 1 and 17 Skate 3 screen and control movies. The map list sits
+  at depth 32 of `mapscreen/from_other` and depth 17 of
+  `challengemap/intro`. The map itself travels with depth 1 or 3.
+  The guide uses `tricktutorial/from_game` and `trickguide/intro`.
+  Skate 1's `sidekick/from_game` at depth 11 contains its own moving
+  lid. Song and artist fields come from `musicmenu` and `playlistedit`.
+  Skate 3 uses `musicplayertest`, including the on/off and speaker
+  sprites, and the separate panel and tabs controls.
+* **Medium confidence** for anonymous Skate 1 dictionaries. The map,
+  unlock and sponsor banks have 118, 79 and 84 images respectively.
+  The importer pairs the entries with the lexically ordered bitmap IDs
+  only when both counts match the expected bank. The mapping has not
+  been verified individually for every image.
+* **PC adaptations** include registration inside the Sidekick display,
+  the portrait editor housing, four-column thumbnail navigation, expanded
+  controls, line wrapping, the surveyed map and content from Skate 2.
+  A live batch is transformed from the final pose into the current pose
+  of its parent, preserving the host's UVs and selection. The entrance
+  stops at the label boundary. This does not execute foreign scripts or
+  reproduce every exit, nested clip, mask or selection transition.
+  Shared layouts cover pages without a direct counterpart, including
+  Unlimited settings and online extensions. Missing movies can fall
+  back to the existing package presentation.
+* To check mounted data, run `mounted_specialized_menu_movies` with both
+  external games configured. Run `mounted_specialized_layouts` twice in
+  separate processes with the Skate 2 data and a scratch save directory,
+  setting `skate2-menu-menus.txt` to `skate1` and then `skate3`. These
+  ignored tests check the loaded tracks and representative bindings.
+  Finite textured vertices do not establish console frame parity.
+
+### Release checks
+
+The two mounted profiles each exercised 22 layout cases. Thirty focused
+client tests passed, including the original map, signup, tutorial, photo
+and results paths. Live checks used a 960×540 window, seven companion
+archives, a scratch profile and the existing test wardrobe. Both packages
+showed their own Free Skate and Edit Skater layouts. Both map runs selected
+a location and returned to visible gameplay. A second pass checked the
+nine-row Body page and the Skate 3 map's separate prompt area.
+
+For the music check use the `main-menu-freeskate` controls demo with
+`SKATE2_DIAGNOSTIC_MUSIC_PLAYER=package` and
+`SKATE2_DIAGNOSTIC_MUSIC_PLAYER_END=3600`. Use a scratch save with custom
+music disabled. The demo waits for the source screen, selects Playlist and
+requests the edit list without switching any song on or off. Both live
+runs reached the edit list on the final build. The other live runs preceded
+the source-selector refinement. The playlist footer retains the generic
+Change prompt alongside the page-specific action hints. These checks
+exclude remote sessions, a full career, the complete workspace suite and
+frame-synchronized console comparisons.

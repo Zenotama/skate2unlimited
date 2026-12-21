@@ -3168,6 +3168,14 @@ impl LiveSkatingClient {
                             sample.buttons = 0x0010;
                         } else if music.visible {
                             match (mode.as_str(), music.state) {
+                                // Exercise source, playback and edit pages without toggling any tracks.
+                                ("package", _) if music.source.is_some() => {
+                                    if tick >= 2880 {
+                                        sample.buttons = if music.source == Some(1) { 0x1000 } else { 0x0002 };
+                                    }
+                                }
+                                ("package", AptState::Player) if tick >= 3210 => sample.buttons = 0x1000,
+                                ("package", _) => {}
                                 // Transition: B with the screen up, then Options' Music Player row again.
                                 ("transition", _) if tick % 120 == 0 => sample.buttons = 0x2000,
                                 ("transition", _) => {}

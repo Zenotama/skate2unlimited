@@ -7,6 +7,7 @@ mod classic;
 mod panels;
 #[path="panel_movies.rs"]
 pub(in crate::marker_ui) mod movies;
+use movies::specialized;
 #[path = "studio_gameplay.rs"]
 pub(in crate::marker_ui) mod gameplay;
 use crate::marker_ui::{self as ui, localizer as loc, replay_editor_movie as replay, results_list};
@@ -43,7 +44,10 @@ impl Screens {
             *last = page;
             *start = std::time::Instant::now();
         }
-        motion(batches,start.elapsed().as_secs_f32(),matches!(page,PageKey::Replay(_)));
+        // Package movies supply their own entrances, including the replay transport.
+        if hud_theme::current().menu_game()==0 {
+            motion(batches,start.elapsed().as_secs_f32(),matches!(page,PageKey::Replay(_)));
+        }
     }
     pub(in crate::marker_ui) fn reset(&mut self) {
         self.entered = None;
@@ -131,6 +135,11 @@ fn wrap(text: &str, limit: usize) -> Vec<String> {
     lines
 }
 fn heading(c: &mut Canvas<'_>, x: f32, y: f32, w: f32, h: f32, tag: &str, title: &str) {
+    if hud_theme::current().menu_game() != 0
+        && movies::attempt(c, |c| specialized::inset(c, [x, y, w, h], tag, title))
+    {
+        return;
+    }
     if super::packages::surface(c, [x,y,w,h]) {
         c.text(tag,x+24.,y+16.,11.,w-48.,accent());
         let size = 26.*((w-48.)/c.measure(title,26.).max(1.)).clamp(0.6,1.);
@@ -144,8 +153,8 @@ fn heading(c: &mut Canvas<'_>, x: f32, y: f32, w: f32, h: f32, tag: &str, title:
     c.text(title,x+24.,y+68.-title_h,title_h,w-47.,WHITE);
     c.rect(x + 24., y + 81., w - 48., 1., [0.72, 0.82, 0.91, 0.24]);
 }
-enum Column { Single, Primary, Secondary }
-fn summary(
+pub(super) enum Column { Single, Primary, Secondary }
+pub(super) fn summary(
     c: &mut Canvas<'_>,
     column: Column,
     tag: &str,
@@ -153,6 +162,8 @@ fn summary(
     lines: &[String],
     buttons: &[(&str, &str)],
 ) {
+    if hud_theme::current().menu_game()!=0 &&
+        movies::attempt(c, |c| specialized::report(c,&column,tag,title,lines,buttons)) {return;}
     let other=matches!(column,Column::Secondary);
     let width=lines.iter().map(|s|c.measure(s,15.)+54.).fold(c.measure(title,26.)+54.,f32::max)
         .max(c.measure(tag,10.)+54.).max(buttons.len() as f32*145.).clamp(320.,if other {604.}else{656.});
@@ -273,10 +284,6 @@ pub(in crate::marker_ui) fn editor(
             |i| replay::ROWS[i].1,
         ),
     );
-    c.rect(72., 531., 1136., 152., paper());
-    c.rect(72., 531., 5., 38., accent());
-    c.text("REPLAY EDITOR", 96., 548., 11., 160., accent());
-    c.text(&title, 96., 568., 20., 315., WHITE);
     let status = if s.saving {
         "SAVING"
     } else if s.stalled {
@@ -288,46 +295,59 @@ pub(in crate::marker_ui) fn editor(
     } else {
         "PAUSED"
     };
-    c.text(status, 456., 550., 11., 118., accent());
-    c.text(
-        &format!("Frame {} / {}", s.cursor, s.frames),
-        456.,
-        570.,
-        15.,
-        206.,
-        WHITE,
-    );
     let label = if row.is_some() {
         format!("Zoom {:.0}", s.zoom)
     } else {
         format!("{:?}", s.marker)
     };
-    if label != "None" {
-        c.text(&label, 707., 569., 15., 134., DIM);
-    }
-    c.text(
-        &format!(
-            "{}p   /   {} fps    /    {} s",
-            s.video.height, s.video.fps, s.encoded_seconds
-        ),
-        922.,
-        548.,
-        11.,
-        256.,
-        DIM,
-    );
-    c.text(
-        &format!("IN   {}       OUT   {}", s.start, s.end),
-        922.,
-        570.,
-        14.,
-        256.,
-        WHITE,
-    );
-    let pos = |p: f32| 96. + 1088. * p.clamp(0., 1.);
+    let editor = specialized::Replay::open(&mut c,movie.mode);
+    let (timeline_x,timeline_y,timeline_w)=if let Some(e)=&editor {
+        e.caption(&mut c,&title,status,&format!("Frame {} / {}",s.cursor,s.frames),
+            if label=="None"{""}else{&label},&format!("{}p   /   {} fps    /    {} s",s.video.height,s.video.fps,s.encoded_seconds),
+            &format!("IN {}   OUT {}",s.start,s.end));
+        (e.x,e.y,e.width)
+    } else {
+        c.rect(72., 531., 1136., 152., paper());
+        c.rect(72., 531., 5., 38., accent());
+        c.text("REPLAY EDITOR", 96., 548., 11., 160., accent());
+        c.text(&title, 96., 568., 20., 315., WHITE);
+        c.text(status, 456., 550., 11., 118., accent());
+        c.text(
+            &format!("Frame {} / {}", s.cursor, s.frames),
+            456.,
+            570.,
+            15.,
+            206.,
+            WHITE,
+        );
+        if label != "None" {
+            c.text(&label, 707., 569., 15., 134., DIM);
+        }
+        c.text(
+            &format!(
+                "{}p   /   {} fps    /    {} s",
+                s.video.height, s.video.fps, s.encoded_seconds
+            ),
+            922.,
+            548.,
+            11.,
+            256.,
+            DIM,
+        );
+        c.text(
+            &format!("IN   {}       OUT   {}", s.start, s.end),
+            922.,
+            570.,
+            14.,
+            256.,
+            WHITE,
+        );
+        (96.,608.,1088.)
+    };
+    let pos = |p: f32| timeline_x + timeline_w * p.clamp(0., 1.);
     let (lo, hi) = (pos(s.start_head), pos(s.end_head));
-    c.rect(96., 608., 1088., 12., [0.38, 0.47, 0.54, 0.32]);
-    c.rect(lo, 608., (hi - lo).max(0.), 12., [0.25, 0.43, 0.52, 1.]);
+    c.rect(timeline_x, timeline_y, timeline_w, 12., [0.38, 0.47, 0.54, 0.32]);
+    c.rect(lo, timeline_y, (hi - lo).max(0.), 12., [0.25, 0.43, 0.52, 1.]);
     if s.render_timeline {
         for (i, k) in s.intervals.iter().enumerate() {
             let (x, end) = (pos(k.start).max(lo), pos(k.end).min(hi));
@@ -346,7 +366,7 @@ pub(in crate::marker_ui) fn editor(
             ];
             c.rect(
                 x,
-                608.,
+                timeline_y,
                 end - x,
                 12.,
                 if active {
@@ -359,7 +379,7 @@ pub(in crate::marker_ui) fn editor(
                 let (w, h) = if k.hard { (4., 20.) } else { (2., 14.) };
                 c.rect(
                     x - w / 2.,
-                    614. - h / 2.,
+                    timeline_y+6. - h / 2.,
                     w,
                     h,
                     if s.marker_index == Some(i) {
@@ -372,12 +392,12 @@ pub(in crate::marker_ui) fn editor(
         }
     }
     for x in [lo, hi] {
-        c.rect(x - 2., 602., 4., 24., accent());
+        c.rect(x - 2., timeline_y-6., 4., 24., accent());
     }
-    if s.cursor_visible {
+    if s.cursor_visible && editor.is_none() {
         let x = pos(s.parameter);
-        c.rect(x - 1., 598., 2., 32., WHITE);
-        c.rect(x - 4., 598., 8., 4., WHITE);
+        c.rect(x - 1., timeline_y-10., 2., 32., WHITE);
+        c.rect(x - 4., timeline_y-10., 8., 4., WHITE);
     }
     let mut buttons = vec![("Start", "Help")];
     if !movie.playing {
@@ -398,7 +418,11 @@ pub(in crate::marker_ui) fn editor(
             ));
         }
     }
-    prompts(&mut c, 96., 649., 1088., &buttons);
+    if let Some(e)=editor {
+        e.finish(&mut c,lo,hi,s.cursor_visible.then(||pos(s.parameter)),&buttons);
+    } else {
+        prompts(&mut c, 96., 649., 1088., &buttons);
+    }
     Ok(page)
 }
 
@@ -418,19 +442,21 @@ pub(in crate::marker_ui) fn atlas(
     let x = side(CompactMap::PICKER, false);
     let full = facts.snapshot.expanded;
     let frame = CompactMap::beside(x, right);
-    let mid = (frame.bounds[0] + frame.bounds[2]) * 0.5;
+    let package = specialized::Atlas::open(a);
+    let compact = package.as_ref().map_or(frame.bounds, |p|p.bounds);
+    let mid = (compact[0] + compact[2]) * 0.5;
     let center = [
         if full {
             if right { 456. } else { 824. }
         } else {
             mid
         },
-        332.,
+        if full {332.}else{(compact[1]+compact[3])*0.5},
     ];
     let bounds = if full {
         [0., 0., 1280., 720.]
     } else {
-        frame.bounds
+        compact
     };
     let [l, t, r, b] = bounds;
     if full {
@@ -442,6 +468,8 @@ pub(in crate::marker_ui) fn atlas(
     } else {
         (t - rim, b - t + rim * 2.)
     };
+    if let Some(p)=&package && !full { p.background(&mut c); }
+    let start=c.out.len();
     c.rect(l-rim, t-rim, r-l+2.*rim, b-t+2.*rim, paper());
     c.rect(l, t, r - l, b - t, [22. / 255., 34. / 255., 38. / 255., 1.]);
     let main=preview.world=="BAM";
@@ -532,6 +560,12 @@ pub(in crate::marker_ui) fn atlas(
     let mut buttons = map.buttons.clone();
     buttons.reverse();
     buttons.push(("Y", if full { "Compact" } else { "Full map" }));
+    if let Some(p)=&package {
+        if !full {p.map(&mut c,start);}
+        if movies::attempt(&mut c,|c|p.picker(c,map,&buttons)) {
+            return Ok(if map.previous_info.is_some()||map.previous_hom.is_some(){PageKey::Info}else{PageKey::Map});
+        }
+    }
     let [bar, top, end, height] = if full { [54., 651., 1226., 48.] } else { frame.footer };
     c.rect(bar, top, end - bar, height, paper());
     prompts(&mut c, bar + 22., top + 19., end - bar - 44., &buttons);
@@ -744,6 +778,11 @@ pub(in crate::marker_ui) fn tricks(
         .map(|l| Line::link(localized(a, l)))
         .collect::<Vec<_>>();
     let buttons = [("B", "Back"), ("A", "Select")];
+    let actions = &buttons[..if s.has_submenu { 2 } else { 1 }];
+    if hud_theme::current().menu_game()!=0 && movies::attempt(&mut canvas(a,size,out)?, |c|
+        specialized::guide(c,&rows,s.selected,&localized(a,&s.description),s.goofy,actions,movie)) {
+        return Ok(());
+    }
     sheet(
         a,
         size,
@@ -756,7 +795,7 @@ pub(in crate::marker_ui) fn tricks(
         true,
         true,
         true,
-        Some(&buttons[..if s.has_submenu { 2 } else { 1 }]),
+        Some(actions),
     )?;
     let x = side(604., true);
     let mut c = canvas(a, size, out)?;
@@ -1289,6 +1328,7 @@ pub(in crate::marker_ui) fn photo(
     v: &skate2_core::PhotoSelectView,
 ) -> RenderResult<()> {
     let mut c = canvas(a, size, out)?;
+    if hud_theme::current().menu_game()!=0 && movies::attempt(&mut c,|c|specialized::photo(c,v)){return Ok(());}
     let x = side(354., false);
     c.rect(x, 568., 354., 104., paper());
     c.text(

@@ -1,6 +1,8 @@
 //! Panel-specific bindings for the mounted display lists. The host owns the
 //! data and visibility. The movie owns the hierarchy, transforms and timing.
 use super::*;
+#[path = "specialized_menus.rs"]
+pub(in crate::marker_ui) mod specialized;
 use skate2_core::ui::apt_timeline::{IDENTITY, concatenate};
 use skate2_formats::apt::Matrix;
 use std::time::Instant;
@@ -222,7 +224,7 @@ impl<'a> Node<'a> {
 
 // Roll back the entire panel if a different revision lacks a named clip.
 // Invisible reference bounds keep the dock from cancelling slide/zoom tracks.
-pub(super) fn attempt(
+pub(in crate::marker_ui::studio::menus) fn attempt(
     c: &mut Canvas<'_>,
     draw: impl FnOnce(&mut Canvas<'_>) -> Option<()>,
 ) -> bool {

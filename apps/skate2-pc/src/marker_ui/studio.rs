@@ -240,15 +240,20 @@ pub(super) fn draw(
         Menu::BackAlleyPete => "Body",
         _ => &v.title,
     };
-    if !menus::packages::surface(&mut c, [34.,42.,384.,bottom-32.]) {
+    let package = menus::screens::movies::specialized::Skater::open(&mut c, title);
+    if let Some(page)=&package {
+        c.offset=page.offset;
+    } else if !menus::packages::surface(&mut c, [34.,42.,384.,bottom-32.]) {
         c.rect(34., 42., 384., bottom - 32., ink);
         c.rect(34., 42., 4., 48., accent);
     }
-    if prefs.menus() {
-        c.text("EDIT SKATER", 52., 49., 9., 250., accent);
-        c.text(title, 52., 65., 19., 279., WHITE);
-    } else {
-        c.text(title, 52., 58., 21., 279., WHITE);
+    if package.is_none() {
+        if prefs.menus() {
+            c.text("EDIT SKATER", 52., 49., 9., 250., accent);
+            c.text(title, 52., 65., 19., 279., WHITE);
+        } else {
+            c.text(title, 52., 58., 21., 279., WHITE);
+        }
     }
     if count > 0 {
         c.text(
@@ -257,7 +262,7 @@ pub(super) fn draw(
             63.,
             11.,
             68.,
-            DIM,
+            if package.is_some() && prefs.menu_game()==1 {DARK}else{DIM},
         );
     }
     c.rect(50., 93., 350., 1., PANEL);
@@ -312,6 +317,9 @@ pub(super) fn draw(
             if grid {
                 let x = 50. + 88. * (k % 4) as f32;
                 c.rect(x, y, 84., 84., if active { accent } else { PANEL });
+                if let Some(page) = &package {
+                    let _ = page.tile(&mut c, x, y, active);
+                }
                 c.rect(x + 3., y + 3., 78., 78., [0.22, 0.26, 0.29, 1.]);
                 if let Some(path) = &row.texture {
                     c.image(path, x + 5., y + 5., 74., 74.);
@@ -479,6 +487,12 @@ pub(super) fn draw(
             WHITE,
         );
     }
+    if let Some(page) = &package {
+        if grid {
+            c.text(&format!("$ {}", v.wallet), 52., 608., 12., 204., WHITE);
+        }
+        page.finish(&mut c);
+    }
     if v.graphic_preview.is_some() {
         c.offset = if prefs.right() { 168. + 2. * super::hud_themes::extra(size) } else { 0. };
         c.paint(
@@ -536,7 +550,7 @@ pub(super) fn draw(
             DIM,
         );
     }
-    if grid {
+    if grid && package.is_none() {
         c.offset = side;
         c.text(&format!("$ {}", v.wallet), 52., 617., 12., 204., WHITE);
     }

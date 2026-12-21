@@ -311,6 +311,12 @@ fn sheet(
         out,
     };
     if prefs.menu_game() != 0 {
+        if !paired || matches!(tag, "SLAPPY'S BLOG"|"HALL OF MEAT") || title=="Free Skate" {
+            use screens::movies;
+            if movies::attempt(&mut c, |c| movies::specialized::list(c,tag,title,rows,selected,help,prompts)) {
+                return Ok(());
+            }
+        }
         packages::list(&mut c, tag, title, rows, selected, help, back, wide, paired, prompts);
         return Ok(());
     }
@@ -807,6 +813,10 @@ fn detail(
         wrapped.push(text);
     }
     let pitch = (520. / wrapped.len() as f32).min(25.);
+    if prefs.menu_game()!=0 {
+        screens::summary(&mut c, screens::Column::Secondary, title, "Objectives", &wrapped, &[]);
+        return Ok(());
+    }
     c.rect(
         x,
         80.,
@@ -843,6 +853,9 @@ pub(in crate::marker_ui) fn library(
         out,
         offset: if prefs.right() { 274. } else { 0. },
     };
+    if prefs.menu_game()!=0 && screens::movies::attempt(&mut c, |c| screens::movies::specialized::library(c,f)) {
+        return Ok(());
+    }
     c.rect(54., 66., 952., 588., [0.022, 0.034, 0.055, prefs.opacity()]);
     c.text("SKATE.REEL", 80., 89., 12., 320., accent());
     c.text(
