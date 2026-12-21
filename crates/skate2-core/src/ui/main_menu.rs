@@ -55,6 +55,40 @@ pub fn labels(new_profile: bool) -> [&'static str; LABELS.len()] {
     labels
 }
 
+// core_menu's five public categories. Keep the host action IDs stable for
+// callbacks, diagnostics and returning from a sub-screen.
+pub const CORE_CATEGORIES: [&[usize]; 5] = [&[0, 2], &[1, 3], &[4, 5], &[7], &[6, 8]];
+
+fn navigate_core(selected: usize, horizontal: i32, vertical: i32) -> usize {
+    let category = CORE_CATEGORIES.iter().position(|items| items.contains(&selected)).unwrap_or(0);
+    let next = |dir: i32| (category as i32 + dir).rem_euclid(CORE_CATEGORIES.len() as i32) as usize;
+    if horizontal != 0 {
+        return CORE_CATEGORIES[next(horizontal)][0];
+    }
+    let items = CORE_CATEGORIES[category];
+    let index = items.iter().position(|&i| i == selected).unwrap_or(0) as i32 + vertical;
+    items.get(index as usize).copied().unwrap_or_else(|| {
+        let other = CORE_CATEGORIES[next(vertical)];
+        other[if vertical < 0 { other.len()-1 } else { 0 }]
+    })
+}
+
+#[test]
+fn core_menu_reaches_every_action_and_reverses() {
+    let mut seen = [false; LABELS.len()];
+    let mut i = 0;
+    for _ in 0..LABELS.len() {
+        assert!(!seen[i]);
+        seen[i] = true;
+        let next = navigate_core(i, 0, 1);
+        assert_eq!(navigate_core(next, 0, -1), i);
+        i = next;
+    }
+    assert_eq!(i, 0);
+    assert_eq!(navigate_core(0,-1,0),6);
+    assert_eq!(navigate_core(2,1,0),1);
+}
+
 /// The front end state the camera serves: the main menu (state 22), FreeSkateOption (state 40),
 /// or a FENIS sequence between them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -650,13 +684,23 @@ impl Controller {
         }
         // Existing PRES repeat events; menu_picker Prev/Next wraps and sounds the move,
         // and OnMenuSelect sounds A before Game.OnMenuSelect.
-        if input.up {
-            self.selected = (self.selected + LABELS.len() - 1) % LABELS.len();
-            self.sounds.push("FE_SOUND_CORE_NAV_UP");
-        }
-        if input.down {
-            self.selected = (self.selected + 1) % LABELS.len();
-            self.sounds.push("FE_SOUND_CORE_NAV_DOWN");
+        if crate::hud_theme::current().menu_game() == 3 {
+            let horizontal = i32::from(input.right || input.right_shift) - i32::from(input.left || input.left_shift);
+            let vertical = i32::from(input.down) - i32::from(input.up);
+            if horizontal != 0 || vertical != 0 {
+                self.selected = navigate_core(self.selected, horizontal, vertical);
+                let reverse = if horizontal != 0 { horizontal < 0 } else { vertical < 0 };
+                self.sounds.push(if reverse { "FE_SOUND_CORE_NAV_UP" } else { "FE_SOUND_CORE_NAV_DOWN" });
+            }
+        } else {
+            if input.up {
+                self.selected = (self.selected + LABELS.len() - 1) % LABELS.len();
+                self.sounds.push("FE_SOUND_CORE_NAV_UP");
+            }
+            if input.down {
+                self.selected = (self.selected + 1) % LABELS.len();
+                self.sounds.push("FE_SOUND_CORE_NAV_DOWN");
+            }
         }
         if input.select {
             self.sounds.push("FE_SOUND_CORE_A_BUTTON");

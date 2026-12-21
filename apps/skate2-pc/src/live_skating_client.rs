@@ -3040,6 +3040,8 @@ impl LiveSkatingClient {
                     }
                 } else if matches!(demo,ControlsDemo::MainMenuFreeskate) {
                     sample.buttons=match tick {
+                        // Free Skate is second in core_menu's Single Player column.
+                        390 if skate2_core::hud_theme::current().menu_game()==3 => 0,
                         360|390=>0x0002,
                         420|1260=>0x1000,
                         900|990|1020=>0x0008,
