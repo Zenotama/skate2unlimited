@@ -54,6 +54,10 @@ echo.
 if "%BUILD_RESULT%"=="0" (
     echo BUILD SUCCEEDED: target\release\skate2-pc.exe
     echo Build timing report: target\cargo-timings\cargo-timing.html
+    if exist "..\tooling\source-fork-build\.validated-runs" (
+        powershell.exe -NoProfile -NonInteractive -File "tools\development-cleanup.ps1" -Apply
+        if errorlevel 1 echo Development cleanup skipped. Check the validation index.
+    )
 ) else (
     echo BUILD FAILED with exit code %BUILD_RESULT%. See the errors above.
 )

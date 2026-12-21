@@ -910,3 +910,104 @@ No donor data is distributed.
 * The playtests cover initial turns. They don't establish end-of-match
   recovery, every possible module combination, or frame parity. The
   focused Windows checks exclude the full workspace test and lint suites.
+
+## Party Play match checks and package movies
+
+### Mounted evidence
+
+* The Skate 1 `screens/hudcomponents/skatehud` stage holds the large
+  letter sequence on depth 113. Its clock starts on a new penalty on a
+  specific row. The static letters, flying letter and masked strike use
+  the player's own clip and counter. Changing leaders, opening the pause
+  menu and rebuilding a leaderboard should not award letters.
+* In Skate 3, `hud2/dpo` supplies the objective and `leaderboardhud`
+  supplies the rank and player rows. The title uses the measured shadow
+  face. The local party state supplies the scores and turn, including
+  when a different player's turn is highlighted.
+* Skate 1's `mainmenu` comes in via `from_mainintro`. The party card
+  follows the rotation and translation of depth 27 of `partyplay`
+  (`from_menu`, settled at 225,208). The paper in
+  `partyplaypresscontinue` selects the current player. In Skate 3,
+  `core_menu` supplies the animated breadcrumb. The two packages use
+  their own `sk8popup` frames for dialogs and `endchallengeoptions`
+  timelines for the standings. The latter bind the host's live table
+  and actions. The first game's title and table follow `mcMiddleInfo`.
+* This is a binding to the user's mounted APT, geometry, font and texture
+  data. The donor ActionScript and the external results widgets do not
+  run. The third game uses a popup for the local pass-the-controller
+  prompt and leaderboard glass for its table. A missing required clip falls back
+  to the host renderer. Host settings, navigation and specialized editors
+  still use Unlimited's controls. No frame-by-frame equivalence is claimed.
+
+* In the mounted Skate 1 results RX2 all 37 texture names are empty.
+  In dictionary order the tile sizes match the lexical order of APT IDs.
+  Shape 49's offsets 0, 256, 384 and 448 correspond to widths 256,
+  128, 64 and 32. Check the entire dimension sequence before using
+  this mapping. Named banks retain the ordinary lookup.
+* The original timed match could stall with a downed player and manual
+  recovery enabled. The local Party Play game now supplies the existing
+  turn recovery cap only while the game is active. Network rounds retain
+  priority, and the override clears outside the local match.
+
+### Reproduction
+
+Run `tools/test-party-matches.ps1` in PowerShell 7.4 or later on Windows.
+Supply `-Executable`, `-Config`, a disposable input profile via
+`-SourceSave` and optional `-Companions` as a list of existing BIG paths.
+Use the regular game-root variables plus `SKATE1_GAME_ROOT` and
+`SKATE3_DATA`. The harness uses the existing native test directory and
+private per-case save copies. It never replaces a file in the stage.
+The diagnostic drives two players through the same controller. It feeds
+pad samples at fixed simulation ticks and allows the original challenge
+graphs to determine success, scores, letters and results. The 366-tick
+flatground release is calibrated to Campus and this test profile.
+
+Use `-Styles skate1,skate3` to repeat just the two imported styles.
+Use `tools/check-party-matches.ps1 -Directory <run>` to recheck the
+twelve logs. A timeout can produce a normal process exit and a completion
+line. The checker also requires the player sequence, scoring events,
+standings and return to an actionable screen. Inspect captures separately.
+Keep the audio sink and scratch save settings for repeatable tests.
+
+### Development retention
+
+After the full check passes, the runner registers its numbered captures in
+`tooling/source-fork-build/.validated-runs`. For other successful checks
+use `tools/development-cleanup.ps1 -ValidatedRun <folder-name>` with
+optional `-TestBuild <disposable-exe-name>` for a test-only binary in the
+build directory. Running without arguments previews eligible files.
+Registration records names, SHA-256 and write times. After registration
+by the match runner and on successful Windows release builds, maintenance
+keeps the newest two checks and everything from the last seven days.
+It ignores unregistered files, links, renamed or changed files, named
+comparisons, saves, input archives, the shared stage and installation.
+Old registered test builds are written as `test.exe` in a ZIP named with
+their hash and verified by reading the member before retiring the loose
+copy. The hook skips work if the stage is in use. A cleanup failure does
+not change the compiler's exit status.
+
+### Validation and limits
+
+* The two-player sweep completed 12 matches across Original Skate 2,
+  Studio, Skate 1 and Skate 3. For each style Spot Battle and Hall of
+  Meat completed six alternating turns at Danny's Megaramp. Campus
+  S.K.A.T.E. accepted five different sets and counted five missed copies
+  over ten turns. All 88 turns used pad inputs. No test injected points,
+  letters or completion events.
+* The checker verified the next turn after rematches in Original and
+  Skate 1, the main menu after Exit in Studio and another turn after the
+  Change Game sequence in Skate 3. A separate six-match repeat covered
+  the imported styles after the results tile and table fixes. Following
+  an ink alignment fix specific to Skate 1, all three of its modes ran
+  again. The final executable was tested on those three matches.
+* Fifteen focused client tests passed, including mounted frame traversal,
+  2–8 row clearance throughout the results intro, the original end
+  screens, and menu bindings. Twenty-one core checks passed, including
+  recovery, Party Play setup and mounted challenge operations. A scratch
+  cleanup fixture verified the age window, protected runs and names,
+  changed-file checks, busy lock, repeat execution and ZIP readback.
+* Coverage excludes a frame-synchronized comparison against console video,
+  three and four local players, other venues, online play and the complete
+  workspace test and lint suites. The accelerated diagnostic controls
+  do not benchmark normal play speed. The rendered result controls use
+  Unlimited's action list, including a numerical score column.

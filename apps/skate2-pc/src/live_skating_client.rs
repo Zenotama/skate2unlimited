@@ -517,6 +517,7 @@ pub(crate) fn run(root: &std::path::Path) -> RenderResult<()> {
         party_location_started: false,
         party_dialog_seen: false,
         party_first_player_turns: 0,
+        party_turn_start: 0,
         party_change_step: 0,
         party_change_wait: 0,
         party_quit_menu_seen: false,
@@ -630,6 +631,7 @@ struct LiveSkatingClient {
     party_location_started: bool,
     party_dialog_seen: bool,
     party_first_player_turns: u32,
+    party_turn_start: u64,
     /// The Change Game check's next press, and the ticks its screen has been ready.
     party_change_step: u32,
     party_change_wait: u32,
@@ -1354,7 +1356,9 @@ impl LiveSkatingClient {
         if matches!(self.controls_demo,Some(ControlsDemo::MainMenuGameplay)){return self.completed_frames>=900;}
         if matches!(self.controls_demo,Some(ControlsDemo::MainMenuFreeskate)){
             if let Ok(end) = std::env::var("SKATE2_DIAGNOSTIC_PARTY_PLAY") {
-                return self.frontend_demo_ticks >= end.parse().unwrap_or(1700);
+                return self.frontend_demo_ticks >= end.parse().unwrap_or(1700)
+                    || (self.party_batch() && (self.party_change_step == 10
+                        || (self.party_change_step == 8 && self.party_dialog_seen)));
             }
             let screen = std::env::var("SKATE2_DIAGNOSTIC_FREESKATE_SCREEN").ok().map(|tick| tick.parse().unwrap_or(1250));
             let end = if let Some(tick) = screen {tick}
@@ -1497,7 +1501,9 @@ impl LiveSkatingClient {
         if now > self.previous {
             let debt = self.accumulator.saturating_add(now - self.previous);
             let limit = self.step.saturating_mul(MAX_TIMER_DEBT_TICKS);
-            self.accumulator = debt.min(limit);
+            // Offline match diagnostics poll and simulate every tick but need not
+            // wait for wall time to supply the next group of timer slots.
+            self.accumulator = if self.party_batch() { limit } else { debt.min(limit) };
             self.previous = now;
             if debt > limit {
                 let dropped = u32::try_from((debt - limit).as_nanos() / self.step.as_nanos().max(1)).unwrap_or(u32::MAX);
@@ -1511,8 +1517,13 @@ impl LiveSkatingClient {
         }
     }
 
-    /// Gameplay ticks may run on the SIM thread. Boot, frontend modes and the
-    /// completion bound keep the serial per-redraw interleaving.
+    /// Opt-in, fixed-step offline Party Play controller diagnostic.
+    fn party_batch(&self) -> bool {
+        matches!(self.controls_demo, Some(ControlsDemo::MainMenuFreeskate))
+            && std::env::var_os("SKATE2_DIAGNOSTIC_PARTY_PLAY").is_some()
+            && std::env::var_os("SKATE2_DIAGNOSTIC_PARTY_BATCH").is_some()
+    }
+
     fn threaded_tick_allowed(&self) -> bool {
         // Net::ResumeGame: an online game keeps simulating under the pause menu and Options, so
         // those frames take the gameplay path and its restored frames between ticks.
@@ -2707,7 +2718,9 @@ impl LiveSkatingClient {
                         _ if game_presses.contains(&tick)=>0x0008,
                         // In the game: A answers each turn's press-A dialog (A also pushes, which
                         // would roll the skater off the spot).
-                        _ if tick>1800 && tick%60==0 && self.session.career_press_a_open()=>0x1000,
+                        _ if tick>1800 && tick%60==0 && self.session.career_press_a_open()
+                            && (!self.party_batch() || std::env::var_os("SKATE2_DIAGNOSTIC_PARTY_PLAY_CHANGE").is_none()
+                                || self.party_change_wait >= if self.party_first_player_turns == 0 { 250 } else { 60 }) => 0x1000,
                         _=>0,
                     };
                     // SKATE2_DIAGNOSTIC_PARTY_PLAY_LOCATION=<text>: right through the locations until the
@@ -2736,28 +2749,83 @@ impl LiveSkatingClient {
                     let open=self.session.career_press_a_open();
                     let first=self.session.career_local_player()==Some(0);
                     if open {
+                        if !self.party_dialog_seen {
+                            eprintln!("Party match {tick}: turn prompt {:?} player {:?} change step {}",
+                                self.session.career_main_challenge_state(), self.session.career_local_player(), self.party_change_step);
+                        }
                         self.party_dialog_seen=true;
-                    } else if std::mem::take(&mut self.party_dialog_seen) && first {
-                        self.party_first_player_turns+=1;
+                    } else if std::mem::take(&mut self.party_dialog_seen) {
+                        self.party_turn_start = tick;
+                        if first {
+                            self.party_first_player_turns += 1;
+                        }
                     }
-                    if !back && !open && first && self.party_first_player_turns>0
+                    let age = tick.saturating_sub(self.party_turn_start);
+                    if self.party_batch() && !open && self.party_turn_start != 0
+                        && (age == 230
+                            || (first && self.party_first_player_turns == 1 && matches!(age, 380 | 640))
+                            || (game == "skate" && !first && self.party_first_player_turns == 1
+                                && matches!(age, 1190 | 1320 | 1440 | 1580 | 1700 | 1780))) {
+                        crate::render_window::request_diagnostic_capture();
+                    }
+                    if self.party_batch() && !open && self.party_turn_start != 0
+                        && matches!(game.as_str(), "spot" | "hom") {
+                        // Ride the ramp and bail on a real pad chord. Let the
+                        // challenge graph own scoring, timers and every reset.
+                        if (80..245).contains(&age) && age % 18 == 0 {
+                            sample.buttons = 0x1000;
+                        }
+                        if game == "hom" {
+                            let bail = if first { 540 } else { 430 };
+                            if (bail..bail + 6).contains(&age) {
+                                sample.buttons |= 0x00c0;
+                                sample.left_trigger = 255;
+                                sample.right_trigger = 255;
+                            }
+                        } else if first {
+                            match age {
+                                260..=299 => sample.right_y = i16::MIN,
+                                300..=308 => {
+                                    sample.right_x = i16::MAX;
+                                    sample.right_y = i16::MAX;
+                                }
+                                _ => {}
+                            }
+                        }
+                    } else if !back && !open && first && self.party_first_player_turns>0
                         && let Some((position,_))=self.session.map_player_pose() {
                         const SPAWN:[f32;2]=[915.8404,19.413025];
                         const HEADING:[f32;2]=[0.6298591,-0.7765197];
                         let along=(position[0]-SPAWN[0])*HEADING[0]+(position[1]-SPAWN[1])*HEADING[1];
-                        let (wind,flick)=match (self.party_first_player_turns-1)%5 {
+                        let (wind,flick)=match (self.party_first_player_turns-1)%8 {
                             0=>((0,i16::MIN),(0,i16::MAX)),
                             1=>((0,i16::MAX),(0,i16::MIN)),
                             2=>((0,i16::MIN),(i16::MIN,i16::MAX)),
                             3=>((0,i16::MIN),(i16::MAX,i16::MAX)),
-                            _=>((0,i16::MIN),(i16::MIN,0)),
+                            4=>((0,i16::MAX),(i16::MIN,i16::MIN)),
+                            5=>((0,i16::MAX),(i16::MAX,i16::MIN)),
+                            6=>((0,i16::MIN),(i16::MIN,0)),
+                            _=>((0,i16::MIN),(i16::MAX,0)),
                         };
-                        let pop=[17.2,17.35,17.1,17.5,17.25][((self.party_first_player_turns-1)%5) as usize];
+                        let pop = std::env::var("SKATE2_DIAGNOSTIC_PARTY_POP").ok()
+                            .and_then(|v| v.parse::<f32>().ok())
+                            .unwrap_or([17.2,17.35,17.1,17.5,17.25][((self.party_first_player_turns-1)%5) as usize]);
                         if tick%15==0 && let Some((position,_,speed))=self.session.diagnostic_board_kinematics() {
                             eprintln!("Party Play S.K.A.T.E. {tick}: turn {} pop {pop} along {along:.2} y {:.2} speed {speed:.2}",
                                 self.party_first_player_turns, position[1]);
                         }
-                        if along<14.0 {
+                        // Flatground: roll up to the marker before setting each
+                        // trick. The takeoff and landing are judged by the script.
+                        if game == "skate" && let Ok(timing) = std::env::var("SKATE2_DIAGNOSTIC_PARTY_FLAT") {
+                            let release = timing.parse::<u64>().unwrap_or(300).clamp(70, 900);
+                            if age < release - 38 && age % 18 == 0 {
+                                sample.buttons = 0x1000;
+                            } else if (release - 38..release).contains(&age) {
+                                (sample.right_x, sample.right_y) = wind;
+                            } else if (release..release + 8).contains(&age) {
+                                (sample.right_x, sample.right_y) = flick;
+                            }
+                        } else if along<14.0 {
                             if tick%20==0 { sample.buttons=0x1000; }
                         } else if along<pop {
                             (sample.right_x,sample.right_y)=wind;
@@ -2805,16 +2873,46 @@ impl LiveSkatingClient {
                     // the steps, and `switch` picks S.K.A.T.E.'s first location with A.
                     if let Ok(change_mode)=std::env::var("SKATE2_DIAGNOSTIC_PARTY_PLAY_CHANGE")
                         && !(change_mode=="view" && self.party_change_step>=4) {
-                        let results=self.session.career_end_options_ready();
+                        // Retry and Exit require confirmation over the results.
+                        // Only answer dialogs triggered by these scripted actions.
+                        let confirming = matches!(self.party_change_step, 8 | 9)
+                            && matches!(change_mode.as_str(), "exit" | "rematch")
+                            && self.session.career_dialog_open();
+                        let results=self.session.career_end_options_ready() && !confirming;
                         let change=self.session.career_change_game_ready();
-                        self.party_change_wait=if results||change { self.party_change_wait+1 } else { 0 };
+                        self.party_change_wait=if results||change||open||confirming { self.party_change_wait+1 } else { 0 };
                         let wait=self.party_change_wait;
+                        if confirming {
+                            match wait {
+                                45 => crate::render_window::request_diagnostic_capture(),
+                                90 => sample.buttons = 0x0002,
+                                130 => sample.buttons = 0x1000,
+                                _ => {}
+                            }
+                        }
+                        if self.party_batch() && open && wait == 240 && self.party_first_player_turns == 0 {
+                            crate::render_window::request_diagnostic_capture();
+                        }
+                        if results && wait == 60 {
+                            eprintln!("Party match {tick}: results {:?}",self.session.diagnostic_end_options());
+                            crate::render_window::request_diagnostic_capture();
+                        }
+                        if results && wait == 350 {
+                            crate::render_window::request_diagnostic_capture();
+                        }
+                        if change && wait == 45 {
+                            crate::render_window::request_diagnostic_capture();
+                        }
+                        let delay = if self.party_batch() { 390 } else { 120 };
                         let switch=change_mode=="switch";
                         let press=match (self.party_change_step,results,change) {
+                            (0,true,_) if wait>=delay && change_mode=="rematch"=>Some(0x1000),
+                            (0,true,_) if wait>=delay && change_mode=="exit"=>Some(0x2000),
+                            (0,true,_) if matches!(change_mode.as_str(), "rematch" | "exit")=>None,
                             (1,_,true) if switch && wait>=60=>Some(0x0008),
                             (2,_,true) if switch && wait>=90=>Some(0x1000),
                             _ if switch && self.party_change_step>0=>None,
-                            (0|5,true,_) if wait>=120=>Some(0x4000),
+                            (0|5,true,_) if wait>=delay=>Some(0x4000),
                             (1|3,_,true) if wait>=60=>Some(0x0008),
                             (2,_,true) if wait>=60=>Some(0x0002),
                             (4,_,true) if wait>=90=>Some(0x2000),
@@ -2825,8 +2923,22 @@ impl LiveSkatingClient {
                         if let Some(buttons)=press {
                             eprintln!("Party Play change {tick}: step {} presses {buttons:#06x}", self.party_change_step);
                             sample.buttons=buttons;
-                            self.party_change_step+=1;
+                            self.party_change_step = match change_mode.as_str() {
+                                "rematch" => 8,
+                                "exit" => 9,
+                                _ => self.party_change_step + 1,
+                            };
                             self.party_change_wait=0;
+                        }
+                        if self.party_change_step == 9 && !confirming && tick % 30 == 0
+                            && let Some(frame) = self.session.main_menu_frame()?
+                        {
+                            if frame.party_play.is_some() {
+                                sample.buttons = 0x2000;
+                            } else if frame.menu_visible {
+                                eprintln!("Party match {tick}: returned to main menu");
+                                self.party_change_step = 10;
+                            }
                         }
                     }
                     // SKATE2_DIAGNOSTIC_PARTY_PLAY_QUIT: Start at the given tick, Quit and its Yes,
@@ -2922,6 +3034,9 @@ impl LiveSkatingClient {
                     }
                     if tick%100==0 && let Some(frame)=self.session.main_menu_frame()? {
                         eprintln!("Party Play {tick}: {:?} {:?}", frame.screen, frame.party_play);
+                        if self.party_batch() && matches!(tick, 400 | 1100 | 1700) {
+                            crate::render_window::request_diagnostic_capture();
+                        }
                     }
                 } else if matches!(demo,ControlsDemo::MainMenuFreeskate) {
                     sample.buttons=match tick {
@@ -5250,6 +5365,9 @@ impl RenderWindowClient for LiveSkatingWindow {
                 if ticks == 1 {
                     catch_up_budget = pipeline_tick_budget(slot.client.step, tick_cost,
                         completion_cost, self.last_finish, presentation_cost);
+                    if slot.client.party_batch() {
+                        catch_up_budget = MAX_TICKS_PER_REDRAW;
+                    }
                     slot.client.frame_timings.catch_up_budget = catch_up_budget;
                 }
                 slot.client.advance_clock(Instant::now());
