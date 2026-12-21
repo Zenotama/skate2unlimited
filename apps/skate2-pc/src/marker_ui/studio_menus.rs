@@ -311,7 +311,7 @@ fn sheet(
         out,
     };
     if prefs.menu_game() != 0 {
-        if !paired || matches!(tag, "SLAPPY'S BLOG"|"HALL OF MEAT") || title=="Free Skate" {
+        if !paired || matches!(tag, "SLAPPY'S BLOG"|"HALL OF MEAT"|"PARTY PLAY") || title=="Free Skate" {
             use screens::movies;
             if movies::attempt(&mut c, |c| movies::specialized::list(c,tag,title,rows,selected,help,prompts)) {
                 return Ok(());
@@ -665,6 +665,12 @@ pub(in crate::marker_ui) fn front(
     } else {
         return Ok(());
     };
+    if frame.freeskate.is_some() && hud_theme::current().menu_game()!=0 && let Some(font)=font(assets) {
+        let mut c=Canvas{assets,font,size,out,offset:0.};
+        if screens::movies::attempt(&mut c,|c|screens::movies::specialized::free_skate(c,&rows,selected,&help,image)) {
+            return Ok(());
+        }
+    }
     sheet(
         assets,
         size,

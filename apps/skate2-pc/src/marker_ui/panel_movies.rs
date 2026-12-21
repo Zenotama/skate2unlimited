@@ -1,6 +1,8 @@
 //! Panel-specific bindings for the mounted display lists. The host owns the
 //! data and visibility. The movie owns the hierarchy, transforms and timing.
 use super::*;
+#[path="package_motion.rs"]
+pub(in crate::marker_ui) mod motion;
 #[path = "specialized_menus.rs"]
 pub(in crate::marker_ui) mod specialized;
 use skate2_core::ui::apt_timeline::{IDENTITY, concatenate};
@@ -911,10 +913,14 @@ pub(super) fn action(c: &mut Canvas<'_>, rows: &[(&str, &str, bool)]) -> Option<
 pub(in crate::marker_ui::studio::menus) fn backdrop(c: &mut Canvas<'_>, party: bool) -> Option<()> {
     let start = c.out.len();
     if party {
-        let root = stage(c.assets, "s1-party")?.anim("from_menu")?;
+        let mut root = stage(c.assets, "s1-party")?;
+        if let Some((_,t))=c.assets.package_motion.open(root.key,"from_menu"){root.time=t;}
+        let root=root.anim("from_menu")?;
         for d in [1, 6, 14, 17, 19, 22, 25, 27, 31] {
             if let Some(layer) = root.at(d) {
+                let first=c.out.len();
                 layer.art(c);
+                c.assets.package_motion.save(root.key,d,&c.out[first..]);
             }
         }
     } else {
@@ -935,14 +941,12 @@ pub(in crate::marker_ui::studio::menus) fn party_card(
     c: &mut Canvas<'_>,
     first: usize,
 ) -> Option<()> {
-    let card = stage(c.assets, "s1-party")?.anim("from_menu")?.at(27)?;
-    for v in c.out[first..].iter_mut().flat_map(|b| &mut b.vertices) {
-        let x = v[0] * 640. + (640. - 225.) * v[3];
-        let y = -v[1] * 360. + (360. - 208.) * v[3];
-        let m = card.matrix;
-        v[0] = (m.a * x + m.c * y + (m.tx - 640.) * v[3]) / 640.;
-        v[1] = -(m.b * x + m.d * y + (m.ty - 360.) * v[3]) / 360.;
-    }
+    let mut root=stage(c.assets,"s1-party")?;
+    if let Some((_,t))=c.assets.package_motion.open(root.key,"from_menu"){root.time=t;}
+    let card=root.anim("from_menu")?.at(27)?;
+    let rest=Node{time:f32::MAX,..root}.anim("from_menu")?.at(27)?;
+    motion::transform(&mut c.out[first..],c.size,card.matrix,rest.matrix,card.colour.apply(WHITE)[3]);
+    c.assets.package_motion.save(root.key,27,&c.out[first..]);
     Some(())
 }
 
@@ -953,13 +957,18 @@ pub(in crate::marker_ui::studio::menus) fn breadcrumb(
     x: f32,
     y: f32,
 ) -> Option<()> {
-    let root = stage(c.assets, "s3-menu")?.anim("animatein")?;
+    let age=c.assets.package_motion.age("category",None);
+    // The core_menu hub carries this label at depth 43. Use its held
+    // position here so the root entrance is applied exactly once.
+    let mut root=stage(c.assets,"s3-menu")?;
+    if age!=f32::MAX {root.time=f32::MAX;}
+    let root=root.anim("animatein")?;
     let mut bar = root.at(43)?;
     bar.matrix.tx = x;
     bar.matrix.ty += y - 131.;
     // Both text boxes are auto-sized in core_menu. Keep the arrow
     // between them and let the subcolumn bounce on entry.
-    bar.time = root.time;
+    bar.time = if age==f32::MAX {root.time} else {age};
     let bar = bar.anim("bounce")?;
     let mode = if mode.eq_ignore_ascii_case(title) {
         "UNLIMITED"
@@ -1019,16 +1028,21 @@ fn centered(c: &mut Canvas<'_>, s: &str, y: f32, h: f32, width: f32, ink: Color)
     c.text(s, x, y, h, width, ink);
 }
 
-fn popup_frame(c: &mut Canvas<'_>, y: f32, height: f32) -> Option<()> {
+fn popup_frame(c: &mut Canvas<'_>, y: f32, height: f32) -> Option<(&'static str,usize)> {
     let game = hud_theme::current().menu_game();
     let key = match game {
         1 => "s1-popup",
         3 => "s3-popup",
         _ => return None,
     };
-    let root = stage(c.assets, key)?.anim("intro")?;
+    let mut root = stage(c.assets,key)?;
+    if let Some((_,time))=c.assets.package_motion.open(key,"intro"){root.time=time;}
+    let root = root.anim("intro")?;
     let panel = root.at(3)?;
+    let first=c.out.len();
     root.at(1)?.art(c);
+    c.assets.package_motion.save(key,1,&c.out[first..]);
+    let first=c.out.len();
     if game == 1 {
         // mcPanel_Bottom shares 192 px of transparent overlap with the cap.
         let panel = panel.shift(0., y - panel.matrix.ty);
@@ -1043,7 +1057,7 @@ fn popup_frame(c: &mut Canvas<'_>, y: f32, height: f32) -> Option<()> {
                 .art(c);
         }
     }
-    Some(())
+    Some((key,first))
 }
 
 pub(super) fn modal(
@@ -1060,7 +1074,8 @@ pub(super) fn modal(
     let pitch = ((450. - count as f32 * 34.) / lines.len().max(1) as f32).min(23.);
     let h = (154. + pitch * lines.len() as f32 + 34. * count as f32).max(256.);
     let y = 360. - h * 0.5;
-    popup_frame(c, y, h)?;
+    let (key,first)=popup_frame(c, y, h)?;
+    c.assets.package_motion.focus("picker",selected);
     if film {
         classic::face(c, "studio-newcourierblotstroke");
     }
@@ -1123,6 +1138,7 @@ pub(super) fn modal(
         148. * buttons.len() as f32,
         buttons,
     );
+    c.assets.package_motion.save(key,3,&c.out[first..]);
     Some(())
 }
 

@@ -1072,3 +1072,60 @@ the source-selector refinement. The playlist footer retains the generic
 Change prompt alongside the page-specific action hints. These checks
 exclude remote sessions, a full career, the complete workspace suite and
 frame-synchronized console comparisons.
+
+## Package menu motion and navigation
+
+Select the complete Skate 1 or Skate 3 menu package. These bindings read
+the local movies from the mounts described above. No donor textures or
+scripts ship with the executable.
+
+* Skate 1 `mainmenu` places the live action list on `mMenuPicker` at depth
+  54. The city, fence and stairs retain depths 27, 42 and 50. The destination
+  selects the forward and return labels for Free Skate, Party Play, Extras
+  and the Sidekick. The host Options branch shares the Extras route.
+  `pause_options` carries the ink backdrop, snapshots and separate title. The
+  640 by 480 `menupicker` control supplies the squash, arrow kick and idle loop.
+  Free Skate uses `mcMenu` at depth 19 and both image holders. The world
+  controls sample the forward and reverse labels of sprite 90. Security
+  occupies an additional row. The right page holds the live preview,
+  skater and location options.
+* Skate 3 `core_menu` uses the title at 43, category movies at 50 through
+  66, and column at 74. Sprites 79 and 164 provide the paired selected
+  and unselected animations. Left and right or the bumpers switch main
+  categories. Up and down step through all actions in category order.
+  The debug category stays hidden. Pause keeps the host action order.
+  The shared `menu_part_glow` animates the selection light. The fills
+  stretch independently of the caps. The store and Mods share the DLC
+  list and description placement. Local Party Play uses the Free Skate
+  panel because the host game setup does not have a matching donor screen.
+* The UI tracks the movies drawn in each frame separately from gameplay
+  state. Closing a page releases input immediately. Its retained draw
+  batches follow the exit label at the movie's frame rate. An interrupted
+  exit is discarded when that screen reopens. Changes of package or
+  viewport clear the retained layers. A change to an option value alone
+  does not restart a page. The player samples the root placement and
+  opacity of the last rendered children during exit. It does not execute
+  embedded code or advance nested child timelines after removal.
+* Layouts still use localized host strings, live values and host routing.
+  PC-only actions, footer bindings, paired views, and menus without a
+  matching movie can use fitted presentations. The underlying host
+  camera and input gates remain in effect. The checks below do not establish
+  frame-by-frame equivalence.
+
+### Checks for this revision
+
+`mounted_specialized_layouts` now steps a deterministic clock through
+navigation, interrupted exit and expiry on both mounts and exercises all
+seven Free Skate positions. `core_menu_reaches_every_action_and_reverses`
+checks the main navigation order in both directions. The live return
+check uses `main-menu-freeskate` with `SKATE2_DIAGNOSTIC_FREESKATE_BACK=1`
+and the screen-only cutoff unset. Both packages logged a visible main
+menu with selection 0 after Back. The host creates a fresh picker on
+return from Free Skate, Online and Party Play.
+
+Release validation covered the two mounted layout runs, 30 focused
+client tests, and the isolated navigation test. The final build ran
+map teleport and the Free Skate return for each package with the
+companion mods and scratch saves. Party Play Back and music playlist
+editing were checked in both packages before the final pause contrast
+and icon adjustment. No complete career or workspace-wide run was made.

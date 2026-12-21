@@ -234,6 +234,9 @@ pub(super) fn load(
         radar_motion[0] = Movie::load(&b, r"hud\hud_minimap", true);
         motion[0] = Movie::load(&b, r"hudcomponents\trickdisplay", true);
         if let Some(pad)=Movie::buttons(&b){panels.insert("s1-pad",pad);}
+        if let Some(picker)=Movie::read_movie(&b,r"controls\menupicker",true){
+            panels.insert("s1-picker",picker);
+        }
         for (key, file) in [
             ("s1-picker", r"controls\menupicker"),
             ("s1-menu", r"screens\options\pause_options"),
@@ -309,6 +312,10 @@ pub(super) fn load(
     }
     if let Some(b) = archive(root, 3, "data/big/fedynamic.big") {
         screens(&b, images, panels, &[
+            ("s3-dimmer", r"screens\main\dimmer"),
+            ("s3-dlc", r"screens\main\dlc"),
+            ("s3-glow", r"controls\menu_part_glow"),
+            ("s3-picker", r"controls\menu_picker"),
             ("s3-panel", r"controls\panel"),
             ("s3-tabs", r"controls\tabs"),
             ("s3-info", r"controls\challenge_info"),

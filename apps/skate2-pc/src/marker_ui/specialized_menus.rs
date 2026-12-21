@@ -1,6 +1,40 @@
 //! Published APT coordinates are in 1280x720 stage units. Only bind visual
 //! layers. Host controllers still own every selection, preview and action.
 use super::*;
+#[path = "package_hubs.rs"]
+mod hubs;
+
+pub(in crate::marker_ui::studio::menus) fn pointer(
+    c: &mut Canvas<'_>,
+    x: f32,
+    y: f32,
+) -> Option<()> {
+    let root = stage(c.assets, "s1-picker")?;
+    let frame = (c.assets.package_motion.age("picker", None) * root.movie.fps) as usize;
+    let mut arrow = Node {
+        id: 22,
+        frame: frame.min(15),
+        ..root
+    }
+    .at(1)?
+    .anim("arrow1")?
+    .at(1)?;
+    arrow.frame = if frame < 60 { frame } else { 20 + frame % 40 };
+    arrow.matrix = concatenate(
+        Matrix {
+            tx: x - 2.,
+            ty: y,
+            a: 0.69,
+            d: 0.69,
+            ..IDENTITY
+        },
+        arrow.matrix,
+    );
+    arrow.entries()?;
+    let start = c.out.len();
+    arrow.art(c);
+    (c.out.len() > start).then_some(())
+}
 
 type Rect = [f32; 4];
 const INK: Color = [0.062, 0.055, 0.05, 1.];
@@ -17,51 +51,58 @@ fn game() -> usize {
 struct Entrance<'a> {
     now: Node<'a>,
     rest: Node<'a>,
+    depth: Option<i32>,
 }
 impl<'a> Entrance<'a> {
-    fn new(a: &'a Assets, key: &'static str, label: &str) -> Option<Self> {
-        let root = stage(a, key)?;
+    fn new(a: &'a Assets, key: &'static str, label: &'static str) -> Option<Self> {
+        let mut root = stage(a, key)?;
+        let (label, time) = a
+            .package_motion
+            .open(key, label)
+            .unwrap_or((label, root.time));
+        root.time = time;
         let now = root.anim(label)?;
         let rest = Node {
             time: f32::MAX,
             ..root
         }
         .anim(label)?;
-        Some(Self { now, rest })
+        Some(Self {
+            now,
+            rest,
+            depth: None,
+        })
     }
     fn at(self, d: i32) -> Option<Self> {
         Some(Self {
             now: self.now.at(d)?,
             rest: self.rest.at(d)?,
+            depth: self.depth.or(Some(d)),
         })
     }
     // Carry live text, UVs, thumbnails and nested host controls with their
     // authored parent. Undo letterboxing before applying the relative transform.
     fn carry(self, c: &mut Canvas<'_>, start: usize) {
-        let a = self.now.matrix;
-        let b = self.rest.matrix;
-        let det = b.a * b.d - b.b * b.c;
-        if det.abs() < 1e-5 {
-            return;
+        motion::transform(
+            &mut c.out[start..],
+            c.size,
+            self.now.matrix,
+            self.rest.matrix,
+            self.now.colour.apply(WHITE)[3],
+        );
+        if let Some(d) = self.depth {
+            c.assets
+                .package_motion
+                .save(self.now.key, d, &c.out[start..]);
         }
-        let opacity = self.now.colour.apply(WHITE)[3];
-        let origin = ui::vertex(IDENTITY, [0., 0.], [0.; 2], WHITE, c.size, true);
-        let sx = -origin[0] / 640.;
-        let sy = origin[1] / 360.;
-        if sx <= 0. || sy <= 0. {
-            return;
-        }
-        for v in c.out[start..]
-            .iter_mut()
-            .flat_map(|batch| &mut batch.vertices)
-        {
-            let x = v[0] / sx + 640. - b.tx;
-            let y = 360. - v[1] / sy - b.ty;
-            let u = (b.d * x - b.c * y) / det;
-            let w = (b.a * y - b.b * x) / det;
-            v[0] = (a.tx + a.a * u + a.c * w - 640.) * sx;
-            v[1] = (360. - a.ty - a.b * u - a.d * w) * sy;
-            v[9] *= opacity;
+    }
+    fn art(self, c: &mut Canvas<'_>) {
+        let start = begin(c);
+        self.now.art(c);
+        if let Some(d) = self.depth {
+            c.assets
+                .package_motion
+                .save(self.now.key, d, &c.out[start..]);
         }
     }
 }
@@ -81,7 +122,11 @@ fn location(n: Node<'_>) -> [f32; 2] {
 }
 fn layers(c: &mut Canvas<'_>, root: Node<'_>, depths: &[i32]) -> Option<()> {
     for &d in depths {
+        let first = begin(c);
         root.at(d)?.art(c);
+        if root.id == 0 {
+            c.assets.package_motion.save(root.key, d, &c.out[first..]);
+        }
     }
     Some(())
 }
@@ -146,11 +191,53 @@ fn panel3(c: &mut Canvas<'_>, [x, y, w, h]: Rect, title: &str) -> Option<()> {
     Some(())
 }
 
+// menu_part_glow is a 640-stage control. Expand only the two mFills,
+// keeping the mirrored end caps and their three edge lights unscaled in X.
+pub(in crate::marker_ui::studio::menus) fn glow(
+    c: &mut Canvas<'_>,
+    [x, y, w, h]: Rect,
+) -> Option<()> {
+    let mut root = stage(c.assets, "s3-glow")?.at(1)?;
+    let age = c.assets.package_motion.age("picker", None);
+    if age != f32::MAX {
+        root.time = age;
+    }
+    root.matrix = Matrix {
+        tx: x + w / 2.,
+        ty: y + h / 2.,
+        d: h / 52.,
+        ..IDENTITY
+    };
+    let light = root.cycle();
+    let base = light.at(11)?;
+    let size = (w - 32.).max(16.);
+    let first = c.out.len();
+    for strip in [light.at(1)?, base.at(1)?] {
+        for (d, sign) in [(1, -1.), (9, 1.)] {
+            let mut edge = strip.at(d)?;
+            edge.matrix.tx = x + w / 2. + sign * (size / 2. + if strip.id == 7 { 12. } else { 8. });
+            edge.art(c);
+        }
+        let mut fill = strip.at(4)?;
+        fill.matrix.tx = x + w / 2. - size / 2.;
+        fill.scale(size / 16., 1.).art(c);
+    }
+    for (d, sign) in [(11, -1.), (19, 1.)] {
+        let mut cap = base.at(d)?;
+        cap.matrix.tx = x + w / 2. + sign * size / 2.;
+        cap.art(c);
+    }
+    (c.out.len() > first).then_some(())
+}
+
 fn strip(c: &mut Canvas<'_>, [x, y, w, h]: Rect, film: bool, light: bool) {
     if film {
         c.rect(x, y, w, h, if light { INK } else { GOLD });
         super::super::super::packages::arrow(c, x, y + h / 2.);
     } else {
+        if glow(c, [x, y, w, h]).is_some() {
+            return;
+        }
         c.rect(x, y, w, h, [0.065, 0.43, 0.64, 1.]);
         c.rect(x, y, w, 2., BLUE);
         c.rect(x, y + h - 2., w, 2., BLUE);
@@ -190,6 +277,21 @@ fn rows(
         let top = y + pitch * i as f32;
         let active = first + i == selected;
         let film = game() == 1;
+        if !film
+            && let Some(picker) = stage(c.assets, "s3-picker")
+            && let Some(rule) = picker.path(&[1, 1, 1, 1, 1, 1, 1])
+        {
+            let rule = Node {
+                matrix: Matrix {
+                    tx: x,
+                    ty: top + pitch - 2.,
+                    a: w / 256.,
+                    ..IDENTITY
+                },
+                ..rule
+            };
+            rule.art(c);
+        }
         if active {
             strip(c, [x, top, w, pitch - 2.], film, light);
         }
@@ -245,10 +347,14 @@ fn book<'a>(c: &mut Canvas<'a>) -> Option<Entrance<'a>> {
 
 fn phone<'a>(c: &mut Canvas<'a>) -> Option<Entrance<'a>> {
     let stage = Entrance::new(c.assets, "s1-phone", "from_game")?;
-    stage.now.at(1)?.art(c);
+    stage.at(1)?.art(c);
     let case = stage.at(11)?;
     let front = case.now.anim("intro")?;
+    let start = begin(c);
     front.art(c);
+    c.assets
+        .package_motion
+        .save(stage.now.key, 11, &c.out[start..]);
     // The Sidekick lid moves independently of the case. The display
     // artwork inside it is tilted even with an identity parent transform.
     let lid = front.at(6)?;
@@ -271,7 +377,11 @@ fn phone<'a>(c: &mut Canvas<'a>) -> Option<Entrance<'a>> {
         },
         ..case.rest
     };
-    Some(Entrance { now, rest })
+    Some(Entrance {
+        now,
+        rest,
+        depth: Some(11),
+    })
 }
 
 // The exported tab symbol has no placement on the control's root track.
@@ -282,7 +392,13 @@ fn tabs(c: &mut Canvas<'_>, names: &[&str], current: usize, x: f32, y: f32, w: f
         let active = i == current;
         let x = x + i as f32 * width;
         if let Some(t) = stage(c.assets, "s3-tabs") {
-            let tab = Node { id: 92, ..t }.shift(x + 6., y);
+            c.assets.package_motion.focus("tabs", current);
+            let tab = Node {
+                id: 92,
+                time: c.assets.package_motion.age("tabs", Some(i)),
+                ..t
+            }
+            .shift(x + 6., y);
             if let Some(t) = tab
                 .anim(if active { "selected" } else { "unselected" })
                 .and_then(|t| t.at(if active { 14 } else { 1 }))
@@ -349,6 +465,8 @@ fn phone_songs(
         .min(items.len().saturating_sub(cap))
         .max(controls);
     for (i, row) in items.iter().skip(start).take(cap).enumerate() {
+        c.assets.package_motion.focus("songs", selected);
+        first.time = c.assets.package_motion.age("songs", Some(i + start));
         let active = i + start == selected;
         let cell = first.shift(0., pitch * i as f32).anim(if active {
             "highlight"
@@ -380,7 +498,7 @@ fn songs(
     editing: bool,
 ) -> Option<()> {
     let content = track.rest.at(58)?.anim("musicplayer")?;
-    let first = content.at(43)?;
+    let mut first = content.at(43)?;
     let second = content.at(57)?;
     let pitch = second.matrix.ty - first.matrix.ty;
     let [x, y] = location(first);
@@ -407,6 +525,8 @@ fn songs(
     c.text("Song", x + 25., y + dy - 16., 11., 286., BLUE);
     c.text("Artist", x + 363., y + dy - 16., 11., 283., BLUE);
     for (i, row) in items.iter().skip(start).take(cap).enumerate() {
+        c.assets.package_motion.focus("songs", selected);
+        first.time = c.assets.package_motion.age("songs", Some(i + start));
         let active = i + start == selected;
         let dy = dy + i as f32 * pitch;
         let cell = first
@@ -435,6 +555,136 @@ fn songs(
     Some(())
 }
 
+// Both panels in mcMenu are registered at the same point in the design
+// movie. Set their live offsets here, as for the external preview feed.
+// The host exposes four world options. Keep the three animated slider
+// slots in their original order and put Security below the last slot.
+pub(in crate::marker_ui::studio::menus) fn free_skate(
+    c: &mut Canvas<'_>,
+    items: &[Line],
+    selected: usize,
+    help: &str,
+    preview: Option<&str>,
+) -> Option<()> {
+    let split = items.len().checked_sub(4)?;
+    if !(2..=3).contains(&split) {
+        return None;
+    }
+    let player = &c.assets.package_motion;
+    player.focus("picker", selected);
+    if game() == 3 {
+        list(c, "UNLIMITED", "Free Skate", items, selected, help, None)?;
+        if let Some(key) = preview {
+            let stage = Entrance::new(c.assets, "s3-free", "intro")?.at(1)?;
+            let start = begin(c);
+            c.image(key, 688., 216., 512., 288.);
+            stage.carry(c, start);
+        }
+        return Some(());
+    }
+    let scene = Entrance::new(c.assets, "s1-free", "from_other")?;
+    layers(c, scene.now, &[1, 3, 5, 7, 9, 11, 13, 15, 17])?;
+    let menu = scene.at(19)?;
+    let first = begin(c);
+    let mut screen = menu.rest;
+    screen.time = player.age("picker", None);
+    let screen = screen.anim(if selected >= split {
+        "1text"
+    } else if selected == split - 1 {
+        "3location"
+    } else {
+        "2characters"
+    })?;
+    fn offset(mut node: Node<'_>, x: f32) -> Node<'_> {
+        node.matrix.tx += x;
+        node
+    }
+    let mut world = offset(screen.at(1)?, -66.);
+    let picture = offset(screen.at(41)?, 336.);
+    let slot = selected.saturating_sub(split).min(3);
+    let before = player
+        .previous("picker")
+        .unwrap_or(selected)
+        .saturating_sub(split)
+        .min(3);
+    let movement = match (slot, before > slot) {
+        (0, _) => "10",
+        (1, true) => "21",
+        (1, false) => "01",
+        (2, true) => "32",
+        (2, false) => "12",
+        (3, _) => "23",
+        _ => unreachable!(),
+    };
+    if before == slot {
+        world.time = f32::MAX;
+    }
+    let world = world.anim(movement)?;
+    classic::face(c, "studio-tradebld");
+    for (n, title) in [(world, "Free Skate"), (picture, "Skater / Location")] {
+        let image = n.at(1)?;
+        image.art(c);
+        let [x, y] = location(image);
+        c.rect(x + 14., y + 11., 366., 366., [0.02, 0.02, 0.015, 0.76]);
+        c.text(title, x + 38., y + 24., 23., 324., GOLD);
+    }
+    let [x, y] = location(picture.at(1)?);
+    if let Some(key) = preview {
+        c.image(key, x + 31., y + 61., 332., 186.75);
+    }
+    rows(
+        c,
+        &items[..split],
+        selected,
+        [x + 31., y + 253., 332., 112.],
+        3,
+        false,
+    );
+    for (i, depth) in [27, 15, 6, 6].into_iter().enumerate() {
+        let slider = world.at(depth)?;
+        let [x, y] = location(slider);
+        let y = y + if i == 3 { 76. } else { 0. };
+        let active = selected == i + split;
+        let row = &items[split + i];
+        let h = if i == 3 {
+            16.
+        } else {
+            world.at([37, 25, 13][i])?.matrix.a * 20.
+        };
+        c.text(
+            &row.text,
+            x + 21.,
+            y - h - 3.,
+            h,
+            251.,
+            if active { GOLD } else { WHITE },
+        );
+        if active {
+            let depths = if i < 2 { [7, 9] } else { [4, 6] };
+            for d in depths {
+                let mut arrow = slider.at(d)?;
+                if i == 3 {
+                    arrow.matrix.ty += 76.;
+                }
+                arrow.art(c);
+            }
+        }
+        c.rect(x + 19., y + 2., 199., 30., if active { GOLD } else { INK });
+        c.text(
+            &row.value,
+            x + 31.,
+            y + 7.,
+            17.,
+            172.,
+            if active { INK } else { WHITE },
+        );
+    }
+    c.text(help, 239., 570., 16., 752., WHITE);
+    footer(c, [220., 603., 765., 40.], &[("A", "Start"), ("B", "Back")]);
+    menu.carry(c, first);
+    Some(())
+}
+
 pub(in crate::marker_ui::studio::menus) fn list(
     c: &mut Canvas<'_>,
     tag: &str,
@@ -444,11 +694,19 @@ pub(in crate::marker_ui::studio::menus) fn list(
     help: &str,
     buttons: Option<&[(&str, &str)]>,
 ) -> Option<()> {
+    c.assets.package_motion.focus("picker", selected);
+    if matches!(
+        (tag, title),
+        ("SKATE 2", "Unlimited") | ("UNLIMITED", "Paused")
+    ) {
+        return hubs::hub(c, title, items, selected, help, buttons);
+    }
     let film = game() == 1;
     let key =
         match (film, tag, title) {
             (true, "AUDIO" | "MUSIC PLAYER" | "CONTACTS", _) => "s1-phone",
             (true, "SKATE PROFILE", _) => "s1-book",
+            (true, "UNLIMITED", "Mods" | "Downloadable Content") => "s1-phone",
             (true, "REPLAY EDITOR" | "HALL OF MEAT" | "SLAPPY'S BLOG", _) => "s1-settings",
             (true, "SETTINGS", _) => "s1-settings",
             (true, "UNLIMITED", "Extras") => "s1-extras",
@@ -463,11 +721,22 @@ pub(in crate::marker_ui::studio::menus) fn list(
                 _,
             ) => "s3-settings",
             (false, "UNLIMITED", "Extras") => "s3-extras",
-            (false, "UNLIMITED", "Free Skate") => "s3-free",
+            (false, "UNLIMITED", "Free Skate") | (false, "PARTY PLAY", _) => "s3-free",
+            (false, "UNLIMITED", "Mods" | "Downloadable Content") => "s3-dlc",
             (false, "UNLIMITED", "Skate.Reel" | "Online" | "Lobby Browser")
             | (false, "ONLINE", _) => "s3-reel",
             _ => return None,
         };
+    if tag == "SETTINGS" || tag == "PARTY PLAY" || key == "s3-dlc" {
+        // Set the initial section before the first layer is saved.
+        if c.assets.panel_motion.contains_key(key) {
+            c.assets
+                .package_motion
+                .open(key, if film { "from_other" } else { "intro" });
+            c.assets.package_motion.section(key, title);
+            c.assets.package_motion.focus("picker", selected);
+        }
+    }
     let action = if title == "Free Skate" {
         "Start"
     } else if items.get(selected).is_some_and(|r| !r.child) {
@@ -477,6 +746,31 @@ pub(in crate::marker_ui::studio::menus) fn list(
     };
     let default = [("A", action), ("B", "Back")];
     let buttons = buttons.unwrap_or(&default);
+    if key == "s3-dlc" {
+        // mMainDLC contains two external controls. Bind the list and offer
+        // description independently. Never play the console storefront.
+        let stage = Entrance::new(c.assets, key, "intro")?.at(1)?;
+        let [x, y] = location(stage.rest.at(1)?);
+        let dlc = stage.rest.at(52)?;
+        let [left, top] = location(dlc.at(20)?);
+        let [right, desc] = location(dlc.at(39)?);
+        let first = begin(c);
+        panel3(c, [x, y, 790., 526.], title)?;
+        rows(c, items, selected, [left, top, 382., 380.], 10, false);
+        c.text(
+            &items.get(selected)?.text,
+            right,
+            top + 22.,
+            20.,
+            289.,
+            BLUE,
+        );
+        let lines = super::super::wrap(help, 34);
+        body(c, &lines, [right, desc, 286., 255.], WHITE);
+        footer(c, [x + 20., y + 473., 750., 38.], buttons);
+        stage.carry(c, first);
+        return Some(());
+    }
     if key == "s1-book" {
         let page = book(c)?;
         let start = begin(c);
@@ -520,7 +814,9 @@ pub(in crate::marker_ui::studio::menus) fn list(
             .iter()
             .filter(|e| e.depth < depth && e.depth != 17)
         {
+            let first = begin(c);
             scene.now.place(e).art(c);
+            c.assets.package_motion.save(key, e.depth, &c.out[first..]);
         }
         (
             scene.at(depth)?,
@@ -654,6 +950,7 @@ pub(in super::super) fn guide(
     buttons: &[(&str, &str)],
     movie: &ui::trick_guide_movie::TrickGuideMovie,
 ) -> Option<()> {
+    c.assets.package_motion.focus("picker", selected);
     let name = items.get(selected)?.text.as_str();
     let stance = if goofy { "Goofy" } else { "Regular" };
     let (track, start, gx, gy, draw_host) = match game() {
@@ -661,8 +958,8 @@ pub(in super::super) fn guide(
             let stage = Entrance::new(c.assets, "s1-guide", "from_game")?;
             layers(c, stage.now, &[1, 3, 5, 7])?;
             let list = stage.at(23)?;
-            list.now.at(1)?.art(c);
-            list.now.at(15)?.art(c);
+            list.at(1)?.art(c);
+            list.at(15)?.art(c);
             let first = begin(c);
             let [x, y] = location(list.rest.at(25)?);
             c.rect(x - 40., y - 103., 396., 58., INK);
@@ -672,7 +969,7 @@ pub(in super::super) fn guide(
             rows(c, items, selected, [x - 27., y - 32., 366., 252.], 7, true);
             list.carry(c, first);
             let card = stage.at(67)?;
-            card.now.at(1)?.art(c);
+            card.at(1)?.art(c);
             let first = begin(c);
             let [x, y] = location(card.rest.at(65)?);
             c.rect(x - 13., y - 41., 420., 143., [0.045, 0.039, 0.03, 0.91]);
@@ -840,6 +1137,7 @@ impl<'a> Atlas<'a> {
         );
         let all = &map.previous_rows;
         let selected = map.previous_selected.unwrap_or(0);
+        c.assets.package_motion.focus("picker", selected);
         if film {
             c.text("CHALLENGE MAP", x + 16., y + 13., 11., 180., GOLD);
         }
@@ -1035,7 +1333,7 @@ pub(in super::super) fn report(
         let scene = Entrance::new(c.assets, key, "intro")?;
         let card = scene.at(3)?;
         let head = scene.at(header)?;
-        scene.now.at(1)?.art(c);
+        scene.at(1)?.art(c);
         if reward {
             layers(c, card.now, &[1, 3, 10])?;
         } else {
@@ -1045,7 +1343,7 @@ pub(in super::super) fn report(
                 if tag == "CHALLENGE" { &[1, 3] } else { &[1, 2] },
             )?;
         }
-        head.now.art(c);
+        head.art(c);
         let start = begin(c);
         let y = if reward { 163. } else { 128. };
         c.rect(411., y, 460., 76., [0.035, 0.03, 0.02, 0.93]);
@@ -1071,7 +1369,7 @@ pub(in super::super) fn report(
         body(c, lines, [x + 196., y + 74., 403., 273.], WHITE);
         footer(c, [x + 172., y + 370., 450., 53.], buttons);
         holder.carry(c, start);
-        lesson.now.at(88)?.art(c);
+        lesson.at(88)?.art(c);
         return Some(());
     }
     if !film && tag == "CAREER" {
@@ -1365,13 +1663,11 @@ impl<'a> Skater<'a> {
         if game() != 3 {
             return None;
         }
-        let mut frame = self
-            .track
-            .rest
-            .at(70)?
-            .anim("thumbs")?
-            .at(455)?
-            .at(1)?
+        let mut tile = self.track.rest.at(70)?.anim("thumbs")?.at(455)?.at(1)?;
+        if active {
+            tile.time = c.assets.package_motion.age("picker", None);
+        }
+        let mut frame = tile
             .anim(if active { "selected" } else { "unselected" })?
             .at(1)?;
         frame.matrix = Matrix {
@@ -1532,6 +1828,59 @@ fn mounted_specialized_layouts() {
         "Nollie Kickflip",
     ]
     .map(|s| Line::link(s.into()));
+    // Step the same player used by the renderer with a deterministic clock.
+    // Cover held pages, a focus change, interrupted exit, and full release.
+    let player = &a.package_motion;
+    let t = Instant::now();
+    let mut vertices = Vec::new();
+    for (ms, index) in [
+        (0, Some(0)),
+        (2500, Some(0)),
+        (2510, Some(3)),
+        (2580, Some(3)),
+        (2600, None),
+        (2640, None),
+        (2660, Some(2)),
+        (5000, Some(2)),
+        (5020, None),
+        (9000, None),
+    ] {
+        vertices.clear();
+        player.begin_at(
+            game(),
+            (1920, 1080),
+            t + std::time::Duration::from_millis(ms),
+        );
+        if let Some(index) = index {
+            let mut c = canvas(&a, (1920, 1080), &mut vertices).unwrap();
+            list(&mut c, "SKATE 2", "Unlimited", &items, index, "", None).expect("main bindings");
+            if ms == 2510 {
+                assert_eq!(player.age("picker", Some(0)), 0.);
+                assert_eq!(player.age("picker", Some(3)), 0.);
+                assert_eq!(player.age("picker", Some(2)), f32::MAX);
+            }
+            if ms == 2500 {
+                if game() == 1 {
+                    pointer(&mut c, 340., 210.).expect("menu pointer");
+                } else {
+                    glow(&mut c, [260., 150., 300., 36.]).expect("menu glow");
+                }
+            }
+        }
+        player.finish(&a, &mut vertices);
+        let drawn = vertices.iter().flat_map(|b| &b.vertices).any(|v| v[9] > 0.);
+        if ms == 9000 {
+            assert!(!drawn);
+        } else if ms != 0 && ms != 2660 {
+            assert!(drawn, "missing frame at {ms}");
+        }
+        assert!(
+            vertices
+                .iter()
+                .flat_map(|b| &b.vertices)
+                .all(|v| v.iter().all(|f| f.is_finite()))
+        );
+    }
     let mut out = Vec::new();
     let buttons = [("A", "Select"), ("B", "Back")];
     let mut check = |name: &str, draw: &dyn Fn(&mut Canvas<'_>) -> Option<()>| {
@@ -1550,6 +1899,8 @@ fn mounted_specialized_layouts() {
         );
     };
     for (tag, title) in [
+        ("UNLIMITED", "Paused"),
+        ("UNLIMITED", "Mods"),
         ("SETTINGS", "Game Settings"),
         ("UNLIMITED", "Extras"),
         ("UNLIMITED", "Free Skate"),
@@ -1586,6 +1937,11 @@ fn mounted_specialized_layouts() {
                 ],
                 &buttons,
             )
+        });
+    }
+    for selected in 0..7 {
+        check("Free Skate world controls", &|c| {
+            free_skate(c, &items[..7], selected, "", None)
         });
     }
     check("paired", &|c| {

@@ -78,6 +78,7 @@ pub(super) struct Assets {
     /// `debug`: `GetFontByAptName`'s answer to an unknown name.
     pub font_fallback: String,
     pub panel_motion: std::collections::BTreeMap<&'static str, super::classic_motion::Movie>,
+    pub package_motion: super::studio_screens::movies::motion::Player,
     pub radar_motion: [Option<super::classic_motion::Movie>;2],
     pub trick_motion: [Option<super::classic_motion::Movie>;2],
     pub prompt_bounds: BTreeMap<String,[f32;4]>,
@@ -1057,6 +1058,7 @@ impl Assets {
             fonts,
             font_fallback,
             panel_motion,
+            package_motion: Default::default(),
             radar_motion,
             trick_motion,
             prompt_bounds: studio_imports::prompt_bounds(&texture_map),

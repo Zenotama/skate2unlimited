@@ -68,7 +68,11 @@ impl Movie {
         };
         let geometry = Geometry::parse(&read("geo")?).ok()?;
         let a = Animation::parse(&read("apt")?, &read("const")?).ok()?;
-        if (a.width, a.height) != (1280, 720) || a.milliseconds_per_frame == 0 {
+        let stage_size = match path {
+            r"controls\menupicker" | r"controls\menu_part_glow" | r"controls\menu_picker" => (640, 480),
+            _ => (1280, 720),
+        };
+        if (a.width, a.height) != stage_size || a.milliseconds_per_frame == 0 {
             return None;
         }
         let mut tracks = Vec::new();

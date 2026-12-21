@@ -911,6 +911,7 @@ impl MarkerUi {
         // The dimmer (mainmisc.swf's _level8) under Options in main.swf's gScreenManager (depth 12),
         // then gLetterBox (14) and gChyron (15). The DLC screen's template entry (0x82fdb3f8) is
         // placement 0 as Options' is, not the wall's 1.
+        self.assets.package_motion.begin(renderer.dimensions());
         let mut overlay=Vec::new();
         if self.movie_open {
             // main.swf's gSubtitle precedes loaded screen layers.
@@ -931,6 +932,7 @@ impl MarkerUi {
         if settings_studio {
             studio::menus::settings(&self.assets,renderer.dimensions(),&mut overlay,&self.settings.state,self.settings.stick_raw)?;
         }
+        self.assets.package_motion.finish(&self.assets,&mut overlay);
         for clip in [(!studio).then_some(&self.settings.root),(!studio).then_some(&self.dlc.root)].into_iter().flatten() {
             flatten_projected(&self.assets,clip,IDENTITY,Colour::default(),renderer.dimensions(),&mut overlay,true,None)?;
         }
@@ -1851,6 +1853,7 @@ impl MarkerUi {
         self.editor_view = Some(view.clone());
         }
         let mut batches=Vec::new();
+        self.assets.package_motion.begin(renderer.dimensions());
         // CaC::Shutdown82659dfc uses ShowScreen(false) before the room fades.
         // Keep ticking the retained outro for cleanup, but hide its drawing.
         if view.visible {
@@ -1861,6 +1864,9 @@ impl MarkerUi {
             studio::draw(&self.assets,font,renderer.dimensions(),&mut batches,localized);
             hud_themes::edge(&mut batches[start..],renderer.dimensions(),-1.);
         }
+        }
+        self.assets.package_motion.finish(&self.assets,&mut batches);
+        if view.visible {
         if let Some(receipt) = &self.receipt.root {
             flatten_projected(&self.assets,receipt,IDENTITY,Colour::default(),
                 renderer.dimensions(),&mut batches,true,None)?;
@@ -2415,8 +2421,10 @@ impl MarkerUi {
         let studio = skate2_core::hud_theme::current().menus();
         let size = renderer.dimensions();
         let mut presented = None;
+        self.assets.package_motion.begin(size);
         if studio && self.trick_guide.open() {
             studio_screens::tricks(&self.assets, size, &mut batches, &self.trick_guide)?;
+            self.assets.package_motion.finish(&self.assets,&mut batches);
             self.studio_pages.animate(PageKey::Trick, &mut batches);
             return renderer.update_marker_ui(scene,&self.textures,batches);
         }
@@ -2451,6 +2459,7 @@ impl MarkerUi {
             if let Some((key,first,end)) = presented {
                 self.studio_pages.animate(key,&mut batches[first..end]);
             }
+            self.assets.package_motion.finish(&self.assets,&mut batches);
             return renderer.update_marker_ui(scene,&self.textures,batches);
         }
         // gDimmer: mainmisc.swf's _level8, which AptRenderingIntegration::Render2D (0x82631a98)
@@ -2984,6 +2993,7 @@ impl MarkerUi {
             flatten_projected(&self.assets, popup, IDENTITY, Colour::default(),size,&mut batches,true,None)?;
         }
         studio_screens::popup(&self.assets,size,&mut batches,&self.chat_popup)?;
+        self.assets.package_motion.finish(&self.assets,&mut batches);
         if let Some(tutorial) = &self.fmv.tutorial {
             flatten_projected(&self.assets,tutorial,fmv_tutorial_movie::PLACEMENT,Colour::default(),renderer.dimensions(),&mut batches,true,None)?;
         }

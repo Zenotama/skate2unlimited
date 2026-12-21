@@ -240,6 +240,7 @@ pub(super) fn draw(
         Menu::BackAlleyPete => "Body",
         _ => &v.title,
     };
+    c.assets.package_motion.focus("picker",v.selected);
     let package = menus::screens::movies::specialized::Skater::open(&mut c, title);
     if let Some(page)=&package {
         c.offset=page.offset;

@@ -100,6 +100,7 @@ pub(in crate::marker_ui) fn surface(c: &mut Canvas<'_>, rect: [f32; 4]) -> bool 
 }
 
 pub(in crate::marker_ui) fn select(c: &mut Canvas<'_>, [x, y, w, h]: [f32; 4]) {
+    if hud_theme::current().menu_game()==3 && screens::movies::specialized::glow(c,[x,y,w,h]).is_some(){return;}
     c.rect(x, y, w, h, accent());
     match hud_theme::current().menu_game() {
         1 => arrow(c, x, y + h / 2.),
@@ -109,12 +110,9 @@ pub(in crate::marker_ui) fn select(c: &mut Canvas<'_>, [x, y, w, h]: [f32; 4]) {
 }
 
 pub(in crate::marker_ui) fn arrow(c: &mut Canvas<'_>, x: f32, y: f32) {
-    // menupicker arrow1 uses a reversed 64x64 quad. The idle loop
-    // traverses -3..0 twice over 20 frames after the initial kick.
+    if screens::movies::specialized::pointer(c,x,y).is_some(){return;}
     if c.assets.textures.contains_key("s1-picker-11") {
-        thread_local! {static START:std::time::Instant=std::time::Instant::now();}
-        let frame = START.with(|s| (s.elapsed().as_secs_f32() / 0.016) % 20.);
-        let edge = x - 2. - (10. - (frame - 10.).abs()) * 0.3;
+        let edge = x - 2.;
         c.paint(
             [edge - 44., y - 22., edge, y + 22.],
             [1., 1., 0., 0.],
@@ -214,6 +212,7 @@ pub(super) fn list(
     prompts: Option<&[(&str, &str)]>,
 ) {
     let one = hud_theme::current().menu_game() == 1;
+    c.assets.package_motion.focus("picker",selected);
     let main = tag == "SKATE 2" && title == "Unlimited";
     let party = tag == "PARTY PLAY";
     let scene = one && (main || party) && screens::movies::backdrop(c, party).is_some();
