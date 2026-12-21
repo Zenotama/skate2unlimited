@@ -59,8 +59,11 @@ impl Movie {
         })
     }
     pub fn load(b: &MountedBig, path: &str, film: bool) -> Option<Self> {
+        Self::read_movie(b, &format!(r"screens\{path}"), film)
+    }
+    pub fn read_movie(b: &MountedBig, path: &str, film: bool) -> Option<Self> {
         let read = |ext: &str| {
-            b.read_path(&format!(r"data\fe\source\screens\{path}.{ext}"))
+            b.read_path(&format!(r"data\fe\source\{path}.{ext}"))
                 .ok()
         };
         let geometry = Geometry::parse(&read("geo")?).ok()?;

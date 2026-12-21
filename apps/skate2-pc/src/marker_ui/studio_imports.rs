@@ -169,6 +169,39 @@ fn skate_font(data: &[u8]) -> Option<(BitmapFont, NativeTexture)> {
     ))
 }
 
+// Install the movie and its atlas together. Some Skate 1 screens have
+// unnamed RX2 entries. Match the exact set of GEO bitmap ids in filename
+// order, declining unknown dictionaries instead of guessing indices.
+fn screens(
+    bank: &MountedBig, images: &mut Images,
+    panels: &mut BTreeMap<&'static str,crate::marker_ui::classic_motion::Movie>,
+    files: &[(&'static str, &str)],
+) {
+    use crate::marker_ui::classic_motion::Movie;
+    for &(key, file) in files {
+        let Some(movie) = Movie::read_movie(bank, file, key.starts_with("s1-")) else { continue };
+        let ids: std::collections::BTreeSet<_> = movie.geometry.shapes.iter()
+            .flat_map(|s| &s.elements).filter(|e| e.texture_id > 0)
+            .map(|e| e.texture_id.to_string()).collect();
+        if !ids.is_empty() {
+            let Ok(bytes) = bank.read_path(&format!(r"data\fe\source\{file}.rx2")) else {continue};
+            let Ok(mut atlas) = textures(&bytes) else {continue};
+            if atlas.iter().all(|t| t.name.is_empty()) {
+                if !matches!((key, ids.len()), ("s1-map",118) | ("s1-rewards",79) | ("s1-sponsor",84))
+                    || atlas.len()!=ids.len() {continue;}
+                for (t, id) in atlas.iter_mut().zip(&ids) {t.name=id.clone();}
+            }
+            for t in &mut atlas {
+                let suffix=t.name.rsplit(['\\','/']).next().unwrap_or("").split('.').next().unwrap_or("");
+                t.name=format!("{key}-{suffix}");
+            }
+            if !atlas.iter().any(|t| ids.contains(&t.name[key.len()+1..])) {continue;}
+            images.extend(atlas.into_iter().map(|t| (t.name.clone(), t)));
+        }
+        panels.insert(key, movie);
+    }
+}
+
 pub(super) fn load(
     root: &Path,
     fonts: &mut BTreeMap<String, Font>,
@@ -181,6 +214,23 @@ pub(super) fn load(
     use crate::studio_donors::archive;
     let before = images.len();
     if let Some(b) = archive(root, 1, "data/fe/screens.big") {
+        screens(&b, images, panels, &[
+            ("s1-map", r"screens\mapping\mapscreen"),
+            ("s1-book", r"screens\mapping\logbook"),
+            ("s1-guide", r"screens\tricks\tricktutorial"),
+            ("s1-create", r"screens\cac\cacinfo"),
+            ("s1-lesson", r"screens\tutorials\skate101"),
+            ("s1-offer", r"screens\challenge\challenge_signup"),
+            ("s1-rewards", r"screens\hudcomponents\unlock"),
+            ("s1-replay", r"screens\replay\replay"),
+            ("s1-audio", r"screens\sidekick\music\musicmenu"),
+            ("s1-edit", r"screens\sidekick\music\playlistedit"),
+            ("s1-free", r"screens\main\freeskate_options"),
+            ("s1-settings", r"screens\main\main_options"),
+            ("s1-extras", r"screens\extras\extrasmenu"),
+            ("s1-phone", r"screens\sidekick\sidekick"),
+            ("s1-sponsor", r"screens\shop\sponsorshipbrowser"),
+        ]);
         radar_motion[0] = Movie::load(&b, r"hud\hud_minimap", true);
         motion[0] = Movie::load(&b, r"hudcomponents\trickdisplay", true);
         if let Some(pad)=Movie::buttons(&b){panels.insert("s1-pad",pad);}
@@ -258,6 +308,25 @@ pub(super) fn load(
         }
     }
     if let Some(b) = archive(root, 3, "data/big/fedynamic.big") {
+        screens(&b, images, panels, &[
+            ("s3-panel", r"controls\panel"),
+            ("s3-tabs", r"controls\tabs"),
+            ("s3-info", r"controls\challenge_info"),
+            ("s3-map", r"screens\map\challengemap"),
+            ("s3-guide", r"screens\tricks\trickguide"),
+            ("s3-create", r"screens\cas\createskater"),
+            ("s3-lesson", r"screens\tutorials\skate101"),
+            ("s3-offer", r"screens\challenge\challenge_signup"),
+            ("s3-rewards", r"screens\unlock\unlockoverlay"),
+            ("s3-replay", r"screens\replay2\replay_editor2"),
+            ("s3-audio", r"screens\musicplayer\musicplayertest"),
+            ("s3-free", r"screens\main\freeskate_options"),
+            ("s3-settings", r"screens\options\options"),
+            ("s3-extras", r"screens\main\extras"),
+            ("s3-reel", r"screens\browser\browser"),
+            ("s3-profile", r"screens\profile\offline_skateprofile"),
+            ("s3-photo", r"screens\challenge\photoselect"),
+        ]);
         radar_motion[1] = Movie::load(&b, r"hud2\hudminimap", false);
         motion[1] = Movie::load(&b, r"hud2\trickdisplay2", false);
         for (key, file) in [
@@ -322,6 +391,65 @@ pub(super) fn prompt_bounds(images:&Images)->BTreeMap<String,[f32;4]> {
         }
         (r>l && b>top).then(||(t.name.clone(),[l as f32,top as f32,r as f32,b as f32]))
     }).collect()
+}
+
+#[test]
+#[ignore = "requires SKATE1_GAME_ROOT and SKATE3_DATA"]
+fn mounted_specialized_menu_movies() {
+    let mut images = Default::default();
+    let mut panels = Default::default();
+    load(std::path::Path::new("."), &mut Default::default(),
+        &mut images, &mut [None, None], &mut panels);
+    let expected = [
+        "s1-map",
+        "s1-book",
+        "s1-guide",
+        "s1-create",
+        "s1-lesson",
+        "s1-offer",
+        "s1-rewards",
+        "s1-replay",
+        "s1-audio",
+        "s1-edit",
+        "s1-free",
+        "s1-settings",
+        "s1-extras",
+        "s1-phone",
+        "s1-sponsor",
+        "s3-panel",
+        "s3-tabs",
+        "s3-info",
+        "s3-map",
+        "s3-guide",
+        "s3-create",
+        "s3-lesson",
+        "s3-offer",
+        "s3-rewards",
+        "s3-replay",
+        "s3-audio",
+        "s3-free",
+        "s3-settings",
+        "s3-extras",
+        "s3-reel",
+        "s3-profile",
+        "s3-photo",
+    ];
+    let missing: Vec<_> = expected.iter().filter(|&&key| !panels.contains_key(key)).collect();
+    assert!(missing.is_empty(), "missing movies {missing:?}");
+    for (key, label, depth) in [
+        ("s1-map", "from_other", 32), ("s3-map", "intro", 17),
+        ("s1-guide", "from_game", 23), ("s3-guide", "intro", 1),
+        ("s1-create", "intro", 13), ("s3-create", "intro", 1),
+        ("s1-phone", "from_game", 11), ("s3-audio", "intro", 1),
+        ("s1-offer", "intro", 3), ("s3-offer", "intro", 1),
+        ("s1-replay", "intro", 134), ("s3-replay", "intro", 3),
+    ] {
+        let frames = panels[key].tracks[0].span(label).unwrap();
+        assert!(frames.iter().all(|f| f.iter().any(|e| e.depth == depth)), "{key}");
+    }
+    for tile in ["s1-map-272", "s1-guide-91", "s3-panel-79", "s3-map-16", "s3-replay-9"] {
+        assert!(images.contains_key(tile), "{tile}");
+    }
 }
 
 #[test]
