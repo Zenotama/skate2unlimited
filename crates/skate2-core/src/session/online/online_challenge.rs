@@ -83,6 +83,18 @@ const OWN_THE_SPOT: i32 = 9;
 /// S.K.A.T.E.'s, then Spot Battle's.
 const TURN_BAIL_LIMIT: f32 = 5.0;
 const SPOT_BATTLE_BAIL_LIMIT: f32 = 4.0;
+
+/// Local turn-based challenges wait for WipeoutOver before the next
+/// player can take control. The free-skate manual recovery preference
+/// must not keep that event pending indefinitely.
+fn party_bail_limit(game: Option<crate::ui::party_play::Game>) -> Option<f32> {
+    use crate::ui::party_play::Game;
+    match game? {
+        Game::SpotBattle => Some(SPOT_BATTLE_BAIL_LIMIT),
+        Game::Skate | Game::Hom => Some(TURN_BAIL_LIMIT),
+    }
+}
+
 /// PC port (user request): a player waiting through another's turn whose skater shows farther
 /// than this from the spot the challenge put them on (x and z) is not drawn on this console, so
 /// skating around through others' turns shows nothing to anyone; their own console still shows
@@ -1361,9 +1373,12 @@ impl<T, C> SelectedLiveSession<T, C> {
     /// PC port (user request): in an online round of S.K.A.T.E. or Spot Battle a wipeout lasts at
     /// most [`TURN_BAIL_LIMIT`] or [`SPOT_BATTLE_BAIL_LIMIT`] before its respawn, in either physics,
     /// so Hall of Meat moves that keep the body going cannot hold the next player's turn;
-    /// elsewhere the original's timing holds.
+    /// Party Play uses these same caps until the local game ends.
     pub(in super::super) fn sync_turn_bail_limit(&mut self) -> Result<(), SelectedLiveError> {
-        let limit = self.online.round.as_ref().and_then(|round| round.bail_limit);
+        let limit = self.online.round.as_ref().map_or_else(
+            || party_bail_limit(self.party_play.game.as_ref().map(|party| party.game)),
+            |round| round.bail_limit,
+        );
         if limit == self.online.turn_bail_limit {
             return Ok(());
         }
@@ -2733,6 +2748,16 @@ impl<T, C> SelectedLiveSession<T, C> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn party_turns_have_a_recovery_limit_only_during_play() {
+        use crate::ui::party_play::Game;
+        assert_eq!(super::party_bail_limit(None), None);
+        for game in Game::ALL {
+            let limit = super::party_bail_limit(Some(game)).unwrap();
+            assert!(limit.is_finite() && limit > 0.);
+        }
+    }
+
     use super::{CATCH_UP_LEAD, CATCH_UP_TICKS, REFILL_LEAD, SMOOTH_LEAD, pace, ticks_for_lead};
 
     #[test]
