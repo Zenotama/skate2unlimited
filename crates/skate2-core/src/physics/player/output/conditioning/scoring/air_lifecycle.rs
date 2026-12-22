@@ -149,6 +149,9 @@ impl AirCollector {
         out: &mut Scoring2,
     ) -> Result<(), ScoreError> {
         let landing = AirGroundData::from_ground(ground, Some(&self.takeoff_ground));
+        if crate::plus::enabled() {
+            crate::plus::trace(format_args!("air exit scored={score_in_progress} wipeout={wiped_out} current={:?} first={:?}", self.air_scorable.valid_id(), self.first_scorable.valid_id()));
+        }
         if score_in_progress {
             self.end_current_trick(db)?;
             self.air_scorable.reset();

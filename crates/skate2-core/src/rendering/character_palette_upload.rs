@@ -80,6 +80,7 @@ pub struct CharacterPalette {
     baked_board_size: Option<crate::board_size::BoardScale>,
     body_scales: crate::body_scale::Scales,
     body_scale_rig: Option<Arc<crate::body_scale::Rig>>,
+    plus_rig: Option<Arc<crate::primo::PoseRig>>,
     bail_appearance: BailAppearance,
 }
 /// Host publication ownership; distinct palettes may share the same asset scene.
@@ -185,6 +186,11 @@ impl CharacterPalette {
         lod: u8,
     ) -> Result<Self, CharacterPaletteError> {
         let mut palette = Self::new(scene, &CharacterHierarchy { bone_names: hierarchy.bone_names.clone() }, lod)?;
+        palette.plus_rig = palette.deck_bone.and_then(|deck| {
+            let wheels = hierarchy.bone_names.iter().enumerate()
+                .filter_map(|(index, name)| name.to_ascii_lowercase().contains("wheel").then_some(index));
+            crate::primo::PoseRig::new(hierarchy, &palette.skinning.hierarchy_inverse_bind_pose, deck, wheels).map(Arc::new)
+        });
         palette.body_scale_rig = Some(Arc::new(crate::body_scale::Rig::new(
             hierarchy, &palette.skinning.hierarchy_inverse_bind_pose,
         )));
@@ -285,6 +291,7 @@ impl CharacterPalette {
             baked_board_size: None,
             body_scales: crate::body_scale::Scales::default(),
             body_scale_rig: None,
+            plus_rig: None,
             bail_appearance: BailAppearance::default(),
         })
     }
@@ -360,6 +367,22 @@ impl CharacterPalette {
 
     pub(crate) fn set_body_scales(&mut self, scales: crate::body_scale::Scales) {
         self.body_scales = scales;
+    }
+
+    pub(crate) fn update_plus_pose(
+        &mut self, matrices: &[AnimationMatrix], hips: &AnimationMatrix, world: AnimationMatrix,
+        pose: Option<crate::plus::Pose>,
+    ) -> Result<(), CharacterPaletteError> {
+        let (Some(pose), Some(rig)) = (pose, self.plus_rig.as_ref()) else {
+            return self.update_skater_pose(matrices, hips);
+        };
+        let body = self.body_scale_rig.as_ref().and_then(|rig| rig.deform(self.body_scales, matrices, hips));
+        let Some((board, body)) = rig.apply_plus(matrices, body.as_deref().unwrap_or(matrices), world, pose) else {
+            return self.update_skater_pose(matrices, hips);
+        };
+        self.update_bone_transforms_with_body_pose(&board, Some(&body))?;
+        self.skater_pose = Some(Arc::from(body));
+        Ok(())
     }
 
     pub(crate) fn update_skater_pose(

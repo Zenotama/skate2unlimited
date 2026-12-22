@@ -47,6 +47,8 @@ mod body_scale;
 mod female_model;
 mod unlimited_animations;
 mod realistic;
+mod plus;
+mod primo;
 pub mod unlimited_tattoos;
 mod beta_piercings;
 #[path = "skate3/skate3.rs"]

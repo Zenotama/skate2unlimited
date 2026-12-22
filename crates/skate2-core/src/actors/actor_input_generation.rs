@@ -86,6 +86,10 @@ pub(crate) trait ActorInputPhysics {
         &mut self,
     ) -> Result<crate::skeleton_root_transforms::SkeletonRootVector, Self::Error>;
     fn is_wiping_out(&mut self) -> Result<bool, Self::Error>;
+    fn chain_revert(&mut self) -> Result<(), Self::Error> { Ok(()) }
+    fn plus_contact(&mut self) -> Result<crate::plus::Contact, Self::Error> {
+        Ok(Default::default())
+    }
 }
 
 #[derive(Debug)]
@@ -160,6 +164,9 @@ impl ActorConstruction {
             .input_generation_flags
             .ok_or(E::Actor(ActorConstructionError::GraphPrefixIncomplete))?;
         let pinned_gestures = state.pinned_gestures;
+        let run_plus = ai_null && flags & 0x0400_0000 == 0 && crate::plus::enabled();
+        let state = &mut *state;
+        if !run_plus && state.plus.is_some() { state.plus = None; }
         let intents = state
             .graphs
             .as_mut()
@@ -183,6 +190,18 @@ impl ActorConstruction {
                 .map_err(|_| E::Actor(ActorConstructionError::Poisoned))?
                 .try_fill_selected(dt, phys_out, attributes, cvars, numeric, intents, juice)
                 .map_err(E::Fill)?;
+            if run_plus && let Some(pads) = listener.lock()
+                .map_err(|_| E::Actor(ActorConstructionError::Poisoned))?
+                .derived().map(|d| [d.previous, d.current])
+            {
+                let contact = physics.plus_contact().map_err(E::Physics)?;
+                let plus = state.plus.get_or_insert_with(Default::default);
+                if plus.chain_revert(phys_out.physics_state as i32, dt, intents) {
+                    physics.chain_revert().map_err(E::Physics)?;
+                }
+                plus.update(dt, phys_out.physics_state as i32, pads, contact, intents)
+                    .map_err(E::Insert)?;
+            }
             if pinned {
                 // Retail online play: a skater the challenge pins (a countdown, waiting for
                 // another player's turn) still gestures, and does nothing else.

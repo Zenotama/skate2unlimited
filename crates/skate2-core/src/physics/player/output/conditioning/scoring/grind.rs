@@ -64,6 +64,16 @@ impl GrindCollector {
             f.switched,
             f.fakie,
         )?;
+        // The holder copies settings on announcement. Keep the Vault label of
+        // the physical grind so the HUD can translate it before adding One Foot.
+        if let Some(base_id) = self.one_foot_base {
+            let mut base = super::scorable::TrickSettings::new();
+            db.lookup_id(base_id, &mut base)?;
+            if let Some(label) = base.trick_name_hal {
+                crate::plus::trace(format_args!("one foot grind {base_id} {label}"));
+                self.scorable.trick_scoring_settings.trick_name_hal = Some(label);
+            }
+        }
         self.base
             .score_holder
             .as_ref()
@@ -80,13 +90,24 @@ impl GrindCollector {
         out: &Scoring2,
     ) -> Result<(), ScoreError> {
         let mut id = f.filtered_scorable_id;
+        use crate::plus::Trick;
+        id = match (self.base.animation_trick.plus, id) {
+            (Some(Trick::DarkBS), 9 | 260..=262) => Trick::DarkBS.id(),
+            (Some(Trick::DarkBS), 25 | 257..=259) => Trick::DarkFS.id(),
+            (Some(Trick::OneGrind), _) if info(id).is_some_and(|t| t.trick_type == 5) => Trick::OneGrind.id(),
+            _ => id,
+        };
         let anim_id = self.base.filtered_scorable_id;
         // Raw82df98d4..98e0: decompiler incorrectly drops this assignment.
         if id != anim_id && info(anim_id).is_some() && db.is_grind_grab(anim_id)? {
             id = anim_id;
         }
-        if id != self.scorable.valid_id().unwrap_or(-1) {
+        // Like a grind grab, lifting or replacing the foot changes the
+        // scorable without restarting the grind's distance tracker.
+        let one_foot = (id == Trick::OneGrind.id()).then_some(f.filtered_scorable_id);
+        if id != self.scorable.valid_id().unwrap_or(-1) || self.one_foot_base != one_foot {
             self.end_current(db)?;
+            self.one_foot_base = one_foot;
             self.start_current(db, f, id)?;
         }
         // cmpdi, not a comparison of either 32-bit half.

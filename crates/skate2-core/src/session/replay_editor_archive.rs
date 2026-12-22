@@ -217,7 +217,7 @@ fn get_frame(r:&mut Reader<'_>,c:&mut Loaded,version:u8)->Result<ReplayFrame> {
         };
         let legacy_pose: [f32; 4]=if has_legacy_pose {Store::get(r)?} else {[0.0; 4]};
         if legacy_pose.iter().any(|v|!v.is_finite()) {return Err("invalid replay lower-body pose".into());}
-        skaters.push(SkaterFrame {rig,palette,header,dirt,pose,twist_ratios,materials});
+        skaters.push(SkaterFrame {plus:None,rig,palette,header,dirt,pose,twist_ratios,materials});
     }
     let local_skater=usize::get(r)?;let players_recipe:Vec<bool>=Store::get(r)?;
     if local_skater>=skaters.len()||players_recipe.len()!=skaters.len() {return Err("replay player roster".into());}

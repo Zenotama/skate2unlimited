@@ -172,6 +172,7 @@ pub(crate) struct SelectedPresentationRuntime {
     /// What the per-frame restore reads that the submissions do not change.
     restore_rig: Option<Arc<crate::presentation_restore::skater::SkaterRig>>,
     /// This tick's `Data` header and `ReadSkater` pose, before the root move.
+    plus: Option<crate::plus::Pose>,
     submitted: Option<([u8; crate::presentation_restore::skater::HEADER_BYTES], Vec<skate2_formats::andale::AndaleSqt>)>,
 }
 impl SelectedPresentationRuntime {
@@ -224,6 +225,7 @@ impl SelectedPresentationRuntime {
             rest_pose: None,
             skeleton,
             restore_rig: None,
+            plus: None,
             submitted: None,
             palette,
             snow_shoe_bounds,
@@ -514,6 +516,7 @@ impl SelectedPresentationRuntime {
         if !source.submit_in_actor_list().map_err(|error| E::Produce(PresentationFrameError::Source(error)))? {
             return Ok(());
         }
+        self.plus = source.actor.prefix().ok().and_then(|p| p.plus.as_ref()?.pose());
         let animation = &presentation.animation;
         let frame = self
             .producer
@@ -611,7 +614,7 @@ impl SelectedPresentationRuntime {
             .map_err(|_| E::HipsTransform(ActorFaceError::Lock))?[0]
             .ok_or(E::Missing("saved Hips transform"))?;
         let local_to_world = super::super::move_root::multiply(root, hips);
-        self.palette.update_skater_pose(&matrices, &hips).map_err(E::Palette)?;
+        self.palette.update_plus_pose(&matrices, &hips, local_to_world, self.plus).map_err(E::Palette)?;
         if let Some(materials)=self.materials.as_ref() {
             let mut materials = materials.lock().map_err(|_| E::Material(MATERIAL_LOCK))?;
             if materials.cloth_disabled()==Some(false) && !self.cloth_by_presentation {
@@ -721,6 +724,7 @@ impl SelectedPresentationRuntime {
             palette: Arc::clone(&self.palette_template),
             header: *header,
             dirt: self.palette.bail_appearance().dirt_byte(),
+            plus: self.plus,
             pose: pose.clone(),
             twist_ratios,
             materials: self.materials.clone(),

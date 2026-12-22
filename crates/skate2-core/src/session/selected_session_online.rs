@@ -1895,6 +1895,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             .filter(|remote| !self.online_remote_hidden(remote.user_id))
             .filter_map(RemoteSkater::shown)
             .map(|shown| crate::presentation_restore::skater::SkaterFrame {
+                plus: shown.frame.plus,
                 rig: Arc::clone(&shown.frame.rig),
                 palette: Arc::clone(&shown.frame.palette),
                 header: shown.frame.header,

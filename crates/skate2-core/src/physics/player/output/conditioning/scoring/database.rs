@@ -72,6 +72,7 @@ impl TrickDatabase {
         id: i32,
         settings: &mut TrickSettings,
     ) -> Result<(), ScoreError> {
+        if let Some(t) = crate::plus::Trick::from_id(id) { return self.plus(t, settings); }
         self.lookup(info(id).map_or("INVALID", |i| i.name), settings)
     }
     pub(super) fn lookup_index(
@@ -80,6 +81,9 @@ impl TrickDatabase {
         settings: &mut TrickSettings,
     ) -> Result<(), ScoreError> {
         settings.is_valid = false;
+        if let Some(t) = index.checked_sub(self.indices.len() as i32).and_then(crate::plus::Trick::from_id) {
+            return self.plus(t, settings);
+        }
         let Some((&key, &index)) = self.indices.iter().find(|(_, i)| **i as i32 == index) else {
             #[cfg(feature = "skate3-runtime")]
             if let Some(source) = usize::try_from(index).ok().filter(|_| self.use_skate3).and_then(|index| index.checked_sub(self.indices.len()))
@@ -99,6 +103,9 @@ impl TrickDatabase {
     ) -> Result<(), ScoreError> {
         settings.is_valid = false;
         let Some(&index) = self.indices.get(&key) else {
+            if let Some(&t) = crate::plus::Trick::ALL.iter().find(|t| skate2_formats::attrib::string_hash64(t.name()) == key) {
+                return self.plus(t, settings);
+            }
             return Ok(());
         };
         self.lookup_key(key, index, settings)
@@ -108,6 +115,9 @@ impl TrickDatabase {
         name: &str,
         settings: &mut TrickSettings,
     ) -> Result<(), ScoreError> {
+        if let Some(&t) = crate::plus::Trick::ALL.iter().find(|t| t.name() == name) {
+            return self.plus(t, settings);
+        }
         let key = skate2_formats::attrib::string_hash64(&name.to_ascii_lowercase());
         settings.is_valid = false;
         let Some(&index) = self.indices.get(&key) else {
@@ -120,6 +130,28 @@ impl TrickDatabase {
             return Ok(());
         };
         self.lookup_key(key, index, settings)
+    }
+    // Keep the native controls and distance curves of the carrier.
+    fn plus(&self, t: crate::plus::Trick, settings: &mut TrickSettings) -> Result<(), ScoreError> {
+        let index = (self.indices.len() + t.id() as usize) as u32;
+        self.lookup(t.template(), settings)?;
+        if !settings.is_valid {return Err(ScoreError::Invalid("Plus scoring template"));}
+        settings.base_score = t.points();
+        #[cfg(feature = "skate3-runtime")]
+        if t.imported() && crate::skate3::is_linked() {
+            let mut source = TrickSettings::new();
+            if super::skate3_catalog::lookup(t.retail(), index, &mut source).unwrap_or(false) {
+                settings.base_score = source.base_score;
+            }
+        }
+        settings.trick_index = index;
+        settings.scorable_id = t.id();
+        settings.trick_type = t.kind();
+        settings.fakie_variant_id = -1;
+        settings.min_trick_time = 0.;
+        settings.trick_attrib_key = skate2_formats::attrib::string_hash64(t.name());
+        settings.trick_name_hal = Some(t.label().into());
+        Ok(())
     }
     fn lookup_key(
         &self,

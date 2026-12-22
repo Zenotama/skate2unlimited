@@ -54,6 +54,11 @@ impl CollectorBase {
         self.animation_trick = animation.clone();
         if animation.bits & 0x0300_0000 != 0 {
             self.raw_scorable_id = db.animation_id(&animation.name);
+            if let Some(t) = animation.plus.filter(|t| t.kind() == 2 && !t.is_freestyle_flip())
+                && super::scoring_catalog::info(self.raw_scorable_id).is_some_and(|entry| entry.trick_type == 2)
+            {
+                self.raw_scorable_id = t.id();
+            }
         }
         self.filtered_scorable_id = self.raw_scorable_id;
         if self.raw_scorable_id >= 0 {
@@ -67,6 +72,9 @@ impl CollectorBase {
         {
             self.filtered_scorable_id = -1;
             self.animation_trick.bits &= !0x0200_0000;
+        }
+        if animation.plus.is_some() {
+            crate::plus::trace(format_args!("collector {:?} filtered={}",animation.plus,self.filtered_scorable_id));
         }
         out.raw_scorable_id = self.raw_scorable_id;
         #[cfg(feature = "skate3-runtime")]
@@ -98,7 +106,7 @@ impl CollectorBase {
         scorable.init(
             db,
             &self.general,
-            name,
+            if let Some(t) = crate::plus::Trick::from_id(id) { t.name() } else { name },
             penalty * point_scalar,
             switched,
             fakie,

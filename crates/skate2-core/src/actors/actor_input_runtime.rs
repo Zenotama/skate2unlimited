@@ -114,6 +114,31 @@ impl ActorInputPhysics for PhysicalInput {
             .map_err(ActorInputPhysicsError::Output)?
             .effective_anim_z)
     }
+    fn chain_revert(&mut self) -> Result<(), Self::Error> {
+        use crate::physical_player_assembly::remaining_states::{StateKind, StatePayload};
+        let owner = self.0.as_ref().map_err(|err| ActorInputPhysicsError::Owner(Arc::clone(err)))?.owner();
+        let mut states = owner.remaining_states().lock().map_err(|_| ActorInputPhysicsError::Lock)?;
+        if let Some(StatePayload::RevertGround(turn)) = states.states.get_mut(&StateKind::RevertGround)
+            .filter(|s| s.published).and_then(|s| s.value.as_mut())
+        {
+            turn.plus_continue = true;
+        }
+        Ok(())
+    }
+    fn plus_contact(&mut self) -> Result<crate::plus::Contact, Self::Error> {
+        let out = self.0.as_ref().map_err(|err| ActorInputPhysicsError::Owner(Arc::clone(err)))?
+            .owner().phys_out().lock().map_err(|_| ActorInputPhysicsError::Lock)?;
+        let air = out.try_air_output().map_err(ActorInputPhysicsError::Output)?;
+        let anim = out.try_animation_output().map_err(ActorInputPhysicsError::Output)?;
+        let filtered = out.try_filtered_output().map_err(ActorInputPhysicsError::Output)?;
+        Ok(crate::plus::Contact {
+            grind: filtered.is_grinding.then_some(filtered.grind_scorable_id),
+            manual: out.try_state_output().map_err(ActorInputPhysicsError::Output)?.is_manual,
+            targeting: air.is_targeting_grind || anim.should_anim_perceive_grinding,
+            mirror: anim.is_mirrored,
+            landing: air.is_traj_valid.then_some(air.traj_collision_time),
+        })
+    }
     fn is_wiping_out(&mut self) -> Result<bool, Self::Error> {
         let output = self
             .0

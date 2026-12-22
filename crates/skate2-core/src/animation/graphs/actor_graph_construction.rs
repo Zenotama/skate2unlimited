@@ -284,6 +284,7 @@ impl ActorSkaterGraphState {
         destination: &mut crate::actor_construction::anim_out_phys_in::AnimOutPhysInOwner,
     ) {
         destination.trick = crate::physical_player_phys_out::trick::AnimOutTrickData {
+            plus: None,
             name: self.trick_name,
             gesture: self.trick_gesture,
             bits: self.trick_bits,

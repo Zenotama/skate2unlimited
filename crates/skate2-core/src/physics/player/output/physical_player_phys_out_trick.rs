@@ -5,6 +5,7 @@ use crate::play_animation::{EMPTY_FAST_STRING_36, FastString36};
 /// assigns an empty string; it is distinct from Andale's `nullString` identity.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct AnimOutTrickData {
+    pub(crate) plus: Option<crate::plus::Trick>,
     pub(crate) name: FastString36,
     pub(crate) gesture: FastString36,
     pub(crate) bits: u32,
@@ -14,6 +15,7 @@ pub(crate) struct AnimOutTrickData {
 impl AnimOutTrickData {
     pub(crate) fn reset_values() -> Self {
         Self {
+            plus: None,
             name: EMPTY_FAST_STRING_36,
             gesture: EMPTY_FAST_STRING_36,
             bits: 0,

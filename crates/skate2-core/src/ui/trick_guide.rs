@@ -10,6 +10,10 @@ const CATEGORIES: [u64; 7] = [
     0x967345ffa6169017, 0x9e6279c16d46f6b3, 0x0ae5c05d32117e6c,
     0x046ed0ccbda1091f, 0xffe1bdbf3b1b7b7c, 0xf5c5f450b0c8703e, 0xd6ca2a68ffe6a743,
 ];
+const PLUS: u64 = u64::MAX;
+fn plus_entry(id:u64)->Option<crate::plus::Trick>{
+    crate::plus::Trick::ALL.get(usize::try_from(id).ok()?).copied()
+}
 const SUBCATEGORIES: u64 = 0x57035d975f71d506;
 const HAS_SUBMENU: u64 = 0xa990472b974734c3;
 const SUBCATEGORY: u64 = 0x06513cc28a532524;
@@ -46,7 +50,9 @@ pub struct Controller {
 }
 impl Controller {
     pub fn new(db: Arc<AttribDb>, goofy: bool) -> Self {
-        Self { db, menus: [CATEGORIES.to_vec(), vec![], vec![]], history: [0;3],
+        let mut categories = CATEGORIES.to_vec();
+        if crate::plus::enabled() {categories.push(PLUS);}
+        Self { db, menus: [categories, vec![], vec![]], history: [0;3],
             level:0, selected:0, leaf:false, slots:vec![], animation:DEFAULT_ANIMATION.into(),
             camera:1, ready:false, exit:false, goofy, sounds:vec![] }
     }
@@ -61,15 +67,23 @@ impl Controller {
     pub fn snapshot(&self) -> Snapshot {
         let class=self.class();
         Snapshot {level:self.level,selected:self.selected,
-            labels:self.menus[self.level].iter().map(|&id| self.db.layout_text(class,id,u32::from(self.level==1)).unwrap_or("").into()).collect(),
-            description:self.db.layout_text(class,self.collection(),if self.level==1 {2}else{1}).unwrap_or("").into(),
+            labels:self.menus[self.level].iter().map(|&id| {
+                if id==PLUS {return "#Skate 2 Plus".into();}
+                if let Some(t)=plus_entry(id) {return t.label().into();}
+                self.db.layout_text(class,id,u32::from(self.level==1)).unwrap_or("").into()
+            }).collect(),
+            description:if let Some(t)=plus_entry(self.collection()) {t.help().into()}
+                else if self.collection()==PLUS {"#Extra tricks for Skate 2 Plus. Clips show the starting moves.".into()}
+                else {self.db.layout_text(class,self.collection(),if self.level==1 {2}else{1}).unwrap_or("").into()},
             // sMethod_IsGoofy82623fe8 returns false in this build, independently
             // of the actual stance used by PlayerStance_IsRegular for buttons.
             slots:self.slots.clone(),has_submenu:self.has_submenu(),goofy:false,stance_regular:!self.goofy,ready:self.ready}
     }
     fn highlight(&mut self) {
         if !(self.leaf || self.level==2) { self.slots.clear(); return; }
-        let (class,id)=(self.class(),self.collection());
+        let (class,id)=if let Some(t)=plus_entry(self.collection()){
+            (string_hash64("scoring_trick"), string_hash64(t.template()))
+        }else{(self.class(),self.collection())};
         self.slots=collection_slots(&self.db,class,id);
         let animation=if self.level==1 {self.db.layout_text(class,id,0)} else {
             self.db.attribute(class,id,ANIMATION).and_then(|a|a.text(0))
@@ -86,7 +100,11 @@ impl Controller {
     }
     fn select(&mut self) {
         self.history[self.level]=self.selected;
-        if self.level==0 {
+        if self.level==0 && self.collection()==PLUS {
+            self.menus[2]=(0..crate::plus::Trick::ALL.len() as u64).collect();
+            self.level=2;
+            self.selected=0;
+        }else if self.level==0 {
             self.menus[1]=self.db.attribute(self.class(),self.collection(),SUBCATEGORIES)
                 .map(|a|(0..a.len()).filter_map(|i|a.ref_spec(i).map(|(_,id)|id)).collect()).unwrap_or_default();
             if self.menus[1].is_empty() {return;}
@@ -111,7 +129,8 @@ impl Controller {
             if self.level==0 {self.exit=true;return;}
             self.menus[self.level].clear();self.level-=1;
             if self.menus[self.level].len()<2 {self.menus[self.level].clear();self.level-=1;}
-            self.selected=0;self.leaf=false;self.highlight();
+            self.selected=if self.level==0 && self.menus[0].get(self.history[0])==Some(&PLUS) {self.history[0]}else{0};
+            self.leaf=false;self.highlight();
         } else if input.up || input.down {
             let count=self.menus[self.level].len();
             // APT SetState enables wrap only for lists fitting its seven rows.

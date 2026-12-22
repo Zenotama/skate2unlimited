@@ -287,6 +287,7 @@ pub(crate) struct ActorConstructorPrefix {
     breadcrumbs_owner: Option<Arc<Mutex<breadcrumbs::ActorBreadCrumbManager>>>,
     // Only source-initialized upper seven bits of Actor+258 are represented.
     input_generation_flags: Option<u32>,
+    pub(crate) plus: Option<Box<crate::plus::State>>,
     /// Online, a pinned skater still gestures: the input fill runs and its gesture intents stay.
     pinned_gestures: bool,
 }
@@ -459,6 +460,7 @@ impl ActorConstruction {
                 external_player_reset: None,
                 physics_auxiliary: None,
                 input_generation_flags: None,
+                plus: Default::default(),
                 pinned_gestures: false,
             })),
         })

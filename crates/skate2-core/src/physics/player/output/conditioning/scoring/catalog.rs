@@ -2162,9 +2162,21 @@ pub(super) const SCORABLES: [ScorableInfo; 269] = [
         name: "bs_lip_nose",
     },
 ];
+pub(super) fn plus_entries() -> &'static [ScorableInfo] {
+    static TABLE: std::sync::OnceLock<Vec<ScorableInfo>> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| crate::plus::Trick::ALL.iter().map(|&t| ScorableInfo {
+        id: t.id(), consumed: -1, base: -1,
+        category: match t.kind() { 5 => 1, 8 => 0, _ => 3 },
+        trick_type: t.kind(), name: t.name(),
+    }).collect())
+}
+
 pub(super) fn info(id: i32) -> Option<&'static ScorableInfo> {
     let id = usize::try_from(id).ok()?;
     if let Some(entry) = SCORABLES.get(id) { return Some(entry); }
+    if let Some(offset) = id.checked_sub(crate::plus::FIRST) {
+        return plus_entries().get(offset);
+    }
     #[cfg(feature = "skate3-runtime")]
     { super::skate3_catalog::info(id) }
     #[cfg(not(feature = "skate3-runtime"))]

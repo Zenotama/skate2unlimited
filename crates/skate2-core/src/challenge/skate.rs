@@ -350,6 +350,11 @@ fn trick_by_index(db: &AttribDb, index: i32) -> Option<u64> {
 /// `TrickScoringSettings::GetTrickNameHal` (`0x82601c80`): the trick's `mTrickNameHal`.
 #[must_use]
 pub fn trick_name_hal(db: &AttribDb, index: i32) -> Option<String> {
+    if index >= crate::plus::FIRST as i32
+        && let Some(t) = crate::plus::Trick::from_id(index - db.leaf_collections(TRICK_CLASS).len() as i32)
+    {
+        return Some(t.label().to_owned());
+    }
     let key = trick_by_index(db, index)?;
     db.layout_text(TRICK_CLASS, key, 0).map(str::to_owned)
 }

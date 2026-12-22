@@ -136,7 +136,13 @@ impl AirCollector {
         let next = info(self.base.filtered_scorable_id).filter(|i| i.trick_type != 5);
         if next.map(|i| i.id) != self.air_scorable.valid_id() {
             if let Some(item) = next {
-                if info(item.consumed).is_some() {
+                // A mid-flip reversal upgrades the already announced flip once.
+                // Never bank both the initial flip and the underflip.
+                let reversal = crate::plus::Trick::from_id(item.id)
+                    .is_some_and(|t| t.imported() && t.kind() == 2)
+                    && self.air_scorable.valid_id().and_then(info).is_some_and(|i| i.trick_type == 2)
+                    && !self.air_scorable.is_ending_announced && !self.air_scorable.was_a_tap_trick;
+                if reversal || info(item.consumed).is_some() {
                     self.convert_to_trick(db, f, item.id)?;
                 } else {
                     let unannounced_grab = !self.air_scorable.is_beginning_announced

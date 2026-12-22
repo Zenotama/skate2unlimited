@@ -10,6 +10,7 @@ pub(super) struct GrindCollector {
     pub(super) scorable: Scorable,
     pub(super) tracker: TimedArcLength,
     pub(super) info: GrindInfo,
+    pub(super) one_foot_base: Option<i32>,
 }
 impl GrindCollector {
     ///82df9490. The three GUID stores use sign-extended li r10,-1, proven
@@ -22,6 +23,7 @@ impl GrindCollector {
             scorable,
             tracker,
             info: GrindInfo::new(),
+            one_foot_base: None,
         };
         result.reset();
         result
@@ -31,6 +33,7 @@ impl GrindCollector {
         self.tracker.reset();
         self.scorable.reset();
         self.info.reset();
+        self.one_foot_base = None;
     }
 }
 

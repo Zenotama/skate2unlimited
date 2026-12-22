@@ -72,7 +72,7 @@ fn diagnostic_physics() -> Option<(PhysicsMode, Option<Difficulty>)> {
         let text = std::env::var("SKATE2_DIAGNOSTIC_PHYSICS").ok()?;
         let compact = |label: &str| label.replace(' ', "").to_ascii_lowercase();
         let (physics, difficulty) = text.split_once(':').map_or((text.as_str(), None), |(p, d)| (p, Some(d)));
-        let physics = [PhysicsMode::Skate2, PhysicsMode::Skate3].into_iter().find(|mode| compact(mode.label()) == compact(physics))?;
+        let physics = [PhysicsMode::Skate2, PhysicsMode::Skate2Plus, PhysicsMode::Skate3].into_iter().find(|mode| compact(mode.label()) == compact(physics))?;
         let difficulty = difficulty.and_then(|name| {
             [Difficulty::Easy, Difficulty::Normal, Difficulty::Hardcore, Difficulty::Motorized]
                 .into_iter()
@@ -109,7 +109,7 @@ pub fn current() -> PcGameplayModes {
     let word = MODES.load(Ordering::Relaxed);
     let byte = |shift: u32| (word >> shift) as u8;
     PcGameplayModes {
-        physics: match byte(0) { 1 => PhysicsMode::Skate3, _ => PhysicsMode::Skate2 },
+        physics: match byte(0) { 1 => PhysicsMode::Skate3, 3 => PhysicsMode::Skate2Plus, _ => PhysicsMode::Skate2 },
         difficulty: match byte(8) {
             0 => Difficulty::Easy,
             2 => Difficulty::Hardcore,
@@ -130,6 +130,7 @@ pub fn current() -> PcGameplayModes {
 pub fn physics() -> PhysicsMode {
     match current().physics {
         PhysicsMode::Skate3 if crate::skate3::is_linked() => PhysicsMode::Skate3,
+        PhysicsMode::Skate2Plus => PhysicsMode::Skate2Plus,
         _ => PhysicsMode::Skate2,
     }
 }
@@ -236,6 +237,7 @@ impl crate::ui::options::Labelled for PhysicsMode {
     fn label(self) -> &'static str {
         match self {
             Self::Skate2 => "Skate 2",
+            Self::Skate2Plus => "Skate 2 Plus",
             Self::Skate3 => "Skate 3",
         }
     }

@@ -92,6 +92,8 @@ pub enum PhysicsMode {
     #[default]
     Skate2 = 0,
     Skate3 = 1,
+    // Value 2 belongs to retired Realistic profiles.
+    Skate2Plus = 3,
 }
 /// PC port addition: Skate 3's difficulty, its `physics_skater` tuning collections.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -842,7 +844,7 @@ impl SkaterProfile {
                 let mut r = Reader { bytes: &leaf[16..], pos: 0 };
                 let physics = match r.tuple()? {
                     // Retired Unlimited mode 2 uses the original Skate 2 simulation.
-                    [0] | [2] => PhysicsMode::Skate2, [1] => PhysicsMode::Skate3,
+                    [0] | [2] => PhysicsMode::Skate2, [1] => PhysicsMode::Skate3, [3] => PhysicsMode::Skate2Plus,
                     _ => return Err(ProfileError("invalid PC physics mode")),
                 };
                 let difficulty = match r.tuple()? {

@@ -122,6 +122,7 @@ impl PhysicalAssemblyWorld {
             .map_err(error)?;
         self.try_disable_board_animation(board).map_err(error)?;
         with_state(owner, board, skeleton, |s| {
+            s.plus_continue = false;
             s.time_in_state = Some(0.0);
             s.has_started = Some(false);
             s.is_reverting = Some(true);
@@ -403,6 +404,16 @@ where
         angle = (-direction).mul_add(std::f32::consts::TAU, angle);
     }
     let attributes = need(s.attribs.as_ref(), "revert attributes")?;
+    // Plus only. Retarget the original torque curve before its braking
+    // segment. Stay in state 102 so there is no second entry delay, no
+    // stance snap and no reset of angular velocity at the halfway mark.
+    if s.plus_continue && angle.abs() <= std::f32::consts::FRAC_PI_3 {
+        s.plus_continue = false;
+        s.direction_scalar = Some(-direction_scalar);
+        s.time_in_state = Some(0.);
+        angle -= direction * std::f32::consts::PI;
+        crate::plus::trace(format_args!("revert continued, remaining {angle} rad"));
+    }
     let desired = graph::<8>(attributes, 0x10, 0x30, angle.abs())? * direction;
     let threshold =
         graph::<4>(attributes, 0x60, 0x70, normal.xyz[1])? * f32::from_bits(0x3c8e_fa35);
@@ -410,6 +421,7 @@ where
         s.is_reverting = Some(false);
     }
     let speed = numeric.dot_vector(omega, normal).map_err(error)?;
+    crate::plus::trace(format_args!("revert angle {angle} speed {speed} target {desired}"));
     let mut torque = (desired - speed) * scalar(attributes, 0x0e5b_939f_d4ec_dbaa)?;
     if speed * desired > 0.0 && speed.abs() > desired.abs() {
         torque = 0.0;

@@ -205,6 +205,29 @@ impl GeneratedMotionController<ActorIdentity> {
                 graph::Mask::Sustain => sustain::expression(expression, condition),
             }
         })?;
+        // The board-adjust nose/tail branches end with Out. Reuse the
+        // matching OneFootAir Cyc -> Footplant transition with its own hook,
+        // only when 82ca7700 accepts the physical foot landing prediction.
+        let plant = match self.current_state {
+            1296 | 1297 => Some((1115, 1196)),
+            1299 | 1300 => Some((1111, 1191)),
+            1302 | 1303 => Some((1141, 1226)),
+            1305 | 1306 => Some((1137, 1221)),
+            _ => None,
+        };
+        if let Some((target, into)) = plant
+            && selected.state != 4
+            && actor.prefix().is_ok_and(|prefix| prefix.plus.as_ref().is_some_and(|p| p.plant))
+            && self.condition(actor, context, super::ids::condition::SHOULD_PREPARE_ONE_FOOT_AIR_FOR_FOOTPLANT, target)?
+            && let Some(index) = super::data::TRANSITIONS.iter().position(|t| t.target == target && t.hooks.count != 0)
+        {
+            if let Some(plus) = actor.prefix().map_err(MotionUpdateError::Actor)?.plus.as_mut() {
+                use crate::plus::PlantGrab;
+                plus.plant_grab = Some(if self.current_state < 1302 { PlantGrab::Tail } else { PlantGrab::Nose });
+            }
+            crate::plus::trace(format_args!("plant {} -> {into}", self.current_state));
+            selected = graph::Selected {state: into, transition: index as u16};
+        }
         // Request the retail standing animation once. Let the graph retain
         // control of every transition out of normal riding, including bails.
         use super::ids::state;

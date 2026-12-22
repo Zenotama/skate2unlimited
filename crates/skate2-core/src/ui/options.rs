@@ -336,6 +336,7 @@ const FRONT_END: &[Row] = &[
     Row::DisplaySettings,
     Row::OnlineSettings,
     Row::UnlimitedSettings,
+    Row::PhysicsSettings,
 ];
 const IN_GAME: &[Row] = &[
     Row::MusicPlayer,
@@ -345,6 +346,7 @@ const IN_GAME: &[Row] = &[
     Row::DisplaySettings,
     Row::OnlineSettings,
     Row::UnlimitedSettings,
+    Row::PhysicsSettings,
 ];
 const FRONT_END_LINKED: &[Row] = &[
     Row::AudioSettings,
@@ -624,7 +626,7 @@ impl Snapshot {
             Page::LeftStick | Page::RightStick => STICK,
             Page::PollingDelay => POLLING_DELAY,
             Page::Physics => match self.modes.physics {
-                PhysicsMode::Skate2 => PHYSICS_SKATE2,
+                PhysicsMode::Skate2 | PhysicsMode::Skate2Plus => PHYSICS_SKATE2,
                 PhysicsMode::Skate3 => PHYSICS_SKATE3,
             },
             Page::Weather if self.clock.dynamic() => REMASTERED_LIGHTING,
@@ -1346,8 +1348,8 @@ impl Controller {
         match row {
             Row::PhysicsMode => {
                 let order: &[PhysicsMode] = if self.state.skate3_linked {
-                    &[PhysicsMode::Skate2, PhysicsMode::Skate3]
-                } else { &[PhysicsMode::Skate2] };
+                    &[PhysicsMode::Skate2, PhysicsMode::Skate2Plus, PhysicsMode::Skate3]
+                } else { &[PhysicsMode::Skate2, PhysicsMode::Skate2Plus] };
                 let index = order.iter().position(|&p| p==modes.physics).unwrap_or(0);
                 modes.physics = order[step(index,order.len())];
             }

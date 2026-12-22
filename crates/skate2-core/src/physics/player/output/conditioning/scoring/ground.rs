@@ -261,6 +261,18 @@ impl GroundCollector {
         let grab = self.update_grabs(db, frame)?;
         self.total_trick_score = Some(grab + self.total_trick_score.unwrap());
         let manual = self.update_manual(db, frame, out)?;
+        if let Some(t) = self.base.animation_trick.plus.filter(|t| t.is_freestyle_flip())
+            && frame.enabled[2]
+        {
+            let mut flip = super::super::scoring::Scorable::new_noncleared();
+            self.base.start_scorable(db, t.name(), t.id(), 1., &mut flip, frame.tick, 0., frame.switched, frame.fakie)?;
+            let mut holder = self.base.score_holder.as_ref().ok_or(ScoreError::Missing("ground holder"))?
+                .lock().map_err(|_| ScoreError::Poisoned)?;
+            holder.attempt_beginning(&mut flip)?;
+            holder.announce_ending(db, &mut flip)?;
+            holder.end_trick(t.id(), flip.score);
+            self.total_trick_score = Some(flip.score + self.total_trick_score.unwrap());
+        }
         self.total_trick_score = Some(manual + self.total_trick_score.unwrap());
         self.num_frames_on_ground = self.num_frames_on_ground.wrapping_add(1);
         Ok(())
@@ -456,7 +468,8 @@ impl GroundCollector {
         #[cfg(not(feature = "skate3-runtime"))]
         let any_speed = false;
         // Raw lis/ori/insrdi82dfa260..278, not the truncated decompiler key.
-        let fast = any_speed
+        let balance = self.base.animation_trick.plus.filter(|t| t.kind() == 8);
+        let fast = any_speed || balance.is_some()
             || f.allow_slow_manuals
             || f.deck_speed > scalar(&self.base.general, 0xacf9_1a8e_5866_0550)?;
         let eligible = active && announced && (f.allow_slow_manuals_after_begin || fast);
@@ -500,8 +513,15 @@ impl GroundCollector {
                 holder.trick_score += score;
             }
         }
-        if self.manual_tracker.just_entered_state {
-            let id = (((!bits >> 27) & 1) | 2) as i32;
+        let id = balance.map_or((((!bits >> 27) & 1) | 2) as i32, crate::plus::Trick::id);
+        let changed = active && self.manual_scorable.valid_id().is_some_and(|old| {
+            old != id && (balance.is_some() || crate::plus::Trick::from_id(old).is_some())
+        });
+        if changed {
+            self.end_manual(db, out)?;
+            self.manual_scorable.reset();
+        }
+        if self.manual_tracker.just_entered_state || changed {
             self.start_ground_scorable(db, f, id, GroundScorable::Manual)?;
             out.raw_started_manual = id;
         } else if self.manual_tracker.just_exited_state {

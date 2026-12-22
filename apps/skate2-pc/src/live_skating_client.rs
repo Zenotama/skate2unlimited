@@ -619,7 +619,7 @@ struct LiveSkatingClient {
     push_demo: bool,
     push_start_position: Option<[f32; 3]>,
     trace_selected_states: bool,
-    ollie_points: Option<[[f32; 2]; 2]>,
+    ollie_points: Option<Vec<[f32; 2]>>,
     /// The Free Skate location check (`SKATE2_DIAGNOSTIC_FREESKATE_LOCATION`): whether its
     /// location was entered.
     freeskate_location_entered: bool,
@@ -1450,10 +1450,10 @@ impl LiveSkatingClient {
             self.ready = true;
             if self.ollie_demo {
                 let points = self.session.controlled_right_pattern_points(&self.ollie_pattern);
-                self.ollie_points =
-                    Some(points.try_into().map_err(
-                        |_| "selected original right-stick pattern must contain two points",
-                    )?);
+                if points.len() < 2 {
+                    return Err("selected original right-stick pattern has no flick".into());
+                }
+                self.ollie_points = Some(points);
                 eprintln!(
                     "live trick demo: replaying original {} right-stick pattern", self.ollie_pattern
                 );
@@ -1648,16 +1648,18 @@ impl LiveSkatingClient {
                 timer_period(hz)
             };
         }
-        if let Some([antic, flick]) = self.ollie_points {
+        if let Some(points) = self.ollie_points.as_deref() {
             // Opt-in scoring diagnostic repeats ONLY original raw stick
             // samples; physics, trick recognition and scoring stay live.
             let demo_tick = self.ollie_period.map_or(self.completed_frames,
                 |period| self.completed_frames % period);
             let flick_start = 7 + self.ollie_hold;
             let mut sample = if (6..6 + self.ollie_hold).contains(&demo_tick) {
-                demo_right_point(antic)
-            } else if (flick_start..flick_start + 2).contains(&demo_tick) {
-                demo_right_point(flick)
+                demo_right_point(points[0])
+            } else if demo_tick >= flick_start && demo_tick < flick_start + points.len() as u64 {
+                // Trace each intermediate scoop point and hold the last for two ticks.
+                let index = (demo_tick - flick_start) as usize + 1;
+                demo_right_point(points[index.min(points.len() - 1)])
             } else {
                 neutral_demo_sample()
             };
@@ -1687,6 +1689,24 @@ impl LiveSkatingClient {
             {
                 sample.right_x = i16::MIN;
                 sample.right_y = 0;
+            }
+            // Optional follow-up inputs for the real motion graph. Each range is
+            // relative to the flick: start,end,buttons,LT,RT,RX,RY (decimal).
+            if let Ok(script) = std::env::var("SKATE2_DIAGNOSTIC_OLLIE_PAD") {
+                let frame = demo_tick as i64 - flick_start as i64;
+                for part in script.split(';') {
+                    let Ok(values) = part.split(',').map(str::parse::<i64>).collect::<Result<Vec<_>, _>>() else { continue };
+                    let [start, end, buttons, lt, rt, x, y, ..] = values[..] else { continue };
+                    if (start..end).contains(&frame) {
+                        sample.buttons |= buttons as u16;
+                        if let Some(lx) = values.get(7) { sample.left_x = *lx as i16; }
+                        if let Some(ly) = values.get(8) { sample.left_y = *ly as i16; }
+                        sample.left_trigger = lt as u8;
+                        sample.right_trigger = rt as u8;
+                        if let Ok(x) = i16::try_from(x) { sample.right_x = x; }
+                        if let Ok(y) = i16::try_from(y) { sample.right_y = y; }
+                    }
+                }
             }
             self.pad.demo_sample = Some(sample);
         } else if let Some(demo) = self.controls_demo {

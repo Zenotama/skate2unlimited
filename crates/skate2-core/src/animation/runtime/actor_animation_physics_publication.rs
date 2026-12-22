@@ -384,6 +384,9 @@ impl ActorConstruction {
             .ok_or(E::Missing("constructed Motion graph"))?;
         let mut output = output.lock().map_err(|_| E::Poisoned)?;
         publish_motion(motion, &mut output)?;
+        if let Some(plus) = &prefix.plus {
+            plus.publish(&mut output.trick);
+        }
         // This is an outer Actor entry, never an animation callback. No ACS,
         // startup service or graph callback runs while these locks are held.
         // Release the prefix before borrowing animation again, matching body

@@ -33,6 +33,7 @@ impl SlideGround {
 }
 /// PDB 96 bytes; preserves independently unwritten native fields.
 pub(crate) struct RevertGround {
+    pub(crate) plus_continue: bool,
     pub(crate) base: StateConstructorBindings,
     pub(crate) attribs: Option<AttributeRuntimeInstance>,
     pub(crate) pumping: Option<Option<StateOwnerLink>>,
@@ -46,6 +47,7 @@ pub(crate) struct RevertGround {
 impl RevertGround {
     pub(super) fn before_constructor(base: StateConstructorBindings) -> Self {
         Self {
+            plus_continue: false,
             base,
             attribs: None,
             pumping: None,

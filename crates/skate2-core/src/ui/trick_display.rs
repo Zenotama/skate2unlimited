@@ -134,7 +134,15 @@ impl TrickDisplay {
         commands: &mut Vec<MovieCommand>) -> Result<(), E> {
         let mut cab = false;
         let (mut name, accepts_spin) = if let Some(trick) = &self.current {
-            (localize(trick.label.as_deref().unwrap_or("N/A"))?, trick.accepts_spin)
+            let label = trick.label.as_deref().unwrap_or("N/A");
+            let mut text = localize(label)?;
+            let one_foot = crate::plus::Trick::OneGrind;
+            if trick.attrib_key == skate2_formats::attrib::string_hash64(one_foot.name())
+                && label != one_foot.label()
+            {
+                text.insert_str(0, "One Foot ");
+            }
+            (text, trick.accepts_spin)
         } else {
             let key = if self.spins == 0 { "ID_TRICK_AIR" }
                 else if self.switched == (self.spins < 0) { "ID_TRICK_AIR_BS_SPIN" }

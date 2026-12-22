@@ -49,6 +49,7 @@ pub(crate) struct SkaterRig {
 /// frame's pose, before the root move and expressions.
 #[derive(Clone)]
 pub(crate) struct SkaterFrame {
+    pub(crate) plus: Option<crate::plus::Pose>,
     pub(crate) rig: Arc<SkaterRig>,
     /// The skater's unposed palette, sharing the drawn palette's identity.
     pub(crate) palette: Arc<CharacterPalette>,
@@ -301,10 +302,11 @@ impl SkaterRestore {
             _ => next.pose.clone(),
         };
         let (matrices, hips, global) = posed(rig, pose, next.twist_ratios)?;
-        self.palette
-            .update_skater_pose(&matrices, &hips)
-            .map_err(SkaterRestoreError::Palette)?;
         let local_to_world = multiply(root, hips);
+        let plus = crate::plus::Pose::between(root_source.and_then(|p|p.plus), next.plus, if blended {native_blend_coefficient(percent)} else {1.});
+        self.palette
+            .update_plus_pose(&matrices, &hips, local_to_world, plus)
+            .map_err(SkaterRestoreError::Palette)?;
         // A bone's world position: its global translation through the skinning's local-to-world
         // (the palette's matrices are the globals over the inverse bind, uploaded through it).
         self.body_points = self.body_bones.and_then(|bones| {
@@ -338,7 +340,7 @@ impl SkaterRestore {
                     let (frame_matrices, frame_hips, _) =
                         posed(rig, next.pose.clone(), next.twist_ratios)?;
                     self.palette
-                        .update_skater_pose(&frame_matrices, &frame_hips)
+                        .update_plus_pose(&frame_matrices, &frame_hips, multiply(root, frame_hips), next.plus)
                         .map_err(SkaterRestoreError::Palette)?;
                     frame_hips
                 } else {
@@ -360,7 +362,7 @@ impl SkaterRestore {
                     .map_err(|error| SkaterRestoreError::Cloth(error.to_string()))?;
                 if blended {
                     self.palette
-                        .update_skater_pose(&matrices, &hips)
+                        .update_plus_pose(&matrices, &hips, local_to_world, plus)
                         .map_err(SkaterRestoreError::Palette)?;
                 }
             }
