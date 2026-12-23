@@ -90,3 +90,24 @@ fn expanding_the_map_preserves_navigation_and_reopens_compact() {
     menu.open();
     assert!(!menu.snapshot().expanded);
 }
+
+#[test]
+#[ignore = "requires SKATE3_DATA with the three Port Carverton districts"]
+fn city_transit_follows_mounted_districts_and_connects_both_ports() {
+    use skate2_core::{skate3, ui::region::{FIRST, routes}};
+    let root = std::path::PathBuf::from(std::env::var_os("SKATE3_DATA").unwrap());
+    let data = skate3::Skate3Data::open(&root).unwrap();
+    let previous = skate3::linked();
+    skate3::set_linked(Some(std::sync::Arc::new(data)));
+    let destinations = |n| routes(FIRST + n).map(|(_, s)| s.name).collect::<Vec<_>>();
+    let outward = destinations(0);
+    let return_trip = destinations(1);
+    let campus = destinations(4);
+    skate3::set_linked(None);
+    let local = destinations(0);
+    skate3::set_linked(previous);
+    assert_eq!(outward, ["Loading Docks", "Matrix Plaza", "San Van Dam"]);
+    assert_eq!(return_trip, ["Waterfront", "Campus Entrance", "Plaza of Solitude"]);
+    assert_eq!(campus, ["Loading Docks", "Plaza of Solitude"]);
+    assert_eq!(local, ["Matrix Plaza", "San Van Dam"]);
+}

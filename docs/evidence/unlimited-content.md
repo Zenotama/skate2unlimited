@@ -318,3 +318,106 @@ were visible in the earlier board check. Wheel faces were edge-on, so
 the wheel check covers the projection math and saved selections only.
 
 Release SHA-256 `2F04C146A1EF8ED99E2F26C490725C1AFE083847E9643324A631A3CAFD3D3D28`.
+
+## Regional map and city transit
+
+**Theme Settings → New Map** opts into the same full-screen travel
+directory under all four menu styles. Its default is Off. The setting
+does not replace the minimap or change any HUD preset. Selecting Off
+restores the package's normal Challenge Map.
+
+| Control | Directory | View Map |
+| --- | --- | --- |
+| LB / RB | Change game or select All | Change game or select All |
+| Up / Down | Move between entries | Cycle pins with the D-pad |
+| Left / Right | Jump through the list | Cycle pins with the D-pad |
+| A | Open View Map or select the highlighted entry | Select the highlighted pin |
+| X | Cycle all places, challenges and teleports | Same |
+| Y | Fit the current map and enter cursor mode | Fit the current map |
+| Left stick | Navigate the directory | Move the circular cursor |
+| LT / RT | | Zoom out / in |
+| Right stick click | | Recenter on the player |
+| B | Return to pause | Return to the directory |
+
+The map is schematic. Each city or district uses its own overhead
+projection. The distance between cities has no physical meaning.
+A shared cursor pans across the entire region in All. Amber marks
+activities, coral marks replays and mint marks travel. The D-pad
+can explicitly choose an overlapping marker. A press in open water
+has no destination. The charts build from installed streams as needed,
+one linked sheet at a time. A missing image leaves pins available.
+
+[Region](../../crates/skate2-core/src/ui/region.rs) uses the existing
+FELocation catalog, Skate 1 converted locators, and Skate 3 district
+and pack teleports. Career adds eligible activities from its active
+and completed Stuff lists with known spawn points, including the
+converted Skate 1 Own the Spot entries. The ordinary career controller
+still handles purchasing, dismissal, retry and travel. Free Skate
+only supplies teleports. The map does not turn multiplayer missions
+into solo challenges or merge collision worlds. Only installed and
+linked content is available.
+
+### Transit stops
+
+**Theme Settings → City Transit** defaults to On. Approaching a stop
+within nine metres horizontally and 3.5 metres vertically opens the list
+during ordinary local skating. Choose with the D-pad, press A to travel
+or B to dismiss until departure. The arrival guard suppresses a prompt
+at the destination. The existing Skate 1 subway uses its original regions
+and remains independent of this switch.
+
+| Line | Stops |
+| --- | --- |
+| New San Vanelona shuttle | Waterfront, Matrix Plaza, San Van Dam |
+| Ferry | Waterfront ↔ Loading Docks |
+| Port Carverton shuttle | Loading Docks, Campus Entrance, Plaza of Solitude |
+
+The stop identities are mounted Skate 2 FELocation keys and Skate 3
+spot keys. The cross-city pair is F_WF_Waterfront, 0xb8498233e89e527e
+and Industrial's Loading Docks, 0x4a2ffcbaa99e4efd. They map to separate
+streams near (786, −59, 883) and (−458, 1, −99). The routes, proximity
+radii, schematic crossing and names for the services are PC additions.
+The existing flight, terrain and scene handoff do the actual travel.
+No new vehicle, cutscene or game archive is required.
+
+### Release checks
+
+Windows release SHA-256 `E1E0D3C1A6045CB5427B08D91CBBC9716FECB0478F4DFF1BBADFB2F344CFF4E3`.
+
+The mounted career save produced 49 Skate 1 entries, 176 Skate 2
+entries and 41 Skate 3 entries, 266 in All. Counts depend on progression,
+linked games and installed packs. Skate 3 supplied teleports only.
+With all games linked, the directory exposed 16 map sheets. Texture keys
+are normalized before lookup to match the GPU registry. The tab sweep
+loaded each distinct cached sheet once before travel.
+
+To reproduce with a scratch career save, enable New Map and open the
+pause map from Skate 2. Press RB twice to reach All, A for the circular
+cursor, then D-pad down twice to cycle Junk Jiving and The Right Grind.
+B returns to the directory at the same item. RB switches to Skate 1.
+Enter View Map and select Junk Jiving to load the converted city.
+In the Skate 1 package, LB from Skate 2 followed by two X presses
+isolated the 20 activities and 29 teleports in turn. In the Skate 3
+package, RB then Down and A loaded The Carvatron in University.
+The test client supports `SKATE2_DIAGNOSTIC_ATLAS` with a comma-separated
+list of capture ticks during `main-menu-gameplay`. It opens the pause
+map via controller input before `SKATE2_DIAGNOSTIC_PRESSES` takes over.
+
+In Original, the cursor launched Rock the Gap. With New Map Off, Studio
+retained the normal Stuff menu and single-city Challenge Map. Free Skate
+runs at the two ferry terminals triggered the menu without LB. Selecting
+the ferry transferred the skater to the opposite port without immediately
+presenting a return trip. Both directions were exercised before the
+texture-key and header fix.
+
+The focused suite passed 210 core checks plus four external-data checks
+(Skate 1 stations, retail Skate 2 HUD timelines, Skate 3 camera tracks),
+14 Party Play, navigation and settings integration checks and a linked
+district route test. The flat Downloaded category test checks both
+Skate 2 categories, the district slots and the two Skate 1 groups.
+It previously counted an additional category removed with Skate It.
+
+Final release playtests repeated all four map styles, the legacy map,
+the Waterfront to Matrix Plaza shuttle and the Loading Docks to Waterfront
+ferry with silent audio and scratch saves. All seven runs exited normally.
+The installed executable matched the release digest above.

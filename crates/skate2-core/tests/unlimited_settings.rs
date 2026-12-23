@@ -306,9 +306,12 @@ fn theme_visibility_and_scale_follow_menu_style() {
             assert!(theme.rows().contains(&Row::Theme(Setting::Scale)));
             assert_eq!(prefs.label(Setting::OwnedStyle), "Skate 1");
             assert_eq!(prefs.label(Setting::KilledStyle), "Skate 3");
+            assert_eq!(prefs.label(Setting::NewMap), "On");
+            assert_eq!(prefs.label(Setting::Transit), "Off");
             for key in [
                 Setting::SongOrder, Setting::Sidekick, Setting::ClockFormat,
                 Setting::RoundFade, Setting::OwnedStyle, Setting::KilledStyle,
+                Setting::NewMap, Setting::Transit,
             ] {
                 assert_eq!(theme.rows().iter().filter(|&&row| row == Row::Theme(key)).count(), 1);
             }
@@ -338,6 +341,8 @@ fn theme_visibility_and_scale_follow_menu_style() {
     std::fs::create_dir(&root).unwrap();
     for (name, value) in [
         ("round", "static"),
+        ("atlas", "on"),
+        ("transit", "off"),
         ("owned", "skate1"),
         ("killed", "skate3"),
         ("anchor", "right"),

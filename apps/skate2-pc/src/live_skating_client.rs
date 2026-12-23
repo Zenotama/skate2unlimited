@@ -1353,7 +1353,13 @@ impl LiveSkatingClient {
             return self.frontend_demo_ticks>=end;
         }
         if matches!(self.controls_demo,Some(ControlsDemo::MainMenuRoundtrip)){return self.frontend_demo_ticks>=1500;}
-        if matches!(self.controls_demo,Some(ControlsDemo::MainMenuGameplay)){return self.completed_frames>=900;}
+        if matches!(self.controls_demo,Some(ControlsDemo::MainMenuGameplay)){
+            if std::env::var_os("SKATE2_DIAGNOSTIC_ATLAS").is_some(){
+                return self.frontend_demo_ticks>=std::env::var("SKATE2_DIAGNOSTIC_FRONTEND_END")
+                    .ok().and_then(|s|s.parse().ok()).unwrap_or(4000);
+            }
+            return self.completed_frames>=900;
+        }
         if matches!(self.controls_demo,Some(ControlsDemo::MainMenuFreeskate)){
             if let Ok(end) = std::env::var("SKATE2_DIAGNOSTIC_PARTY_PLAY") {
                 return self.frontend_demo_ticks >= end.parse().unwrap_or(1700)
@@ -3968,6 +3974,31 @@ impl LiveSkatingClient {
                     if (at + 30..at + 30 + hold).contains(&self.completed_frames) {
                         sample.buttons |= 0x0200;
                     }
+                }
+            }
+            // A scripted visit to the regional directory in an actual save.
+            // Navigate the ordinary pause picker, then let DIAGNOSTIC_PRESSES
+            // drive the same controller bindings as an interactive session.
+            if matches!(demo,ControlsDemo::MainMenuGameplay)
+                && let Ok(frames)=std::env::var("SKATE2_DIAGNOSTIC_ATLAS")
+            {
+                let tick=self.frontend_demo_ticks;
+                if tick==1060 {sample.buttons=0x0010;}
+                if (1100..1610).contains(&tick) && tick%30==0 {
+                    let pause=self.session.pause_menu_snapshot();
+                    if pause.visible && !self.session.map_menu_snapshot().visible{
+                        sample.buttons=if pause.options()[pause.selected]==skate2_core::ui::pause_menu::PauseMenuOption::Map {0x1000}else{0x0002};
+                    }
+                }
+                if frames.split(',').any(|n|n.parse().ok()==Some(tick)){
+                    let snapshot=self.session.map_menu_snapshot();
+                    if let Some(m)=snapshot.atlas{
+                        eprintln!("Atlas {tick} tab={} rows={} focus={} cursor={:?} pin={:?}",m.tab,
+                            m.rows().count(),m.focus,m.cursor,m.selected().map(|n|&m.pins[n].title));
+                    }else{
+                        eprintln!("Atlas {tick} map={} world={:?}",snapshot.visible,self.session.loaded_additional_world());
+                    }
+                    crate::render_window::request_diagnostic_capture();
                 }
             }
             // SKATE2_DIAGNOSTIC_PRESSES: front-end presses at front-end ticks, over the demo's own.
