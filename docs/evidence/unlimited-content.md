@@ -334,7 +334,7 @@ browser starts on the current game and skips unavailable games.
 | --- | --- |
 | Skate 1 | Own the Spot and Locations |
 | Skate 2 | The regular Stuff categories, including nested location types, Property, Hall of Meat and local Skate 2 DLC when available |
-| Skate 3 | Each district and installed park with available destinations |
+| Skate 3 | Own the Spot, Film, Photo, Own the Lot - Gaps, and Locations grouped by district and installed park |
 | All | Combined map with a circular cursor |
 
 The game tabs share Studio's picker, full-resolution overhead preview,
@@ -456,3 +456,90 @@ the map. In `main-menu-gameplay` capture from tick 1540, or from 2950 in
 - Free Skate started at the Library. The Skate 2 Locations list opened
   into types, then LB switched to Skate 1. Oliver Elementary showed a
   Teleport confirmation. Back and RB returned to Skate 2.
+
+### Skate 3 solo challenges on the New Map
+
+Link Skate 3 and any owned packs in the existing content settings. In
+Career, open the New Map and use LB or RB to reach Skate 3. Select a
+category, select an event and confirm. The district preview follows
+the event, including when moving between installed parks. Locations
+still leads to the travel lists. The All map also accepts event pins.
+
+| Category | Disc | Additional linked DLC | Total tested |
+| --- | ---: | ---: | ---: |
+| Own the Spot | 16 | 8 | 24 |
+| Film | 19 | 6 | 25 |
+| Photo | 22 | 8 | 30 |
+| Own the Lot - Gaps | 33 | 13 | 46 |
+
+The pack test covered San Van Party Pack, After Dark, Danny Way,
+Maloof NYC, Black Box and Skate.Create. The first four supply two spots
+each. Black Box adds four gap events. Counts reflect the mounted banks
+and available host objective functions. No game data is bundled.
+
+[The adapter](../../crates/skate2-core/src/skate3/solo.rs) reads
+`data/db/challengebanks/main.vlt`, the mounted pack banks and
+`data/db/challenge_local_data/<name>.vlt`. Global types 9, 7, 38
+and the named gap subset of 42 identify the four groups. The global
+references 0xbe84e2494e2fc3aa and 0x3677267f3aecf0c8 point to the
+Own and Kill records. The separate PointRequirement fields give
+600/1000 at Library Exit and 650/1000 at Bump Riser. Using local
+defaults here would give incorrect targets. The gap records have
+their objectives directly on the global record.
+
+Each entry requires a title, a mounted district, a locator and its
+own local bank. Solo records get separate keys to preserve the
+multiplayer records. Skate 3 TU3 uses 64-bit trigger IDs (0x82925428,
+0x82dd7818). The adapter maps quoted IDs through the same function
+as collision dispatch before the host's floating-point comparison
+(0x82e21b78). The host evaluates the imported objective Lua
+(0x82d4a9f0) and its EnteredVolume binding (0x82d4ace8) after the
+normal map start sequence (0x8274f800).
+
+GenerateHullName (0x82e0ec30) falls back to the activity name. Where
+the Vault omits an explicit hull, supply the original name so the
+loader requests e.g. `photo_univ_06` in place of a save key. The Art
+Gallery has gap trigger IDs in the district simulation tiles themselves
+(e.g. 3202084649601668036 in `csim_150_-150_high.xsf`).
+
+The offline objective VM reads begun trick keys from the scoring
+output (BeganTrickGroup, 0x82d47370), half spins from the current
+air, successful air completion and the finished sequence score.
+The Secret Tunnel and Dan Drehobl's Photo compare earlier objective
+states to Flow.eObjectiveStatus.Complete. These bindings implement
+the observed Lua calls with host data. Exact frame parity with TU3
+is unverified.
+
+This is an offline adaptation. Skate 2 supplies the spot and film
+state machines, including the host attempt and results UI. Film and
+Photo use the Own objectives. Gaps are standalone attempts. The
+full lot chains, original photo production flow, cutscenes, career
+progression and scripts requiring missing services are outside this
+adapter. Original Kill thresholds are imported for spots.
+
+The ignored `linked_solo_challenges` test takes SKATE2_GAME_ROOT,
+SKATE3_DATA and optionally a platform path list in SKATE3_SOLO_PACKS.
+It selected each event through the map, confirmed the preview and travel
+action and stepped the loading state with simulated asset callbacks.
+It launched 90 events with the disc and 125 with the linked packs,
+compiled 179 and 255 objective scripts respectively and verified
+spot completion using injected source boundary and volume IDs with
+a simulated 5,000-point sequence. This checks objective processing
+independently of the streamed geometry or an actual player's line.
+
+#### Solo release checks
+
+Release executable SHA-256
+`46CCEEA9CCA432820F47965ABE805D317A434D15DF22F18BCE3ECE663EF50016`.
+
+Six silent runs with scratch saves used the actual tab, selection,
+confirmation and travel path. Bridging the Gap, Bump Riser, The Art
+of Rail, Bank to the Future, Grind Sanity Shot and The Secret Tunnel
+all reached `challenge_running` with the expected district, title
+and objective HUD. The logs had no script errors. The first Photo
+requested the original University mission. The runs covered Studio
+and the Skate 1 and Skate 3 menu packages. The two regression
+selections passed 209 and 114 tests respectively (overlap possible).
+Six additional original-data career checks and 15 settings, navigation,
+transit and Party Play checks passed. These runs do not establish
+end-to-end human completion of every goal.

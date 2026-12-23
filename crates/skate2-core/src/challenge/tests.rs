@@ -10,6 +10,7 @@ use skate2_formats::mount::{MountSet, MountedBig, SKATE2_ARCHIVES};
 use std::sync::Arc;
 
 mod career_map;
+mod linked_solo;
 mod dynamic_hulls;
 
 fn mounts() -> MountSet {
