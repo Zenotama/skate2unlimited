@@ -48,13 +48,18 @@ impl PresentationClock {
 
 #[derive(Default)]
 pub(crate) struct Rain {offset:[f64;3],drops:Vec<Particle>,world_key:(usize,usize),epoch:Option<f64>,
-    world_generation:u64,frame:u64,keys:Vec<(f32,u32)>,parts:Vec<Vec<Streak>>}
+    world_generation:u64,frame:u64,parts:Vec<Vec<Streak>>}
 /// One drawn streak for the GPU: its head and length, its fall direction and opacity, and its
 /// physical half width. The vertex shader builds the camera-facing quad from it.
 #[derive(Clone,Copy,Default,Debug)]
 pub(crate) struct DropInstance {pub head:[f32;4],pub fall:[f32;4],pub half_width:f32}
-/// A drawn drop's distance from the camera squared and its streak.
-type Streak=(f32,DropInstance);
+/// Compute each streak's 16 cm distance band once, preserving stable order.
+const BANDS: usize = 256;
+fn distance_band(distance_squared: f32) -> usize {
+    const FAR: f32 = 41.0;
+    BANDS - 1 - ((distance_squared.sqrt() * (BANDS as f32 / FAR)) as usize).min(BANDS - 1)
+}
+type Streak=(usize,DropInstance);
 #[derive(Clone,Copy)]struct Cover {origin:[f32;3],clear:bool,until:f32,generation:u64}
 /// `variant` and `shade` are the drop's fixed random length/width and opacity draws.
 /// `fall` is the drop's path per metre of drop (its wind over its fall speed) and `fall_inverse`
@@ -116,8 +121,9 @@ impl Rain {
             self.drops.push(drop);
         }
         self.drops.truncate(count);
-        let step=Step{camera,world,low,size,now,dt,strength:strength.sqrt(),generation,frame};
         let timing=StreakTiming::start();
+        let trace=timing.last.is_some();
+        let step=Step{camera,world,low,size,now,dt,strength:strength.sqrt(),generation,frame,trace};
         let chunks=self.drops.len().div_ceil(CHUNK);
         let mut parts=std::mem::take(&mut self.parts);parts.resize_with(chunks,Vec::new);
         // Each chunk takes its share of the frame's cover queries. The drops update on this
@@ -131,7 +137,7 @@ impl Rain {
             for(offset,p)in drops.iter_mut().enumerate(){
                 if let Some(streak)=step.update(chunk*CHUNK+offset,p,&mut budget){part.push(streak);}
             }
-            COVER_QUERIES.fetch_add(share-budget,std::sync::atomic::Ordering::Relaxed);
+            if trace { COVER_QUERIES.fetch_add(share-budget,std::sync::atomic::Ordering::Relaxed); }
         };
         static POOL:std::sync::OnceLock<bool>=std::sync::OnceLock::new();
         if *POOL.get_or_init(||std::env::var_os("SKATE2_DIAGNOSTIC_RAIN_POOL").is_some()) {
@@ -143,24 +149,27 @@ impl Rain {
         // Far to near in distance bands, a counting sort linear in the drops rather than a full
         // comparison sort of every streak each frame: order within a 16 cm band is invisible for
         // thin translucent streaks.
-        const BANDS:usize=256;
-        const FAR:f32=41.0;
-        let band=|distance_squared:f32|BANDS-1-((distance_squared.sqrt()*(BANDS as f32/FAR))as usize).min(BANDS-1);
-        let mut starts=[0u32;BANDS];
-        for part in &parts {for streak in part {starts[band(streak.0)]+=1;}}
-        let mut total=0u32;
-        for start in &mut starts {let count=*start;*start=total;total+=count;}
-        let mut keys=std::mem::take(&mut self.keys);keys.clear();keys.resize(total as usize,(0.0,0));
-        for(chunk,part)in parts.iter().enumerate(){
-            for(i,streak)in part.iter().enumerate(){
-                let slot=&mut starts[band(streak.0)];
-                keys[*slot as usize]=(streak.0,(chunk*CHUNK+i)as u32);*slot+=1;
-            }
+        let mut starts = [0usize; BANDS];
+        for &(band, _) in parts.iter().flatten() {
+            starts[band] += 1;
         }
-        let timing=timing.mark(1);
-        let streaks:Vec<DropInstance>=keys.iter().map(|&(_,key)|{let key=key as usize;parts[key/CHUNK][key%CHUNK].1}).collect();
+        let mut total = 0;
+        for start in &mut starts {
+            let count = *start;
+            *start = total;
+            total += count;
+        }
+        let timing = timing.mark(1);
+        // Scatter straight into the upload buffer, avoiding a second distance
+        // calculation and a list of indices into the worker chunks.
+        let mut streaks = vec![DropInstance::default(); total];
+        for &(band, streak) in parts.iter().flatten() {
+            streaks[starts[band]] = streak;
+            starts[band] += 1;
+        }
         timing.mark(2).finish();
-        self.keys=keys;self.parts=parts;streaks
+        self.parts = parts;
+        streaks
     }
 }
 
@@ -198,7 +207,7 @@ impl StreakTiming {
 
 /// One frame's values every drop's update reads; `strength` is the square root of the
 /// intensity's share, which scales every streak's opacity.
-struct Step<'a> {camera:&'a ParticleCamera,world:&'a World,low:[f64;3],size:[f64;3],now:f64,dt:f32,strength:f32,generation:u64,frame:u64}
+struct Step<'a> {camera:&'a ParticleCamera,world:&'a World,low:[f64;3],size:[f64;3],now:f64,dt:f32,strength:f32,generation:u64,frame:u64,trace:bool}
 impl Step<'_> {
     /// Drop `index`'s fall this frame and its streak, if one shows; a cover query spends one of
     /// `budget`.
@@ -232,10 +241,12 @@ impl Step<'_> {
         let cover=if refresh && *budget>0 {
             // Shelter within 256 m above and ground within 128 m below decide a drop; the
             // BVH stops at those distances instead of crossing the whole map.
-            *budget-=1;let started=std::time::Instant::now();
+            *budget-=1;let started=self.trace.then(std::time::Instant::now);
             let sky=normalized(p.wind.map(|v|-v));
             let cover=Cover{origin:point,clear:self.world.ray_distance(point,sky,SHELTER_RANGE).is_none(),until:self.world.ray_distance(point,fall,FALL_RANGE).unwrap_or(10_000.),generation:self.generation};
-            COVER_NANOS.fetch_add(started.elapsed().as_nanos() as usize,std::sync::atomic::Ordering::Relaxed);
+            if let Some(started) = started {
+                COVER_NANOS.fetch_add(started.elapsed().as_nanos() as usize,std::sync::atomic::Ordering::Relaxed);
+            }
             along=0.;cover
         }else if let Some(previous)=cached {previous}else{return None;};
         p.cover=Some(cover);
@@ -248,7 +259,7 @@ impl Step<'_> {
         // vertex shader's (rain.wgsl vs_streak), from the camera.
         let physical_width=(0.0045+0.009*variant)*0.5;
         let alpha=(0.16+0.16*p.shade)*fade*self.strength*p.visibility;
-        Some((dot(relative,relative),DropInstance{head:[point[0],point[1],point[2],length],
+        Some((distance_band(dot(relative,relative)),DropInstance{head:[point[0],point[1],point[2],length],
             fall:[fall[0],fall[1],fall[2],alpha],half_width:physical_width}))
     }
 }

@@ -56,8 +56,8 @@ of a new bug.
   Compare the clock, line bank and end condition. Switching venues must reset
   only match state and preserve the roster.
 - Then extend [Party Play](../../crates/skate2-core/src/ui/party_play.rs).
-  Skate 1 currently contributes Spot Battle locations. First prove a flat
-  S.K.A.T.E. start and a safe Hall of Meat approach from real locators.
+  See the [venue and travel follow-up](unlimited-content.md) for Skate 1
+  S.K.A.T.E. and Hall of Meat coverage.
   A local version of 1-Up could reuse the ten linked online definitions once
   local handoffs work. Keep that mode opt-in until scoring and restarts pass.
 
@@ -75,12 +75,10 @@ of a new bug.
 
 ### 3. Protect saved skaters and replays
 
-- Run [Edit Skater](../../crates/skate2-core/src/session/edit_skater_randomize.rs)
-  against owned, locked, modded and missing items with repeatable rolls.
-  Report why an item is ineligible. Check tops sharing slot 23 for unwanted
-  cross-category changes. Test save/load after removing one required mod
-  from the test setup. Identify the missing item before changing the skater.
-  Add lockable items and Undo Last Roll once isolation is proven.
+- [Edit Skater](../../crates/skate2-core/src/session/edit_skater_frontend.rs)
+  now has a confirmed fresh start. Follow up by removing a required mod from
+  the scratch setup before loading a saved slot. Identify the missing item
+  before changing the skater.
 - Exercise [replay archives](../../crates/skate2-core/src/session/replay_editor_archive.rs)
   from earlier versions and the current writer. Record, scrub, save and reopen
   after a city switch with a broken board and custom artwork. Compare timestamps,

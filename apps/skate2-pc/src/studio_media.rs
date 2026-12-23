@@ -53,10 +53,13 @@ fn worker(slot: &Mutex<NowPlaying>) {
         .unwrap_or_else(Instant::now);
     let mut manager = None;
     let mut previous = NowPlaying::default();
+    let mut source = None;
+    let mut art_checked = Instant::now();
     loop {
         std::thread::sleep(Duration::from_millis(90));
         if !phone_music::custom() {
             manager = None;
+            source = None;
             previous = NowPlaying::default();
             *slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = previous.clone();
             std::thread::sleep(Duration::from_millis(400));
@@ -87,15 +90,33 @@ fn worker(slot: &Mutex<NowPlaying>) {
             let props = session.TryGetMediaPropertiesAsync()?.join()?;
             let artist = props.Artist()?.to_string_lossy();
             let title = props.Title()?.to_string_lossy();
-            let cover = if title == previous.title && artist == previous.artist && previous.cover.is_some() {
+            let identity = (
+                session.SourceAppUserModelId().ok(),
+                props.AlbumTitle().ok(),
+                props.TrackNumber().ok(),
+            );
+            let same = source.as_ref() == Some(&identity) && title == previous.title && artist == previous.artist;
+            let refresh = if previous.cover.is_some() { 12 } else { 2 };
+            let cover = if same && cmd == 0 && art_checked.elapsed() < Duration::from_secs(refresh) {
                 previous.cover.clone()
             } else {
-                thumbnail(&props).map(Arc::new)
+                source = Some(identity);
+                art_checked = Instant::now();
+                thumbnail(&props).map(|art| {
+                    if let Some(old) = previous.cover.as_ref().filter(|old| old.as_ref() == &art) {
+                        return old.clone();
+                    }
+                    Arc::new(art)
+                })
             };
             Ok(NowPlaying { artist, title, cover })
         };
         let mut read = read;
-        previous = read().unwrap_or_default();
+        previous = read().unwrap_or_else(|_| {
+            source = None;
+            manager = None;
+            NowPlaying::default()
+        });
         *slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = previous.clone();
     }
 }

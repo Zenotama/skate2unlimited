@@ -62,6 +62,8 @@ struct Window {
     /// Each metric's highest value this window, whichever frame had it.
     peak: [f64; METRICS],
     p95: f64,
+    p99: f64,
+    memory: Option<(u64, u64, u64)>,
 }
 pub(super) struct FrameProfile {
     gpu_samples: u64,
@@ -206,6 +208,8 @@ impl FrameProfile {
             worst: self.worst,
             peak: self.peak,
             p95,
+            p99: self.durations[(self.durations.len() * 99).div_ceil(100) - 1],
+            memory: crate::memory_meter::read(),
         });
         self.frames = 0;
         self.image = ImagePacing::default();
@@ -229,7 +233,7 @@ impl FrameProfile {
         }
         writeln!(
             file,
-            ",worst_ticks,worst_x,worst_y,worst_z,worst_map_objects,worst_map_drawn,worst_map_islands,worst_world_shadow_islands,worst_dynamic_objects,worst_vehicle_visuals,worst_vehicle_draws,worst_car_opacity,worst_car_x,worst_car_y,worst_car_z,worst_car_palette_x,worst_car_palette_y,worst_car_palette_z,worst_car_palette_rows,worst_car_axis_x,worst_car_axis_y,worst_car_axis_z,window_gpu_samples,window_gpu_dynamic_ms,window_gpu_world_ms,window_gpu_scene_ms,window_gpu_overlay_ms,worst_map_calls,image_intervals,image_max_ms,image_late,image_mean_deviation_ms,image_skips,fps_counter_min,ticks_per_frame,worker_ticks_per_frame,simulation_ticks_per_second,sim_debt_max_ms,sim_lock_wait_mean_ms,sim_ready_wait_mean_ms,tick_completion_mean_ms,tick_finish_mean_ms,post_tick_presentation_mean_ms,catch_up_budget_max"
+            ",worst_ticks,worst_x,worst_y,worst_z,worst_map_objects,worst_map_drawn,worst_map_islands,worst_world_shadow_islands,worst_dynamic_objects,worst_vehicle_visuals,worst_vehicle_draws,worst_car_opacity,worst_car_x,worst_car_y,worst_car_z,worst_car_palette_x,worst_car_palette_y,worst_car_palette_z,worst_car_palette_rows,worst_car_axis_x,worst_car_axis_y,worst_car_axis_z,window_gpu_samples,window_gpu_dynamic_ms,window_gpu_world_ms,window_gpu_scene_ms,window_gpu_overlay_ms,worst_map_calls,image_intervals,image_max_ms,image_late,image_mean_deviation_ms,image_skips,fps_counter_min,ticks_per_frame,worker_ticks_per_frame,simulation_ticks_per_second,sim_debt_max_ms,sim_lock_wait_mean_ms,sim_ready_wait_mean_ms,tick_completion_mean_ms,tick_finish_mean_ms,post_tick_presentation_mean_ms,catch_up_budget_max,p99_redraw_ms,commit_mib,rss_mib,peak_commit_mib"
         )?;
         for window in &self.windows {
             for (kind, values) in [("mean", window.mean), ("worst", window.worst.milliseconds), ("peak", window.peak)] {
@@ -284,7 +288,7 @@ impl FrameProfile {
                     }
                 }
                 let image = window.image;
-                writeln!(
+                write!(
                     file,
                     ",{},{},{:.3},{},{:.3},{},{},{:.4},{:.4},{:.3},{:.3},{:.4},{:.4},{:.4},{:.4},{:.4},{}",
                     sample.render.map.draw_calls,
@@ -305,6 +309,12 @@ impl FrameProfile {
                     image.presentation_ms / window.frames as f64,
                     image.catch_up_budget_max
                 )?;
+                write!(file, ",{:.4}", window.p99)?;
+                if let Some((commit, rss, peak)) = window.memory {
+                    writeln!(file, ",{commit},{rss},{peak}")?;
+                } else {
+                    writeln!(file, ",,,")?;
+                }
             }
         }
         file.flush()

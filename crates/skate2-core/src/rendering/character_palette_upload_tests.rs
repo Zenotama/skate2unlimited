@@ -46,6 +46,7 @@ fn publication() -> CharacterPalette {
             parts: vec![],
         },
         removed_component: None,
+        plus_rig: None,
         parts: vec![PalettePart {
             matrices: Some(vec![identity(), identity()]),
             packed: None,

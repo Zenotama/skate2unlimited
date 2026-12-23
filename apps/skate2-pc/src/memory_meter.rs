@@ -25,7 +25,7 @@ pub(crate) fn streamed(meshes: usize, textures: usize) {
 }
 
 #[cfg(windows)]
-fn read() -> Option<(u64, u64, u64)> {
+pub(crate) fn read() -> Option<(u64, u64, u64)> {
     use windows::System::Diagnostics::ProcessDiagnosticInfo;
     let report = ProcessDiagnosticInfo::GetForCurrentProcess()
         .ok()?
@@ -41,7 +41,7 @@ fn read() -> Option<(u64, u64, u64)> {
 }
 
 #[cfg(not(windows))]
-fn read() -> Option<(u64, u64, u64)> {
+pub(crate) fn read() -> Option<(u64, u64, u64)> {
     None
 }
 

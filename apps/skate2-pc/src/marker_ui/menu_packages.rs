@@ -16,7 +16,8 @@ pub(super) fn animate_list(
         _ => return None,
     };
     let movie = assets.panel_motion.get(key)?;
-    let frame = begin + (elapsed * movie.fps) as usize;
+    let playhead = elapsed.max(0.) * movie.fps;
+    let frame = begin + playhead as usize;
     if frame >= end {
         return Some(());
     }
@@ -27,7 +28,16 @@ pub(super) fn animate_list(
         .get(frame)?
         .iter()
         .find(|v| v.depth == depth)?;
-    let alpha = (item.scale >> 24) as f32 / 255.;
+    // Only interpolate adjacent instances of this layer, never a label
+    // jump or a missing frame. Integer frame times keep their authored pose.
+    let next = movie.tracks.first()?.frames.get(frame + 1)
+        .filter(|_| frame + 1 < end)
+        .and_then(|items| items.iter().find(|v| v.depth == depth && v.child == item.child))
+        .unwrap_or(item);
+    let mix = |a: f32, b: f32| a + (b - a) * playhead.fract();
+    let alpha = mix((item.scale >> 24) as f32, (next.scale >> 24) as f32) / 255.;
+    let scale_xy = [mix(item.matrix.a, next.matrix.a), mix(item.matrix.d, next.matrix.d)];
+    let offset = mix(item.matrix.ty, next.matrix.ty);
     let (mut low, mut high) = ([f32::INFINITY; 2], [f32::NEG_INFINITY; 2]);
     if depth == 9 {
         for v in batches.iter().flat_map(|b| &b.vertices) {
@@ -39,12 +49,12 @@ pub(super) fn animate_list(
     }
     for v in batches.iter_mut().flat_map(|b| &mut b.vertices) {
         if depth == 9 {
-            for (i, scale) in [item.matrix.a, item.matrix.d].into_iter().enumerate() {
+            for (i, scale) in scale_xy.into_iter().enumerate() {
                 let pivot = (low[i] + high[i]) * 0.5;
                 v[i] = pivot + (v[i] - pivot) * scale;
             }
         } else {
-            v[1] -= item.matrix.ty / 360. * v[3];
+            v[1] -= offset / 360. * v[3];
         }
         v[9] *= alpha;
     }
