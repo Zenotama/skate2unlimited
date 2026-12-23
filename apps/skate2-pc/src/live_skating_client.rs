@@ -5548,9 +5548,13 @@ impl RenderWindowClient for LiveSkatingWindow {
         // holding simulation. None bypasses the cover and keeps the HUD.
         scene.round_cover = [0.; 4];
         let mode=skate2_core::hud_theme::current().transition();
-        if !flying && !time_travel && (1..=3).contains(&mode) && !client.session.online_skate3_round() {
-            let cover=client.session.nis_bloom_to_white().max(self.view.challenge_fade_white()).clamp(0.,1.);
-            if cover > 0. { scene.round_cover = [mode as f32, 0., cover, 0.]; }
+        // The marker and invisible boundaries share the original snow channel.
+        // Only consume the marker, keeping the simulation and recorded audio intact.
+        let marker = client.session.marker_transition();
+        if marker.is_some() { scene.out_of_boundary_amount = None; }
+        if !flying && !time_travel && !self.view.party_results() {
+            let fade = client.session.nis_bloom_to_white().max(self.view.challenge_fade_white());
+            scene.round_cover = gameplay_cover(mode, fade, marker);
         }
         let pending_draw = (self.view.take_pending_draw() || flying) && !time_travel;
         if time_travel {
@@ -5647,4 +5651,24 @@ mod fixed_step_tests {
         assert_eq!(timer_period(30), Duration::from_nanos(33_333_300));
         assert_eq!(timer_period(45), Duration::from_nanos(22_222_200));
     }
+}
+
+// Final-pass modes 1..3 are shared with travel. 5 is the subdued white
+// menu preview, 6 feeds RespawnNoise and 7 is a full white marker fade.
+fn gameplay_cover(mode: usize, fade: f32, marker: Option<f32>) -> [f32; 4] {
+    let amount = marker.unwrap_or(0.).max(if mode == 0 { 0. } else { fade }).clamp(0., 1.);
+    if amount <= 0. || mode == 4 { return [0.; 4]; }
+    let pass = match mode { 0 => 7., 5 => 6., _ => mode as f32 };
+    [pass, 0., amount, 0.]
+}
+
+#[test]
+fn marker_and_challenge_share_cover_without_replacing_stock_bloom() {
+    assert_eq!(gameplay_cover(0, 1., None), [0.; 4]);
+    assert_eq!(gameplay_cover(0, 0., Some(0.4)), [7., 0., 0.4, 0.]);
+    for (mode, pass) in [(1, 1.), (2, 2.), (3, 3.), (5, 6.)] {
+        assert_eq!(gameplay_cover(mode, 0.6, Some(0.4)), [pass, 0., 0.6, 0.]);
+        assert_eq!(gameplay_cover(mode, 0., Some(0.6)), gameplay_cover(mode, 0.6, None));
+    }
+    assert_eq!(gameplay_cover(4, 1., Some(1.)), [0.; 4]);
 }

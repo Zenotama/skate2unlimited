@@ -461,6 +461,13 @@ impl FinalPass {
         float_hud: bool,
         light: Option<&wgpu::TextureView>,
     ) -> RenderResult<()> {
+        // Use the actual session-marker noise texture, scrolling samples and
+        // SDR/HDR pipelines. Keep a genuine online boundary at higher priority.
+        let (boundary, travel) = if travel[0] == 6. {
+            (boundary.or(Some(travel[2])), [0.; 4])
+        } else {
+            (boundary, travel)
+        };
         let noise = self.noise.frame(boundary, white_noise, paused)?;
         let uv_transform = if parameters.widescreen {
             [1.0, 1.0, 0.0, 0.0]

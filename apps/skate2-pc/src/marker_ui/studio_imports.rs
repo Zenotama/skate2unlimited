@@ -215,6 +215,8 @@ pub(super) fn load(
     let before = images.len();
     if let Some(b) = archive(root, 1, "data/fe/screens.big") {
         screens(&b, images, panels, &[
+            ("s1-owned", r"screens\challenge\ownthespot"),
+            ("s1-owned-label", r"languages\ownthespot\ownthespot_english"),
             ("s1-map", r"screens\mapping\mapscreen"),
             ("s1-book", r"screens\mapping\logbook"),
             ("s1-guide", r"screens\tricks\tricktutorial"),
@@ -320,6 +322,8 @@ pub(super) fn load(
     }
     if let Some(b) = archive(root, 3, "data/big/fedynamic.big") {
         screens(&b, images, panels, &[
+            ("s3-owned", r"screens\challenge\ownthespot"),
+            ("s3-killed", r"screens\challenge\killedit"),
             ("s3-dimmer", r"screens\main\dimmer"),
             ("s3-dlc", r"screens\main\dlc"),
             ("s3-glow", r"controls\menu_part_glow"),
@@ -420,6 +424,7 @@ fn mounted_specialized_menu_movies() {
     load(std::path::Path::new("."), &mut Default::default(),
         &mut images, &mut [None, None], &mut panels);
     let expected = [
+        "s1-owned", "s1-owned-label", "s3-owned", "s3-killed",
         "s1-map",
         "s1-book",
         "s1-guide",
@@ -476,7 +481,13 @@ fn mounted_specialized_menu_movies() {
         let frames = panels[key].tracks[0].span(label).unwrap();
         assert!(frames.iter().all(|f| f.iter().any(|e| e.depth == depth)), "{key}");
     }
-    for tile in ["s1-map-272", "s1-guide-91", "s3-panel-79", "s3-map-16", "s3-replay-9"] {
+    for (key, label, first) in [
+        ("s1-owned", "introTopLeft", 185), ("s1-owned-label", "holdBottomRight", 49),
+        ("s3-owned", "Start", 2), ("s3-killed", "Finish", 199),
+    ] {
+        assert_eq!(panels[key].tracks[0].start(label), Some(first), "{key}");
+    }
+    for tile in ["s1-owned-2", "s1-owned-label-3", "s3-owned-12", "s3-killed-18", "s1-map-272", "s1-guide-91", "s3-panel-79", "s3-map-16", "s3-replay-9"] {
         assert!(images.contains_key(tile), "{tile}");
     }
 }

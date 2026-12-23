@@ -8,8 +8,7 @@ impl ui::MarkerUi {
     pub(in crate::marker_ui) fn preview_cover(&self) -> [f32; 4] {
         let state = &self.settings.state;
         let prefs = hud_theme::current();
-        if prefs.menus()
-            && state.page == Page::Theme
+        if state.page == Page::Theme
             && matches!(
                 state.rows().get(state.selected),
                 Some(Row::Theme(RoundFade))
@@ -21,7 +20,7 @@ impl ui::MarkerUi {
                 let cover = (1. - (phase - 1.4).abs()).max(0.);
                 // Mode 5 is the gentle white preview, capped to avoid a flash.
                 return [
-                    if mode == 0 { 5. } else { mode as f32 },
+                    match mode { 0 => 5., 5 => 6., _ => mode as f32 },
                     0.,
                     cover * cover,
                     0.,
@@ -57,6 +56,23 @@ impl ui::MarkerUi {
         let mut meat_split = None;
         let mut scale = 1.;
         match setting {
+            OwnedStyle | KilledStyle => {
+                let killed = setting == KilledStyle;
+                let elapsed = (t % 3.1).min(2.2);
+                if !movies::celebration(a, size, &mut sample, killed, 0, elapsed) {
+                    if killed {
+                        let mut movie = ui::killedit_movie::KilledItMovie::new(a)?;
+                        movie.set_state(a, 4)?;
+                        for _ in 0..60 { movie.tick(a)?; }
+                        ui::flatten(a, &movie.root, ui::IDENTITY, ui::Colour::default(), size, &mut sample)?;
+                    } else {
+                        let mut movie = ui::ownthespot_movie::OwnTheSpotMovie::new(a)?;
+                        movie.set_state(a, 0)?;
+                        for _ in 0..48 { movie.tick(a)?; }
+                        ui::flatten(a, &movie.root, ui::IDENTITY, ui::Colour::default(), size, &mut sample)?;
+                    }
+                }
+            }
             MinimapStyle | CompassStyle | Location | RadarPosition => {
                 target = Some(if prefs.index(MinimapStyle) == 1 { 2 } else { 3 });
                 match prefs.index(MinimapStyle) {

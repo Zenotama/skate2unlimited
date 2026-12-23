@@ -14,8 +14,23 @@ mission data omits that entry. Existing Spot Battles do not need this archive.
   extensions using the approaches to those spots.
 - With the tested Skate 3 data linked, the existing Party Play list has
   32 Spot Battles, nine S.K.A.T.E. setups and 17 Hall of Meat entries.
-  The ten linked 1-Up definitions are online content. There is no new
-  local 1-Up ruleset in this release.
+  Select **1-Up** for a local match on a linked Skate 3 course. The
+  base data has ten courses. This test installation lists fifteen with
+  optional packs. Without a linked venue the selector skips 1-Up.
+
+### Offline 1-Up
+
+The imported 1up_univ_02 graph has 21 states. Its scripts determine the
+order, starting locations, timer, score comparison, penalties and winner.
+The [local wrappers](../../crates/skate2-core/src/challenge/script_fixes.rs)
+adapt four remapped handlers for Party Play only. Setup 7A545094D978F0CA
+counts local seats while running the original setup. Timed setup_run
+234F38656C4E55CF restores the active competitor after the other seats
+teleport. Countdown 550DC8002D1B26F1 prompts the next player. Results
+166A77C529D36AA3 forwards standings and letter counts to the local
+Rematch, Exit and Change Event actions. The lowest count wins. The
+original menu uses the existing Spot Battle selection artwork for the
+extra game. No network session is required.
 
 ### How the venues are built
 
@@ -54,10 +69,11 @@ No original cinematics or game archives are included.
 
 ## Subway and travel
 
-Choose a station on the map or under Free Skate in Skate 1. At the
-station hold LB, cycle destinations with left or right, then press B.
-Release LB to cancel. The route excludes the origin. Away from stations
-the ordinary Time Travel action remains available where supported.
+Enter a Skate 1 station on foot or on the board. Use the D-pad to
+choose a different station, A to travel or B to dismiss the list.
+Leaving the station resets dismissal. The LB shortcut still accepts
+left or right and LB+B to travel. Away from stations the ordinary
+Time Travel action remains available where supported.
 
 The nine train_stations records in skater.bin supply three local region
 IDs per stop. Each has a separate map pin and arrival transform. The
@@ -65,8 +81,12 @@ IDs per stop. Each has a separate map pin and arrival transform. The
 IDs. In addition to career trigger contacts the PC control accepts a
 position within 12 metres horizontally and less than four metres vertically
 of a pin or arrival. This accommodates Free Skate. The phone control and
-the proximity test are PC additions. The original automatic station
-overlay has not been ported.
+the proximity test are PC additions. Automatic entry follows Skate 1's
+TrainStationRegion scripts in the supplied vault. B90CDF2E431640CF
+handles local entry and 2F8C2648911E5C46 clears the overlay on leaving
+the last region. C9AFE1E1749926A6 sets up the station. The PC list
+uses those regions and the station names with a new presentation and
+arrival guard. It does not play the original menu movie.
 
 The mounted test checked all nine stations, 27 trigger IDs and 144
 forward/reverse choices. A live run entered Upper Suburbs from Free Skate,
@@ -78,6 +98,17 @@ The short local search checks support and clearance out to 3.2 metres.
 A paired-city floor can be farther away. The travel camera can switch
 to Dust at obstructed endpoints. This does not test the entire flight
 path for obstructions.
+
+## Additional gallery surfaces
+
+Open Board and select Grips for Wheel Artwork and Truck Artwork.
+Use the equipped hat's wear options for Hat Artwork. Each selector
+cycles through occupied gallery slots and Off. Board and Outfit store
+and clear their own choices independently. The projection uses a
+2 to 1 canvas fitted to each mesh in its rest pose. Opposite wheels
+and trucks share folded coordinates. The hat print targets the front.
+Transparency leaves the underlying material visible. Centering can
+vary on asymmetric models and third-party meshes.
 
 ## Visuals and diagnostics
 
@@ -124,6 +155,7 @@ games at its previous locations.
 
 | Additional arguments | Test |
 | --- | --- |
+| -Modes oneup -Styles studio -PlayerCount 2 | Library 1-Up, elimination, results and exit |
 | -CrossCity -Modes skate -Styles studio -PlayerCount 2 | Art Gallery, five sets and five misses, then exit |
 | -CrossCity -Modes spot -Styles studio -PlayerCount 3 | Library Exit, three rounds with a scored trick, then exit |
 | -CrossCity -Modes hom -Styles original -PlayerCount 4 | Mega Compound, three rounds and a rematch |
@@ -140,7 +172,7 @@ the game. The integration tests separately exercise individual pad ownership
 in setup, restart and venue switching. Physical controller disconnects and
 successful human follower copies remain untested.
 
-### Release results
+### Previous release results
 
 Built with build-release.bat. The combined executable SHA-256 is
 `B0F60BEBBD84587DE4EF80111894C13BBEEED81359F75D9FFBE3C0274EB78D43`. The
@@ -167,3 +199,122 @@ Spot Battle inputs.
   the Skate 1 package. All five sets and misses reached results, followed
   by player one in the rematch. The other six S.K.A.T.E. venues and Mini
   Mega have data checks only.
+
+## Extended release checks
+
+The following checks used synthetic controller input, silent audio, scratch
+profiles, the converted Skate 1 city and the installed companion set. Each
+match had to load the intended mission, reach results and return to the
+main menu. S.K.A.T.E. also required five leader successes and five failed
+copies. The first five rows used the preceding release. Skate Plaza and
+The Parkade used development builds. No script granted any trick or letter.
+
+| Skate 1 venue | Mode | Turns | Player 1 and 2 | First-player flick ticks |
+| --- | --- | ---: | --- | --- |
+| Matrix Plaza | S.K.A.T.E. | 10 | 0 and 5 | 208 |
+| Community Center | S.K.A.T.E. | 10 | 0 and 5 | 278 |
+| X Games | S.K.A.T.E. | 10 | 0 and 5 | 217 |
+| Mini Mega | Hall of Meat | 6 | 12,544 and 8,319 | Bail at 540 and 430 |
+| PJ's Mansion | S.K.A.T.E. | 10 | 0 and 5 | 233,233,233,233,215 |
+| Skate Plaza | S.K.A.T.E. | 20 | 0 and 5 | 301,301,294,301,294,312,300,296,298,295 |
+| The Parkade | S.K.A.T.E. | 52 | 0 and 5 | See below |
+
+For The Parkade, allow at least 67,000 ticks and set
+`SKATE2_DIAGNOSTIC_PARTY_FLAT` to
+`378,373,373,373,382,373,373,373,382,373,382,374,373,373,373,373,373,382,374,382,373,382,373,373,377,377,377,377`.
+The approach speed varied across runs. Early flicks could miss the scoring
+volume, late ones could roll off the ledge before the pop. The above
+schedules describe successful runs, not deterministic guarantees.
+
+A development build entered Upper Suburbs, opened the station menu with
+LB released, moved down one entry and accepted with A. The trace recorded
+(0, 1), then (0, 2). The arrival near (283.51, 169.12, -1550.85) showed
+Lower Suburbs with the list dismissed. The overlay follows the authored
+triggers with PC text and prompts. No original game data was bundled.
+
+### Results presentation
+
+The first attempt reset the party fade when the script opened the local
+results. A replay could still end on an all-white frame, even with the
+challenge cover and the outgoing Spot Owned movie hidden. The renderer
+now samples a single graded, HUD-free gameplay frame during a turn and
+keeps it for local results. It uses one GPU texture at the scene size,
+sampled at most once every 650 ms. Resizing clears it. A match with no
+usable frame falls back to the current scene. The game continues handling
+replay events and prompts. This intentionally produces a still backdrop.
+
+### Validation
+
+Built with build-release.bat. The targeted suite passed 69 core checks,
+three additional mounted checks and 14 integration tests. The mounted
+checks covered all station exits and the existing disconnect handlers.
+Gallery tests round-tripped the four simultaneous choices for both
+skater genders, checked the outfit and board groups and tested a folded
+wheel projection. Two research probes and the full workspace gate were
+not part of the release checks. Compiler warnings remain.
+
+The first working backdrop build passed Library Exit with three players,
+nine turns and 100, 0, 0 points. Library 1-Up ran for seven turns. The
+second seat started, the first won and the final letter counts were
+0 and 3. Both results screens showed the game behind the score rows
+and both exited to the main menu. The Party Play checker independently
+accepted the Library 1-Up log.
+
+Aletown 1-Up used the linked 1up_dwtn_03 mission with three seats.
+Player 3 took the first turn. All ten prompts led to completed runs and
+the game returned to the main menu with ranks 1, 2, 3 and penalties
+0, 3, 3. The three-player check and the Library runs used development
+builds. They do not cover all fifteen linked course definitions.
+
+## Celebration graphics and gameplay transitions
+
+The original NIS manager still receives Create, SetState and Destroy.
+Its native clips issue the sound events. The replacement only draws
+the graphics. Select Owned Banner or Killed Banner in Theme Settings.
+The two full packages apply their own selections.
+
+- Skate 1's screens/challenge/ownthespot and the separate English
+  languages/ownthespot/ownthespot_english movie have matching tracks.
+  The four 92-frame corner sequences start at one-based frames
+  2, 94, 186 and 278. The first holds at 50 and exits at 81.
+  The mounted screens archive has no matching Killed It movie.
+  The Skate 1 preset retains Skate 2's Killed It.
+- The Skate 3 challenge movies ownthespot and killedit have 211
+  and 212 root frames. Their Start and Finish labels span 3 to 202
+  and 2 to 200 respectively. The separate NIS owned movie contains a
+  player field and is not the spot award. The port uses the challenge
+  geometry, textures, transforms and timed text fields with a local
+  font and English labels. The Owned mask is omitted. Glow and blends
+  can differ. Missing movies use the native Skate 2 presentation.
+- Game Transition now covers challenge changes, NIS bloom and the
+  marker return. The original white challenge path still uses post FX
+  when available and the screen cover otherwise. TV Static uses
+  RespawnNoise in the final pass, including its scrolling texture.
+  Marker timing comes from PlayerUI. Online boundary warnings retain
+  priority. The setting is independent of HUD package selection.
+  Travel, menu dimming and Hall of Meat impact grading remain separate.
+
+### Release checks for celebrations and transitions
+
+Fourteen focused PC tests passed. They covered the native spot banners,
+Skate 1 and Skate 3 mounted movies, the original noise shader, shared
+transition modes, NIS and challenge post effects, score presentation and
+gallery animation. The settings integration fixture stored TV Static
+across a restart with Studio and Original selected.
+
+Silent Free Skate runs with SKATE2_DIAGNOSTIC_BANNERS=1 sent scripted
+presentation commands to the live manager. Frames 339 and 389 showed
+the Skate 1 corner or Skate 3 crown. Frame 619 showed the Skate 3 skull.
+These checks isolate presentation and do not exercise campaign scoring.
+The marker-return demo at tick 428 showed scrolling snow with TV Static
+and a pixelated scene with Pixelate.
+
+The same marker return also showed the expected White, Black, Blur
+and None treatments. Library 1-Up with TV Static enabled completed
+seven turns, scored 0 and 3, displayed results over a gameplay frame
+and exited to the main menu. The match checker passed. The editor
+showed the revised print above the brim of the tested cap. Both trucks
+were visible in the earlier board check. Wheel faces were edge-on, so
+the wheel check covers the projection math and saved selections only.
+
+Release SHA-256 `2F04C146A1EF8ED99E2F26C490725C1AFE083847E9643324A631A3CAFD3D3D28`.

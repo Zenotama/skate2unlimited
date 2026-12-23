@@ -405,16 +405,19 @@ fn theme_rows(prefs: crate::hud_theme::Preferences, in_game: bool) -> &'static [
         std::array::from_fn(|mask| {
             let mut rows = Vec::new();
             if mask & 1 != 0 { rows.extend([Row::Hud, Row::MiniMap]); }
-            rows.extend([Theme::Menus, Theme::Scale].map(Row::Theme));
+            rows.extend([Theme::Menus, Theme::Scale, Theme::RoundFade].map(Row::Theme));
             if mask & 2 != 0 {
                 rows.extend([Theme::Preset, Theme::Windows].map(Row::Theme));
                 if mask & 16 != 0 { rows.push(Row::Theme(Theme::WindowWidth)); }
-                rows.extend([Theme::Anchor, Theme::Opacity, Theme::RowStyle, Theme::Animation, Theme::MotionSpeed, Theme::RoundFade, Theme::HudScale, Theme::TrickStyle, Theme::TrickAccent, Theme::MenuSounds, Theme::Backdrop, Theme::Palette,
+                rows.extend([Theme::Anchor, Theme::Opacity, Theme::RowStyle, Theme::Animation, Theme::MotionSpeed, Theme::HudScale, Theme::TrickStyle, Theme::TrickAccent, Theme::MenuSounds, Theme::Backdrop, Theme::Palette,
                     Theme::Type, Theme::Case, Theme::Symbols, Theme::MapIcons, Theme::MinimapStyle].map(Row::Theme));
-                rows.extend([Theme::PanelPalette, Theme::ChallengeStyle, Theme::TimerStyle, Theme::PhoneStyle, Theme::MeatStyle, Theme::BarStyle, Theme::BarLayout, Theme::ClockStyle, Theme::EventsStyle, Theme::HelperStyle].map(Row::Theme));
+                rows.extend([Theme::PanelPalette, Theme::ChallengeStyle, Theme::OwnedStyle, Theme::KilledStyle, Theme::TimerStyle, Theme::PhoneStyle, Theme::MeatStyle, Theme::BarStyle, Theme::BarLayout, Theme::ClockStyle, Theme::EventsStyle, Theme::HelperStyle].map(Row::Theme));
                 if mask & 4 != 0 { rows.push(Row::Theme(Theme::CompassStyle)); }
                 rows.extend([Theme::TrickPosition, Theme::GoalPosition, Theme::TimerPosition, Theme::PulsePosition, Theme::BailScorePosition, Theme::RadarPosition, Theme::PhonePosition, Theme::BarPosition, Theme::HelperPosition, Theme::EventsPosition, Theme::ClockPosition].map(Row::Theme));
                 if mask & 8 != 0 { rows.push(Row::Theme(Theme::Location)); }
+            }
+            if mask & 2 == 0 && mask & 32 == 0 {
+                rows.extend([Theme::OwnedStyle, Theme::KilledStyle].map(Row::Theme));
             }
             if mask & 32 != 0 {
                 rows.extend([Theme::BarLayout, Theme::Location].map(Row::Theme));
@@ -1729,9 +1732,9 @@ mod tests {
         menu.update(press(|i| i.left = true), &mut settings);
         menu.close_after_save();
         assert!(!menu.show_lobby_chat() && !menu.lobby_chat_dirty());
-        // The front end's list ends with it as well.
+        // Online remains directly below Display, ahead of the extension pages.
         menu.open(false, VideoScreen::MainMenu, &settings);
-        assert_eq!(menu.snapshot().rows().last(), Some(&Row::OnlineSettings));
+        assert!(menu.snapshot().rows().windows(2).any(|rows| rows == [Row::DisplaySettings, Row::OnlineSettings]));
         assert!(!menu.snapshot().show_lobby_chat);
     }
     #[test]
@@ -1809,12 +1812,16 @@ mod tests {
         menu.update(press(|i| i.down = true), &mut settings);
         menu.update(press(|i| i.left = true), &mut settings);
         assert!(settings.grind_transparency && menu.snapshot().grind_transparency);
-        for _ in 0..2 {
-            menu.update(press(|i| i.down = true), &mut settings);
-        }
+        // Both visibility toggles moved to the in-game Theme page.
+        assert!(!menu.snapshot().rows().contains(&Row::MiniMap));
+        menu.state.page = Page::Theme;
+        menu.state.selected = 0;
+        assert!(menu.snapshot().rows().starts_with(&[Row::Hud, Row::MiniMap]));
+        assert!(menu.snapshot().rows().contains(&Row::Theme(Theme::RoundFade)));
+        menu.update(press(|i| i.down = true), &mut settings);
         menu.update(press(|i| i.right = true), &mut settings);
         assert!(!settings.mini_map && !menu.snapshot().mini_map);
-        menu.update(press(|i| i.down = true), &mut settings);
+        menu.update(press(|i| i.up = true), &mut settings);
         menu.update(press(|i| i.right = true), &mut settings);
         assert!(!settings.hud && !menu.snapshot().hud);
         menu.open(true, VideoScreen::Game, &settings);

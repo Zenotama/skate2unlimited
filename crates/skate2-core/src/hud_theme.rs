@@ -60,6 +60,8 @@ pub enum Setting {
     HelperStyle,
     PanelPalette,
     BarLayout,
+    OwnedStyle,
+    KilledStyle,
     // Derived from the persisted fields above. Keep this sentinel last.
     Preset,
 }
@@ -110,6 +112,8 @@ impl Setting {
             Self::PhoneStyle => "Phone Style",
             Self::MeatStyle => "Hall of Meat Style",
             Self::BarStyle => "Session Bar Style",
+            Self::OwnedStyle => "Owned Banner",
+            Self::KilledStyle => "Killed Banner",
             Self::BarLayout => "Session Layout",
             Self::ClockStyle => "Clock Style",
             Self::EventsStyle => "Events Style",
@@ -157,7 +161,9 @@ impl Setting {
             Self::TrickStyle => &[("stack","Stack"),("ticket","Ticket"),("rail","Rail"),("name","Name only"),("off","Off"),("skate1","Skate 1"),("skate3","Skate 3"),("skate2","Skate 2")],
             Self::Animation => &[("slide","Slide"),("fade","Fade"),("rise","Rise"),("pop","Zoom"),("off","Off")],
             Self::MotionSpeed => &[("normal","Normal"),("quick","Quick"),("slow","Slow")],
-            Self::RoundFade => &[("white","Original white"),("blur","Blur"),("pixel","Pixelate"),("black","Black"),("none","None")],
+            Self::OwnedStyle => &[("skate2","Skate 2"),("skate1","Skate 1"),("skate3","Skate 3")],
+            Self::KilledStyle => &[("skate2","Skate 2"),("skate3","Skate 3")],
+            Self::RoundFade => &[("white","White"),("blur","Blur"),("pixel","Pixelate"),("black","Black"),("none","None"),("static","TV Static")],
             Self::RowStyle => &[("rules","Lines"),("bands","Alternating"),("none","Off")],
             Self::WindowsMusic => &[("off","Off"),("on","On")],
             Self::CompassStyle => &[("standard","Standard"),("thin","Thin")],
@@ -223,6 +229,8 @@ impl Setting {
             Self::PhoneStyle => "skate2-menu-phonestyle.txt",
             Self::MeatStyle => "skate2-menu-meatstyle.txt",
             Self::BarStyle => "skate2-menu-barstyle.txt",
+            Self::OwnedStyle => "skate2-menu-owned.txt",
+            Self::KilledStyle => "skate2-menu-killed.txt",
             Self::BarLayout => "skate2-menu-barlayout.txt",
             Self::ClockStyle => "skate2-menu-clockstyle.txt",
             Self::EventsStyle => "skate2-menu-eventsstyle.txt",
@@ -258,6 +266,8 @@ const STYLES: &[(Setting,[usize;PRESETS])] = &[
     (Setting::Sidekick,        [1,1,1,1,1,1]),
     (Setting::PanelPalette,    [1,2,3,0,3,1]),
     (Setting::ChallengeStyle,  [1,2,3,0,4,0]),
+    (Setting::OwnedStyle,      [1,0,2,0,2,1]),
+    (Setting::KilledStyle,     [0,0,1,0,1,0]),
     (Setting::TimerStyle,      [1,2,3,0,4,1]),
     (Setting::PhoneStyle,      [1,2,3,0,4,0]),
     (Setting::MeatStyle,       [1,2,3,0,4,0]),
@@ -303,7 +313,7 @@ impl Preferences {
             self.0[setting as usize] = values[game - 1];
         }
         for setting in [Setting::Anchor, Setting::Windows, Setting::Opacity, Setting::RowStyle,
-            Setting::Animation, Setting::MotionSpeed, Setting::RoundFade, Setting::Case,
+            Setting::Animation, Setting::MotionSpeed, Setting::Case,
             Setting::CompassStyle, Setting::TrickPosition, Setting::GoalPosition, Setting::TimerPosition,
             Setting::PulsePosition, Setting::BailScorePosition, Setting::RadarPosition, Setting::PhonePosition,
             Setting::BarPosition, Setting::HelperPosition, Setting::EventsPosition, Setting::ClockPosition] {
@@ -325,7 +335,7 @@ impl Preferences {
         }
     }
     pub fn hud_scale(self) -> f32 {self.percent(Setting::HudScale)}
-    pub fn transition(self) -> usize {if self.menus(){self.index(Setting::RoundFade)}else{0}}
+    pub fn transition(self) -> usize {self.index(Setting::RoundFade)}
     fn percent(self, setting: Setting) -> f32 {
         setting.choices()[self.index(setting)].0.parse::<f32>().unwrap_or(100.) * 0.01
     }
@@ -356,7 +366,7 @@ fn preferences() -> &'static RwLock<Preferences> {
         let root = save_root();
         let settings = [Setting::ScreenEdges, Setting::RevertPop, Setting::Studio, Setting::Menus, Setting::Backdrop, Setting::Palette, Setting::Type, Setting::Symbols, Setting::Anchor, Setting::Opacity, Setting::Scale, Setting::MapIcons, Setting::MinimapStyle, Setting::SongOrder, Setting::Sidekick, Setting::ClockFormat, Setting::CompassStyle,
             Setting::Location, Setting::Case, Setting::AutoCenter, Setting::LookOnly, Setting::IdleView, Setting::IdleDelay, Setting::PhoneZoom,
-            Setting::TrickPosition, Setting::GoalPosition, Setting::PulsePosition, Setting::BailScorePosition, Setting::RadarPosition, Setting::PhonePosition, Setting::BarPosition, Setting::HelperPosition, Setting::EventsPosition, Setting::ClockPosition, Setting::WindowsMusic, Setting::Windows, Setting::WindowWidth, Setting::HudScale, Setting::TrickStyle, Setting::Animation, Setting::MotionSpeed, Setting::RoundFade, Setting::RowStyle, Setting::TimerPosition, Setting::MenuSounds, Setting::MuteReda, Setting::TrickAccent, Setting::ChallengeStyle, Setting::TimerStyle, Setting::PhoneStyle, Setting::MeatStyle, Setting::BarStyle, Setting::ClockStyle, Setting::EventsStyle, Setting::HelperStyle, Setting::PanelPalette, Setting::BarLayout];
+            Setting::TrickPosition, Setting::GoalPosition, Setting::PulsePosition, Setting::BailScorePosition, Setting::RadarPosition, Setting::PhonePosition, Setting::BarPosition, Setting::HelperPosition, Setting::EventsPosition, Setting::ClockPosition, Setting::WindowsMusic, Setting::Windows, Setting::WindowWidth, Setting::HudScale, Setting::TrickStyle, Setting::Animation, Setting::MotionSpeed, Setting::RoundFade, Setting::RowStyle, Setting::TimerPosition, Setting::MenuSounds, Setting::MuteReda, Setting::TrickAccent, Setting::ChallengeStyle, Setting::TimerStyle, Setting::PhoneStyle, Setting::MeatStyle, Setting::BarStyle, Setting::ClockStyle, Setting::EventsStyle, Setting::HelperStyle, Setting::PanelPalette, Setting::BarLayout, Setting::OwnedStyle, Setting::KilledStyle];
         RwLock::new(Preferences(settings.map(|setting| {
             std::fs::read_to_string(root.join(setting.file())).ok()
                 .and_then(|saved| {
@@ -415,6 +425,7 @@ fn packages_override_studio_without_erasing_it() {
     let mut profile = Preferences::default();
     profile.0[Setting::TrickPosition as usize] = 8;
     profile.0[Setting::BarLayout as usize] = 1;
+    profile.0[Setting::RoundFade as usize] = 5;
     profile.0[Setting::Scale as usize] = 7;
     profile.0[Setting::HudScale as usize] = 3;
     for (choice, game) in [(2,1),(3,3)] {
@@ -424,6 +435,9 @@ fn packages_override_studio_without_erasing_it() {
         assert_eq!(view.index(Setting::Preset),game);
         assert_eq!(view.index(Setting::TrickPosition),0);
         assert_eq!(view.index(Setting::BarLayout),1);
+        assert_eq!(view.transition(), 5);
+        assert_eq!(view.label(Setting::OwnedStyle), if game == 1 { "Skate 1" } else { "Skate 3" });
+        assert_eq!(view.label(Setting::KilledStyle), if game == 1 { "Skate 2" } else { "Skate 3" });
         assert_eq!(view.index(Setting::Scale),7);
         assert_eq!(view.hud_scale(),1.);
     }

@@ -217,6 +217,7 @@ fn scene_colour(uv:vec2<f32>,step:vec2<f32>)->vec4<f32>{
     let cover=parameters.travel.z;
     if cover<=0. {return source;}
     let mode=parameters.travel.x;
+    if mode>6.5 {return mix(source,vec4(1.,1.,1.,1.),cover);}
     if mode>4.5 {return mix(source,vec4(1.,1.,1.,1.),cover*.65);}
     if mode>3.5 {return source;}
     if mode>2.5 {return mix(source,vec4(0.,0.,0.,1.),cover);}

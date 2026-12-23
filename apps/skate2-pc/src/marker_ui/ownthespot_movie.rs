@@ -23,6 +23,8 @@ const LABELS: [&str; 8] = [
 
 pub(super) struct OwnTheSpotMovie {
     pub root: Clip,
+    pub banner_state: Option<i32>,
+    pub banner_ticks: u32,
     /// `Audio.PlaySound` names the timeline asked for.
     pub sounds: Vec<&'static str>,
 }
@@ -33,13 +35,14 @@ impl OwnTheSpotMovie {
     /// manager's `PlayClip(id, 'intro')` finds no `intro` label, which
     /// `_gotoAndX` ignores.
     pub fn new(assets: &Assets) -> RenderResult<Self> {
-        let mut movie = Self { root: Clip::new(assets, ASSET, 0)?, sounds: Vec::new() };
+        let mut movie = Self { root: Clip::new(assets, ASSET, 0)?, sounds: Vec::new(), banner_state: None, banner_ticks: 0 };
         movie.calls()?;
         movie.root.goto(assets, "intro")?;
         Ok(movie)
     }
 
     pub fn tick(&mut self, assets: &Assets) -> RenderResult<()> {
+        self.banner_ticks = self.banner_ticks.saturating_add(1);
         self.root.tick(assets)?;
         self.calls()
     }
@@ -61,6 +64,10 @@ impl OwnTheSpotMovie {
     /// root; others do nothing.
     pub fn set_state(&mut self, assets: &Assets, state: i32) -> RenderResult<()> {
         if let Some(label) = usize::try_from(state).ok().and_then(|s| LABELS.get(s)) {
+            if state % 2 == 0 || skate2_core::hud_theme::current().index(skate2_core::hud_theme::Setting::OwnedStyle) == 1 {
+                self.banner_ticks = 0;
+            }
+            self.banner_state = Some(state);
             self.root.goto(assets, label)?;
         }
         self.calls()

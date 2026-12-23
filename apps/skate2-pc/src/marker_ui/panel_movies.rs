@@ -1459,3 +1459,79 @@ mod tests {
         }
     }
 }
+
+// The game still drives the NIS events and sound cues. Only substitute
+// the display list after finding every layer in the mounted game.
+pub(in crate::marker_ui) fn celebration(
+    assets: &Assets, size: (u32, u32), out: &mut Vec<Batch>,
+    killed: bool, state: i32, seconds: f32,
+) -> bool {
+    let setting = if killed { Setting::KilledStyle } else { Setting::OwnedStyle };
+    let key = match (killed, style(setting)) {
+        (false, 1) => "s1-owned",
+        (false, 2) => "s3-owned",
+        (true, 1) => "s3-killed",
+        _ => return false,
+    };
+    let Some(mut root) = stage(assets, key) else { return false; };
+    let Ok(mut c) = canvas(assets, size, out) else { return false; };
+    let tick = (seconds * root.movie.fps) as usize;
+    if key == "s1-owned" {
+        let Some(mut title) = stage(assets, "s1-owned-label") else { return false; };
+        let (corner, sprite) = match state / 2 {
+            0 => ("BottomRight", 13),
+            1 => ("TopRight", 16),
+            2 => ("BottomLeft", 14),
+            _ => ("TopLeft", 15),
+        };
+        let track = &root.movie.tracks[0];
+        let Some(first) = track.start(&format!("intro{corner}")) else { return false; };
+        let Some(hold) = track.start(&format!("hold{corner}")) else { return false; };
+        let Some(exit) = track.start(&format!("outro{corner}")) else { return false; };
+        let index = if state % 2 == 0 { (first + tick).min(hold) } else { exit + tick };
+        if index >= first + 92 { return true; }
+        root.frame = index;
+        title.frame = index;
+        // The base movie supplies the paper, grain and cuts. Its four
+        // empty placeholders are filled by the English language movie.
+        root.art(&mut c);
+        if let Some(e) = title.entries().and_then(|items| items.iter().find(|e| e.child == sprite)) {
+            let mut label = title.place(e);
+            label.frame = index - first;
+            banner_tree(&mut c, label, index - first, "", 0);
+        }
+    } else {
+        let track = &root.movie.tracks[0];
+        let Some(first) = track.start("Start") else { return false; };
+        let Some(end) = track.start("Finish") else { return false; };
+        root.frame = first + tick;
+        if root.frame < end {
+            classic::face(&mut c, "studio-futuraheavy");
+            banner_tree(&mut c, root, tick, if killed { "KILLED IT" } else { "OWNED" }, 0);
+        }
+    }
+    true
+}
+
+fn banner_tree(c: &mut Canvas<'_>, node: Node<'_>, age: usize, text: &str, level: u8) {
+    if level > 8 || node.colour.apply(WHITE)[3] <= 0.001 { return; }
+    let Some(track) = node.movie.tracks.get(node.id) else { return; };
+    if track.text.is_some() {
+        let _ = node.label(c, text, 1269., None);
+    } else if let Some(entries) = node.entries() {
+        for e in entries {
+            // The solid black rectangle on the Owned stage is a clip mask.
+            if node.key == "s3-owned" && node.id == 0 && e.child == 1 { continue; }
+            let mut child = node.place(e);
+            let mut local = age;
+            if let Some(t) = node.movie.tracks.get(e.child).filter(|t| t.frames.len() > 1) {
+                local = track.frames[..node.frame].iter().rev().take_while(|frame|
+                    frame.iter().any(|p| p.child == e.child && p.depth == e.depth)).count();
+                child.frame = local.min(t.frames.len() - 1);
+            }
+            banner_tree(c, child, local, text, level + 1);
+        }
+    } else {
+        node.art(c);
+    }
+}

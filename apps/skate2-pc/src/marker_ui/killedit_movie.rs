@@ -11,6 +11,8 @@ pub(super) const ASSET: usize = 40;
 
 pub(super) struct KilledItMovie {
     pub root: Clip,
+    pub banner_state: Option<i32>,
+    pub banner_ticks: u32,
     /// `Audio.PlaySound` names the timeline asked for.
     pub sounds: Vec<&'static str>,
 }
@@ -20,13 +22,14 @@ impl KilledItMovie {
     /// (`RegisterScreen`), then `stop()`. The screen manager's
     /// `PlayClip(id, 'intro')` finds no `intro` label.
     pub fn new(assets: &Assets) -> RenderResult<Self> {
-        let mut movie = Self { root: Clip::new(assets, ASSET, 0)?, sounds: Vec::new() };
+        let mut movie = Self { root: Clip::new(assets, ASSET, 0)?, sounds: Vec::new(), banner_state: None, banner_ticks: 0 };
         movie.calls()?;
         movie.root.goto(assets, "intro")?;
         Ok(movie)
     }
 
     pub fn tick(&mut self, assets: &Assets) -> RenderResult<()> {
+        self.banner_ticks = self.banner_ticks.saturating_add(1);
         self.root.tick(assets)?;
         self.calls()
     }
@@ -57,6 +60,8 @@ impl KilledItMovie {
             4 => "bottomright_intro",
             _ => return Ok(()),
         };
+        self.banner_ticks = 0;
+        self.banner_state = Some(state);
         self.root.goto(assets, label)?;
         self.calls()
     }

@@ -1339,6 +1339,26 @@ impl MarkerUi {
             if !self.movie_open {
                 self.subtitle.update(&self.assets, career.nis.subtitle, career.subtitles)?;
             }
+            // Controlled playback through the screen manager, without awarding a spot.
+            static BANNERS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            if *BANNERS.get_or_init(|| std::env::var_os("SKATE2_DIAGNOSTIC_BANNERS").is_some()) {
+                use std::sync::atomic::{AtomicU32, Ordering};
+                static FRAME: AtomicU32 = AtomicU32::new(0);
+                let id = -49;
+                let tick = FRAME.fetch_add(1, Ordering::Relaxed);
+                let mut send = |cmd| self.apply_nis_screen(cmd, &career.mission_title, &career.pro_info);
+                match tick {
+                    240 | 520 => {
+                        let killed = tick == 520;
+                        send(ScreenCommand::Create { id, template: if killed { SPOT_KILLED } else { SPOT_OWNED } })?;
+                        send(ScreenCommand::SetState { id, state: if killed { 4 } else { 0 } })?;
+                    }
+                    310 | 339 | 389 | 590 | 619 | 668 => crate::render_window::request_diagnostic_capture(),
+                    420 => send(ScreenCommand::SetState { id, state: 1 })?,
+                    466 | 760 => send(ScreenCommand::Destroy { id })?,
+                    _ => {}
+                }
+            }
             for command in &career.nis_screens {
                 self.apply_nis_screen(*command, &career.mission_title, &career.pro_info)?;
             }
@@ -2918,6 +2938,14 @@ impl MarkerUi {
                 flatten(&self.assets, root, IDENTITY, Colour::default(), renderer.dimensions(), &mut batches)?;
             }
         }
+        if self.party_results && self.change_game.shown.is_none() {
+            // Drop outgoing gameplay and replay geometry, including any
+            // full-screen transition, before drawing the results and dialogs.
+            batches.clear();
+            presented = None;
+            dock = hud_themes::Dock::default();
+            sample = 0..0;
+        }
         if studio {
             if self.change_game.shown.is_none()
                 && let Some((view,title)) = &self.studio_pages.result
@@ -2951,16 +2979,21 @@ impl MarkerUi {
         }
         // The NIS overlay templates are placement 0 as well, each above the
         // ones opened before it (mScreenArrayDepth).
-        for root in self.nis_screens.values().filter_map(NisScreen::root) {
+        // The Spot Owned movie can outlive the highlight. Let its timeline
+        // finish without drawing the banner over the local scoreboard.
+        for screen in self.nis_screens.values() {
+            let Some(root) = screen.root() else { continue; };
+            let banner = match screen {
+                NisScreen::SpotOwned(m) => m.banner_state.map(|state| (false, state, m.banner_ticks)),
+                NisScreen::KilledIt(m) => m.banner_state.map(|state| (true, state, m.banner_ticks)),
+                _ => None,
+            };
+            if let Some((killed, state, ticks)) = banner {
+                if self.party_results || !root.visible { continue; }
+                if studio_screens::movies::celebration(&self.assets, renderer.dimensions(), &mut batches,
+                    killed, state, ticks as f32 / 60.) { continue; }
+            }
             flatten(&self.assets, root, IDENTITY, Colour::default(), renderer.dimensions(), &mut batches)?;
-        }
-        if self.party_results && self.change_game.shown.is_none() {
-            // Drop outgoing gameplay and replay geometry, including any
-            // full-screen transition, before drawing the results and dialogs.
-            batches.clear();
-            presented = None;
-            dock = hud_themes::Dock::default();
-            sample = 0..0;
         }
         if studio {
             if let Some(v) = &self.skate101.shown {

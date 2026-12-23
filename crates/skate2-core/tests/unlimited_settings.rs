@@ -277,7 +277,7 @@ fn theme_visibility_and_scale_follow_menu_style() {
         assert_eq!(prefs.right(), studio);
         assert!((prefs.window(200., 100., 300., 400.)-255.).abs()<0.001);
         assert!((prefs.hud_scale()-1.1).abs()<0.001);
-        assert_eq!(prefs.transition(), if studio {2} else {0});
+        assert_eq!(prefs.transition(), 5);
         assert!((prefs.scale() - 1.2).abs() < 1e-6);
         assert_eq!(prefs.opacity(), 0.5);
         assert_eq!(prefs.label(Setting::Symbols), "Original");
@@ -304,7 +304,12 @@ fn theme_visibility_and_scale_follow_menu_style() {
                 ..Default::default()
             };
             assert!(theme.rows().contains(&Row::Theme(Setting::Scale)));
-            for key in [Setting::SongOrder, Setting::Sidekick, Setting::ClockFormat] {
+            assert_eq!(prefs.label(Setting::OwnedStyle), "Skate 1");
+            assert_eq!(prefs.label(Setting::KilledStyle), "Skate 3");
+            for key in [
+                Setting::SongOrder, Setting::Sidekick, Setting::ClockFormat,
+                Setting::RoundFade, Setting::OwnedStyle, Setting::KilledStyle,
+            ] {
                 assert_eq!(theme.rows().iter().filter(|&&row| row == Row::Theme(key)).count(), 1);
             }
             assert_eq!(theme.rows().contains(&Row::Hud), in_game);
@@ -313,7 +318,6 @@ fn theme_visibility_and_scale_follow_menu_style() {
                 Setting::Windows,
                 Setting::WindowWidth,
                 Setting::TrickStyle,
-                Setting::RoundFade,
                 Setting::TimerPosition,
                 Setting::HudScale,
                 Setting::Opacity,
@@ -333,11 +337,13 @@ fn theme_visibility_and_scale_follow_menu_style() {
     let root = std::env::temp_dir().join(format!("unlimited-theme-{}", std::process::id()));
     std::fs::create_dir(&root).unwrap();
     for (name, value) in [
+        ("round", "static"),
+        ("owned", "skate1"),
+        ("killed", "skate3"),
         ("anchor", "right"),
         ("windows", "custom"),
         ("width", "85"),
         ("hud-size", "110"),
-        ("round", "pixel"),
         ("scale", "120"),
         ("opacity", "50"),
         ("symbols", "original"),
