@@ -176,8 +176,7 @@ impl EditSkaterSession {
         };
         then.0 == now.0
             && markings(&then.1) == markings(&now.1)
-            && crate::appearance_finish::Finish::GripArt.read(&then.1.colours,then.1.is_male).1
-                == crate::appearance_finish::Finish::GripArt.read(&now.1.colours,now.1.is_male).1
+            && crate::custom_graphics::print_steps(&then.1) == crate::custom_graphics::print_steps(&now.1)
             && CharacterCustomizations { colour_capacity: now.1.colour_capacity, colours: now.1.colours.clone(), ..then.1.clone() } == now.1
     }
     // Cache each rig's bones and parents for skinning and body proportions.
@@ -339,8 +338,9 @@ impl EditSkaterSession {
             self.frontend.refresh_graphic_slot();
             // Rebuild the editor alone if it already wears that graphic.
             let wears_graphic = self.worn.1.stamps.iter().any(|stamp| crate::custom_graphics::references_slot(stamp, slot));
-            let grip = crate::appearance_finish::Finish::GripArt.read(&self.worn.1.colours, self.worn.1.is_male).1;
-            if wears_graphic || (grip > 0 && (usize::from(grip) - 1) % crate::custom_graphics::COUNT == slot) {
+            let printed = crate::custom_graphics::print_steps(&self.worn.1).into_iter()
+                .any(|step| step > 0 && (usize::from(step) - 1) % crate::custom_graphics::COUNT == slot);
+            if wears_graphic || printed {
                 let male = self.frontend.preview_record().data.is_male;
                 let hierarchy = Self::cached_hierarchy(mounts, &mut self.hierarchies, male)?;
                 self.character = Self::build_character(mounts, &self.db, &self.vault, &self.cvars, self.worn.clone(), hierarchy, None, Some(&mut self.cache))?;

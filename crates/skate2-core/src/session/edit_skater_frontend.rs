@@ -831,7 +831,7 @@ impl EditSkaterFrontend {
             // PC port: Edit Griptape's menu holds the griptape's colour alone, the deck turned
             // its top face to the camera (`board_grip_view`).
             self.wear_styles = Vec::new();
-            self.controller.set_options(vec![O::WearStylesFilter, O::GripPattern, O::PlyColour, O::BoltColour, O::BoltHead, O::FrontLeftWheel, O::FrontRightWheel, O::RearLeftWheel, O::RearRightWheel, O::GripArt]);
+            self.controller.set_options(vec![O::WearStylesFilter, O::GripPattern, O::PlyColour, O::BoltColour, O::BoltHead, O::FrontLeftWheel, O::FrontRightWheel, O::RearLeftWheel, O::RearRightWheel, O::GripArt, O::WheelArt, O::TruckArt]);
             return Ok(());
         }
         if flag(part.colourizable) && category_has_colour(self.controller.category) {
@@ -848,6 +848,7 @@ impl EditSkaterFrontend {
                 options.push(O::WearStylesStyle);
             }
         }
+        if part.slot == 18 { options.push(O::HatArt); }
         if part.slot == 25 { options.push(O::ChainLayer); }
         if part.slot == 23 && !crate::beta_wardrobe::imported(part.model_id, 23) && crate::hoodie::is_shirt(&self.db, part) {
             options.push(O::ShirtFit);
@@ -1892,7 +1893,7 @@ impl EditSkaterFrontend {
             let alternates = self.wear_style_alternates(i).len();
             let colour = flag(part.colourizable) && category_has_colour(self.controller.category);
             let waist_fit = self.record.data.is_male && part.slot as usize == crate::pants_fit::PANTS && crate::pants_fit::Fit::of(part.model_id).is_some();
-            if part.slot == 25 || (part.slot == 23 && !crate::beta_wardrobe::imported(part.model_id, 23) && crate::hoodie::is_shirt(&db, part)) || colour || alternates > 1 || (part.slot == 23 && crate::hoodie::has_fitted_lining(&db, part)) || flag(part.logoable) || self.colour_filter || waist_fit {
+            if matches!(part.slot, 18 | 25) || (part.slot == 23 && !crate::beta_wardrobe::imported(part.model_id, 23) && crate::hoodie::is_shirt(&db, part)) || colour || alternates > 1 || (part.slot == 23 && crate::hoodie::has_fitted_lining(&db, part)) || flag(part.logoable) || self.colour_filter || waist_fit {
                 self.current_part = Some(i);
                 let a = self.controller.push(M::WearStyles);
                 self.action(a, e)?;
@@ -2184,10 +2185,11 @@ impl EditSkaterFrontend {
             }
             let (rgb, old) = finish.read(&custom.colours, custom.is_male);
             let step = match finish {
-                Finish::GripArt => {
+                Finish::GripArt | Finish::WheelArt | Finish::TruckArt | Finish::HatArt => {
+                    let modes = if finish == Finish::GripArt { 17 } else { 9 };
                     let mut next = usize::from(old);
                     loop {
-                        next=cycle(next,17,forward);
+                        next=cycle(next,modes,forward);
                         if next==0 || self.graphics[(next-1)%8].is_some(){break next as u8;}
                     }
                 }
@@ -2909,7 +2911,7 @@ impl EditSkaterFrontend {
                             }
                         }
                         Finish::Iris => {}
-                        Finish::GripArt => row.subtitle=if step==0 {
+                        Finish::GripArt | Finish::WheelArt | Finish::TruckArt | Finish::HatArt => row.subtitle=if step==0 {
                             if self.graphics.iter().all(Option::is_none){"#Add graphics first"}else{"#Off"}.into()
                         }else{format!("#{} {}",if step<=8{"Print"}else{"Cutout"},(step-1)%8+1)},
                         Finish::DeckWear => row.subtitle = ["#Automatic","#Fresh","#25%","#50%","#75%","#100%"][usize::from(step)].into(),
@@ -3112,7 +3114,7 @@ impl EditSkaterFrontend {
             "ID_COMMON_ACCEPT"
         } else if picking {
             "ID_COMMON_ACCEPT"
-        } else if self.controller.selected_option().and_then(Finish::for_row).is_some_and(|finish| !matches!(finish,Finish::GripStyle|Finish::BoltHead|Finish::GripArt|Finish::DeckShape|Finish::DeckWear|Finish::Zipper|Finish::LeftSleeve|Finish::RightSleeve|Finish::ChainLayer|Finish::ShirtFit)) {
+        } else if self.controller.selected_option().and_then(Finish::for_row).is_some_and(|finish| !matches!(finish,Finish::GripStyle|Finish::BoltHead|Finish::GripArt|Finish::WheelArt|Finish::TruckArt|Finish::HatArt|Finish::DeckShape|Finish::DeckWear|Finish::Zipper|Finish::LeftSleeve|Finish::RightSleeve|Finish::ChainLayer|Finish::ShirtFit)) {
             "#Pick Color"
         } else if matches!(menu.movie_mode(), "list" | "thumbs")
             || self
@@ -3220,7 +3222,8 @@ impl EditSkaterFrontend {
             help_y: help_y.into(),
             grip_view: self.board_grip_view() && !matches!(self.controller.selected_option(),
                 Some(EditSkaterOption::FrontLeftWheel | EditSkaterOption::FrontRightWheel |
-                    EditSkaterOption::RearLeftWheel | EditSkaterOption::RearRightWheel)),
+                    EditSkaterOption::RearLeftWheel | EditSkaterOption::RearRightWheel |
+                    EditSkaterOption::WheelArt | EditSkaterOption::TruckArt)),
             face_preview: self.controller.selected_option() == Some(EditSkaterOption::FacialAnimation),
             push_preview: match self.controller.selected_option() {
                 Some(EditSkaterOption::EditPosture) => Some(crate::unlimited_animations::preview_style(

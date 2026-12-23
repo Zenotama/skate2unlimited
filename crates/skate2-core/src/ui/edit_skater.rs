@@ -295,6 +295,9 @@ pub enum EditSkaterOption {
     OutfitSave = 233,
     OutfitLoad = 234,
     RestoreDefaults = 237,
+    WheelArt = 238,
+    TruckArt = 184,
+    HatArt = 240,
     ProStationary = 235,
     DeckShape = 236,
     Stubble = 241,
@@ -953,6 +956,9 @@ impl EditSkaterOption {
             Self::FrontRightWheel => OptionDefinition {title:"#Front Right Wheel",description:"#Pick a wheel color or restore the original finish.",submenu:None,kind:"selector"},
             Self::RearLeftWheel => OptionDefinition {title:"#Rear Left Wheel",description:"#Pick a wheel color or restore the original finish.",submenu:None,kind:"selector"},
             Self::RearRightWheel => OptionDefinition {title:"#Rear Right Wheel",description:"#Pick a wheel color or restore the original finish.",submenu:None,kind:"selector"},
+            Self::WheelArt => OptionDefinition {title:"#Wheel Artwork",description:"#Print a gallery graphic on the wheel faces.",submenu:None,kind:"selector"},
+            Self::TruckArt => OptionDefinition {title:"#Truck Artwork",description:"#Print a gallery graphic on both hangers.",submenu:None,kind:"selector"},
+            Self::HatArt => OptionDefinition {title:"#Hat Artwork",description:"#Print a gallery graphic on the front of the hat.",submenu:None,kind:"selector"},
             Self::GripArt => OptionDefinition {title:"#Grip Artwork",description:"#Print a custom graphic or cut its silhouette through the tape.",submenu:None,kind:"selector"},
             Self::BoltHead => OptionDefinition {title:"#Bolt Heads",description:"#Select the finish on the mounting hardware.",submenu:None,kind:"selector"},
             Self::WalkBank => OptionDefinition {title:"#Walking",description:"#Choose an easy, standard or brisk walking stride.",submenu:None,kind:"selector"},
@@ -1839,7 +1845,7 @@ fn native_adjust(menu: EditSkaterMenu, option: EditSkaterOption) -> bool {
             | O::WearStylesStyle
             | O::Freckles | O::FaceScar | O::Eyeliner | O::FacePaint
             | O::GripPattern | O::PlyColour | O::BoltColour | O::GaugeStyle | O::GaugeSize
-            | O::SecondIris | O::Brows | O::Blush | O::LipTint | O::GripArt | O::BoltHead | O::FrontLeftWheel | O::FrontRightWheel | O::RearLeftWheel | O::RearRightWheel | O::WalkBank | O::RunBank | O::RestBank
+            | O::SecondIris | O::Brows | O::Blush | O::LipTint | O::GripArt | O::WheelArt | O::TruckArt | O::HatArt | O::BoltHead | O::FrontLeftWheel | O::FrontRightWheel | O::RearLeftWheel | O::RearRightWheel | O::WalkBank | O::RunBank | O::RestBank
             | O::DeckWear | O::UndershirtTint
             | O::ShirtFit | O::ChainLayer | O::Zipper | O::LeftSleeve | O::RightSleeve | O::EyeShadow | O::Moustache | O::Goatee | O::Sideburns
             | O::RunMount | O::AirMount | O::DeckShape | O::Stubble

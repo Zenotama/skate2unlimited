@@ -18,6 +18,7 @@ pub(crate) enum Finish {
     SecondIris, Brows, Blush, LipTint, BoltHead, FrontLeft, FrontRight, RearLeft, RearRight, GripArt,
     DeckShape, Stubble = 23, UndershirtTint, DeckWear,
     Zipper, LeftSleeve, RightSleeve, EyeShadow, Moustache, Goatee, Sideburns, ChainLayer, ShirtFit,
+    WheelArt, TruckArt, HatArt,
 }
 
 pub(crate) const FACE: [Finish; 4] = [Finish::Freckles, Finish::Scar, Finish::Eyeliner, Finish::FacePaint];
@@ -48,6 +49,9 @@ impl Finish {
             Row::DeckWear => Self::DeckWear,
             Row::Stubble => Self::Stubble,
             Row::GripArt => Self::GripArt,
+            Row::WheelArt => Self::WheelArt,
+            Row::TruckArt => Self::TruckArt,
+            Row::HatArt => Self::HatArt,
             Row::BoltHead => Self::BoltHead,
             Row::EyesColour => Self::Iris,
             Row::Freckles => Self::Freckles,
@@ -89,7 +93,7 @@ impl Finish {
             Self::EyeShadow => [0.24,0.14,0.18],
             Self::Goatee | Self::Moustache | Self::Sideburns => [0.15,0.10,0.08],
             Self::Stubble => [0.15,0.10,0.08],
-            Self::DeckShape | Self::GripArt | Self::GripStyle => [0.0; 3],
+            Self::DeckShape | Self::GripArt | Self::GripStyle | Self::WheelArt | Self::TruckArt | Self::HatArt => [0.0; 3],
         }
     }
 
@@ -97,7 +101,7 @@ impl Finish {
         let Some(entry) = colours.iter().find(|colour| colour.key == self.key(male)) else {
             return (self.default_colour(), 0);
         };
-        let max = if self == Self::DeckWear {5} else if self == Self::GripStyle { GRIP_STYLES.len() as u8 - 1 } else if self==Self::GripArt {16} else { 4 };
+        let max = if self == Self::DeckWear {5} else if self == Self::GripStyle { GRIP_STYLES.len() as u8 - 1 } else if self==Self::GripArt {16} else if matches!(self, Self::WheelArt | Self::TruckArt | Self::HatArt) {8} else { 4 };
         let step = (entry.highlight_rgb_bits[0] as u8).min(max);
         let step = match self {
             Self::Scar => 0,
@@ -154,7 +158,7 @@ impl Finish {
 }
 
 pub(crate) fn is_marker(colour: &Colour) -> bool {
-    [true, false].into_iter().any(|male| (Finish::ShirtFit.key(false)..=Finish::Zipper.key(true)).contains(&colour.key) || colour.key == Finish::DeckWear.key(male) || colour.key == Finish::UndershirtTint.key(male) || (Finish::Stubble.key(male)..=Finish::SecondIris.key(male)).contains(&colour.key) || (Finish::Bolts.key(male)..=Finish::Iris.key(male)).contains(&colour.key))
+    [true, false].into_iter().any(|male| (Finish::HatArt.key(false)..=Finish::Zipper.key(true)).contains(&colour.key) || colour.key == Finish::DeckWear.key(male) || colour.key == Finish::UndershirtTint.key(male) || (Finish::Stubble.key(male)..=Finish::SecondIris.key(male)).contains(&colour.key) || (Finish::Bolts.key(male)..=Finish::Iris.key(male)).contains(&colour.key))
 }
 
 pub(crate) fn outer_fit(c: &Colour) -> bool {
@@ -163,7 +167,7 @@ pub(crate) fn outer_fit(c: &Colour) -> bool {
 
 pub(crate) fn board_marker(c: &Colour) -> bool {
     use Finish::*;
-    [Rails, GripStyle, Bolts, BoltHead, FrontLeft, FrontRight, RearLeft, RearRight, GripArt, DeckShape, DeckWear]
+    [Rails, GripStyle, Bolts, BoltHead, FrontLeft, FrontRight, RearLeft, RearRight, GripArt, WheelArt, TruckArt, DeckShape, DeckWear]
         .into_iter().any(|f| [true, false].into_iter().any(|male| c.key == f.key(male)))
 }
 
@@ -175,5 +179,5 @@ pub(crate) fn face_marker(c: &Colour) -> bool {
 }
 
 pub(crate) fn clothing_marker(c: &Colour) -> bool {
-    [true,false].into_iter().any(|male| outer_fit(c) || c.key == Finish::ShirtFit.key(male) || c.key == Finish::ChainLayer.key(male) || c.key == Finish::UndershirtTint.key(male))
+    [true,false].into_iter().any(|male| outer_fit(c) || c.key == Finish::HatArt.key(male) || c.key == Finish::ShirtFit.key(male) || c.key == Finish::ChainLayer.key(male) || c.key == Finish::UndershirtTint.key(male))
 }

@@ -285,30 +285,58 @@ pub(crate) fn pack_artwork(custom: &mut CharacterCustomizations, index: usize, i
 }
 
 pub(crate) const GRIP_ART:u64=u64::from_le_bytes(*b"GripSlot");
-fn add_grip_art(scene:&mut crate::character::CharacterScene) {
-    use crate::{character::CharacterTextureAsset,texture::NativeTexture,appearance_finish::Finish};
+use crate::appearance_finish::Finish;
+pub(crate) const PRINTS: [(Finish, u64, &str); 4] = [
+    (Finish::GripArt, GRIP_ART, "Grip print"),
+    (Finish::WheelArt, u64::from_le_bytes(*b"WheelArt"), "SkateWheel"),
+    (Finish::TruckArt, u64::from_le_bytes(*b"TruckArt"), "SkateTruck"),
+    (Finish::HatArt, u64::from_le_bytes(*b"HatPrint"), "Hat"),
+];
+
+pub(crate) fn print_steps(custom: &CharacterCustomizations) -> [u8; 4] {
+    PRINTS.map(|(finish, _, _)| finish.read(&custom.colours, custom.is_male).1)
+}
+
+#[test]
+fn independent_gallery_surfaces_round_trip_as_outfit_and_board() {
+    use crate::appearance_finish::{board_marker, clothing_marker, is_marker};
+    for is_male in [true, false] {
+        let mut custom = CharacterCustomizations { is_male, ..Default::default() };
+        for ((finish, _, _), step) in PRINTS.into_iter().zip([16, 8, 3, 6]) {
+            finish.write(&mut custom, [0.; 3], step);
+        }
+        let (saved, _) = CharacterCustomizations::parse_prefix(&custom.encode().unwrap()).unwrap();
+        assert_eq!(print_steps(&saved), [16, 8, 3, 6]);
+        assert!(saved.colours.iter().all(is_marker));
+        assert_eq!(saved.colours.iter().filter(|row| board_marker(row)).count(), 3);
+        assert_eq!(saved.colours.iter().filter(|row| clothing_marker(row)).count(), 1);
+    }
+}
+
+fn add_print(scene: &mut crate::character::CharacterScene, (finish, guid, name): (Finish, u64, &str)) {
+    use crate::{character::CharacterTextureAsset,texture::NativeTexture};
     use skate2_formats::material::TextureType;
     let Some(custom)=&scene.customizations else{return};
-    let step=Finish::GripArt.read(&custom.colours,custom.is_male).1;
+    let step=finish.read(&custom.colours,custom.is_male).1;
     if step==0{return}
     let slot=(step as usize-1)%COUNT;
     let Some(image)=loaded_slots()[slot].clone() else{return};
     let mut texture=NativeTexture{
-        dictionary_index:0,guid:GRIP_ART,name:"Grip print".into(),
+        dictionary_index:0,guid,name:name.into(),
         texture_type:TextureType::TwoDimensional,endian:TextureEndian::None,
         width:0,height:0,depth:1,mip_levels:1,pixel_format:PIXEL_FORMAT_A8R8G8B8,
         packed_mips:false,mip_data_offset:0,encoded_data:Vec::new(),linear_levels:Vec::new()
     };
     replace_texture(&mut texture,(*image).clone());
     scene.textures.push(CharacterTextureAsset{
-        animation: image.gif.clone().map(Animation::single),
-        source_asset_id:GRIP_ART,loaded_asset_id:GRIP_ART,entry_path:"Grip print".into(),texture
+        animation: image.gif.clone().map(|bytes| Animation::single(bytes, guid)),
+        source_asset_id:guid,loaded_asset_id:guid,entry_path:name.into(),texture
     });
 }
 
 /// Install a private texture decoded from the recipe, with its authored alias intact.
 pub(crate) fn apply_to_scene(scene: &mut crate::character::CharacterScene) {
-    add_grip_art(scene);
+    for surface in PRINTS { add_print(scene, surface); }
     let Some(custom) = scene.customizations.as_mut() else { return };
     let references: [bool; COUNT] = std::array::from_fn(|i| custom.stamps.iter().any(|stamp| references_slot(stamp, i)));
     if !references.into_iter().any(|present| present) {

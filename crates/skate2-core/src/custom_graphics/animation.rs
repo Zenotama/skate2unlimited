@@ -38,9 +38,9 @@ impl Animation {
         })
     }
 
-    pub(super) fn single(bytes: Arc<[u8]>) -> Self {
-        Self::new(vec![bytes], |frames| DecalUpdate {
-            asset: super::GRIP_ART,
+    pub(super) fn single(bytes: Arc<[u8]>, asset: u64) -> Self {
+        Self::new(vec![bytes], move |frames| DecalUpdate {
+            asset,
             origin: [0, 0],
             levels: mip_levels((*frames[0]).clone(), [1, 1]),
         })

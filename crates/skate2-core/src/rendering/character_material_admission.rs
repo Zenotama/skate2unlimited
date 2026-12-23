@@ -85,10 +85,66 @@ struct Entry {
     material_key: (u64, u64),
     /// PC port: a deck mesh's griptape (`grip_surface`).
     grip: Option<GripSurface>,
+    print: Option<PrintPlane>,
     // Half gap between the left and right front panels, hem to collar.
     opening: [f32; 4],
     shirt_hem: f32,
 }
+// Project in the rest pose. Folding opposite wheels and trucks onto
+// one set of bounds works with both combined and split hardware meshes.
+#[derive(Clone, Copy)]
+struct PrintPlane {
+    texture: u64,
+    kind: f32,
+    center: [f32; 4],
+    scale: [f32; 4],
+}
+
+fn print_plane(component: &str, points: &[[f32; 3]]) -> Option<PrintPlane> {
+    let (kind, u, v, depth) = match component {
+        "SkateWheel" => (2., 2, 1, 0),
+        "SkateTruck" => (8., 0, 2, 1),
+        "Hat" => (9., 0, 1, 2),
+        _ => return None,
+    };
+    let (_, texture, _) = crate::custom_graphics::PRINTS.into_iter().find(|row| row.2 == component)?;
+    let mut low = [f32::INFINITY; 3];
+    let mut high = [f32::NEG_INFINITY; 3];
+    for &[x, y, z] in points {
+        let point = match component {
+            "SkateWheel" => [x.abs(), y, z.abs()],
+            "SkateTruck" => [x, y, z.abs()],
+            _ => [x, y, z],
+        };
+        for i in 0..3 {
+            low[i] = low[i].min(point[i]);
+            high[i] = high[i].max(point[i]);
+        }
+    }
+    let size = high[u] - low[u];
+    let height = high[v] - low[v];
+    if !(size > 0.001 && height > 0.001) { return None; }
+    let mid = |i: usize| (high[i] + low[i]) * 0.5;
+    let width = (size * 0.90).min(height * 1.9);
+    Some(PrintPlane {
+        texture, kind,
+        center: [mid(u), mid(v), mid(depth), 1.],
+        scale: [width.recip(), 2. / width, 0., 0.],
+    })
+}
+
+#[test]
+fn gallery_projection_keeps_opposite_wheels_aligned() {
+    let pair = [[-0.08, 0., -0.22], [0.1, 0.04, 0.18]];
+    let wheel = print_plane("SkateWheel", &pair).unwrap();
+    assert!((wheel.center[0] - 0.2).abs() < 1e-6);
+    assert!((wheel.center[2] - 0.09).abs() < 1e-6);
+    assert_eq!(wheel.scale[1], wheel.scale[0] * 2.);
+    assert!(print_plane("Hat", &[]).is_none());
+    assert!(print_plane("SkateTruck", &[[0.; 3]]).is_none());
+    assert!(print_plane("Pants", &pair).is_none());
+}
+
 /// Owns no geometry, texture copy or independent palette. Public methods only
 /// expose checked borrowed inputs to the actual GPU consumer.
 pub struct CharacterMaterialAdmission {
@@ -444,6 +500,7 @@ impl CharacterMaterialAdmission {
                     }
                 }
                 entries.push(Entry {
+                    print: print_plane(component, &mesh.geometry.positions),
                     opening,
                     shirt_hem,
                     part: part_index,
@@ -857,6 +914,15 @@ impl CharacterMaterialAdmission {
                     finish[9] = Finish::Bolts.shader(custom_colours, male);
                 },
                 _ => {}
+            }
+            if let Some(print) = entry.print
+                && !entry.effect.contains("hair") && entry.effect != "cacstamp_skin"
+                && let Some(art) = self.scene.texture(print.texture)
+            {
+                underwear = Some(&art.texture);
+                finish[5] = [0., 0., 1., print.kind];
+                finish[0] = print.center;
+                finish[1] = print.scale;
             }
             if self.scene.components[indices.component_index].name=="Pants" && recipe_model.asset_id!=crate::underwear::MODEL
                 && entry.effect != "cacstamp_skin" {

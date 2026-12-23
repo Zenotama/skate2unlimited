@@ -900,12 +900,38 @@ fn grip_uv(uv:vec2<f32>,p:vec3<f32>)->vec2<f32> {
     let hardware=1.-smoothstep(.024,.045,abs(abs(p.z)-.212));
     return mix(q,uv,hardware*(1.-smoothstep(.03,.055,abs(abs(p.x)-.023))));
 }
+// Preserve the 2:1 gallery canvas, including transparent margins.
+fn gallery_print(base:vec3<f32>,plane:vec2<f32>,mirror:f32,art:texture_2d<f32>,s:sampler)->vec3<f32> {
+    let offset=(plane-stamp.custom[7].xy)*stamp.custom[8].xy;
+    let xy=offset*vec2<f32>(mirror,-1.)+vec2<f32>(.5);
+    if any(xy<vec2<f32>(0.)) || any(xy>vec2<f32>(1.)) {return base;}
+    let pixel=textureSampleLevel(art,s,xy,1.);
+    return mix(base,pixel.rgb*pixel.rgb,pixel.a);
+}
+
 fn board_unworn(rgb:vec3<f32>,uv:vec2<f32>,source:vec3<f32>,bind:vec3<f32>,art:texture_2d<f32>,art_sampler:sampler)->vec3<f32> {
+    // Print bounds use the packed mesh positions. Undo surface_vertex's
+    // bind-space transform before projecting onto those bounds.
+    let mesh=(bind-vec3<f32>(0.,.8,0.))*.5;
     if stamp.custom[12].w==2. {
         let idx=select(13u,15u,bind.z<0.)+select(0u,1u,bind.x>0.);
         let tint=stamp.custom[idx];
         let light=clamp(dot(rgb,vec3<f32>(.2126,.7152,.0722))/.53,.12,1.38);
-        return mix(rgb,tint.rgb*light,tint.a);
+        let rim=mix(rgb,tint.rgb*light,tint.a);
+        if stamp.custom[12].z>0. && abs(mesh.x)>=stamp.custom[7].z {
+            let face=vec2<f32>(abs(mesh.z),mesh.y);
+            let mirror=select(-1.,1.,bind.x*bind.z>0.);
+            return gallery_print(rim,face,mirror,art,art_sampler);
+        }
+        return rim;
+    }
+    if stamp.custom[12].w==8. && mesh.y<=stamp.custom[7].z {
+        return gallery_print(rgb,vec2<f32>(mesh.x,abs(mesh.z)),1.,art,art_sampler);
+    }
+    if stamp.custom[12].w==9. && mesh.z>=stamp.custom[7].z {
+        // Keep the lower edge above the brim of a fitted cap.
+        let crown=vec2<f32>(mesh.x, mesh.y - .17/stamp.custom[8].y);
+        return gallery_print(rgb,crown,1.,art,art_sampler);
     }
     if stamp.custom[12].w!=3. {return rgb;}
     let top=stamp.custom[3];
