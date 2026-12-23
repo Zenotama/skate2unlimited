@@ -655,6 +655,7 @@ pub struct SelectedLiveSession<T, C> {
     /// The travel is a game start, whose skater stands on the board.
     map_travel_on_board: bool,
     time_travel_stance: Option<u32>,
+    subway_choice: Option<(usize, usize)>,
     /// `StateGameUnload` ran since the presentation last asked.
     game_unloaded: bool,
     /// The last HUD update of a challenge system that went outside a game unload, until the
@@ -807,6 +808,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             audio: Default::default(),
             map_travel_on_board: false,
             time_travel_stance: None,
+            subway_choice: None,
             game_unloaded: false,
             ended_career_hud: None,
             dynamic_hulls_unloading: false,
@@ -2521,14 +2523,20 @@ impl<T, C> SelectedLiveSession<T, C> {
             }
             if ready && self.map_travel_presentation_ready {
                 trace_travel(&mut self.map_travel_gate, "the teleport");
-                if self.time_travel_stance.is_some()
-                    && terrain.additional_world().is_some_and(crate::skate1_city::is_world)
+                let city = terrain.additional_world().is_some_and(crate::skate1_city::is_world);
+                if self.time_travel_stance.is_some() || (self.map_flight && self.party_play.game.is_none()
+                    && self.online.game.is_none() && (city || crate::skate3::district_active()))
                 {
                     let world = &self.inner.world.as_ref().expect("ready world").world;
                     let ground = terrain.ground_pool_for(world)
                         .map_err(|e| SelectedLiveError::failed(Stage::TerrainResident, e))?;
-                    if let Some(safe) = crate::skate1_city::time_travel::supported_city_landing(ground, position)
-                        .map_err(|e| SelectedLiveError::failed(Stage::TerrainResident, e))?
+                    use crate::skate1_city::time_travel::{local_landing, supported_city_landing};
+                    let safe = local_landing(ground, position).and_then(|near| {
+                        if near.is_none() && city && self.time_travel_stance.is_some() {
+                            supported_city_landing(ground, position)
+                        } else { Ok(near) }
+                    });
+                    if let Some(safe) = safe.map_err(|e| SelectedLiveError::failed(Stage::TerrainResident, e))?
                     {
                         if std::env::var_os("SKATE2_TRACE_TIME_TRAVEL").is_some() {
                             eprintln!("Time Travel: no resident floor at {position:?}, using paired landing {safe:?}");
@@ -3155,6 +3163,29 @@ impl<T, C> SelectedLiveSession<T, C> {
         if policy.has_focus && !map_challenge_loading {
             self.online_vote_input(frontend_input);
             self.online_spectate_input(frontend_input, spectate_cycle)?;
+            let transit = spectate_bumper && !crate::phone_music::open() && !was_paused
+                && !pause.visible && !hub_open && !online_popup;
+            let station = transit.then(|| self.subway_station()).flatten();
+            if let Some(from) = station {
+                let selected = self.subway_choice.filter(|p| p.0 == from).map(|p| p.1);
+                if selected.is_none() || frontend_input.left != frontend_input.right {
+                    let step = if frontend_input.left { -1 } else { 1 };
+                    self.subway_choice = crate::skate1_city::subway(from, selected, step)
+                        .and_then(|d| d.stop.map(|to| (from, to)));
+                }
+                if spectate_cycle && let Some(exit) = self.subway_exit() {
+                    if std::env::var_os("SKATE2_TRACE_CAREER").is_some() {
+                        eprintln!("Subway from {from} to {} at {:?}", exit.label, &exit.transform[12..15]);
+                    }
+                    self.subway_choice = None;
+                    self.start_world_travel(world_travel::TravelWorld::default(), exit.transform, true);
+                    self.map_flight = true;
+                    return Ok(SelectedQueuedFrameOutcome::Frontend);
+                }
+            } else {
+                self.subway_choice = None;
+            }
+            let hud_dpad = if station.is_some() { Default::default() } else { hud_dpad };
             // PC port addition (user request): Party Play's Instant Restart.
             if spectate_cycle {
                 if let Some((world, transform, on_board, stance)) = self.time_travel_target() {
@@ -4457,8 +4488,32 @@ impl<T, C> SelectedLiveSession<T, C> {
         self.map_travel.filter(|_| !self.flight_hold && !self.map_travel_dispatched && (self.frontend_fade.covered() || self.time_travel_in_progress()))
             .map(|m| [m[12], m[13], m[14]])
     }
+    /// Detect an overhead obstruction before raising the travel camera.
+    pub fn travel_ceiling(&self, [x,y,z]: [f32;3]) -> bool {
+        let Some(world) = self.inner.world.as_ref() else { return false };
+        let Some(terrain) = self.inner.terrain.as_ref() else { return false };
+        let Ok(ground) = terrain.ground_pool_for(&world.world) else { return false };
+        ground.trajectory_sweep_sphere_segment([x,y,z], [x,y+75.,z], 0.18)
+            .is_ok_and(|hit| hit.is_some())
+    }
+
     pub fn time_travel_in_progress(&self) -> bool {
         self.time_travel_stance.is_some()
+    }
+
+    fn subway_station(&self) -> Option<usize> {
+        if self.map_travel.is_some() || self.online.game.is_some() || self.party_play.game.is_some()
+            || self.career.as_ref().is_some_and(career::CareerSession::main_challenge_active)
+            || !self.inner.terrain.as_ref()?.additional_world().is_some_and(crate::skate1_city::is_world)
+        { return None; }
+        self.career.as_ref().and_then(career::CareerSession::train_station).or_else(|| {
+            crate::skate1_city::nearby_station(self.inner.local_index_presentation().ok().flatten()?.published_root_position()?)
+        })
+    }
+
+    fn subway_exit(&self) -> Option<&'static crate::skate1_city::Destination> {
+        let (_, to) = self.subway_choice?;
+        crate::skate1_city::destinations().iter().find(|d| d.stop == Some(to))
     }
 
     fn time_travel_target(&self) -> Option<(world_travel::TravelWorld, [f32; 16], bool, u32)> {
@@ -5506,7 +5561,8 @@ impl<T, C> SelectedLiveSession<T, C> {
                     }
                 } else {
                     let time_travel = hud.visible && hud.bumper_held && !hud.phone_hidden && self.time_travel_target().is_some();
-                    crate::ui::phonelist::MarkerHudSnapshot { spectate, instant_restart, time_travel, ..hud }
+                    let subway = self.subway_exit().map(|d| d.label.trim_start_matches('#'));
+                    crate::ui::phonelist::MarkerHudSnapshot { spectate, instant_restart, time_travel, subway, ..hud }
                 }
             },
             simulation_tick: self.completed_frames,

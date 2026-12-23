@@ -110,8 +110,8 @@ pub fn locations(db: &AttribDb, unlockables: &Unlockables, game: Game, points: &
         }
         Game::Hom => add_locations(db, all_unlocked, HALL_OF_MEAT, false, points, &mut keys),
     }
-    if game == Game::SpotBattle && !crate::skate1_city::destinations().is_empty() {
-        for key in crate::skate1_city::spots::keys(true) {
+    if !crate::skate1_city::destinations().is_empty() {
+        for key in crate::skate1_city::spots::party_keys(game) {
             if !keys.contains(&key) && db.attribute(CHALLENGES, key, TITLE).is_some() {
                 keys.push(key);
             }

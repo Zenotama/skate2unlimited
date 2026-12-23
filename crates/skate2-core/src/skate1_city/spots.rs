@@ -12,6 +12,13 @@ use skate2_formats::{
 };
 use std::{collections::BTreeMap, sync::{Arc, Mutex, OnceLock, Weak}};
 
+#[path = "party_venues.rs"]
+mod venues;
+#[path = "party_missions.rs"]
+pub(crate) mod missions;
+pub(super) use missions::load as load_missions;
+pub(crate) use venues::party_keys;
+
 pub(crate) const TITLE: &str = "Skate 1 Own the Spot";
 const SOLO_PREFIX: &str = "skate1_solo_ots_";
 pub(crate) const PARTY_PREFIX: &str = "skate1_party_ots_";
@@ -44,7 +51,7 @@ pub(crate) fn is_solo(key: u64) -> bool {
 }
 
 pub(crate) fn is_party(key: u64) -> bool {
-    keys(true).any(|spot| spot == key)
+    keys(true).any(|spot| spot == key) || venues::contains(key)
 }
 
 fn name(number: u8, party: bool) -> String {
@@ -53,7 +60,7 @@ fn name(number: u8, party: bool) -> String {
 }
 
 pub(crate) fn is_spot_locator(name: &str) -> bool {
-    name.contains("ownspot") || name.starts_with("fp_u1_ots20_") || name.contains("spotbattle")
+    name.starts_with("ol_skate_") || name.starts_with("he_p1_skate02_") || name.contains("ownspot") || name.starts_with("fp_u1_ots20_") || name.contains("spotbattle")
 }
 
 #[derive(Clone)]
@@ -103,6 +110,7 @@ fn read_locators(archive: &MountedBig) -> Result<Vec<SpotLocator>, Box<dyn std::
             locator.transform = transform.map(f32::from_bits);
             locator.sub_locations = slots.into_iter().map(|slot| slot.map(f32::from_bits)).collect();
         }
+        missions::apply(&mut locators);
         return Ok(locators.into_values().collect());
     }
     let map = CollectionMap::parse(&archive.read_path(SIM_MAP)?)?;
@@ -127,6 +135,7 @@ fn read_locators(archive: &MountedBig) -> Result<Vec<SpotLocator>, Box<dyn std::
             }
         }
     }
+    missions::apply(&mut locators);
     Ok(locators.into_values().collect())
 }
 
@@ -147,6 +156,7 @@ pub(crate) fn graft(mounts: &MountSet, db: &mut AttribDb) -> Result<(), String> 
             .iter()
             .any(|locator| locator.name.eq_ignore_ascii_case(name))
     };
+    venues::install(db, &source, &locators);
     let progression = class::PROGRESSION_CHALLENGES;
     let native_progression = db
         .collections(progression)

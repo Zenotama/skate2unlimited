@@ -20,6 +20,7 @@ pub struct MarkerHudSnapshot {
     /// opens for it with its marker rows unusable.
     pub instant_restart: bool,
     pub time_travel: bool,
+    pub subway: Option<&'static str>,
 }
 
 /// SignUpData::mExtraData and DMO_GetParams (0x826b88c8).

@@ -6,6 +6,11 @@ param(
     [Parameter(Mandatory)][string]$SourceSave,
     [Parameter(Mandatory)][string]$Config,
     [string[]]$Companions = @(),
+    [ValidateRange(2,4)][int]$PlayerCount = 2,
+    [switch]$CrossCity,
+    [ValidateSet('spot','hom','skate')]
+    [ValidateNotNullOrEmpty()]
+    [string[]]$Modes = @('spot','hom','skate'),
     [ValidateSet('original','studio','skate1','skate3')]
     [ValidateNotNullOrEmpty()]
     [string[]]$Styles = @('original','studio','skate1','skate3'),
@@ -59,16 +64,25 @@ $environment = @{
     SKATE2_DIAGNOSTIC_VSYNC = '0'
     SKATE2_NO_VSYNC = '1'
     SKATE2_TRACE_CAREER = '1'
-    SKATE2_DIAGNOSTIC_PARTY_PLAY_TWO = '1'
+    SKATE2_DIAGNOSTIC_PARTY_PLAY_TWO = if ($PlayerCount -eq 2) { '1' } else { $null }
+    SKATE2_DIAGNOSTIC_PARTY_PLAY_FOUR = if ($PlayerCount -eq 4) { '1' } else { $null }
     SKATE2_DIAGNOSTIC_PARTY_PLAY_LIST = '1'
-    SKATE2_DIAGNOSTIC_PARTY_PLAY = '23000'
+    SKATE2_DIAGNOSTIC_PARTY_PLAY = [string](23000 + ($PlayerCount - 2) * 10000)
     SKATE2_DIAGNOSTIC_PARTY_BATCH = '1'
     SKATE2_DIAGNOSTIC_PARTY_FLAT = '366'
+    SKATE2_DIAGNOSTIC_SPOT_FLICK = $null
     SKATE2_DIAGNOSTIC_CAPTURE_COUNT = '1'
     SKATE2_DIAGNOSTIC_CAPTURE_FROM = '48'
     SKATE2_DIAGNOSTIC_CAPTURE_EVERY = '30'
 }
 $locations = @{ spot = 'MEGAPARK'; hom = 'MEGACOMPOUND'; skate = 'Campus' }
+$games = @{ spot = 2; hom = 2; skate = 3 }
+if ($CrossCity) {
+    $locations = @{ spot = 'Library Exit'; hom = 'Mega Compound'; skate = 'Art Gallery' }
+    $games = @{ spot = 3; hom = 1; skate = 1 }
+    $environment.SKATE2_DIAGNOSTIC_PARTY_FLAT = '230'
+    $environment.SKATE2_DIAGNOSTIC_SPOT_FLICK = '430,465,515'
+}
 $actions = @{ original = 'rematch'; studio = 'exit'; skate1 = 'rematch'; skate3 = 'full' }
 [void](New-Item -ItemType File -Path $lock)
 try {
@@ -81,7 +95,7 @@ try {
         Add-Content -LiteralPath $log -Value "$hash $source -> $target"
         if ((Get-FileHash -LiteralPath $target).Hash -ne $hash) { throw 'Staging mismatch' }
     }
-    foreach ($mode in 'spot','hom','skate') {
+    foreach ($mode in $Modes) {
         foreach ($style in $Styles) {
             $case = Join-Path $run.FullName "$mode-$style"
             Write-Output "Testing $case"
@@ -100,7 +114,7 @@ try {
             }
             $environment.SKATE2_SAVE_ROOT = $save.FullName
             $environment.SKATE2_DIAGNOSTIC_PARTY_PLAY_GAME = $mode
-            $environment.SKATE2_DIAGNOSTIC_PARTY_PLAY_MAP_GAME = if ($mode -eq 'skate') { '#Skate 3' } else { '#Skate 2' }
+            $environment.SKATE2_DIAGNOSTIC_PARTY_PLAY_MAP_GAME = "#Skate $($games[$mode])"
             $environment.SKATE2_DIAGNOSTIC_PARTY_PLAY_CHANGE = $actions[$style]
             $environment.SKATE2_DIAGNOSTIC_PARTY_PLAY_LOCATION = $locations[$mode]
             $arguments = @('--live-skating', '--live-controls-demo', 'main-menu-freeskate',
@@ -127,4 +141,4 @@ try {
         Remove-Item -LiteralPath $lock
     }
 }
-& "$PSScriptRoot/check-party-matches.ps1" -Directory $run.FullName -Styles $Styles -Register
+& "$PSScriptRoot/check-party-matches.ps1" -Directory $run.FullName -Styles $Styles -PlayerCount $PlayerCount -Modes $Modes -CrossCity:$CrossCity -Register

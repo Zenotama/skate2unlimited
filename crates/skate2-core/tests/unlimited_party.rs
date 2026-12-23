@@ -9,7 +9,7 @@ use skate2_core::{
     },
 };
 
-fn check_setup(game: Game, venues: &[Location], pads: &[i32]) {
+fn check_setup(game: Game, venues: &[Location], pads: &[i32], city: MapGame) {
     let select = PauseMenuInput { select: true, ..Default::default() };
     let left = PauseMenuInput { left: true, ..Default::default() };
     let right = PauseMenuInput { right: true, ..Default::default() };
@@ -34,8 +34,9 @@ fn check_setup(game: Game, venues: &[Location], pads: &[i32]) {
     assert_eq!(menu.mode(), Mode::GameSelect);
     for _ in 0..game as usize { menu.update(right, 0); }
     menu.update(select, 0);
-    menu.update(left, 0);
-    assert_eq!(menu.snapshot().map_game, Some(MapGame::Skate3));
+    let (toward_city, toward_home) = if city == MapGame::Skate1 { (right, left) } else { (left, right) };
+    menu.update(toward_city, 0);
+    assert_eq!(menu.snapshot().map_game, Some(city));
     menu.update(select, 0);
     for venue in venues {
         assert_eq!(menu.snapshot().location, venue.title);
@@ -48,7 +49,7 @@ fn check_setup(game: Game, venues: &[Location], pads: &[i32]) {
     assert_eq!(play.players.len(), pads.len());
     let mut change = ChangeGame::open(&mut play.backend);
     change.update(PauseMenuInput { down: true, ..Default::default() }, &mut play.backend, play.location.key);
-    change.update(left, &mut play.backend, play.location.key);
+    change.update(toward_home, &mut play.backend, play.location.key);
     assert_eq!(play.backend.current(), Some(&native));
     assert_eq!(
         change.update(select, &mut play.backend, play.location.key),
@@ -56,7 +57,7 @@ fn check_setup(game: Game, venues: &[Location], pads: &[i32]) {
     );
     let mut again = ChangeGame::open(&mut play.backend);
     again.update(PauseMenuInput { down: true, ..Default::default() }, &mut play.backend, play.location.key);
-    again.update(right, &mut play.backend, play.location.key);
+    again.update(toward_city, &mut play.backend, play.location.key);
     assert_eq!(play.backend.current(), Some(&venues[0]));
     assert_eq!(
         again.update(select, &mut play.backend, play.location.key),
@@ -75,8 +76,8 @@ fn shared_and_individual_pads_keep_their_skaters_when_switching_worlds() {
     }).collect();
     for game in Game::ALL {
         for n in 2..=4 {
-            check_setup(game, &linked, &[0; 4][..n]);
-            check_setup(game, &linked, &[0, 1, 2, 3][..n]);
+            check_setup(game, &linked, &[0; 4][..n], MapGame::Skate3);
+            check_setup(game, &linked, &[0, 1, 2, 3][..n], MapGame::Skate3);
         }
     }
 }
@@ -91,6 +92,29 @@ fn linked_party_locations_wrap_within_each_game() {
             key: spot.key, title: format!("#{}", spot.title), image: LOCATION_IMAGE.into(),
         }).collect();
         assert!(!venues.is_empty(), "{game:?}");
-        check_setup(game, &venues, &[0, 1, 2, 3]);
+        check_setup(game, &venues, &[0, 1, 2, 3], MapGame::Skate3);
+    }
+}
+
+#[test]
+fn skate1_turn_games_are_selectable_without_skate3_images() {
+    let skate = [
+        "mp_skate_suburbs_school", "mp_skate_suburbs_communitycenter", "mp_skate_suburbs_mansion",
+        "mp_skate_financial_matrix", "mp_skate_financial_parkade", "mp_skate_urbanres_artgallery",
+        "mp_skate_financial_xgames", "mp_skate_financial_library",
+    ];
+    let ramps = [
+        "hom_ol_spotbattle_megapark_challengelocator",
+        "hom_ol_spotbattle_urbanres_minimega_challengelocator",
+    ];
+    for (game, names) in [(Game::Skate, skate.as_slice()), (Game::Hom, ramps.as_slice())] {
+        let venues: Vec<_> = names.iter().map(|name| Location {
+            key: skate2_formats::attrib::string_hash64(&format!("skate1_party_{name}")),
+            title: format!("#{name}"),
+            image: "any_location".into(),
+        }).collect();
+        for pads in [&[0, 0][..], &[0, 1, 2], &[0, 1, 2, 3]] {
+            check_setup(game, &venues, pads, MapGame::Skate1);
+        }
     }
 }

@@ -1,8 +1,13 @@
-# Verify a two-controller-slot Party Play sweep. A diagnostic timeout also
+# Verify a two-, three- or four-player Party Play sweep. A diagnostic timeout also
 # produces "controlled run complete", so check the graph and the next screen.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Directory,
+    [ValidateRange(2,4)][int]$PlayerCount = 2,
+    [switch]$CrossCity,
+    [ValidateSet('spot','hom','skate')]
+    [ValidateNotNullOrEmpty()]
+    [string[]]$Modes = @('spot','hom','skate'),
     [ValidateSet('original','studio','skate1','skate3')]
     [ValidateNotNullOrEmpty()]
     [string[]]$Styles = @('original','studio','skate1','skate3'),
@@ -12,7 +17,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $failed = @()
-foreach ($mode in 'spot', 'hom', 'skate') {
+foreach ($mode in $Modes) {
     foreach ($style in $Styles) {
         $case = "$mode-$style"
         $dir = Join-Path $Directory $case
@@ -36,9 +41,38 @@ foreach ($mode in 'spot', 'hom', 'skate') {
             $players = [regex]::Matches($match, 'turn prompt .*? player Some\((\d+)\) change step 0')
             $turns = ($players | ForEach-Object { $_.Groups[1].Value }) -join ''
             $mission = @{ spot = 'ots'; hom = 'hom'; skate = 'skate' }[$mode]
+            if ($CrossCity) {
+                $key = @{
+                    spot = 'ots_univ_04_ol'
+                    hom = 'skate1_party_hom_ol_spotbattle_megapark_challengelocator'
+                    skate = 'skate1_party_mp_skate_urbanres_artgallery'
+                }[$mode]
+                if ($match -notmatch "(?m)^career graph ${key}: enter initial\b") { throw "missing $key" }
+                # The rank rows are in seat order. A clean exit on its own
+                # can hide three empty rounds or a missing letter award.
+                $board = [regex]::Match($match, '(?m)^Party results \(rank, points, value\) (.+)$')
+                $scores = [regex]::Matches($board.Groups[1].Value, '\((\d+), (\d+), [^)]+\)')
+                if ($scores.Count -ne $PlayerCount) { throw 'incomplete scoreboard' }
+                $points = @($scores | ForEach-Object { [int]$_.Groups[2].Value })
+                if ($mode -eq 'skate') {
+                    if ($points[0] -ne 0 -or ($points[1..($PlayerCount - 1)] -ne 5).Count) {
+                        throw "unexpected letter counts $points"
+                    }
+                } elseif (!($points -gt 0)) {
+                    throw 'no points awarded'
+                }
+                foreach ($row in $scores) {
+                    $rank = [int]$row.Groups[1].Value
+                    $value = [int]$row.Groups[2].Value
+                    $better = if ($mode -eq 'skate') { @($points -lt $value).Count } else { @($points -gt $value).Count }
+                    if ($rank -le $better -or $rank -gt $better + @($points -eq $value).Count) {
+                        throw "rank $rank inconsistent with $value in $points"
+                    }
+                }
+            }
             if ($match -notmatch "career graph \S*$mission\S*: enter ") { throw 'wrong challenge' }
             if ($mode -eq 'skate') {
-                # The Campus script sets and deliberately misses five tricks.
+                # The first player sets and deliberately misses five tricks.
                 # Check which turn owns each event, not just the two totals.
                 $pattern = '(?m)^Party match \d+: turn prompt .*? player Some\((\d+)\) change step 0\b|^career graph \S*skate\S*: enter (leader_success|follower_not_copy)\b'
                 $sequence = ([regex]::Matches($match, $pattern) | ForEach-Object {
@@ -46,10 +80,11 @@ foreach ($mode in 'spot', 'hom', 'skate') {
                     elseif ($_.Groups[2].Value -eq 'leader_success') { 'S' }
                     else { 'M' }
                 }) -join ''
-                if ($sequence -ne ('0S1M' * 5)) {
+                $round = '0S' + ((1..($PlayerCount - 1) | ForEach-Object { "${_}M" }) -join '')
+                if ($sequence -ne ($round * 5)) {
                     throw "expected five alternating sets and misses, got $sequence"
                 }
-            } elseif ($turns -ne '010101') {
+            } elseif ($turns -ne ((0..($PlayerCount - 1) -join '') * 3)) {
                 throw "expected three rounds, got turns $turns"
             }
             # Match the follow-up requested by test-party-matches.ps1, including

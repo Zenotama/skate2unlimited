@@ -33,6 +33,8 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 pub(crate) struct Destination {
     pub spawn: String,
+    pub map: [f32; 3],
+    pub stop: Option<usize>,
     pub label: String,
     pub image: String,
     pub key: u64,
@@ -55,6 +57,7 @@ pub fn mount(mounts: &Arc<MountSet>, custom: &Path) {
                 return Err(format!("missing city stream {path}").into());
             }
         }
+        spots::load_missions(custom);
         time_travel::mount(&archive);
         materials::load_detail_normals(&archive);
         camera::load(&archive);
@@ -145,10 +148,98 @@ fn city_locations(archive: &MountedBig) -> Result<Vec<Destination>> {
             image: if image.is_empty() { GENERIC_LOCATION_IMAGE.to_owned() } else { image },
             key: data.collection_id,
             transform: start.transform,
+            map: [start.transform[12], start.transform[13], start.transform[14]],
+            stop: None,
         });
     }
     if locations.is_empty() {
         return Err("city location vault is empty".into());
     }
+    for (stop, (prefix, title, _)) in STATIONS.iter().enumerate() {
+        let spawn = format!("{prefix}_spawn");
+        let Some(exit) = locators.find(&spawn) else { continue };
+        let Some(pin) = locators.find(&format!("{prefix}_maploc")) else { continue };
+        if !exit.transform.iter().chain(&pin.transform).all(|n| n.is_finite()) { continue; }
+        locations.push(Destination {
+            key: string_hash64(&spawn.to_ascii_lowercase()),
+            label: format!("#Subway - {title}"),
+            spawn, image: GENERIC_LOCATION_IMAGE.into(), transform: exit.transform,
+            map: [pin.transform[12], pin.transform[13], pin.transform[14]],
+            stop: Some(stop),
+        });
+    }
     Ok(locations)
+}
+
+// Skate's train_stations records in skater.bin. The three TrainStationRegion
+// IDs are local trigger GUIDs, all with low word 03e38706. Only offer stops
+// with a matching arrival and map locator in the mounted city.
+const STATIONS: &[(&str, &str, [u32; 3])] = &[
+    ("suburbs_subway1003", "Upper Suburbs", [0x2861e, 0x2861f, 0x28620]),
+    ("suburbs_subway1001", "Mid Suburbs", [0x24333, 0x28606, 0x28246]),
+    ("suburbs_subway1002", "Lower Suburbs", [0x28624, 0x28625, 0x28626]),
+    ("Urban_Res_ArtGallery_subway", "Art Gallery", [0x35262, 0x35263, 0x35264]),
+    ("Financial_subway1001", "Upper Financial", [0x3666b, 0x3666c, 0x3666d]),
+    ("Financial_subway1002", "Lower Financial", [0x36673, 0x36674, 0x36675]),
+    ("Old_Town_subway1001", "Upper Old Town", [0x2f5c2, 0x2f5c3, 0x2f5c4]),
+    ("Old_Town_subway1002", "Mid Old Town", [0x2f5bd, 0x2f5be, 0x2f5bf]),
+    ("Old_Town_subway1003", "Lower Old Town", [0x35368, 0x35369, 0x3536a]),
+];
+
+pub(crate) fn station_region(guid: u64) -> Option<usize> {
+    if guid as u32 != 0x03e3_8706 { return None; }
+    STATIONS.iter().position(|s| s.2.contains(&((guid >> 32) as u32)))
+}
+
+pub(crate) fn nearby_station([x, y, z]: [f32; 3]) -> Option<usize> {
+    // Free Skate has no career volume tester. Also cover the arrival apron.
+    destinations().iter().find_map(|s| {
+        let stop = s.stop?;
+        [s.map, [s.transform[12], s.transform[13], s.transform[14]]].iter()
+            .any(|&[a,b,c]| (y-b).abs() < 4. && (x-a).hypot(z-c) < 12.).then_some(stop)
+    })
+}
+
+pub(crate) fn subway(from: usize, selected: Option<usize>, step: i32) -> Option<&'static Destination> {
+    let mut next = selected.unwrap_or(from);
+    for _ in 0..STATIONS.len() {
+        next = (next + if step < 0 { STATIONS.len()-1 } else { 1 }) % STATIONS.len();
+        if next != from && let Some(exit) = destinations().iter().find(|d| d.stop == Some(next)) {
+            return Some(exit);
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod station_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires SKATE1_CITY_PACK pointing to the converted city archive"]
+    fn all_station_exits_are_reachable_in_both_directions() {
+        let path = std::env::var_os("SKATE1_CITY_PACK").unwrap();
+        let archive = MountedBig::open(std::path::PathBuf::from(path), false).unwrap();
+        DESTINATIONS.get_or_init(|| city_locations(&archive).unwrap());
+        let stations: Vec<_> = destinations().iter().filter(|d| d.stop.is_some()).collect();
+        assert_eq!(stations.len(), STATIONS.len());
+        for (i, station) in stations.iter().enumerate() {
+            assert_eq!(nearby_station(station.map), Some(i));
+            assert_eq!(nearby_station(station.transform[12..15].try_into().unwrap()), Some(i));
+            for id in STATIONS[i].2 {
+                assert_eq!(station_region((u64::from(id) << 32) | 0x03e3_8706), Some(i));
+            }
+            for step in [1, -1] {
+                let mut seen = vec![i];
+                let mut choice = None;
+                for _ in 1..stations.len() {
+                    choice = subway(i, choice, step).unwrap().stop;
+                    let next = choice.unwrap();
+                    assert!(!seen.contains(&next));
+                    seen.push(next);
+                }
+                assert_eq!(subway(i, choice, step).unwrap().stop, Some(seen[1]));
+            }
+        }
+    }
 }

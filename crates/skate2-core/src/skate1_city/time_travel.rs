@@ -114,12 +114,12 @@ fn paired_floor(table: &Floors, [x, y, z]: [f32; 3], city: usize) -> Option<f32>
     let cell = ((x / 2.).floor() as i16, (z / 2.).floor() as i16);
     let source = city * 2;
     let destination = (1 - city) * 2;
-    table.get(&cell)?.iter().find_map(|floor| {
-        // The surveyed source surface must be directly under the skater. This
-        // excludes jumps and shared coordinates with a different floor level.
-        (y >= floor[source] - 0.15 && y <= floor[source + 1] + 0.43)
-            .then_some(floor[destination + 1] + 0.025)
-    })
+    // Overlapping tolerance bands on steps must pick the nearest deck
+    // surface rather than whichever triangle the survey encountered first.
+    table.get(&cell)?.iter()
+        .filter(|floor| y >= floor[source] - 0.15 && y <= floor[source + 1] + 0.43)
+        .min_by(|a,b| (a[source+1]-y).abs().total_cmp(&(b[source+1]-y).abs()))
+        .map(|floor| floor[destination + 1] + 0.025)
 }
 
 impl Landmark {
@@ -178,7 +178,7 @@ pub(crate) fn supported_city_landing(
                 [px, py + 0.15, pz], [px, py - 0.45, pz], 0.,
             ).map(|hit| hit.is_some_and(|h| h.normal[1] >= 0.91))
         };
-        if supported(target)? {
+        if clear_footprint(ground, target)? {
             return Ok(None);
         }
         // Old surveys can pair the ceiling of a challenge trigger with the
@@ -220,13 +220,8 @@ pub(crate) fn supported_city_landing(
             }
         }
         nearby.sort_by(|a, b| a.0.total_cmp(&b.0));
-        'cell: for (_, p @ [px, py, pz]) in nearby {
-            for [dx, dz] in offsets {
-                if !supported([px + dx, py, pz + dz])? {
-                    continue 'cell;
-                }
-            }
-            return Ok(Some(p));
+        for (_, p) in nearby {
+            if clear_footprint(ground, p)? { return Ok(Some(p)); }
         }
     }
     Ok(None)
@@ -250,4 +245,59 @@ pub(crate) fn landing(pose: [f32; 5], skate1: bool) -> Option<[f32; 5]> {
             .iter()
             .find_map(|landmark| landmark.landing(pose, city))
     })
+}
+
+fn clear_footprint(
+    ground: &crate::static_ground_pool::StaticGroundPool, [x,y,z]: [f32;3],
+) -> Result<bool, skate2_formats::collision::CollisionError> {
+    for [dx,dz] in [[0.,0.],[0.4,0.],[-0.4,0.],[0.,0.4],[0.,-0.4]] {
+        let (a,b) = (x+dx,z+dz);
+        let Some(hit) = ground.trajectory_sweep_sphere_segment([a,y+0.25,b], [a,y-0.35,b], 0.)?
+            else { return Ok(false) };
+        if hit.normal[1] < 0.89 || ground.trajectory_sweep_sphere_segment(
+            [a,hit.position[1]+0.2,b], [a,hit.position[1]+2.1,b], 0.)?.is_some() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// A bounded search in the resident world. Never choose a street many
+/// metres below a bridge just because its horizontal coordinates match.
+pub(crate) fn local_landing(
+    ground: &crate::static_ground_pool::StaticGroundPool, target: [f32; 3],
+) -> Result<Option<[f32;3]>, skate2_formats::collision::CollisionError> {
+    if clear_footprint(ground, target)? { return Ok(None); }
+    let [x,y,z] = target;
+    let mut best = None;
+    let mut cost = f32::INFINITY;
+    for ring in 0_i32..=4 {
+        let radius = ring as f32 * 0.8;
+        if radius * radius >= cost { break; }
+        for i in 0..if ring == 0 { 1 } else { 8 } {
+            let (s,c) = (i as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
+            let (a,b) = (x+c*radius,z+s*radius);
+            let Some(hit) = ground.trajectory_sweep_sphere_segment([a,y+0.65,b],[a,y-1.5,b],0.)?
+                else { continue };
+            let p = [a,hit.position[1]+0.025,b];
+            let d = radius*radius + (p[1]-y).powi(2);
+            if hit.normal[1] >= 0.89 && d < cost && clear_footprint(ground,p)? {
+                best = Some(p);
+                cost = d;
+            }
+        }
+    }
+    Ok(best)
+}
+
+#[cfg(test)]
+mod checks {
+    use super::*;
+    #[test]
+    fn overlapping_steps_choose_nearest_in_each_direction() {
+        let floors = Floors::from([((0,0), vec![[0.,0.,8.,8.],[0.3,0.3,8.3,8.3]])]);
+        assert_eq!(paired_floor(&floors,[0.,0.32,0.],0),Some(8.3+0.025));
+        assert_eq!(paired_floor(&floors,[0.,8.32,0.],1),Some(0.3+0.025));
+        assert_eq!(paired_floor(&floors,[0.,4.,0.],1),None);
+    }
 }

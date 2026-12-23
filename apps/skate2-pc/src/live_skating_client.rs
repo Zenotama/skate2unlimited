@@ -2726,6 +2726,7 @@ impl LiveSkatingClient {
                     // SKATE2_DIAGNOSTIC_PARTY_PLAY_TWO: two players (no right on the player count, no
                     // third join), so a game of three rounds ends after six turns.
                     let two=std::env::var_os("SKATE2_DIAGNOSTIC_PARTY_PLAY_TWO").is_some();
+                    let four = !two && std::env::var_os("SKATE2_DIAGNOSTIC_PARTY_PLAY_FOUR").is_some();
                     sample.buttons=match tick {
                         420 if skate2_core::hud_theme::current().menu_game()==3 => 0,
                         360|390|420=>0x0002,
@@ -2733,6 +2734,8 @@ impl LiveSkatingClient {
                         _ if back && tick>1000=>0,
                         1180 if career=>0,
                         1000|1420|1440|1460|1480 if two=>0,
+                        1030 if four => 0x0008,
+                        1500|1520 if four => 0x1000,
                         1440|1460 if distinct=>0x0008,
                         450|1060|1120|1240|1300|1360|1420|1480|1600=>0x1000,
                         1000|1180=>0x0008,
@@ -2793,7 +2796,10 @@ impl LiveSkatingClient {
                         && matches!(game.as_str(), "spot" | "hom") {
                         // Ride the ramp and bail on a real pad chord. Let the
                         // challenge graph own scoring, timers and every reset.
-                        if (80..245).contains(&age) && age % 18 == 0 {
+                        let pop = std::env::var("SKATE2_DIAGNOSTIC_SPOT_FLICK").ok()
+                            .and_then(|times| times.split(',').nth(self.party_first_player_turns.saturating_sub(1) as usize)?.parse::<u64>().ok())
+                            .unwrap_or(300).clamp(160, 800);
+                        if (80..if game == "hom" { 245 } else { pop - 55 }).contains(&age) && age % 18 == 0 {
                             sample.buttons = 0x1000;
                         }
                         if game == "hom" {
@@ -2804,9 +2810,9 @@ impl LiveSkatingClient {
                                 sample.right_trigger = 255;
                             }
                         } else if first {
-                            match age {
-                                260..=299 => sample.right_y = i16::MIN,
-                                300..=308 => {
+                            match age.checked_sub(pop - 40) {
+                                Some(0..=39) => sample.right_y = i16::MIN,
+                                Some(40..=48) => {
                                     sample.right_x = i16::MAX;
                                     sample.right_y = i16::MAX;
                                 }
@@ -2832,13 +2838,17 @@ impl LiveSkatingClient {
                             .and_then(|v| v.parse::<f32>().ok())
                             .unwrap_or([17.2,17.35,17.1,17.5,17.25][((self.party_first_player_turns-1)%5) as usize]);
                         if tick%15==0 && let Some((position,_,speed))=self.session.diagnostic_board_kinematics() {
-                            eprintln!("Party Play S.K.A.T.E. {tick}: turn {} pop {pop} along {along:.2} y {:.2} speed {speed:.2}",
+                            eprintln!("Party Play S.K.A.T.E. {tick}: turn {} pop {pop} along {along:.2} y {:.2} speed {speed:.2} age {age} position {position:?}",
                                 self.party_first_player_turns, position[1]);
                         }
                         // Flatground: roll up to the marker before setting each
                         // trick. The takeoff and landing are judged by the script.
                         if game == "skate" && let Ok(timing) = std::env::var("SKATE2_DIAGNOSTIC_PARTY_FLAT") {
-                            let release = timing.parse::<u64>().unwrap_or(300).clamp(70, 900);
+                            let mut times = timing.split(',').filter_map(|v| v.parse::<u64>().ok());
+                            let initial = times.next().unwrap_or(300);
+                            let release = self.party_first_player_turns.checked_sub(2)
+                                .and_then(|turn| times.nth(turn as usize))
+                                .unwrap_or(initial).clamp(70, 900);
                             if age < release - 38 && age % 18 == 0 {
                                 sample.buttons = 0x1000;
                             } else if (release - 38..release).contains(&age) {
@@ -3121,7 +3131,20 @@ impl LiveSkatingClient {
                                 };
                             }
                         } else if self.freeskate_location_entered {
-                            if (1900..2400).contains(&tick) && tick%20==0 { sample.buttons=0x1000; }
+                            if let Ok(start) = std::env::var("SKATE2_DIAGNOSTIC_SUBWAY")
+                                && let Ok(start) = start.parse::<u64>()
+                            {
+                                // Stay at the arrival, hold LB, cycle right and confirm.
+                                sample.buttons = match tick.checked_sub(start) {
+                                    Some(45) => 0x0108,
+                                    Some(90) => 0x2100,
+                                    Some(0..=95) => 0x0100,
+                                    _ => 0,
+                                };
+                                if tick % 120 == 0 && let Some((position, _, _)) = self.session.diagnostic_board_kinematics() {
+                                    eprintln!("Free Skate station {tick} at {position:?}");
+                                }
+                            } else if (1900..2400).contains(&tick) && tick%20==0 { sample.buttons=0x1000; }
                         } else if tick%20==0 && let Some(screen)=self.session.main_menu_frame()?.and_then(|frame|frame.freeskate) {
                             // SKATE2_DIAGNOSTIC_FREESKATE_AREA: first the District row (up from Character)
                             // steps right to the first area whose name contains it, then back down to the
@@ -5498,7 +5521,7 @@ impl RenderWindowClient for LiveSkatingWindow {
         // A completed simulation tick can queue a draw while the other city's
         // stream or the skater's teleport is still pending. Keep the last
         // displayed frame until the session has published both together.
-        let hold = self.view.step_flight(client.session.flight_target(), client.session.time_travel_in_progress(), dt, scene);
+        let hold = self.view.step_flight(|eye| client.session.travel_ceiling(eye), client.session.flight_target(), client.session.time_travel_in_progress(), dt, scene);
         client.session.hold_flight_departure(hold);
         let flying = scene.travel[0] > 0.;
         let time_travel = client.session.time_travel_in_progress() && !flying;

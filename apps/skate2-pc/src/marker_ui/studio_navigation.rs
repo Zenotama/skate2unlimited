@@ -219,6 +219,10 @@ pub(in crate::marker_ui) fn sidekick(
     if let Some(action) = ui::quick_menu_b_row(facts) {
         rows.push(("B", action, true));
     }
+    if facts.subway.is_some() {
+        rows = vec![("LEFT", "Previous stop", true), ("RIGHT", "Next stop", true),
+            ("B", facts.subway.unwrap_or("Subway"), true)];
+    }
     let music=skate2_core::phone_music::open();
     if hud_theme::current().menus(){
         if music {

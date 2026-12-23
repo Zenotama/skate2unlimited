@@ -1388,6 +1388,12 @@ impl CareerSession {
 
     /// `StateLoading::StartChallengeState` (0x8274f800)'s `StartMainChallenge` once
     /// `PartyPlayLoadState` found the challenge's assets loaded (`IsAssetLoadComplete`).
+    pub(super) fn train_station(&self) -> Option<usize> {
+        self.previous.get(&self.system.world().local_player)?.iter().find_map(|&(_, guid, local)| {
+            crate::skate1_city::station_region(local).or_else(|| crate::skate1_city::station_region(guid))
+        })
+    }
+
     fn start_loaded_party_challenge(&mut self) {
         if let Some(party) = self.party.as_mut()
             && party.loading
@@ -2578,14 +2584,36 @@ impl<T, C> SelectedLiveSession<T, C> {
         if let Some(e) = failure {
             return Err(error(e));
         }
-        indices
+        let mut hits = indices
             .into_iter()
             .map(|index| {
                 let record = triggers.message_group_record(index).ok_or_else(|| error("trigger record absent"))?;
                 let (guid, local) = record.trigger_guids().map_err(error)?;
                 Ok((index, guid, local))
             })
-            .collect()
+            .collect::<Result<Vec<_>, SelectedLiveError>>()?;
+        drop(triggers);
+        // A Skate mission arena is separate from the streamed city. Feed
+        // its contacts through the same per-player enter/exit history. The
+        // stream group uses small indices, reserve the high end for these.
+        if let Some(party) = self.career.as_ref().and_then(|c| c.party.as_ref()) {
+            let regions = crate::skate1_city::spots::missions::contacts(party.challenge);
+            for (i, region) in regions.enumerate() {
+                if (0..3).any(|j| maximum[j] < region.minimum[j] || minimum[j] > region.maximum[j]) {
+                    continue;
+                }
+                if let Some((volume, transform)) = &region.shape
+                    && !GpPrimitive::from_volume(volume, Some(*transform))
+                        .and_then(|v| rw_overlap(&tester_primitive, &v, 0.0)).unwrap_or(false)
+                {
+                    continue;
+                }
+                if !hits.iter().any(|hit| hit.2 == region.local) {
+                    hits.push((0x8000_0000 | i as u32, region.guid, region.local));
+                }
+            }
+        }
+        Ok(hits)
     }
 
     /// One completed simulation update of the career.

@@ -95,6 +95,9 @@ impl Flight {
         }
         self.time < END
     }
+    pub(super) fn cover_arrival(&mut self) {
+        self.style = Style::Dust;
+    }
     pub(super) fn arriving(&self) -> bool {
         self.time > MIDDLE
     }

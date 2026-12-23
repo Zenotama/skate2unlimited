@@ -1409,7 +1409,8 @@ impl MarkerUi {
         // An online game's B Spectate, or Party Play's B Instant Restart, takes the options row
         // the career's Contacts has (PC port addition); Party Play's menu opens for it alone.
         let b_row = quick_menu_b_row(&facts);
-        time_travel_prompt(&mut self.root, facts.time_travel && facts.bumper_held, self.can_show_phone_options);
+        time_travel_prompt(&mut self.root, (facts.time_travel || facts.subway.is_some()) && facts.bumper_held,
+            self.can_show_phone_options, facts.subway.unwrap_or("Time Travel"));
         let context = HudContext {
             can_show_marker: facts.permissions.is_some() || facts.instant_restart,
             can_show_options: self.can_show_phone_options || b_row.is_some(),
@@ -1500,6 +1501,19 @@ impl MarkerUi {
     /// HUD is suppressed; otherwise a hide/show transition is lost on resume.
     fn apply_career_hud_screens(&mut self, career: &skate2_core::CareerHud, central_visible: bool) -> RenderResult<()> {
         self.hud_binding = career.binding;
+        // Observe the score rows that actually reached results, without
+        // consuming another HUD update or logging player names.
+        if let Some(view) = &career.end_options
+            && std::env::var_os("SKATE2_DIAGNOSTIC_PARTY_BATCH").is_some()
+        {
+            static REPORTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            let board = &view.leaderboard;
+            if board.num_players > 0 && !REPORTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                let ranks: Vec<_> = board.players.iter().take(board.num_players as usize)
+                    .map(|row| (row.position, row.score, row.float_score)).collect();
+                eprintln!("Party results (rank, points, value) {ranks:?}");
+            }
+        }
         if self.beta_callout.as_ref().map(|(view, _)| *view) != career.beta_callout {
             self.beta_callout = self.beta_callout_movie.zip(career.beta_callout).and_then(|(asset, view)| {
                 match beta_callout::panel(&self.assets, asset, view) {
@@ -3142,7 +3156,7 @@ impl MarkerUi {
     }
 }
 
-fn time_travel_prompt(root: &mut Clip, visible: bool, contacts: bool) {
+fn time_travel_prompt(root: &mut Clip, visible: bool, contacts: bool, action: &str) {
     let Ok(menu) = root.named(&["mcQuickMenu", "mQuickOpen"]) else { return };
     const TEXT: i32 = i32::MAX - 1;
     const BUTTON: i32 = i32::MAX;
@@ -3152,13 +3166,17 @@ fn time_travel_prompt(root: &mut Clip, visible: bool, contacts: bool) {
         return;
     }
     if menu.children.contains_key(&BUTTON) {
+        if let Some(child) = menu.children.get_mut(&TEXT)
+            && let Ok(label) = child.clip.named(&["mText", "labelText"]) {
+            label.text = Some(action.encode_utf16().collect());
+        }
         return;
     }
     let Some(mut text) = menu.children.values().find(|child| child.entry.name.as_deref() == Some("mTextHelp2")).cloned() else { return };
     let Some(mut button) = menu.children.get(&28).cloned() else { return };
     let Ok(label) = text.clip.named(&["mText", "labelText"]) else { return };
     let Ok(icon) = button.clip.named(&["mButtonRender"]) else { return };
-    label.text = Some("Time Travel".encode_utf16().collect());
+    label.text = Some(action.encode_utf16().collect());
     icon.properties.insert("_test".into(), "B".into());
     for row in [&mut text, &mut button] {
         row.entry.name = None;
@@ -3175,6 +3193,8 @@ fn quick_menu_b_row(facts: &MarkerHudSnapshot) -> Option<&'static str> {
         Some("Spectate")
     } else if facts.instant_restart {
         Some("Instant Restart")
+    } else if facts.subway.is_some() {
+        facts.subway
     } else if facts.time_travel {
         Some("Time Travel")
     } else {

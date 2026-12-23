@@ -129,7 +129,7 @@ impl LiveSkatingView {
     pub(crate) fn take_screen_events(&mut self) -> crate::marker_ui::ScreenEvents {
         self.marker_ui.as_mut().map_or_else(Default::default, crate::marker_ui::MarkerUi::take_screen_events)
     }
-    pub(crate) fn step_flight(&mut self, target: Option<[f32; 3]>, time_travel: bool, dt: f32, scene: &mut GpuScene) -> bool {
+    pub(crate) fn step_flight(&mut self, blocked: impl Fn([f32; 3]) -> bool, target: Option<[f32; 3]>, time_travel: bool, dt: f32, scene: &mut GpuScene) -> bool {
         scene.travel = [0.; 4];
         if !self.draws_between_ticks() || self.retained.as_ref().is_some_and(|r| r.in_replay) {
             self.flight = None;
@@ -148,10 +148,16 @@ impl LiveSkatingView {
             if style == Style::Fade || !goal.into_iter().chain(frame.local.hips_position).all(f32::is_finite) {
                 return false;
             }
+            // A covered loading shot keeps the view inside a tunnel or garage.
+            let style = if blocked(frame.camera.position) { Style::Dust } else { style };
             self.flight = Some(travel_camera::Flight::new(frame.camera, frame.local.hips_position, goal, style, prefs.cover()));
             eprintln!("Map flight departing {:?} for {goal:?} style={style:?} time_travel={time_travel}", frame.local.hips_position);
         }
         if let Some(flight) = &mut self.flight {
+            if target.is_none() && !flight.arriving()
+                && let Some(frame) = &self.retained && blocked(frame.camera.position) {
+                flight.cover_arrival();
+            }
             let rising = flight.holding();
             if flight.advance(dt, target) {
                 scene.travel = flight.effect();
