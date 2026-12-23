@@ -1401,3 +1401,13 @@ disc endpoints and returned to the common home position with their
 rows selected. A separate pause test reached Music Player and Playlist
 Edit. Extras and return from gameplay were sampled in the route harness
 only. These checks establish host behavior, not a console timing match.
+
+## Music and marker input
+
+With LB held, press X to open Music, hold Down, press X to return, and
+keep Down held. The old build set a marker on return. Releasing Down
+and pressing it again set a second marker. The fixed build recorded zero
+and then one successful placement. Test ticks were LB 30-189, X 55-59
+and 105-109, Down 80-137 and optionally 150-162. The input filter keeps
+each music direction consumed through the handoff until it is released.
+Other directions work independently. Releasing LB clears the latch.
