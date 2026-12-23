@@ -495,7 +495,7 @@ pub(in crate::marker_ui) fn penalty_overlay(
     out: &mut Vec<Batch>,
     movie: &ui::hud_leaderboard_movie::LeaderboardMovie,
 ) -> RenderResult<()> {
-    if style(Setting::ChallengeStyle) != 1 || !movie.root.visible {
+    if style(Setting::ChallengeStyle) != 1 || !movie.root.visible || movie.shows_skate3_letters() {
         return Ok(());
     }
     let Some((_, n, start)) = movie.penalty else {

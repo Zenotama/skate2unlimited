@@ -159,11 +159,22 @@ impl GpuTexture {
 /// this at a full fade).
 const NIS_WHITE_BLOWOUT: f32 = 3.0;
 
+/// A local highlight can end on a completely white replay frame.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum PartyBackdrop {
+    #[default]
+    Idle,
+    Hold,
+    Sample,
+    Results,
+}
+
 /// Everything presented in one frame: the retained map draw list first, then
 /// individually bound objects such as the selected character and the spawned
 /// LivingWorld DMOs, in material draw order.
 #[derive(Default)]
 pub struct GpuScene {
+    pub(crate) party_backdrop: PartyBackdrop,
     pub(crate) studio: bool,
     pub(crate) stereoscopy: bool,
     pub(crate) stereo_planes: Option<[f32;2]>,
@@ -1938,7 +1949,8 @@ impl GpuRenderer {
             if !eye.is_some_and(|e|e.field==0) {
             // ApplyFastUber 0x82846ca4 resolves the graded frame into the main target, which
             // the next frame's video screens sample.
-            let final_pass = self.final_pass.as_ref().expect("initialized final pass");
+            let final_pass = self.final_pass.as_mut().expect("initialized final pass");
+            final_pass.party_backdrop(&self.device, &mut encoder, scene.party_backdrop);
             self.main_target.record(&mut encoder, final_pass.main_target_source());
             let mut parameters = *parameters;
             // Blit_ToDeviceRT 0x82831d5c..84: g_VignetteUVOffset.w takes the

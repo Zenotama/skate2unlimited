@@ -170,6 +170,9 @@ impl LiveSkatingView {
         false
     }
 
+    pub(crate) fn party_results(&self) -> bool {
+        self.marker_ui.as_ref().is_some_and(|ui| ui.party_results)
+    }
     pub(crate) fn set_black_fades(&mut self, black: bool) {
         self.black_fades = black;
     }
@@ -1197,6 +1200,7 @@ impl LiveSkatingView {
         self.map.frame(renderer, scene, now)?;
         if let Some(map) = scene.map.as_mut() { map.blood = retained.blood; }
         drop(span);
+        let party_results = self.party_results();
         if let Some((assets, postfx)) = scene.postfx.as_mut() {
             postfx.camera_planes = Some(view.planes);
             let result = retained.result_info;
@@ -1208,12 +1212,16 @@ impl LiveSkatingView {
                 postfx.bloom = [postfx.bloom[0], postfx.bloom[1], 0., 1., 1.];
             } else if let Some(bail) = retained.hom_visual.filter(|bail| bail.effect_enabled) {
                 assets.apply_hom(postfx, bail, view.planes);
-            } else if result.success.is_some() || result.failed.is_some() {
+            } else if party_results || result.success.is_some() || result.failed.is_some() {
                 challenge_result(postfx);
             } else if let Some(fade) = retained.challenge_fade.filter(|_| !self.black_fades && skate2_core::hud_theme::current().transition()==0) {
                 challenge_fade(postfx, fade);
             }
-            if let Some(nis) = retained.nis.as_ref() {
+            // A paused highlight retains the cutscene's last white frame.
+            // Draw the normal world grades while local results own the screen.
+            if party_results {
+                postfx.white_fade = 0.;
+            } else if let Some(nis) = retained.nis.as_ref() {
                 nis_postfx(postfx, nis, view.planes);
             }
         }

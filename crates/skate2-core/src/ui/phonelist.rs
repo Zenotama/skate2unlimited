@@ -21,6 +21,7 @@ pub struct MarkerHudSnapshot {
     pub instant_restart: bool,
     pub time_travel: bool,
     pub subway: Option<&'static str>,
+    pub subway_route: Option<(usize, usize)>,
 }
 
 /// SignUpData::mExtraData and DMO_GetParams (0x826b88c8).

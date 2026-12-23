@@ -186,6 +186,14 @@ const STATIONS: &[(&str, &str, [u32; 3])] = &[
     ("Old_Town_subway1003", "Lower Old Town", [0x35368, 0x35369, 0x3536a]),
 ];
 
+/// The automatic overlay and the phone selector share the mounted stops.
+pub fn subway_stops() -> impl Iterator<Item = (usize, &'static str)> {
+    (0..STATIONS.len()).filter_map(|index| {
+        let stop = destinations().iter().find(|d| d.stop == Some(index))?;
+        Some((index, stop.label.trim_start_matches('#').trim_start_matches("Subway - ")))
+    })
+}
+
 pub(crate) fn station_region(guid: u64) -> Option<usize> {
     if guid as u32 != 0x03e3_8706 { return None; }
     STATIONS.iter().position(|s| s.2.contains(&((guid >> 32) as u32)))

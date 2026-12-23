@@ -197,6 +197,37 @@ pub(in crate::marker_ui) fn compass(
     Ok(())
 }
 
+/// Station list shared by the original and replacement menu styles.
+pub(in crate::marker_ui) fn subway(
+    assets: &Assets, size: (u32, u32), out: &mut Vec<Batch>, from: usize, to: usize,
+) -> RenderResult<()> {
+    use skate2_core::skate1_city::subway_stops;
+    const INK: [f32; 4] = [0.025, 0.038, 0.054, 0.90];
+    let Some((_, origin)) = subway_stops().find(|s| s.0 == from) else { return Ok(()) };
+    let mut c = canvas(assets, size, out)?;
+    let (x, y, w) = (36., 90., 264.);
+    let gold = [1., 0.85, 0.16, 1.];
+    c.rect(x, y, w, 55., INK);
+    c.text("SUBWAY", x + 16., y + 8., 12., w - 32., gold);
+    c.text(origin, x + 16., y + 24., 21., w - 32., WHITE);
+    let mut top = y + 58.;
+    for (stop, name) in subway_stops().filter(|s| s.0 != from) {
+        let active = stop == to;
+        let color = if active { DARK } else { WHITE };
+        c.rect(x, top, w, 31., if active { gold } else { INK });
+        c.rect(x + 19., top, 2., 31., if active { DARK } else { gold });
+        c.rect(x + 16., top + 12., 8., 8., color);
+        c.text(name, x + 37., top + 7., 16., w - 47., color);
+        top += 32.;
+    }
+    c.rect(x, top + 2., w, 36., INK);
+    for (button, label, dx) in [("A", "Travel", 14.), ("B", "Close", 140.)] {
+        c.prompt(button, x + dx, top + 12., WHITE);
+        c.text(label, x + dx + 30., top + 12., 14., 80., WHITE);
+    }
+    Ok(())
+}
+
 /// Replace only the raised phone. The minimized service icons and notification
 /// owner stay on the original movie and the controller still routes every input.
 pub(in crate::marker_ui) fn sidekick(

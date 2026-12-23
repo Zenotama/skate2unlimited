@@ -696,6 +696,7 @@ impl RenderWindowClient for Inspection {
             frontend_fade: None,
             frontend_fade_alpha: 0.,
             travel: [0.; 4],
+            party_backdrop: Default::default(),
             round_cover: [0.; 4],
             preview_cover: [0.; 4],
             nis_white: None,

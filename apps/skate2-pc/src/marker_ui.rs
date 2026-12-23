@@ -322,6 +322,7 @@ pub(crate) struct MarkerUi {
     chyron: chyron_movie::ChyronMovie,
     /// `FrontEndState_NIS`'s overlay screens by screen manager id; the
     /// screen manager's layer draws them in that (depth) order.
+    pub(crate) party_results: bool,
     nis_screens: std::collections::BTreeMap<i32, NisScreen>,
     minimap_direction: skate2_core::ui::minimap::Direction,
     minimap_frame: skate2_core::ui::minimap::Frame,
@@ -739,6 +740,7 @@ impl MarkerUi {
         self.online_hub = online_hub_movie::OnlineHubMovie::new(assets)?;
         self.online_hub_dim = false;
         self.online_results = online_results_movie::OnlineResultsMovie::default();
+        self.party_results = false;
         self.nis_screens.clear();
         self.minimap_direction = Default::default();
         self.minimap_frame = Default::default();
@@ -1220,6 +1222,7 @@ impl MarkerUi {
             subtitle,
             movie_open: false,
             chyron,
+            party_results: false,
             nis_screens: std::collections::BTreeMap::new(),
             minimap_direction: Default::default(),
             minimap_frame: Default::default(),
@@ -1635,6 +1638,10 @@ impl MarkerUi {
     fn update_end_options(&mut self, career: Option<&skate2_core::CareerHud>) -> RenderResult<()> {
         use skate2_core::challenge::results::screen;
         let view = career.and_then(|c| c.end_options.as_ref());
+        self.party_results = view.is_some_and(|v| {
+            (0..3).any(|i| v.leaderboard.option(i, v.options.win)
+                == skate2_core::challenge::results::option::EXIT_PARTY_PLAY)
+        });
         if view.is_some()
             && !self.throwdown_results.open
             && !self.end_challenge.open
@@ -2515,7 +2522,9 @@ impl MarkerUi {
         batches.extend(navigation);
         dock.navigation=start..batches.len();
         dock.compass=studio && skate2_core::hud_theme::current().index(skate2_core::hud_theme::Setting::MinimapStyle)==1;
-        let custom_challenge = studio && prefs.index(Setting::ChallengeStyle) != 2;
+        // The native letter movie already knows the linked 1-Up strip.
+        let linked_up = self.leaderboard.shows_skate3_letters() && prefs.index(Setting::ChallengeStyle) == 3;
+        let custom_challenge = studio && prefs.index(Setting::ChallengeStyle) != 2 && !linked_up;
         let custom_timer = studio && prefs.index(Setting::TimerStyle) != 2;
         let objectives=batches.len();
         // ObjectiveHUD's template places hudobjective2 in g3dHUDRight.
@@ -2700,6 +2709,11 @@ impl MarkerUi {
             hud_themes::edge(&mut batches[start..], renderer.dimensions(), -1.);
             dock.phone=start..batches.len();
         }
+        }
+        if self.previous.visible && !self.previous.bumper_held && !self.pause_state.visible
+            && let Some((from, to)) = self.previous.subway_route
+        {
+            studio_screens::subway(&self.assets, renderer.dimensions(), &mut batches, from, to)?;
         }
         // StartHub layer2 uses the same FocusLeft matrix as HUD layer5; main.swf's _level0
         // screens draw over it.
@@ -2939,6 +2953,14 @@ impl MarkerUi {
         // ones opened before it (mScreenArrayDepth).
         for root in self.nis_screens.values().filter_map(NisScreen::root) {
             flatten(&self.assets, root, IDENTITY, Colour::default(), renderer.dimensions(), &mut batches)?;
+        }
+        if self.party_results && self.change_game.shown.is_none() {
+            // Drop outgoing gameplay and replay geometry, including any
+            // full-screen transition, before drawing the results and dialogs.
+            batches.clear();
+            presented = None;
+            dock = hud_themes::Dock::default();
+            sample = 0..0;
         }
         if studio {
             if let Some(v) = &self.skate101.shown {

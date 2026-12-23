@@ -556,7 +556,7 @@ impl LeaderboardMovie {
     }
 
     /// Whether the letter board's rows show Skate 3's 1-Up letters.
-    fn shows_skate3_letters(&self) -> bool {
+    pub(super) fn shows_skate3_letters(&self) -> bool {
         self.skate3_letters && self.layout_type == LAYOUT_ONE_UP
     }
 

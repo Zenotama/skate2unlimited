@@ -36,10 +36,21 @@ pub enum Game {
     SpotBattle = 0,
     Skate = 1,
     Hom = 2,
+    OneUp = 3,
 }
 
 impl Game {
-    pub const ALL: [Self; 3] = [Self::SpotBattle, Self::Skate, Self::Hom];
+    pub const ALL: [Self; 4] = [Self::SpotBattle, Self::Skate, Self::Hom, Self::OneUp];
+
+    fn step(self, forward: bool, locations: &[Vec<Location>; Self::ALL.len()]) -> Self {
+        // The linked-only fourth event must never strand an unlinked install.
+        let count = Self::ALL.len();
+        let stride = if forward { 1 } else { count - 1 };
+        (1..=count)
+            .map(|n| Self::ALL[(self as usize + n * stride) % count])
+            .find(|&game| game != Self::OneUp || !locations[game as usize].is_empty())
+            .unwrap_or(self)
+    }
 
     /// PC port: the `eChallengeTypes` of the game's challenges (Own the Spot, S.K.A.T.E., Hall
     /// of Meat), whose linked Skate 3 games follow the game's own locations.
@@ -49,6 +60,7 @@ impl Game {
             Self::SpotBattle => 9,
             Self::Skate => 4,
             Self::Hom => 31,
+            Self::OneUp => 32,
         }
     }
 }
@@ -103,6 +115,7 @@ pub fn locations(db: &AttribDb, unlockables: &Unlockables, game: Game, points: &
     let all_unlocked = unlockables.is_unlocked(category::LOCATIONS, string_hash("all_locations_unlock"), true);
     let mut keys = Vec::new();
     match game {
+        Game::OneUp => return Vec::new(), // Linked Skate 3 supplies the graph and venues.
         Game::SpotBattle => add_locations(db, all_unlocked, SPOT_BATTLE, false, points, &mut keys),
         Game::Skate => {
             add_locations(db, all_unlocked, SKATE_SINGLE_PLAYER, true, points, &mut keys);
@@ -255,7 +268,7 @@ pub struct BackEnd {
     /// `mSelectedLocationIndex`.
     pub location: usize,
     /// `mPartyPlayLocations` of each game.
-    pub locations: [Vec<Location>; 3],
+    pub locations: [Vec<Location>; Game::ALL.len()],
     /// The map filter selected during San Vanelona's Party Play setup.
     pub map_game: Option<MapGame>,
 }
@@ -263,8 +276,7 @@ pub struct BackEnd {
 impl BackEnd {
     /// `NextChallenge` 0x8255d5c8 / `PreviousChallenge` 0x8255d5f0.
     pub fn step_challenge(&mut self, forward: bool) {
-        let index = self.game as usize + if forward { 1 } else { Game::ALL.len() - 1 };
-        self.game = Game::ALL[index % Game::ALL.len()];
+        self.game = self.game.step(forward, &self.locations);
     }
 
     /// `Reset(bOnlyIndex)` 0x8255d618: the first location, and without `only_index` Spot Battle.
@@ -492,7 +504,7 @@ pub struct Snapshot {
 pub struct Controller {
     characters: Vec<Character>,
     /// `PartyPlayBackEnd::mPartyPlayLocations` of each game.
-    locations: [Vec<Location>; 3],
+    locations: [Vec<Location>; Game::ALL.len()],
     mode: Mode,
     /// `mCurrentNumberOfPlayers`, `mActivePlayer`.
     players: usize,
@@ -525,7 +537,7 @@ impl Controller {
     /// `OnEnter` 0x8264a870: NumberOfPlayers with two players, the slots cleared, Spot Battle at
     /// its first location, the first skater, then `OpenScreen(51)`.
     #[must_use]
-    pub fn new(characters: Vec<Character>, locations: [Vec<Location>; 3]) -> Self {
+    pub fn new(characters: Vec<Character>, locations: [Vec<Location>; Game::ALL.len()]) -> Self {
         // Both setup and Change Game use this flag. A linked district can
         // provide games independently of the optional Skate 1 spot pack.
         let has_map_filter = locations.iter().flatten()
@@ -764,8 +776,7 @@ impl Controller {
                     self.set_mode(Mode::LocationSelect);
                     self.sounds.push("FE_SOUND_CORE_A_BUTTON");
                 } else if input.right || input.left {
-                    let index = self.game as usize + if input.right { 1 } else { Game::ALL.len() - 1 };
-                    self.game = Game::ALL[index % Game::ALL.len()];
+                    self.game = self.game.step(input.right, &self.locations);
                     self.sounds.push(if input.right { "FE_SOUND_CORE_NAV_RIGHT" } else { "FE_SOUND_CORE_NAV_LEFT" });
                     self.screen_states.push(screen_state::REFRESH_GAME);
                 }
@@ -836,7 +847,7 @@ mod tests {
     fn controller() -> Controller {
         let characters = (0..4).map(|i| Character { marquee: Some(i), label: format!("ID_SKATER_{i}") }).collect();
         let location = |key: u64| Location { key, title: format!("T{key}"), image: format!("img{key}") };
-        Controller::new(characters, [vec![location(1), location(2)], vec![location(3)], vec![location(4)]])
+        Controller::new(characters, [vec![location(1), location(2)], vec![location(3)], vec![location(4)], vec![]])
     }
 
     fn press(c: &mut Controller, input: PauseMenuInput) -> Action {
@@ -900,7 +911,7 @@ mod tests {
             .chain((0..3).map(|i| Character { marquee: Some(i), label: format!("ID_SKATER_{i}") }))
             .collect();
         let location = |key: u64| Location { key, title: format!("T{key}"), image: format!("img{key}") };
-        Controller::new(characters, [vec![location(1)], vec![location(2)], vec![location(3)]])
+        Controller::new(characters, [vec![location(1)], vec![location(2)], vec![location(3)], vec![]])
     }
 
     #[test]
@@ -950,7 +961,7 @@ mod tests {
             map_game: None,
             game: Game::SpotBattle,
             location: 1,
-            locations: [vec![location(1), location(2)], vec![location(3)], vec![location(4)]],
+            locations: [vec![location(1), location(2)], vec![location(3)], vec![location(4)], vec![]],
         };
         let mut change = ChangeGame::open(&mut backend);
         assert_eq!(backend.location, 0, "OnEnter refreshes the locations");
@@ -964,6 +975,19 @@ mod tests {
         assert_eq!(change.take_screen_states(), [change_state::SELECT_LOCATION]);
         assert_eq!(change.update(a(), &mut backend, 1), ChangeAction::Switch(location(3)));
         assert_eq!(change.update(b(), &mut backend, 1), ChangeAction::Back);
+    }
+
+    #[test]
+    fn one_up_requires_a_linked_venue_in_both_directions() {
+        let mut lists = Game::ALL.map(|_| Vec::new());
+        assert_eq!(Game::Hom.step(true, &lists), Game::SpotBattle);
+        assert_eq!(Game::SpotBattle.step(false, &lists), Game::Hom);
+        lists[Game::OneUp as usize].push(Location {
+            key: 42, title: "#1-Up".into(), image: crate::skate3::LOCATION_IMAGE.into(),
+        });
+        assert_eq!(Game::Hom.step(true, &lists), Game::OneUp);
+        assert_eq!(Game::SpotBattle.step(false, &lists), Game::OneUp);
+        assert_eq!(Game::OneUp.step(true, &lists), Game::SpotBattle);
     }
 
     #[test]
@@ -1000,7 +1024,7 @@ mod tests {
         let imported: Vec<_> = crate::skate1_city::spots::keys(true).take(2)
             .map(|key| Location { key, title: format!("Skate 1 spot {key}"), image: "skate1".into() })
             .collect();
-        let locations = [vec![native.clone(), imported[0].clone(), imported[1].clone()], Vec::new(), Vec::new()];
+        let locations = [vec![native.clone(), imported[0].clone(), imported[1].clone()], Vec::new(), Vec::new(), Vec::new()];
         let mut setup = Controller::new(
             vec![Character { marquee: None, label: "#Player".into() }], locations,
         );

@@ -91,7 +91,7 @@ fn party_bail_limit(game: Option<crate::ui::party_play::Game>) -> Option<f32> {
     use crate::ui::party_play::Game;
     match game? {
         Game::SpotBattle => Some(SPOT_BATTLE_BAIL_LIMIT),
-        Game::Skate | Game::Hom => Some(TURN_BAIL_LIMIT),
+        Game::Skate | Game::Hom | Game::OneUp => Some(TURN_BAIL_LIMIT),
     }
 }
 

@@ -2716,7 +2716,7 @@ impl LiveSkatingClient {
                     // SKATE2_DIAGNOSTIC_PARTY_PLAY_GAME picks Spot Battle ("spot") or Hall of Meat
                     // ("hom") instead of S.K.A.T.E.
                     let game=std::env::var("SKATE2_DIAGNOSTIC_PARTY_PLAY_GAME").unwrap_or_default();
-                    let game_presses: &[u64]=match game.as_str() { "spot"=>&[], "hom"=>&[1540,1570], _=>&[1540] };
+                    let game_presses: &[u64]=match game.as_str() { "spot"=>&[], "hom"=>&[1540,1570], "oneup"=>&[1540,1560,1580], _=>&[1540] };
                     // SKATE2_DIAGNOSTIC_PARTY_PLAY_CAREER keeps the first player on the first
                     // skater, the created one when the profile has it.
                     let career=std::env::var_os("SKATE2_DIAGNOSTIC_PARTY_PLAY_CAREER").is_some();
@@ -2793,7 +2793,7 @@ impl LiveSkatingClient {
                         crate::render_window::request_diagnostic_capture();
                     }
                     if self.party_batch() && !open && self.party_turn_start != 0
-                        && matches!(game.as_str(), "spot" | "hom") {
+                        && matches!(game.as_str(), "spot" | "hom" | "oneup") {
                         // Ride the ramp and bail on a real pad chord. Let the
                         // challenge graph own scoring, timers and every reset.
                         let pop = std::env::var("SKATE2_DIAGNOSTIC_SPOT_FLICK").ok()
@@ -3134,11 +3134,13 @@ impl LiveSkatingClient {
                             if let Ok(start) = std::env::var("SKATE2_DIAGNOSTIC_SUBWAY")
                                 && let Ok(start) = start.parse::<u64>()
                             {
-                                // Stay at the arrival, hold LB, cycle right and confirm.
+                                if matches!(tick.checked_sub(start), Some(30 | 75 | 1150)) {
+                                    crate::render_window::request_diagnostic_capture();
+                                }
+                                // Let the station open itself, step down and board without LB.
                                 sample.buttons = match tick.checked_sub(start) {
-                                    Some(45) => 0x0108,
-                                    Some(90) => 0x2100,
-                                    Some(0..=95) => 0x0100,
+                                    Some(45) => 0x0002,
+                                    Some(90) => 0x1000,
                                     _ => 0,
                                 };
                                 if tick % 120 == 0 && let Some((position, _, _)) = self.session.diagnostic_board_kinematics() {
@@ -4907,12 +4909,29 @@ impl LiveSkatingClient {
         renderer.set_frontend_fade(scene, self.session.frontend_fade_alpha())?;
         // Without PostFX the challenge fade (a round's transition) shows as the same white cover;
         // in a linked Skate 3 game's round both fades go to black instead, over the same amount.
-        let black_fades = self.session.online_skate3_round();
+        let black_fades = self.session.online_skate3_round()
+            && skate2_core::hud_theme::current().transition() == 0;
         view.set_black_fades(black_fades);
         let original = skate2_core::hud_theme::current().transition()==0;
-        let screen_fade = if original || black_fades {
+        let screen_fade = if (original || black_fades) && !view.party_results() {
             self.session.nis_bloom_to_white().max(view.challenge_fade_white())
         } else { 0. };
+        use crate::gpu_renderer::PartyBackdrop;
+        scene.party_backdrop = if view.party_results() {
+            PartyBackdrop::Results
+        } else if self.session.career_press_a_open() {
+            PartyBackdrop::Hold
+        } else if scene.party_backdrop != PartyBackdrop::Idle {
+            match self.session.career_main_challenge_state().as_deref() {
+                None | Some("complete" | "initial") => PartyBackdrop::Idle,
+                Some("challenge_running" | "perform_run" | "wait_for_scoring" | "wait_for_copy")
+                    if screen_fade <= 0. && view.challenge_fade_white() <= 0.
+                        && self.session.nis_bloom_to_white() <= 0. => PartyBackdrop::Sample,
+                _ => PartyBackdrop::Hold,
+            }
+        } else {
+            PartyBackdrop::Idle
+        };
         renderer.set_nis_white(scene, if black_fades { 0. } else { screen_fade })?;
         renderer.set_fade_black(scene, if black_fades { screen_fade } else { 0. })?;
         // AptRenderingIntegration::Render2D's AptMovieIntegration::Render, each render.

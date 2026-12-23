@@ -238,6 +238,9 @@ fn merge_targets(rows: &mut Vec<String>, paired: bool) {
     // under its heading so the card does not resize on the first score.
     let only_score = paired && rows.len() == 2;
     rows.retain_mut(|row| {
+        if row.replace(' ', "") == "0/0pts" {
+            *row = "0 pts".into();
+        }
         if matches!(row.replace(' ', "").as_str(), "0/0" | "0/0.0") {
             if !only_score { return false; }
             *row = "0".into();
@@ -591,7 +594,8 @@ pub(in crate::marker_ui) fn board(
         return Ok(());
     }
     let mut c = canvas(a, size, out)?;
-    if movies::attempt(&mut c,|c|movies::board(c,movie)){return Ok(());}
+    let one_up = movie.shows_skate3_letters();
+    if !one_up && movies::attempt(&mut c,|c|movies::board(c,movie)){return Ok(());}
     let rows = &movie.studio_rows;
     let w = standings_width();
     let x = 1240. - w;
@@ -633,12 +637,13 @@ pub(in crate::marker_ui) fn board(
         c.text(&row.name, x + 34., top + 9., 14., w - 166., fg);
         if let Some(n) = row.letters {
             let key=format!("s3-board-{}",[140,143,146,148,150,152][n.min(5)]);
-            if style==3 && a.textures.contains_key(&key) {
+            if !one_up && style==3 && a.textures.contains_key(&key) {
                 c.image(&key,x+w-99.,top-6.,88.,44.);
                 continue;
             }
-            for (idx, letter) in ["S", "K", "A", "T", "E"].iter().enumerate() {
-                let lx = x + w - 123. + 23. * idx as f32;
+            let letters: &[&str] = if one_up { &["1", "U", "P"] } else { &["S", "K", "A", "T", "E"] };
+            for (idx, letter) in letters.iter().enumerate() {
+                let lx = x + w - 8. - 23. * (letters.len() - idx) as f32;
                 c.rect(lx, top + 4., 21., 24., if idx < n { WHITE } else { DARK });
                 c.text(
                     letter,

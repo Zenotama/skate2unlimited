@@ -90,6 +90,7 @@ pub(super) struct FinalPass {
     uniform: wgpu::Buffer,
     binding: wgpu::BindGroup,
     scene_texture: wgpu::Texture,
+    party_frame: Option<(wgpu::Texture, std::time::Instant)>,
     scene: wgpu::TextureView,
     /// `scene` as the main target's copy reads it.
     main_source: super::main_target::MainTargetSource,
@@ -314,6 +315,7 @@ impl FinalPass {
             uniform,
             binding,
             scene_texture,
+            party_frame: None,
             scene,
             main_source,
             noise_texture,
@@ -336,6 +338,7 @@ impl FinalPass {
         let exposure=self.postfx.exposure;
         self.postfx=super::postfx::PostFx::new(device,self.format,width,height,depth,stencil,&self.overlay.view,self.multisampled);
         self.postfx.exposure=exposure;
+        self.party_frame = None;
         self.scene_texture = scene_target(device, self.format, width, height);
         self.scene = self.scene_texture.create_view(&wgpu::TextureViewDescriptor::default());
         self.weather = None;
@@ -352,6 +355,41 @@ impl FinalPass {
             [&self.scene, &self.noise_texture, &self.vignette.view],
             [&self.clamp, &self.repeat], depth, &self.adaptation.state, &self.adaptation.glow,
         );
+    }
+
+    // Keep one graded frame without the HUD or a readback. The replay can
+    // end with the camera and its exposure still on a cut to white.
+    pub(super) fn party_backdrop(&mut self, device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder, state: super::PartyBackdrop) {
+        use super::PartyBackdrop;
+        let source = &self.scene_texture;
+        match state {
+            PartyBackdrop::Idle => self.party_frame = None,
+            PartyBackdrop::Hold => {}
+            PartyBackdrop::Sample => {
+                if self.party_frame.as_ref().is_some_and(|(_, at)| at.elapsed().as_millis() < 650) {
+                    return;
+                }
+                let (frame, at) = self.party_frame.get_or_insert_with(|| {
+                    let texture = device.create_texture(&wgpu::TextureDescriptor {
+                        label: Some("Last Party Play turn"),
+                        size: source.size(), format: source.format(),
+                        mip_level_count: 1, sample_count: 1,
+                        dimension: wgpu::TextureDimension::D2,
+                        usage: wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
+                        view_formats: &[],
+                    });
+                    (texture, std::time::Instant::now())
+                });
+                encoder.copy_texture_to_texture(source.as_image_copy(), frame.as_image_copy(), source.size());
+                *at = std::time::Instant::now();
+            }
+            PartyBackdrop::Results => {
+                if let Some((frame, _)) = &self.party_frame {
+                    encoder.copy_texture_to_texture(frame.as_image_copy(), source.as_image_copy(), source.size());
+                }
+            }
+        }
     }
 
     pub(super) fn scene_view(&self,postfx:bool) -> &wgpu::TextureView {
@@ -507,7 +545,8 @@ pub(super) fn scene_target(
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         })
 }

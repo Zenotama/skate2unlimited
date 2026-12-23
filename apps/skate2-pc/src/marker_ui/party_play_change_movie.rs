@@ -176,6 +176,7 @@ fn refresh_event(root: &mut Clip, assets: &Assets, view: &ChangeSnapshot) -> Ren
     let (icon, title) = match view.game {
         Game::SpotBattle => ("spot", "ID_PARTYPLAY_SPOT_BATTLE_TITLE"),
         Game::Skate => ("skate", "ID_PARTYPLAY_SKATE_TITLE"),
+        Game::OneUp => ("spot", "#1-Up"),
         Game::Hom => ("hom", "ID_PARTYPLAY_HOM_TITLE"),
     };
     root.named(&["mIcon"])?.goto(assets, icon)?;

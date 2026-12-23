@@ -943,6 +943,7 @@ pub(in crate::marker_ui) fn results(
     } else {
         String::new()
     };
+    let total = if total == title { String::new() } else { total };
     let width = if data.is_empty() { 590. } else { 776. };
     let x = side(width, false);
     let pitch = (408. / data.len().max(1) as f32).min(39.);
@@ -1813,4 +1814,4 @@ mod classic_radar;
 mod navigation;
 #[path="studio_preview.rs"]
 mod preview;
-pub(in crate::marker_ui) use navigation::{compass, radar, sidekick, phone_clock};
+pub(in crate::marker_ui) use navigation::{compass, radar, sidekick, phone_clock, subway};

@@ -8,7 +8,7 @@ param(
     [string[]]$Companions = @(),
     [ValidateRange(2,4)][int]$PlayerCount = 2,
     [switch]$CrossCity,
-    [ValidateSet('spot','hom','skate')]
+    [ValidateSet('spot','hom','skate','oneup')]
     [ValidateNotNullOrEmpty()]
     [string[]]$Modes = @('spot','hom','skate'),
     [ValidateSet('original','studio','skate1','skate3')]
@@ -67,7 +67,6 @@ $environment = @{
     SKATE2_DIAGNOSTIC_PARTY_PLAY_TWO = if ($PlayerCount -eq 2) { '1' } else { $null }
     SKATE2_DIAGNOSTIC_PARTY_PLAY_FOUR = if ($PlayerCount -eq 4) { '1' } else { $null }
     SKATE2_DIAGNOSTIC_PARTY_PLAY_LIST = '1'
-    SKATE2_DIAGNOSTIC_PARTY_PLAY = [string](23000 + ($PlayerCount - 2) * 10000)
     SKATE2_DIAGNOSTIC_PARTY_BATCH = '1'
     SKATE2_DIAGNOSTIC_PARTY_FLAT = '366'
     SKATE2_DIAGNOSTIC_SPOT_FLICK = $null
@@ -81,8 +80,9 @@ if ($CrossCity) {
     $locations = @{ spot = 'Library Exit'; hom = 'Mega Compound'; skate = 'Art Gallery' }
     $games = @{ spot = 3; hom = 1; skate = 1 }
     $environment.SKATE2_DIAGNOSTIC_PARTY_FLAT = '230'
-    $environment.SKATE2_DIAGNOSTIC_SPOT_FLICK = '430,465,515'
 }
+$locations.oneup = 'Library 1-Up'
+$games.oneup = 3
 $actions = @{ original = 'rematch'; studio = 'exit'; skate1 = 'rematch'; skate3 = 'full' }
 [void](New-Item -ItemType File -Path $lock)
 try {
@@ -113,6 +113,12 @@ try {
                 Set-Content -LiteralPath "$save\$key.txt" -Value $prefs[$key] -Encoding ascii
             }
             $environment.SKATE2_SAVE_ROOT = $save.FullName
+            # 1-Up starts with a shuffled order and can take extra turns to
+            # eliminate a player. Do not inherit Library Exit's flick schedule.
+            $environment.SKATE2_DIAGNOSTIC_PARTY_PLAY = if ($mode -eq 'oneup') {
+                [string](28000 + ($PlayerCount - 2) * 21000)
+            } else { [string](23000 + ($PlayerCount - 2) * 10000) }
+            $environment.SKATE2_DIAGNOSTIC_SPOT_FLICK = if ($mode -eq 'spot' -and $CrossCity) { '430,465,515' } else { $null }
             $environment.SKATE2_DIAGNOSTIC_PARTY_PLAY_GAME = $mode
             $environment.SKATE2_DIAGNOSTIC_PARTY_PLAY_MAP_GAME = "#Skate $($games[$mode])"
             $environment.SKATE2_DIAGNOSTIC_PARTY_PLAY_CHANGE = $actions[$style]

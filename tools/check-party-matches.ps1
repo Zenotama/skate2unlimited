@@ -5,7 +5,7 @@ param(
     [Parameter(Mandatory)][string]$Directory,
     [ValidateRange(2,4)][int]$PlayerCount = 2,
     [switch]$CrossCity,
-    [ValidateSet('spot','hom','skate')]
+    [ValidateSet('spot','hom','skate','oneup')]
     [ValidateNotNullOrEmpty()]
     [string[]]$Modes = @('spot','hom','skate'),
     [ValidateSet('original','studio','skate1','skate3')]
@@ -40,9 +40,10 @@ foreach ($mode in $Modes) {
             $after = $parts[1]
             $players = [regex]::Matches($match, 'turn prompt .*? player Some\((\d+)\) change step 0')
             $turns = ($players | ForEach-Object { $_.Groups[1].Value }) -join ''
-            $mission = @{ spot = 'ots'; hom = 'hom'; skate = 'skate' }[$mode]
-            if ($CrossCity) {
+            $mission = @{ spot = 'ots'; hom = 'hom'; skate = 'skate'; oneup = '1up' }[$mode]
+            if ($CrossCity -or $mode -eq 'oneup') {
                 $key = @{
+                    oneup = '1up_univ_02'
                     spot = 'ots_univ_04_ol'
                     hom = 'skate1_party_hom_ol_spotbattle_megapark_challengelocator'
                     skate = 'skate1_party_mp_skate_urbanres_artgallery'
@@ -58,13 +59,17 @@ foreach ($mode in $Modes) {
                     if ($points[0] -ne 0 -or ($points[1..($PlayerCount - 1)] -ne 5).Count) {
                         throw "unexpected letter counts $points"
                     }
+                } elseif ($mode -eq 'oneup') {
+                    if (@($points -lt 3).Count -ne 1 -or @($points -eq 3).Count -ne ($PlayerCount - 1)) {
+                        throw "unexpected 1-Up eliminations $points"
+                    }
                 } elseif (!($points -gt 0)) {
                     throw 'no points awarded'
                 }
                 foreach ($row in $scores) {
                     $rank = [int]$row.Groups[1].Value
                     $value = [int]$row.Groups[2].Value
-                    $better = if ($mode -eq 'skate') { @($points -lt $value).Count } else { @($points -gt $value).Count }
+                    $better = if ($mode -in 'skate', 'oneup') { @($points -lt $value).Count } else { @($points -gt $value).Count }
                     if ($rank -le $better -or $rank -gt $better + @($points -eq $value).Count) {
                         throw "rank $rank inconsistent with $value in $points"
                     }
@@ -84,6 +89,12 @@ foreach ($mode in $Modes) {
                 if ($sequence -ne ($round * 5)) {
                     throw "expected five alternating sets and misses, got $sequence"
                 }
+            } elseif ($mode -eq 'oneup') {
+                $runs = [regex]::Matches($match, '(?m)^career graph 1up_univ_02: enter end_run\b').Count
+                $seats = ($turns.ToCharArray() | Sort-Object -Unique) -join ''
+                if ($runs -ne $turns.Length -or $seats -ne (0..($PlayerCount - 1) -join '')) {
+                    throw "incomplete 1-Up turns $turns with $runs runs"
+                }
             } elseif ($turns -ne ((0..($PlayerCount - 1) -join '') * 3)) {
                 throw "expected three rounds, got turns $turns"
             }
@@ -96,6 +107,10 @@ foreach ($mode in $Modes) {
                 'change game' { '0=0x4000 1=0x0008 2=0x0002 3=0x0008 4=0x2000 results 5=0x4000 6=0x0004 7=0x1000 turn' }
             }
             $events = '(?m)^Party Play change \d+: step (\d+) presses (0x\w+)|^Party match \d+: (results Some\(|returned to main menu|turn prompt .*? player Some\(0\) change step 8\b)'
+            # 1-Up shuffles the first seat for each rematch.
+            if ($mode -eq 'oneup') {
+                $events = $events.Replace('player Some\(0\)', "player Some\([0-$($PlayerCount - 1)]\)")
+            }
             $observed = ([regex]::Matches($after, $events) | ForEach-Object {
                 if ($_.Groups[1].Success) { "$($_.Groups[1].Value)=$($_.Groups[2].Value)" }
                 elseif ($_.Groups[3].Value.StartsWith('results')) { 'results' }

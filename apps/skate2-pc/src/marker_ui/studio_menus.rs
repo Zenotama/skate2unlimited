@@ -624,6 +624,7 @@ pub(in crate::marker_ui) fn front(
                         Game::SpotBattle => "Spot Battle",
                         Game::Skate => "S.K.A.T.E.",
                         Game::Hom => "Hall of Meat",
+                        Game::OneUp => "1-Up",
                     },
                 ));
                 if step == party::SETUP_GAME {
@@ -1048,6 +1049,7 @@ pub(in crate::marker_ui) fn party_change(
             Game::SpotBattle => "Spot Battle",
             Game::Skate => "S.K.A.T.E.",
             Game::Hom => "Hall of Meat",
+            Game::OneUp => "1-Up",
         },
     )];
     if let Some(map) = s.map_game {

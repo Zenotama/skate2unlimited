@@ -430,7 +430,12 @@ pub(crate) const SKATE3_ONE_UP_NIS_OVERVIEW: u64 = 0xF846_03C3_9214_FCEC;
 
 /// PC port: the handlers every game runs through `h_fix_<key>` of [`FIXES_SOURCE`], each with
 /// the other shipped handler its wrapper calls (itself where it calls no other).
-pub(crate) const FIXED_HANDLERS: [(u64, u64); 4] = [
+pub(crate) const FIXED_HANDLERS: [(u64, u64); 8] = [
+    // Remapped Skate 3 1-Up handlers for local play. Never intercept Skate 2's graph.
+    (0x7A54_5094_D978_F0CA, 0x7A54_5094_D978_F0CA), // setup_code
+    (0x234F_3865_6C4E_55CF, 0x234F_3865_6C4E_55CF), // setup_run timer
+    (0x550D_C800_2D1B_26F1, 0x550D_C800_2D1B_26F1), // countdown
+    (0x166A_77C5_29D3_6AA3, 0x166A_77C5_29D3_6AA3), // show_results
     (SKATE_CHECK_PLAYERS, SKATE_PLAYER_DISCONNECTED),
     (ONE_UP_CHECK_PLAYERS, ONE_UP_PLAYER_DISCONNECTED),
     (SKATE3_ONE_UP_END_RUN_TIMER, SKATE3_ONE_UP_END_RUN_TIMER),
@@ -467,6 +472,66 @@ pub(crate) const FIXED_HANDLERS: [(u64, u64); 4] = [
 /// round's start every round, and `CurrentWaitIndex` with it where the 1-Up has a wait of that
 /// number, so everyone plays every round where that round is played.
 pub(crate) const FIXES_SOURCE: &str = r#"
+-- Keep the linked graph's human branch, including its objective groups,
+-- score ordering, letter limit, start rotation and elimination rules.
+function h_fix_7A545094D978F0CA(self, message, vars)
+    if Challenge.GetGameMode() ~= Challenge.GameMode.PartyPlay then
+        return h_7A545094D978F0CA(self, message, vars)
+    end
+    local count = Online.GetNumOnlineSkaters
+    Online.GetNumOnlineSkaters = ChallengeManager.GetSkaterCount
+    local ok, problem = pcall(h_7A545094D978F0CA, self, message, vars)
+    Online.GetNumOnlineSkaters = count
+    if not ok then error(problem) end
+end
+
+function h_fix_234F38656C4E55CF(self, message, vars)
+    local handoff = Challenge.GetGameMode() == Challenge.GameMode.PartyPlay
+        and message.TimerID == vars.FadeOutDelayTimerID
+    if handoff then
+        vars.LocalPlayerIndex = vars.PlayersInRound[vars.RoundOrderIndex]
+        vars.LocalPlayerID = vars.Competitor[vars.LocalPlayerIndex].ID
+    end
+    h_234F38656C4E55CF(self, message, vars)
+    if handoff then
+        -- RepositionAI selects each seat in turn. Return control to the
+        -- competitor, even if the last teleport was to a waiting area.
+        ChallengeManager.SetPlayer(vars.LocalPlayerID)
+        Online.SwitchCamera(vars.LocalPlayerID)
+    end
+end
+
+function h_fix_550DC8002D1B26F1(self, message, vars)
+    if Challenge.GetGameMode() == Challenge.GameMode.PartyPlay then
+        FrontEnd.OpenPressADialog(vars.LocalPlayerID + 1, vars.CurrentStartIndex)
+    end
+    h_550DC8002D1B26F1(self, message, vars)
+end
+
+function h_fix_166A77C529D36AA3(self, message, vars)
+    if Challenge.GetGameMode() ~= Challenge.GameMode.PartyPlay then
+        return h_166A77C529D36AA3(self, message, vars)
+    end
+    -- Read the final standings exactly as show_results does, but send
+    -- them to the local back end instead of OnlineChallengeComplete.
+    FrontEnd.Results_SetActiveResultsMenu(FrontEnd.eResultGroupType.FinalResults)
+    FrontEnd.Results_SetMainTitle(self.Title)
+    FrontEnd.Results_SetNumPlayers(vars.NumCompetitors)
+    FrontEnd.Results_SetColTitle(0, "ID_LEADERBOARD_HEADER_RANK")
+    FrontEnd.Results_SetColTitle(1, "ID_LEADERBOARD_NAME_HEADER")
+    FrontEnd.Results_SetColTitle(2, "ID_COMMON_SCORE")
+    FrontEnd.Results_SetResultsMenuType(FrontEnd.eResultsLBType.PlaceNameInt)
+    for rank = 1, vars.NumCompetitors do
+        local row = vars.PlayerStandings[rank]
+        FrontEnd.Results_SetPlayerData(vars.Competitor[row.Player].ID, rank, row.NumLetters)
+    end
+    local options = FrontEnd.eSk8BEEndMissionOptions
+    FrontEnd.SetEndChallengeOption(0, options.Rematch)
+    FrontEnd.SetEndChallengeOption(1, options.ExitPartyPlay)
+    FrontEnd.SetEndChallengeOption(2, options.AdjustSettings)
+    FrontEnd.OpenContinueRetryDialog(true)
+end
+
 local function CheckPlayers(handler, playerDisconnected, self, message, vars)
     local skaters = vars.SkatersList
     if skaters == nil then
@@ -1100,6 +1165,35 @@ mod tests {
             "an elimination keeps its message and its three seconds"
         );
         assert_eq!(skate3_one_up_end_run(9, false, false, true), (None, None, Some("setup_run".into())), "the end-of-run timer is the handler's own");
+    }
+
+    #[test]
+    fn local_one_up_selects_the_round_seat_and_restores_the_online_binding() {
+        use super::super::lua::{Lua, Value};
+        let mut lua = Lua::<()>::new();
+        for source in [FIXES_SOURCE, r#"
+            Challenge = { GameMode = { PartyPlay = 2 }, GetGameMode = function() return 2 end }
+            ChallengeManager = { GetSkaterCount = function() return 4 end,
+                                 SetPlayer = function(id) seat = id end }
+            Online = { GetNumOnlineSkaters = function() return 0 end,
+                       SwitchCamera = function(id) camera = id end }
+            FrontEnd = { OpenPressADialog = function(turn, round) prompt = turn end }
+            function h_7A545094D978F0CA() humans = Online.GetNumOnlineSkaters() end
+            function h_234F38656C4E55CF() seat = 3 end
+            function h_550DC8002D1B26F1() end
+            local v = { PlayersInRound = {4, 2}, RoundOrderIndex = 2,
+                        Competitor = {{ID=0},{ID=1},{ID=2},{ID=3}}, FadeOutDelayTimerID=12 }
+            h_fix_7A545094D978F0CA({}, {}, v)
+            restored = Online.GetNumOnlineSkaters()
+            h_fix_234F38656C4E55CF({}, {TimerID=12}, v)
+            h_fix_550DC8002D1B26F1({}, {}, v)
+        "#] {
+            let chunk = lua.load_source(source.as_bytes(), "local 1-Up").unwrap();
+            lua.call(&mut (), &chunk, &[]).unwrap();
+        }
+        for (name, expected) in [("humans", 4.), ("restored", 0.), ("seat", 1.), ("camera", 1.), ("prompt", 2.)] {
+            assert!(matches!(lua.get_global(name), Value::Number(n) if n == expected), "{name}");
+        }
     }
 
     /// Skate 3's `setup_round` under the host's Round Lock, over a stand-in for the shipped

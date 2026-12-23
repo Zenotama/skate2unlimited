@@ -611,6 +611,7 @@ pub struct SelectedLiveSession<T, C> {
     map_travel_gate: &'static str,
     completed_frames: u32,
     out_of_boundary_amount: Option<f32>,
+    marker_snow: bool,
     /// Ticks before a linked Skate 3 district's water resets the skater again.
     district_water_cooldown: u32,
     /// PC port: the ticks a challenge's skater has been on water without its wipeout starting.
@@ -656,6 +657,7 @@ pub struct SelectedLiveSession<T, C> {
     map_travel_on_board: bool,
     time_travel_stance: Option<u32>,
     subway_choice: Option<(usize, usize)>,
+    subway_dismissed: Option<usize>,
     /// `StateGameUnload` ran since the presentation last asked.
     game_unloaded: bool,
     /// The last HUD update of a challenge system that went outside a game unload, until the
@@ -782,6 +784,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             map_travel_gate: "",
             completed_frames: 0,
             out_of_boundary_amount: None,
+            marker_snow: false,
             district_water_cooldown: 0,
             district_water_wipeout_wait: 0,
             failed_stage: None,
@@ -809,6 +812,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             map_travel_on_board: false,
             time_travel_stance: None,
             subway_choice: None,
+            subway_dismissed: None,
             game_unloaded: false,
             ended_career_hud: None,
             dynamic_hulls_unloading: false,
@@ -3163,29 +3167,48 @@ impl<T, C> SelectedLiveSession<T, C> {
         if policy.has_focus && !map_challenge_loading {
             self.online_vote_input(frontend_input);
             self.online_spectate_input(frontend_input, spectate_cycle)?;
-            let transit = spectate_bumper && !crate::phone_music::open() && !was_paused
-                && !pause.visible && !hub_open && !online_popup;
-            let station = transit.then(|| self.subway_station()).flatten();
-            if let Some(from) = station {
+            // Skate's TrainStation overlay follows the union of the stop's regions.
+            // Dismissal lasts until departure. LB can still recall it at the platform.
+            let transit = !crate::phone_music::open() && !was_paused && !pause.visible
+                && !hub_open && !online_popup && !career_overlay_open;
+            let station = (transit && !self.map_flight)
+                .then(|| self.subway_station(spectate_bumper)).flatten();
+            if transit && !self.map_flight && self.map_travel.is_none()
+                && self.subway_dismissed.is_some() && self.subway_station(true) != self.subway_dismissed
+            {
+                self.subway_dismissed = None;
+            }
+            if let Some(from) = station.filter(|&id| spectate_bumper || self.subway_dismissed != Some(id)) {
                 let selected = self.subway_choice.filter(|p| p.0 == from).map(|p| p.1);
-                if selected.is_none() || frontend_input.left != frontend_input.right {
-                    let step = if frontend_input.left { -1 } else { 1 };
-                    self.subway_choice = crate::skate1_city::subway(from, selected, step)
+                let previous = frontend_input.left || frontend_input.up;
+                let next = frontend_input.right || frontend_input.down;
+                if selected.is_none() || previous != next {
+                    self.subway_choice = crate::skate1_city::subway(from, selected, if previous { -1 } else { 1 })
                         .and_then(|d| d.stop.map(|to| (from, to)));
+                    if std::env::var_os("SKATE2_TRACE_CAREER").is_some() {
+                        eprintln!("Subway menu {:?} LB={spectate_bumper}", self.subway_choice);
+                    }
                 }
-                if spectate_cycle && let Some(exit) = self.subway_exit() {
+                if (spectate_cycle || (!spectate_bumper && selected.is_some() && frontend_input.select))
+                    && let Some(exit) = self.subway_exit()
+                {
                     if std::env::var_os("SKATE2_TRACE_CAREER").is_some() {
                         eprintln!("Subway from {from} to {} at {:?}", exit.label, &exit.transform[12..15]);
                     }
                     self.subway_choice = None;
+                    self.subway_dismissed = exit.stop;
                     self.start_world_travel(world_travel::TravelWorld::default(), exit.transform, true);
                     self.map_flight = true;
                     return Ok(SelectedQueuedFrameOutcome::Frontend);
                 }
+                if !spectate_bumper && frontend_input.cancel {
+                    self.subway_dismissed = Some(from);
+                    self.subway_choice = None;
+                }
             } else {
                 self.subway_choice = None;
             }
-            let hud_dpad = if station.is_some() { Default::default() } else { hud_dpad };
+            let hud_dpad = if self.subway_choice.is_some() { Default::default() } else { hud_dpad };
             // PC port addition (user request): Party Play's Instant Restart.
             if spectate_cycle {
                 if let Some((world, transform, on_board, stance)) = self.time_travel_target() {
@@ -4170,7 +4193,9 @@ impl<T, C> SelectedLiveSession<T, C> {
                     .expect("ready session marker").player_ui.take_out_of_boundary_amount();
                 // Sk8ChallengeSystem::Update: InvisibleBoundaryManager::Update's amount reaches the
                 // VDWriter after PlayerUI's.
+                self.marker_snow = self.out_of_boundary_amount.is_some();
                 if let Some(amount) = self.online_boundary_amount()? {
+                    self.marker_snow = false;
                     self.out_of_boundary_amount = Some(amount);
                 }
                 if let Some(trace) = trace {
@@ -4501,12 +4526,15 @@ impl<T, C> SelectedLiveSession<T, C> {
         self.time_travel_stance.is_some()
     }
 
-    fn subway_station(&self) -> Option<usize> {
+    fn subway_station(&self, phone: bool) -> Option<usize> {
         if self.map_travel.is_some() || self.online.game.is_some() || self.party_play.game.is_some()
             || self.career.as_ref().is_some_and(career::CareerSession::main_challenge_active)
             || !self.inner.terrain.as_ref()?.additional_world().is_some_and(crate::skate1_city::is_world)
         { return None; }
         self.career.as_ref().and_then(career::CareerSession::train_station).or_else(|| {
+            // With a live trigger tester the automatic list uses only original
+            // regions. The PC phone shortcut also works on the station apron.
+            if !phone && self.career.is_some() { return None; }
             crate::skate1_city::nearby_station(self.inner.local_index_presentation().ok().flatten()?.published_root_position()?)
         })
     }
@@ -5146,6 +5174,12 @@ impl<T, C> SelectedLiveSession<T, C> {
         self.out_of_boundary_amount
     }
 
+    /// Presentation can restyle the local handoff. Keep online boundary
+    /// warnings, audio and the recorded amount on the original channel.
+    pub fn marker_transition(&self) -> Option<f32> {
+        self.out_of_boundary_amount.filter(|_| self.marker_snow)
+    }
+
     /// The DMO `AudioPresentation::DoSimSubmit` 0x827fb2f8 marks `DynamicData.grabbedObject`: while
     /// the local skater's `PhysOut_OffBoard::mIsGrabbingObject` holds,
     /// `LWGrabbableObjectMan::GetGrabSplineOwnerObjectID` of `PhysOut_State::mGrabSplineDesc.mObjectID`,
@@ -5562,7 +5596,10 @@ impl<T, C> SelectedLiveSession<T, C> {
                 } else {
                     let time_travel = hud.visible && hud.bumper_held && !hud.phone_hidden && self.time_travel_target().is_some();
                     let subway = self.subway_exit().map(|d| d.label.trim_start_matches('#'));
-                    crate::ui::phonelist::MarkerHudSnapshot { spectate, instant_restart, time_travel, subway, ..hud }
+                    crate::ui::phonelist::MarkerHudSnapshot {
+                        spectate, instant_restart, time_travel, subway,
+                        subway_route: self.subway_choice, ..hud
+                    }
                 }
             },
             simulation_tick: self.completed_frames,

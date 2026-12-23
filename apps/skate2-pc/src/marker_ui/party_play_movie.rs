@@ -269,6 +269,7 @@ impl PartyPlayMovie {
         let (item, title, description) = match game {
             Game::SpotBattle => ("item0", "ID_PARTYPLAY_SPOT_BATTLE_TITLE", "ID_PARTYPLAY_SPOT_BATTLE_DESC"),
             Game::Skate => ("item1", "ID_PARTYPLAY_SKATE_TITLE", "ID_PARTYPLAY_SKATE_DESC"),
+            Game::OneUp => ("item0", "#1-Up", "#Set a score, then beat it or take a letter. Last skater standing wins."),
             Game::Hom => ("item2", "ID_PARTYPLAY_HOM_TITLE", "ID_PARTYPLAY_HOM_DESC"),
         };
         let title: Vec<u16> = assets.localize(title)?.encode_utf16().collect();
