@@ -769,12 +769,17 @@ impl CareerSession {
         wipeout_almost_over_time: f32,
         host_calendar: Option<fn() -> [u16; 6]>,
         skate3: Option<&crate::skate3::Skate3Data>,
+        solo: bool,
     ) -> Result<Self, String> {
         let mut db = AttribDb::load_career(mounts).map_err(|e| e.to_string())?;
-        // PC port: a linked Skate 3 data folder's online S.K.A.T.E. games join the challenges,
-        // and its global locators the locations their spots name (`crate::skate3`).
+        // Career needs the district locators too, but only the solo records.
+        // Keep the multiplayer activity list and the profile free skate DB unchanged.
         if let Some(skate3) = skate3 {
-            skate3.graft_online_challenges(&mut db);
+            if solo {
+                skate3.graft_solo(&mut db);
+            } else {
+                skate3.graft_online_challenges(&mut db);
+            }
         }
         let db = Arc::new(db);
         let global = mounts.read_path(GLOBAL_LUA).map_err(|e| e.to_string())?;
@@ -1741,6 +1746,14 @@ impl CareerSession {
                     point:[transform[12],transform[14]]});
             }
         }
+        if let Some(data) = crate::skate3::linked() {
+            for event in &data.solo {
+                if world.activities.find(event.key).is_some() {
+                    pins.push(Pin { key: event.key, game: 3, title: event.title.clone(), kind: Kind::Challenge,
+                        world: event.stream.into(), point: event.position });
+                }
+            }
+        }
         for menu in [&active.menu,&completed] {
             for category in [cat::SKATE1_SPOTS,cat::SPOTS,cat::CAREER,cat::RACES,cat::SCONTESTS,
                 cat::TCONTESTS,cat::TUTORIAL,cat::BONUS,cat::FOLLOW,cat::SMAG,cat::THRASHER,
@@ -1826,7 +1839,9 @@ impl CareerSession {
     /// `MapBackEndManager::TeleportToChallenge8256dc10`: only a challenge with a Location
     /// reaches the replay/start flags. Reuse the authored offline player's spawn point.
     pub(super) fn prepare_challenge_map_travel(&mut self, key: u64, retry: bool) -> Option<[f32; 16]> {
-        if crate::gap_to_meat::in_career(self.system.world(), key) {
+        if crate::skate3::linked().is_some_and(|data| data.solo_event(key).is_some_and(|event|
+            event.category != crate::challenge::stuff_menu::category::S3_SPOTS))
+            || crate::gap_to_meat::in_career(self.system.world(), key) {
             return self.prepare_start_challenge_travel(key);
         }
         let transform = self.challenge_teleport_transform(key)?;
@@ -1924,7 +1939,7 @@ impl<T, C> SelectedLiveSession<T, C> {
         // PC port: a linked Skate 3 data folder's games join the challenges, as the online ones do,
         // so the party's list and the change-game screen can run them.
         let skate3 = crate::skate3::linked();
-        let mut session = CareerSession::new(&assets.mounts, almost_over, self.host_calendar, skate3.as_deref()).map_err(error)?;
+        let mut session = CareerSession::new(&assets.mounts, almost_over, self.host_calendar, skate3.as_deref(), false).map_err(error)?;
         session.set_audio(self.audio.interface.clone());
         let store = EditSkaterProfileStore::open(EditSkaterProfileStore::default_path().map_err(error)?).map_err(error)?;
         let unlocks = store.load_leaf(unlockables::SAVABLE, unlockables::DATA).map_err(error)?;
@@ -1959,7 +1974,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             .map_or(0.0, f32::from_bits);
         // A Skate 3 game's round runs over the linked Skate 3 data's spot.
         let skate3 = crate::skate3::linked().filter(|data| data.online_spot(challenge).is_some());
-        let mut session = CareerSession::new(&assets.mounts, almost_over, self.host_calendar, skate3.as_deref()).map_err(error)?;
+        let mut session = CareerSession::new(&assets.mounts, almost_over, self.host_calendar, skate3.as_deref(), false).map_err(error)?;
         session.set_audio(self.audio.interface.clone());
         let store = EditSkaterProfileStore::open(EditSkaterProfileStore::default_path().map_err(error)?).map_err(error)?;
         let unlocks = store.load_leaf(unlockables::SAVABLE, unlockables::DATA).map_err(error)?;
@@ -2003,7 +2018,8 @@ impl<T, C> SelectedLiveSession<T, C> {
             .try_scalar_word(WIPEOUT_ALMOST_OVER, 0)
             .map_err(error)?
             .map_or(0.0, f32::from_bits);
-        let mut career = CareerSession::new(&assets.mounts, almost_over, self.host_calendar, None).map_err(error)?;
+        let skate3 = crate::skate3::linked();
+        let mut career = CareerSession::new(&assets.mounts, almost_over, self.host_calendar, skate3.as_deref(), true).map_err(error)?;
         career.set_audio(self.audio.interface.clone());
         self.bind_challenge_players(&mut career, crate::challenge::players::GM_SINGLE_PLAYER)?;
         let store = EditSkaterProfileStore::open(EditSkaterProfileStore::default_path().map_err(error)?).map_err(error)?;
@@ -2855,7 +2871,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             .try_scalar_word(WIPEOUT_ALMOST_OVER, 0)
             .map_err(error)?
             .map_or(0.0, f32::from_bits);
-        let mut session = CareerSession::new(&assets.mounts, almost_over, self.host_calendar, None).map_err(error)?;
+        let mut session = CareerSession::new(&assets.mounts, almost_over, self.host_calendar, None, false).map_err(error)?;
         session.free_skate = true;
         self.bind_challenge_players(&mut session, crate::challenge::players::GM_PROFILE_FREE_SKATE)?;
         let store = EditSkaterProfileStore::open(EditSkaterProfileStore::default_path().map_err(error)?).map_err(error)?;

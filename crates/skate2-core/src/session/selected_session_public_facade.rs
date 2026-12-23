@@ -2730,6 +2730,12 @@ impl<T, C> SelectedLiveSession<T, C> {
                 }
                 // TeleportToChallenge and TeleportToFELocation (0x82565350) teleport into the world
                 // of the challenge's or the location's world location.
+                // Skate 3 render locations are keys in its own database.
+                let solo_target = match action {
+                    MapAction::TeleportChallenge(key) | MapAction::RetryChallenge(key) =>
+                        crate::skate3::linked().and_then(|data| data.solo_event(key).map(|e| (e.render, e.stream))),
+                    _ => None,
+                };
                 let world_location = match action {
                     MapAction::TeleportChallenge(key) | MapAction::RetryChallenge(key) => {
                         crate::challenge::stuff_menu::challenge_world_location(career.system.world(), key)
@@ -2762,7 +2768,11 @@ impl<T, C> SelectedLiveSession<T, C> {
                     }
                 };
                 if let Some(transform) = destination {
-                    let world = self.world_operation(world_location.unwrap_or(u64::MAX), world_file.as_deref()).unwrap_or_default();
+                    let world = if let Some((location, stream)) = solo_target {
+                        self.world_operation(location, Some(stream))
+                    } else {
+                        self.world_operation(world_location.unwrap_or(u64::MAX), world_file.as_deref())
+                    }.unwrap_or_default();
                     self.start_world_travel(world, transform, false);
                     self.map_flight = matches!(action, MapAction::TeleportLocation(_));
                 } else {

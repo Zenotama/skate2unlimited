@@ -194,7 +194,8 @@ fn frontend_open_photo_selection(_: &mut Lua<World>, world: &mut World, call: &N
 /// challenge over its own spot (`crate::skate3`).
 pub(crate) fn is_skate3_spot(world: &World) -> bool {
     world.closure.is_some_and(|activity| {
-        crate::skate3::linked().is_some_and(|data| data.online_spot(world.activities.activities[activity].key).is_some())
+        crate::skate3::linked().is_some_and(|data| data.online_spot(world.activities.activities[activity].key).is_some()
+            || data.solo_event(world.activities.activities[activity].key).is_some())
     })
 }
 

@@ -40,7 +40,7 @@ mod natives;
 pub mod objective_data;
 mod objective_groups;
 pub mod objective_hud;
-mod objective_natives;
+pub(crate) mod objective_natives;
 pub mod objectives;
 mod online;
 mod ots_discovery;

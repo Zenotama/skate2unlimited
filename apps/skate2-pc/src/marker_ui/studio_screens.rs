@@ -530,10 +530,14 @@ pub(in crate::marker_ui) fn atlas(
                 .and_then(|key| facts.locations.iter().find(|l| l.key == key))
                 .map(|l| l.world_position)
         };
-        let spots = tabs.filter(|atlas| atlas.tab == 1 && facts.snapshot.career.as_ref().is_some_and(|career|
-            career.preview_category == skate2_core::challenge::stuff_menu::category::SKATE1_SPOTS))
+        let career = facts.snapshot.career.as_ref();
+        let district_keys = career.and_then(|view| view.district_challenges.as_ref());
+        let spots = tabs.filter(|atlas| (atlas.tab == 3 && district_keys.is_some()) ||
+            (atlas.tab == 1 && career.is_some_and(|view|
+                view.preview_category == skate2_core::challenge::stuff_menu::category::SKATE1_SPOTS)))
             .and_then(|atlas| atlas.sheets.iter().find(|s| s.world == preview.world).map(|sheet| {
-                atlas.pins.iter().filter(|p| p.game == 1 && p.kind != skate2_core::ui::region::Kind::Travel)
+                atlas.pins.iter().filter(|p| p.game == atlas.tab && p.world == preview.world
+                    && p.kind != skate2_core::ui::region::Kind::Travel && district_keys.is_none_or(|keys| keys.contains(&p.key)))
                     .map(|p| (p.key, sheet.unproject(p.point))).collect::<Vec<_>>()
             }));
         let target = if let Some(spots) = &spots {
@@ -558,7 +562,13 @@ pub(in crate::marker_ui) fn atlas(
                 if let Some(spots) = &spots {
                     for &(key, pos) in spots {
                         if (Some(key) == preview.key) == highlight && let Some(point) = view.pin(pos) {
-                            ui::studio_pins::draw(a, c.out, size, "mini_spotfound.Texture", point, highlight, None, 0.85, 1.);
+                            use skate2_core::challenge::stuff_menu::category as cat;
+                            let icon = match career.map(|view| view.preview_category) {
+                                Some(cat::S3_PHOTO) => "mini_spotphoto.Texture",
+                                Some(cat::S3_FILM) => "mini_spotfilm.Texture",
+                                _ => "mini_spotfound.Texture",
+                            };
+                            ui::studio_pins::draw(a, c.out, size, icon, point, highlight, None, 0.85, 1.);
                         }
                     }
                     continue;

@@ -95,7 +95,8 @@ fn activity_pointer(world: &mut World, activity: usize) -> Field {
 pub(crate) fn init(world: &mut World) {
     for activity in 0..world.activities.activities.len() {
         let debug_only = global_attribute(world, activity, DEBUG_ONLY).and_then(|a| a.bool(0)).unwrap_or(false);
-        if !debug_only && challenge_type(world, activity) == OWN_THE_SPOT && discovery_radius(world, activity) > 0.0 {
+        if !debug_only && !world.activities.activities[activity].name.starts_with("s3_solo_")
+            && challenge_type(world, activity) == OWN_THE_SPOT && discovery_radius(world, activity) > 0.0 {
             world.ots_discovery.all.push(activity);
         }
     }

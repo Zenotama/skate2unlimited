@@ -351,6 +351,9 @@ fn reevaluate_global_activity_bboxes(world: &mut World) {
         }
     }
     for activity in newly_passed {
+        // These missions are started explicitly by the map. Do not index
+        // coordinates from unrelated district streams in San Vanelona.
+        if world.activities.activities[activity].name.starts_with("s3_solo_") { continue; }
         let online_excluded = flags & 8 == 8
             && !global_data_attribute(world, activity, GAME_TYPE_8).and_then(|a| a.bool(0)).unwrap_or(false);
         if flags & 0x10 == 0x10 || online_excluded {

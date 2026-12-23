@@ -59,7 +59,12 @@ pub mod category {
     pub const SKATE1_DOWNLOADS: i32 = 41;
     pub const SKATE2_DOWNLOADS: i32 = 42;
     pub const SKATE3_DOWNLOADS: i32 = 43;
-    pub const MAX: i32 = 44;
+    pub const S3_SPOTS: i32 = 44;
+    pub const S3_FILM: i32 = 45;
+    pub const S3_PHOTO: i32 = 46;
+    pub const S3_GAPS: i32 = 47;
+    pub const S3_LOCATIONS: i32 = 48;
+    pub const MAX: i32 = 49;
 }
 use category as cat;
 
@@ -133,6 +138,7 @@ fn grouped_downloads() -> bool {
 }
 
 fn sub_categories(category: i32) -> &'static [i32] {
+    if category == cat::S3_LOCATIONS { return &SKATE3_DISTRICTS; }
     if grouped_downloads() {
         match category {
             cat::DOWNLOADED => return &[cat::SKATE1_DOWNLOADS, cat::SKATE2_DOWNLOADS, cat::SKATE3_DOWNLOADS],
@@ -193,6 +199,11 @@ pub const CATEGORY_HAL: [&str; CATEGORIES] = [
     "#Skate 1",
     "#Skate 2",
     "#Skate 3",
+    "#Own the Spot",
+    "#Film",
+    "#Photo",
+    "#Own the Lot - Gaps",
+    "#Locations",
 ];
 
 /// `GetCategoryHAL` of the root, and the title the screen's constructor gives the Stuff panel.
@@ -529,6 +540,14 @@ impl StuffMenu {
         self.populate_dlc_spawn_points(world);
         self.populate_dlc_career(world);
         self.populate_skate3_districts();
+        for category in crate::skate3::solo::CATEGORIES { self.clear(category); }
+        if let Some(data) = crate::skate3::linked() {
+            for event in &data.solo {
+                if world.activities.find(event.key).is_some() {
+                    self.push(event.category, event.title.clone(), event.key);
+                }
+            }
+        }
         self.clear(cat::SKATE3_DOWNLOADS);
         if grouped_downloads() {
             self.lists[cat::SKATE3_DOWNLOADS as usize] = SKATE3_DISTRICTS.iter()
@@ -791,6 +810,7 @@ impl StuffMenu {
                     0
                 }
             }
+            cat::S3_LOCATIONS => SKATE3_DISTRICTS.iter().map(|&area| self.items(area).len()).sum(),
             cat::DOWNLOADED if self.game_tab == Some(2) => {
                 self.tab_categories(category).iter()
                     .filter(|&&child| self.num_sub_menu_items(world, child) > 0).count()
@@ -833,7 +853,7 @@ impl StuffMenu {
         match (self.game_tab, category) {
             (Some(1), cat::ROOT) => &[cat::SKATE1_SPOTS, cat::SKATE1],
             (Some(2), cat::DOWNLOADED) => &[cat::DLC_SPAWN_POINTS, cat::DLC_CAREER],
-            (Some(3), cat::ROOT) => &SKATE3_DISTRICTS,
+            (Some(3), cat::ROOT) => &[cat::S3_SPOTS, cat::S3_FILM, cat::S3_PHOTO, cat::S3_GAPS, cat::S3_LOCATIONS],
             _ => sub_categories(category),
         }
     }
@@ -867,6 +887,8 @@ impl StuffMenu {
     /// `GetCategoryHAL` (`0x8261cb48`).
     pub fn category_hal(&mut self, world: &World, category: i32) -> MenuText {
         let label = match (self.game_tab, category) {
+            (Some(3), cat::S3_LOCATIONS | cat::S3_SPOTS | cat::S3_FILM | cat::S3_PHOTO | cat::S3_GAPS) =>
+                Some(CATEGORY_HAL[category as usize].trim_start_matches('#')),
             (Some(1), cat::SKATE1) => Some("Locations"),
             (Some(1), cat::SKATE1_SPOTS) => Some("Own the Spot"),
             (Some(2), cat::DOWNLOADED) => Some("Skate 2 DLC"),
@@ -928,6 +950,7 @@ impl StuffMenu {
             }
             // A Skate 3 teleport's title is Skate 3's text itself.
             level if matches!(level, cat::SKATE1 | cat::SKATE1_SPOTS | cat::SKATE3_DOWNLOADS)
+                || crate::skate3::solo::CATEGORIES.contains(&level)
                 || SKATE3_DISTRICTS.contains(&level) => {
                 self.items(level).get(index).map_or(MenuText::Empty, |item| MenuText::Copied(item.hal_id.clone()))
             }
@@ -1263,6 +1286,7 @@ pub struct ChallengeMapView {
     /// Studio uses the actual submenu or locator, independent of translated captions.
     pub preview_world: Option<String>,
     pub preview_category: i32,
+    pub district_challenges: Option<Vec<u64>>,
     pub preview_key: Option<u64>,
     /// The Stuff panel's title: the constructor's `ID_CHALLENGE_MAP_STUFF`, then
     /// `GetStuffTitleText` (screen state 80) after each level change.
@@ -1636,6 +1660,7 @@ impl ChallengeMap {
             {
                 "ID_CIC_PLAY_OTS"
             }
+            Some(_) if crate::skate3::linked().is_some_and(|data| data.solo_event(key).is_some()) => "#Play Challenge",
             Some(_) if self.menu.populate_active => "ID_COMMON_TELEPORT",
             Some(_) => "ID_COMMON_RETRY",
         }
@@ -1686,7 +1711,11 @@ impl ChallengeMap {
             cat::SKATE2_DOWNLOADS | cat::LOCATIONS | cat::LANDMARKS | cat::PLAZAS | cat::SKATEPARKS | cat::SPAWN_POINTS => Some("BAM".into()),
             cat::DLC_SPAWN_POINTS => preview_key.and_then(|key| crate::ui::freeskate_option::location_world(&world.db,key))
                 .map(|w|crate::challenge::sponsors::world_file_name(&w).into_owned()),
-            n if n==cat::SKATE3_DOWNLOADS || SKATE3_DISTRICTS.contains(&n) => crate::skate3::linked().and_then(|data| {
+            n if crate::skate3::solo::CATEGORIES.contains(&n) => crate::skate3::linked().and_then(|data| {
+                let key = preview_key.or_else(|| self.menu.items(n).first().map(|item| item.key))?;
+                Some(data.solo_event(key)?.stream.to_owned())
+            }),
+            n if n==cat::S3_LOCATIONS || n==cat::SKATE3_DOWNLOADS || SKATE3_DISTRICTS.contains(&n) => crate::skate3::linked().and_then(|data| {
                 preview_key.and_then(|key|data.spot(key).map(|(d,_)|d))
                     .or_else(||data.districts.get(SKATE3_DISTRICTS.iter().position(|&v|v==n).unwrap_or(0)))
                     .map(|d|d.spec.world.to_owned())
@@ -1695,6 +1724,8 @@ impl ChallengeMap {
         };
         ChallengeMapView {
             preview_world, preview_key, preview_category: category,
+            district_challenges: crate::skate3::solo::CATEGORIES.contains(&category).then(||
+                self.menu.items(category).iter().map(|item| item.key).collect()),
             title: self
                 .title
                 .clone()
@@ -1843,7 +1874,8 @@ mod tests {
         assert_eq!(menu.tab_categories(cat::LOCATIONS), &[19, 20, 21, 22, 23]);
         assert_eq!(menu.tab_categories(cat::DOWNLOADED), &[cat::DLC_SPAWN_POINTS, cat::DLC_CAREER]);
         menu.game_tab = Some(3);
-        assert_eq!(menu.tab_categories(cat::ROOT), &SKATE3_DISTRICTS);
+        assert_eq!(menu.tab_categories(cat::ROOT), &[cat::S3_SPOTS, cat::S3_FILM, cat::S3_PHOTO, cat::S3_GAPS, cat::S3_LOCATIONS]);
+        assert_eq!(menu.tab_categories(cat::S3_LOCATIONS), &SKATE3_DISTRICTS);
     }
 
     #[test]
