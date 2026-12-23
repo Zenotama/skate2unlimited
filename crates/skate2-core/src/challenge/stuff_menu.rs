@@ -391,6 +391,7 @@ pub enum Selection {
 pub struct StuffMenu {
     /// `mCategoryList`.
     lists: Vec<Vec<Item>>,
+    game_tab: Option<u8>,
     /// `mCategoryMapping`: the level's shown sub-categories, as `FilterCategory` left them.
     mapping: [i32; CATEGORIES],
     /// `mPopulateWithActiveChallenge`: the available challenges rather than the completed ones.
@@ -411,6 +412,7 @@ impl Default for StuffMenu {
     fn default() -> Self {
         Self {
             lists: vec![Vec::new(); CATEGORIES],
+            game_tab: None,
             mapping: [0; CATEGORIES],
             populate_active: true,
             has_completed: false,
@@ -789,6 +791,10 @@ impl StuffMenu {
                     0
                 }
             }
+            cat::DOWNLOADED if self.game_tab == Some(2) => {
+                self.tab_categories(category).iter()
+                    .filter(|&&child| self.num_sub_menu_items(world, child) > 0).count()
+            }
             cat::DOWNLOADED | cat::SKATE1_DOWNLOADS | cat::SKATE2_DOWNLOADS if grouped_downloads() => {
                 sub_categories(category).iter().filter(|&&child| self.num_sub_menu_items(world, child) > 0).count()
             }
@@ -821,12 +827,23 @@ impl StuffMenu {
         }
     }
 
+    // Only the entry points differ. Keep the play mode's lists, filters,
+    // nested categories and confirmation screens.
+    fn tab_categories(&self, category: i32) -> &'static [i32] {
+        match (self.game_tab, category) {
+            (Some(1), cat::ROOT) => &[cat::SKATE1_SPOTS, cat::SKATE1],
+            (Some(2), cat::DOWNLOADED) => &[cat::DLC_SPAWN_POINTS, cat::DLC_CAREER],
+            (Some(3), cat::ROOT) => &SKATE3_DISTRICTS,
+            _ => sub_categories(category),
+        }
+    }
+
     /// `FilterCategory` (`0x82629430`): the category's sub-categories with items, in
     /// `gSubCategory` order, become `mCategoryMapping` (the rest -1); their count.
     pub fn filter_category(&mut self, world: &World, category: i32) -> usize {
         self.mapping = [-1; CATEGORIES];
         let mut count = 0;
-        for &sub in sub_categories(category) {
+        for &sub in self.tab_categories(category) {
             if self.num_sub_menu_items(world, sub) > 0 {
                 self.mapping[count] = sub;
                 count += 1;
@@ -849,6 +866,17 @@ impl StuffMenu {
 
     /// `GetCategoryHAL` (`0x8261cb48`).
     pub fn category_hal(&mut self, world: &World, category: i32) -> MenuText {
+        let label = match (self.game_tab, category) {
+            (Some(1), cat::SKATE1) => Some("Locations"),
+            (Some(1), cat::SKATE1_SPOTS) => Some("Own the Spot"),
+            (Some(2), cat::DOWNLOADED) => Some("Skate 2 DLC"),
+            (Some(2), cat::DLC_SPAWN_POINTS) => Some("Locations"),
+            (Some(2), cat::DLC_CAREER) => Some("Career"),
+            _ => None,
+        };
+        if let Some(label) = label {
+            return MenuText::Copied(format!("{label} ({})", self.num_sub_menu_items(world, category)));
+        }
         if grouped_downloads() {
             let name = match category {
                 cat::SKATE1_DOWNLOADS => Some("Skate 1"),
@@ -1234,6 +1262,7 @@ fn hom_path_view(world: &World, list_id: i32) -> HomPathView {
 pub struct ChallengeMapView {
     /// Studio uses the actual submenu or locator, independent of translated captions.
     pub preview_world: Option<String>,
+    pub preview_category: i32,
     pub preview_key: Option<u64>,
     /// The Stuff panel's title: the constructor's `ID_CHALLENGE_MAP_STUFF`, then
     /// `GetStuffTitleText` (screen state 80) after each level change.
@@ -1271,6 +1300,19 @@ pub struct ChallengeMap {
 }
 
 impl ChallengeMap {
+    pub(crate) fn switch_game(&mut self, world: &mut World, game: u8) {
+        self.menu.history.truncate(1);
+        self.menu.game_tab = Some(game);
+        if !self.menu.populate_active {
+            self.menu.populate_active = true;
+            self.menu.populate_menus(world);
+        }
+        self.mode = Mode::Active;
+        self.info = None;
+        self.hom = None;
+        self.level_changed(world);
+    }
+
     pub(crate) fn regional_select(&mut self, world:&World, pin:&crate::ui::region::Pin)->MapAction{
         use crate::ui::region::Kind;
         self.sounds.push("FE_SOUND_CORE_A_BUTTON");
@@ -1351,7 +1393,8 @@ impl ChallengeMap {
     fn level_changed(&mut self, world: &mut World) {
         self.title = Some(self.menu.category_hal(world, self.menu.level()));
         self.list_rows(world);
-        self.letterbox = if self.menu.depth() == 1 && self.menu.has_completed {
+        self.letterbox = if self.menu.depth() == 1 && self.menu.has_completed
+            && self.menu.game_tab.is_none_or(|tab| tab == 2) {
             Letterbox::Stuff {
                 populate_active: self.menu.populate_active,
             }
@@ -1403,7 +1446,7 @@ impl ChallengeMap {
                 }
             }
             Mode::Active => {
-                if input.switch_list {
+                if input.switch_list && self.menu.game_tab.is_none_or(|tab| tab == 2) {
                     if self.menu.toggle_active_or_complete(world) {
                         self.list_rows(world);
                         self.letterbox = Letterbox::Stuff {
@@ -1651,7 +1694,7 @@ impl ChallengeMap {
             _ => None,
         };
         ChallengeMapView {
-            preview_world, preview_key,
+            preview_world, preview_key, preview_category: category,
             title: self
                 .title
                 .clone()
@@ -1788,6 +1831,19 @@ mod tests {
         assert_eq!(StuffMenu::num_sub_categories(cat::TUTORIAL), 0);
         assert_eq!(StuffMenu::num_sub_categories(cat::LEAF), 0);
         assert_eq!(CATEGORY_HAL[5], "ID_STUFFMENU_CATEGORY_TUTORIAL");
+    }
+
+    #[test]
+    fn game_tabs_reuse_native_categories_and_isolate_local_downloads() {
+        let mut menu = StuffMenu::default();
+        menu.game_tab = Some(1);
+        assert_eq!(menu.tab_categories(cat::ROOT), &[cat::SKATE1_SPOTS, cat::SKATE1]);
+        menu.game_tab = Some(2);
+        assert_eq!(menu.tab_categories(cat::ROOT), SUB_CATEGORIES[0]);
+        assert_eq!(menu.tab_categories(cat::LOCATIONS), &[19, 20, 21, 22, 23]);
+        assert_eq!(menu.tab_categories(cat::DOWNLOADED), &[cat::DLC_SPAWN_POINTS, cat::DLC_CAREER]);
+        menu.game_tab = Some(3);
+        assert_eq!(menu.tab_categories(cat::ROOT), &SKATE3_DISTRICTS);
     }
 
     #[test]

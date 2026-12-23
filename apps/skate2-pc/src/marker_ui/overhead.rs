@@ -624,6 +624,16 @@ impl Preview {
                 }
             }
         }
+        if let Some(atlas) = &snapshot.atlas {
+            // Preview the tab even at the root and while skating another city.
+            // A local DLC location may point at its own stream.
+            let preview = snapshot.career.as_ref().and_then(|c| c.preview_world.as_deref());
+            next = match atlas.tab {
+                1 => skate2_core::skate1_city::WORLD,
+                2 => preview.unwrap_or("BAM"),
+                _ => preview.unwrap_or(next),
+            };
+        }
         next = stream(next).unwrap_or(next);
         if self.world != next {
             self.world = next.into();

@@ -172,14 +172,23 @@ impl MapMenuSnapshot {
                 count: 0,
             }];
         }
-        let categories = self.category.sub_categories();
+        let categories = match (self.category, self.atlas.as_ref().map(|atlas| atlas.tab)) {
+            (MapCategory::Root, Some(1)) => &[MapCategory::Skate1][..],
+            (MapCategory::Root, Some(2)) => &[MapCategory::Locations][..],
+            (MapCategory::Root, Some(3)) => &MapCategory::SKATE3_AREAS[..],
+            _ => self.category.sub_categories(),
+        };
         if !categories.is_empty() {
             return categories
                 .iter()
                 .filter_map(|&category| {
                     let count = Self::count(category, locations);
                     (count != 0).then_some(MapMenuRow {
-                        localization_key: category.localization_key(),
+                        localization_key: if self.atlas.is_some() && category == MapCategory::Skate1 {
+                            MapCategory::Locations.localization_key()
+                        } else {
+                            category.localization_key()
+                        },
                         location_key: None,
                         category,
                         count,
@@ -218,6 +227,14 @@ pub struct MapMenuController {
 }
 
 impl MapMenuController {
+    pub(crate) fn switch_game(&mut self) {
+        self.history.clear();
+        self.state.selected = 0;
+        self.state.info_location = None;
+        self.state.category = MapCategory::Root;
+        self.sounds.push("FE_SOUND_CORE_NAV_DOWN");
+    }
+
     pub fn toggle_view(&mut self) {
         if self.state.visible {
             self.state.expanded = !self.state.expanded;

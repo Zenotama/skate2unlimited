@@ -1,15 +1,10 @@
-//! Fixed visual language across all four packages. The same projection and
-//! catch radius are used for visible markers and controller hit tests.
+//! Cross-city cursor for the All tab. Individual tabs use Studio's
+//! full-resolution map, current category icons and ordinary picker.
 use super::super::{Textures, overhead, vertex};
-use super::{Assets, Batch, Canvas, Color, Font, IDENTITY, WHITE, glyph_quads};
-use skate2_core::{
-    challenge::stuff_menu::MapPopup,
-    ui::region::{Atlas, Kind, Pin, TERMINALS},
-};
-const SEA: Color = [0.061, 0.127, 0.15, 1.];
-const NIGHT: Color = [0.035, 0.066, 0.083, 1.];
-const INK: Color = [0.055, 0.102, 0.124, 1.];
-const MUTED: Color = [0.59, 0.73, 0.75, 1.];
+use super::{Assets, Batch, Canvas, Color, IDENTITY, WHITE, glyph_quads};
+use skate2_core::ui::region::{Atlas, Kind, Pin, TERMINALS};
+const SEA: Color = [22. / 255., 34. / 255., 38. / 255., 1.];
+const NIGHT: Color = [0.022, 0.034, 0.055, 0.91];
 const MINT: Color = [0.31, 0.94, 0.78, 1.];
 const GOLD: Color = [1., 0.77, 0.34, 1.];
 const CORAL: Color = [1., 0.51, 0.37, 1.];
@@ -86,28 +81,17 @@ fn label(p: &Pin) -> (&'static str, Color) {
     }
 }
 
-pub(in crate::marker_ui) fn draw(
-    assets: &Assets,
-    font: &Font,
-    size: (u32, u32),
-    out: &mut Vec<Batch>,
+pub(super) fn draw(
+    c: &mut Canvas<'_>,
     atlas: &Atlas,
     tiles: &overhead::Tiles,
     textures: &Textures,
-    popup: Option<(MapPopup, usize)>,
 ) {
-    let mut c = Canvas {
-        offset: 0.,
-        assets,
-        font,
-        size,
-        out,
-    };
-    let moving = atlas.cursor.is_some();
+    let assets = c.assets;
     let selected = atlas.selected();
     let (center, scale) = atlas.view();
-    let cx = if moving { 640. } else { 834. };
-    let cy = 344.;
+    let cx = 640.;
+    let cy = 358.;
     let project = |[x, y]: [f32; 2]| [cx + (x - center[0]) * scale, cy + (y - center[1]) * scale];
     c.rect(-1700., -1000., 4700., 2800., SEA);
     let mut loading = false;
@@ -238,7 +222,7 @@ pub(in crate::marker_ui) fn draw(
         c.ring(x, y, 7., 12., NIGHT);
         c.ring(x, y, 8.5, 10.5, label(pin).1);
     }
-    if moving {
+    {
         c.ring(cx, cy, 18., 24., NIGHT);
         c.ring(cx, cy, 19.5, 22.5, WHITE);
         for (x, y) in [(-29., -1.), (19., -1.)] {
@@ -262,178 +246,20 @@ pub(in crate::marker_ui) fn draw(
             c.caption(&name(assets, pin), cx - 152., cy + 78., 18., 300., WHITE);
         }
     }
-    c.rect(-1700., -1000., 4700., 1068., NIGHT);
-    c.rect(-1700., 646., 4700., 1500., NIGHT);
-    c.caption("TRAVEL", 30., 19., 29., 158., WHITE);
-    c.caption("DIRECTORY", 202., 30., 13., 144., MINT);
-    c.caption("LB", 404., 27., 15., 34., MUTED);
-    for (slot, tab) in [1, 2, 3, 0].into_iter().enumerate() {
-        let x = 450. + slot as f32 * 152.;
-        let text = ["ALL", "SKATE 1", "SKATE 2", "SKATE 3"][tab as usize];
-        let on = tab == atlas.tab;
-        if on {
-            c.rect(x, 0., 144., 68., INK);
-            c.rect(x, 64., 144., 4., MINT);
-        }
-        c.caption(
-            text,
-            x + 30.,
-            24.,
-            18.,
-            100.,
-            if on { WHITE } else { MUTED },
-        );
-    }
-    c.caption("RB", 1073., 27., 15., 34., MUTED);
-    c.caption(
-        if loading { "MAPPING..." } else { "N  /  UP" },
-        1152.,
-        28.,
+    c.rect(-1700., -1000., 4700., 1076., SEA);
+    c.rect(-1700., 640., 4700., 1500., SEA);
+    let label = ["All places", "Challenges", "Teleports"][atlas.filter as usize];
+    c.rect(54., 84., 206., 31., NIGHT);
+    c.text(
+        &format!("{label}   /   {}", atlas.rows().count()),
+        67.,
+        93.,
         12.,
-        102.,
-        MINT,
+        181.,
+        WHITE,
     );
-    let rows = atlas.rows().collect::<Vec<_>>();
-    let filter = ["All places", "Challenges", "Teleports"][atlas.filter as usize];
-    if !moving {
-        c.rect(-1700., 68., 2082., 578., INK);
-        c.caption(filter, 30., 92., 22., 246., WHITE);
-        c.caption(&format!("{:03}", rows.len()), 310., 96., 16., 58., MUTED);
-        let selected = atlas.focus == 0;
-        c.rect(20., 134., 342., 48., if selected { MINT } else { NIGHT });
-        c.caption(
-            "View Map",
-            34.,
-            148.,
-            19.,
-            220.,
-            if selected { NIGHT } else { MINT },
-        );
-        c.caption(
-            "A",
-            330.,
-            151.,
-            14.,
-            24.,
-            if selected { NIGHT } else { WHITE },
-        );
-        let start = atlas
-            .focus
-            .saturating_sub(5)
-            .min(rows.len().saturating_sub(10));
-        for (row, &id) in rows.iter().enumerate().skip(start).take(10) {
-            let p = &atlas.pins[id];
-            let active = row + 1 == atlas.focus;
-            let y = 195. + (row - start) as f32 * 44.;
-            let (tag, color) = label(p);
-            if active {
-                c.rect(20., y, 342., 42., MINT);
-            } else {
-                c.rect(30., y + 42., 320., 1., [0.15, 0.23, 0.25, 1.]);
-            }
-            c.caption(
-                &name(assets, p),
-                32.,
-                y + 13.,
-                16.,
-                222.,
-                if active { NIGHT } else { WHITE },
-            );
-            c.caption(
-                tag,
-                269.,
-                y + 16.,
-                10.,
-                83.,
-                if active { INK } else { color },
-            );
-        }
-        if rows.len() > 10 {
-            let total = rows.len() as f32;
-            c.rect(
-                371.,
-                195. + 440. * start as f32 / total,
-                3.,
-                4400. / total,
-                MINT,
-            );
-        }
-        if rows.is_empty() {
-            c.caption("No entries for this filter", 32., 212., 15., 304., MUTED);
-        }
-    } else {
-        c.rect(21., 85., 220., 36., NIGHT);
-        c.caption(
-            &format!("{filter}   /   {}", rows.len()),
-            35.,
-            96.,
-            14.,
-            192.,
-            MINT,
-        );
-    }
-    let key = if moving {
-        if selected.is_some() {
-            "A   Select"
-        } else {
-            "LS   Move"
-        }
-    } else if atlas.focus == 0 {
-        "A   View Map"
-    } else {
-        "A   Select"
-    };
-    let hints = if moving {
-        [
-            key,
-            "D-pad   Cycle",
-            "LT / RT   Zoom",
-            "X   Filter",
-            "Y   Fit",
-            "RS   Home",
-            "B   List",
-        ]
-    } else {
-        [
-            key,
-            "D-pad   Browse",
-            "Left / Right   Page",
-            "X   Filter",
-            "Y   Fit",
-            "",
-            "B   Back",
-        ]
-    };
-    for (i, text) in hints.into_iter().enumerate() {
-        let x = [30., 212., 417., 664., 826., 972., 1140.][i];
-        c.caption(
-            text,
-            x,
-            675.,
-            15.,
-            if i == 2 { 216. } else { 158. },
-            if i == 0 { MINT } else { WHITE },
-        );
-    }
-    if let Some((popup, index)) = popup {
-        let local = |id: &str| assets.localize(id).unwrap_or_else(|_| id.into());
-        c.rect(-1700., -1000., 4700., 2800., [0., 0., 0., 0.55]);
-        c.rect(310., 246., 660., 226., NIGHT);
-        c.caption(&local(popup.title()), 337., 273., 19., 606., GOLD);
-        c.caption(&local(popup.description()), 337., 318., 18., 606., WHITE);
-        for (n, title) in popup.options().iter().enumerate() {
-            let y = 364. + n as f32 * 44.;
-            if index == n {
-                c.rect(330., y, 620., 41., MINT);
-            }
-            c.caption(
-                &local(title),
-                346.,
-                y + 12.,
-                16.,
-                584.,
-                if index == n { NIGHT } else { WHITE },
-            );
-        }
+    if loading {
+        c.rect(1076., 84., 150., 31., NIGHT);
+        c.text("Loading maps", 1089., 93., 12., 124., WHITE);
     }
 }

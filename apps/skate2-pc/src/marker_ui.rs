@@ -1981,7 +1981,7 @@ impl MarkerUi {
         self.studio_radar=false;
         self.district_sheet=None;
         self.preview.layout=None;
-        if snapshot.visible && let Some(atlas)=&snapshot.atlas {
+        if snapshot.visible && let Some(atlas) = &snapshot.atlas && atlas.tab == 0 {
             if let Some(mounts)=&self.preview.mounts {
                 overhead::start(std::sync::Arc::clone(mounts));
                 if !self.textures.contains_key(overhead::IMAGE) && let Some(texture)=overhead::ready(){
@@ -1994,7 +1994,10 @@ impl MarkerUi {
             self.map_facts.snapshot=snapshot.clone();
             return Ok(());
         }
-        if style.menus() {
+        if style.menus() || snapshot.atlas.is_some() {
+            if snapshot.atlas.is_some() && let Some(mounts) = &self.preview.mounts {
+                overhead::start(std::sync::Arc::clone(mounts));
+            }
             self.preview.select(snapshot,locations);
             if self.preview.world=="BAM" {
                 if !self.textures.contains_key(overhead::IMAGE) && let Some(texture)=overhead::ready() {
@@ -2067,7 +2070,12 @@ impl MarkerUi {
             })
         }).collect::<RenderResult<Vec<_>>>()?;
         let count = skate2_core::ui::map_menu::MapMenuSnapshot::count(snapshot.category, locations);
-        let title = self.assets.localize(snapshot.category.localization_key())?
+        let title = if snapshot.atlas.is_some() && snapshot.category == skate2_core::ui::map_menu::MapCategory::Skate1 {
+            skate2_core::ui::map_menu::MapCategory::Locations.localization_key()
+        } else {
+            snapshot.category.localization_key()
+        };
+        let title = self.assets.localize(title)?
             .replace("%d", &count.to_string());
         let info_title = snapshot.info_location.map(|key| {
             let location = locations.iter().find(|location| location.key == key)
@@ -2490,13 +2498,23 @@ impl MarkerUi {
         let studio = skate2_core::hud_theme::current().menus();
         let size = renderer.dimensions();
         let mut presented = None;
-        if self.map_facts.snapshot.visible && let Some(atlas)=&self.map_facts.snapshot.atlas {
-            self.studio_pages.reset();
-            let font=self.assets.fonts.values().find(|f|f.file.eq_ignore_ascii_case("helvetica_presto"))
-                .unwrap_or(&self.assets.fonts[&self.fps_font]);
-            studio::regional::draw(&self.assets,font,size,&mut batches,atlas,&self.tiles,&self.textures,
-                self.map_facts.snapshot.career.as_ref().and_then(|v|v.popup));
-            return renderer.update_marker_ui(scene,&self.textures,batches);
+        if self.map_facts.snapshot.visible && let Some(atlas) = &self.map_facts.snapshot.atlas {
+            return skate2_core::hud_theme::with_studio_map(|| {
+                let key = if atlas.tab == 0 {
+                    studio_screens::regional_overview(&self.assets, size, &mut batches, atlas,
+                        &self.tiles, &self.textures)?;
+                    PageKey::Map
+                } else {
+                    studio_screens::atlas(&self.assets, size, &mut batches, &self.map, &self.map_facts,
+                        self.textures.contains_key(overhead::IMAGE), &self.preview)?
+                };
+                self.studio_pages.animate(key, &mut batches);
+                if let Some((popup, selected)) = self.map_facts.snapshot.career.as_ref().and_then(|v| v.popup) {
+                    studio_screens::dialog(&self.assets, size, &mut batches, popup.title(),
+                        popup.description(), popup.options(), selected, false)?;
+                }
+                renderer.update_marker_ui(scene, &self.textures, batches)
+            });
         }
         self.assets.package_motion.begin(size);
         if studio && self.trick_guide.open() {

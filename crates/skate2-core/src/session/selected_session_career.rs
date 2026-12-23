@@ -1789,6 +1789,12 @@ impl CareerSession {
         action
     }
 
+    pub(super) fn switch_map_game(&mut self, game: u8) {
+        if let Some(map) = self.challenge_map.as_mut() {
+            map.switch_game(self.system.world_mut(), game);
+        }
+    }
+
     pub(super) fn challenge_map_view(
         &self,
     ) -> Option<crate::challenge::stuff_menu::ChallengeMapView> {

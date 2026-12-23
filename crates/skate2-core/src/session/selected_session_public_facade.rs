@@ -2654,11 +2654,13 @@ impl<T, C> SelectedLiveSession<T, C> {
                 if !policy.has_focus{return Ok(SelectedQueuedFrameOutcome::Frontend)}
                 match atlas.update(frontend_input){
                     Action::Stay=>return Ok(SelectedQueuedFrameOutcome::Frontend),
-                    Action::Close=>{
-                        if let Some(career)=self.career.as_mut(){career.close_challenge_map();}
-                        self.map_menu.close();
-                        self.pause_menu.reenter();
-                        return Ok(SelectedQueuedFrameOutcome::Frontend)
+                    Action::Browse => {}
+                    Action::Switch(game) => {
+                        self.map_menu.switch_game();
+                        if let Some(career) = self.career.as_mut() {
+                            career.switch_map_game(game);
+                        }
+                        return Ok(SelectedQueuedFrameOutcome::Frontend);
                     }
                     Action::Go(n)=>{
                         let p=atlas.pins[n].clone();
@@ -2669,7 +2671,8 @@ impl<T, C> SelectedLiveSession<T, C> {
                     }
                 }
             }
-            if self.map_menu.state.atlas.is_none() && policy.has_focus && frontend_input.option && crate::hud_theme::current().menus()
+            if policy.has_focus && frontend_input.option
+                && (self.map_menu.state.atlas.is_some() || crate::hud_theme::current().menus())
                 && self.career.as_ref().and_then(|career| career.challenge_map_view()).is_none_or(|view| view.popup.is_none())
             {
                 self.map_menu.toggle_view();
@@ -3090,6 +3093,9 @@ impl<T, C> SelectedLiveSession<T, C> {
                             atlas.pins.iter().filter(|p|p.world==s.world && p.kind==Kind::Travel).count(),
                             atlas.pins.iter().filter(|p|p.world==s.world && p.kind!=Kind::Travel).count());
                     }
+                }
+                if let Some(career) = self.career.as_mut() {
+                    career.switch_map_game(atlas.tab);
                 }
                 self.map_menu.state.atlas=Some(atlas);
             }

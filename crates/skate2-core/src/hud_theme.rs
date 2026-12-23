@@ -385,8 +385,27 @@ fn preferences() -> &'static RwLock<Preferences> {
     })
 }
 
+thread_local! {
+    static STUDIO_MAP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Use the saved Studio controls for the tabbed map, even inside a full
+/// package. Do not change the player's menu preference or other threads.
+pub fn with_studio_map<R>(draw: impl FnOnce() -> R) -> R {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) { STUDIO_MAP.set(self.0); }
+    }
+    let _restore = Restore(STUDIO_MAP.replace(true));
+    draw()
+}
+
 pub fn current() -> Preferences {
-    preferences().read().unwrap_or_else(std::sync::PoisonError::into_inner).effective()
+    let mut prefs = *preferences().read().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if STUDIO_MAP.get() {
+        prefs.0[Setting::Menus as usize] = 0;
+    }
+    prefs.effective()
 }
 
 pub(crate) fn adjust(setting: Setting, forward: bool) -> io::Result<()> {

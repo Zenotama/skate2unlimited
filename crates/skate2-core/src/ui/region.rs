@@ -34,6 +34,11 @@ pub struct Sheet {
     pub side: f32,
 }
 impl Sheet {
+    pub fn unproject(&self, point: [f32; 2]) -> [f32; 2] {
+        std::array::from_fn(|i| {
+            self.layout.center[i] + (point[i] - self.origin[i]) * self.layout.span / self.side
+        })
+    }
     fn project(&self, p: [f32; 2]) -> [f32; 2] {
         std::array::from_fn(|i| {
             self.origin[i] + self.side * (p[i] - self.layout.center[i]) / self.layout.span
@@ -53,12 +58,14 @@ pub struct Atlas {
     pub filter: u8,
     held: [bool; 2],
     pub home: u8,
+    previous_game: u8,
 }
 
 #[derive(PartialEq, Debug)]
 pub enum Action {
     Stay,
-    Close,
+    Browse,
+    Switch(u8),
     Go(usize),
 }
 
@@ -120,6 +127,7 @@ impl Atlas {
             sheets: sheets.into(),
             tab: home,
             home,
+            previous_game: home,
             player,
             focus: 0,
             cursor: None,
@@ -188,40 +196,46 @@ impl Atlas {
         }
         self.rows().nth(self.focus.checked_sub(1)?)
     }
-    fn reset_cursor(&mut self) {
+    pub fn available(&self, tab: u8) -> bool {
+        matches!(tab, 0 | 2) || self.pins.iter().any(|p| p.game == tab)
+    }
+
+    fn fit(&mut self) {
         let (center, scale) = self.overview();
-        self.cursor = Some(if self.home == self.tab {
-            self.player.unwrap_or(center)
-        } else {
-            center
-        });
-        self.zoom = scale.max(1.15);
+        self.cursor = Some(center);
+        self.zoom = scale;
         self.focus = 0;
     }
+
     pub(crate) fn update(&mut self, i: PauseMenuInput) -> Action {
         let prev = self.held;
         self.held = i.bumpers;
-        if i.cancel {
-            if self.cursor.take().is_none() {
-                return Action::Close;
-            }
+        if i.cancel && self.tab == 0 {
+            self.tab = self.previous_game;
+            self.cursor = None;
             return Action::Stay;
         }
         if let Some(dir) = (0..2).find(|&d| i.bumpers[d] && !prev[d]) {
+            if self.tab != 0 {
+                self.previous_game = self.tab;
+            }
             for _ in 0..4 {
                 self.tab = (self.tab + if dir == 0 { 3 } else { 1 }) % 4;
-                if self.tab == 0 || self.pins.iter().any(|p| p.game == self.tab) {
+                if self.available(self.tab) {
                     break;
                 }
             }
             self.focus = 0;
             self.filter = 0;
-            if self.cursor.is_some() {
-                let (at, z) = self.overview();
-                self.cursor = Some(at);
-                self.zoom = z;
+            if self.tab != 0 {
+                self.cursor = None;
+                return Action::Switch(self.tab);
             }
+            self.fit();
             return Action::Stay;
+        }
+        if self.tab != 0 {
+            return Action::Browse;
         }
         if i.misc {
             self.filter = (self.filter + 1) % 3;
@@ -229,17 +243,17 @@ impl Atlas {
             return Action::Stay;
         }
         if i.option {
-            self.focus = 0;
-            let (at, z) = self.overview();
-            self.zoom = z;
-            self.cursor = Some(at);
+            self.fit();
             return Action::Stay;
         }
         let count = self.rows().count();
         if let Some(mut at) = self.cursor {
             if i.right_click {
-                self.tab = self.home;
-                self.reset_cursor();
+                self.fit();
+                if let Some(pos) = self.player {
+                    self.cursor = Some(pos);
+                    self.zoom = self.zoom.max(1.15);
+                }
                 return Action::Stay;
             }
             let (center, scale) = self.overview();
@@ -270,29 +284,6 @@ impl Atlas {
                 let j = self.rows().nth(row).unwrap();
                 self.focus = row + 1;
                 self.cursor = Some(self.pins[j].point);
-            }
-        } else {
-            if i.up {
-                self.focus = if self.focus == 0 {
-                    count
-                } else {
-                    self.focus - 1
-                }
-            }
-            if i.down {
-                self.focus = (self.focus + 1) % (count + 1)
-            }
-            if i.right {
-                self.focus = (self.focus + 9).min(count)
-            }
-            if i.left {
-                self.focus = self.focus.saturating_sub(9)
-            }
-            if i.select && self.focus == 0 {
-                let (at, z) = self.overview();
-                self.cursor = Some(at);
-                self.zoom = z;
-                return Action::Stay;
             }
         }
         if i.select
@@ -482,7 +473,9 @@ mod tests {
             cancel: true,
             ..Default::default()
         };
-        assert_eq!(a.update(select), Action::Stay);
+        assert_eq!(a.update(select), Action::Browse);
+        a.tab = 0;
+        a.cursor = a.player;
         let first = a.selected().unwrap();
         a.update(PauseMenuInput {
             dpad_down: true,
@@ -492,16 +485,20 @@ mod tests {
         assert_ne!(first, second);
         assert_eq!(a.update(select), Action::Go(second));
         assert_eq!(a.update(back), Action::Stay);
-        assert_eq!(a.update(back), Action::Close);
+        assert_eq!(a.tab, 2);
+        assert_eq!(a.update(back), Action::Browse);
     }
     #[test]
     fn filter_and_zoom_do_not_warp_to_an_empty_point() {
         let mut a = sample();
+        a.tab = 0;
+        a.fit();
         a.update(PauseMenuInput {
             misc: true,
             ..Default::default()
         });
         assert!(a.rows().all(|n| a.pins[n].kind == Kind::Challenge));
+        let initial = a.zoom;
         a.cursor = Some([200., 200.]);
         assert_eq!(
             a.update(PauseMenuInput {
@@ -511,7 +508,74 @@ mod tests {
             }),
             Action::Stay
         );
-        assert!(a.zoom > 1.);
+        assert!((a.zoom - initial * 1.045).abs() < 1e-5);
+    }
+    #[test]
+    fn game_tabs_pass_native_controls_through_and_all_uses_cursor() {
+        let mut a = sample();
+        for input in [
+            PauseMenuInput {
+                cancel: true,
+                ..Default::default()
+            },
+            PauseMenuInput {
+                misc: true,
+                ..Default::default()
+            },
+            PauseMenuInput {
+                option: true,
+                ..Default::default()
+            },
+        ] {
+            assert_eq!(a.update(input), Action::Browse);
+        }
+        let rb = PauseMenuInput {
+            bumpers: [false, true],
+            ..Default::default()
+        };
+        assert_eq!(a.update(rb), Action::Switch(3));
+        a.update(Default::default());
+        assert_eq!(a.update(rb), Action::Stay);
+        assert!(a.cursor.is_some());
+        a.update(PauseMenuInput {
+            cancel: true,
+            ..Default::default()
+        });
+        assert_eq!(a.tab, 3);
+        assert!(a.cursor.is_none());
+    }
+    #[test]
+    fn free_skate_tabs_show_only_their_own_locations() {
+        use crate::ui::map_menu::{MapCategory as C, MapLocation, MapMenuSnapshot};
+        let locations = [C::Landmarks, C::Skate1, C::Skate3Area0, C::Skate3Area2]
+            .into_iter()
+            .enumerate()
+            .map(|(i, category)| MapLocation {
+                key: i as u64,
+                category,
+                localization_key: String::new(),
+                world_position: [0.; 2],
+                image: String::new(),
+                icon: String::new(),
+            })
+            .collect::<Vec<_>>();
+        let mut snapshot = MapMenuSnapshot {
+            atlas: Some(sample()),
+            ..Default::default()
+        };
+        for (game, categories) in [
+            (1, vec![C::Skate1]),
+            (2, vec![C::Locations]),
+            (3, vec![C::Skate3Area0, C::Skate3Area2]),
+        ] {
+            snapshot.atlas.as_mut().unwrap().tab = game;
+            let rows = snapshot.rows(&locations);
+            assert_eq!(
+                rows.iter().map(|r| r.category).collect::<Vec<_>>(),
+                categories
+            );
+            assert!(rows.iter().all(|r| r.count == 1));
+        }
     }
     #[test]
     fn inland_shuttles_have_no_direct_intercity_service() {

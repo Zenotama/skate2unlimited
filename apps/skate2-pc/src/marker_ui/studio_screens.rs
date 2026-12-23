@@ -426,6 +426,42 @@ pub(in crate::marker_ui) fn editor(
     Ok(page)
 }
 
+// Three native category browsers share the Studio frame. Only All uses
+// the multi-world projection, because its sheets have different scales.
+fn map_tabs(c: &mut Canvas<'_>, atlas: &skate2_core::ui::region::Atlas, left: f32, right: f32) {
+    c.rect(left, 24., right - left, 44., paper());
+    c.prompt("LB", left + 16., 40., WHITE);
+    c.prompt("RB", right - 46., 40., WHITE);
+    let available = [1, 2, 3, 0].into_iter().filter(|&game| atlas.available(game));
+    let pitch = (right - left - 124.) / available.clone().count() as f32;
+    for (index, game) in available.enumerate() {
+        let x = left + 62. + index as f32 * pitch;
+        let text = ["All", "Skate 1", "Skate 2", "Skate 3"][game as usize];
+        let active = atlas.tab == game;
+        if active {
+            c.rect(x + 2., 29., pitch - 4., 34., accent());
+        }
+        let w = c.measure(text, 15.);
+        c.text(text, x + (pitch - w) * 0.5, 38., 15., pitch - 6.,
+            if active { DARK } else { WHITE });
+    }
+}
+
+pub(in crate::marker_ui) fn regional_overview(
+    a: &Assets, size: (u32, u32), out: &mut Vec<Batch>,
+    atlas: &skate2_core::ui::region::Atlas, tiles: &ui::overhead::Tiles, textures: &ui::Textures,
+) -> RenderResult<()> {
+    let mut c = canvas(a, size, out)?;
+    super::super::regional::draw(&mut c, atlas, tiles, textures);
+    map_tabs(&mut c, atlas, 54., 1226.);
+    c.rect(54., 648., 1172., 48., paper());
+    prompts(&mut c, 76., 667., 1128., &[
+        ("A", "Select"), ("LS", "Move"), ("LT", "Zoom out"), ("RT", "Zoom in"),
+        ("X", "Filter"), ("Y", "Fit"), ("B", "Back"),
+    ]);
+    Ok(())
+}
+
 pub(in crate::marker_ui) fn atlas(
     a: &Assets,
     size: (u32, u32),
@@ -443,7 +479,11 @@ pub(in crate::marker_ui) fn atlas(
     let full = facts.snapshot.expanded;
     let frame = CompactMap::beside(x, right);
     let package = specialized::Atlas::open(a);
-    let compact = package.as_ref().map_or(frame.bounds, |p|p.bounds);
+    let tabs = facts.snapshot.atlas.as_ref();
+    let mut compact = package.as_ref().map_or(frame.bounds, |p|p.bounds);
+    if tabs.is_some() {
+        compact[1] = 84.;
+    }
     let mid = (compact[0] + compact[2]) * 0.5;
     let center = [
         if full {
@@ -451,10 +491,10 @@ pub(in crate::marker_ui) fn atlas(
         } else {
             mid
         },
-        if full {332.}else{(compact[1]+compact[3])*0.5},
+        if full && tabs.is_none() {332.}else{(compact[1]+compact[3])*0.5},
     ];
     let bounds = if full {
-        [0., 0., 1280., 720.]
+        if tabs.is_some() { [0., 84., 1280., 632.] } else { [0., 0., 1280., 720.] }
     } else {
         compact
     };
@@ -464,7 +504,7 @@ pub(in crate::marker_ui) fn atlas(
     }
     let rim = CompactMap::BORDER;
     let panel = |height: f32| if full {
-        (332. - height / 2., height)
+        (center[1] - height / 2., height)
     } else {
         (t - rim, b - t + rim * 2.)
     };
@@ -490,7 +530,17 @@ pub(in crate::marker_ui) fn atlas(
                 .and_then(|key| facts.locations.iter().find(|l| l.key == key))
                 .map(|l| l.world_position)
         };
-        let target=preview.points.iter().find(|p|Some(p.key)==preview.key).map(|p|p.world_position);
+        let spots = tabs.filter(|atlas| atlas.tab == 1 && facts.snapshot.career.as_ref().is_some_and(|career|
+            career.preview_category == skate2_core::challenge::stuff_menu::category::SKATE1_SPOTS))
+            .and_then(|atlas| atlas.sheets.iter().find(|s| s.world == preview.world).map(|sheet| {
+                atlas.pins.iter().filter(|p| p.game == 1 && p.kind != skate2_core::ui::region::Kind::Travel)
+                    .map(|p| (p.key, sheet.unproject(p.point))).collect::<Vec<_>>()
+            }));
+        let target = if let Some(spots) = &spots {
+            spots.iter().find(|(key, _)| Some(*key) == preview.key).map(|(_, pos)| *pos)
+        } else {
+            preview.points.iter().find(|p| Some(p.key) == preview.key).map(|p| p.world_position)
+        };
         let view = if let Some(sheet)=preview.layout {
             SurveyView::sheet(center,bounds,sheet.center,sheet.span,if full {target}else{None})
         }else{SurveyView::new(center,bounds,full,selected)};
@@ -505,6 +555,14 @@ pub(in crate::marker_ui) fn atlas(
             }
         } else {
             for highlight in [false,true] {
+                if let Some(spots) = &spots {
+                    for &(key, pos) in spots {
+                        if (Some(key) == preview.key) == highlight && let Some(point) = view.pin(pos) {
+                            ui::studio_pins::draw(a, c.out, size, "mini_spotfound.Texture", point, highlight, None, 0.85, 1.);
+                        }
+                    }
+                    continue;
+                }
                 for spot in &preview.points {
                     if (Some(spot.key)==preview.key)==highlight && let Some(point)=view.pin(spot.world_position){
                         ui::studio_pins::draw(a, c.out,size,"mini_landmark.Texture",point,highlight,None,0.85,1.);
@@ -517,7 +575,7 @@ pub(in crate::marker_ui) fn atlas(
         }
         // Sheets are north-up. The needle shows the skater relative to north.
         let nx=if right {l+32.} else {r-32.};
-        let north=if full{45.}else{t+10.};
+        let north=if full && tabs.is_none(){45.}else{t+10.};
         c.rect(nx-21.,north,42.,61.,paper());
         c.text("N",nx-5.,north+6.,12.,16.,WHITE);
         if here && let Some((_,angle))=facts.player {
@@ -567,6 +625,9 @@ pub(in crate::marker_ui) fn atlas(
         }
     }
     let [bar, top, end, height] = if full { [54., 651., 1226., 48.] } else { frame.footer };
+    if let Some(atlas) = tabs {
+        map_tabs(&mut c, atlas, bar, end);
+    }
     c.rect(bar, top, end - bar, height, paper());
     prompts(&mut c, bar + 22., top + 19., end - bar - 44., &buttons);
     if let Some(info) = &map.previous_info {
@@ -629,8 +690,8 @@ pub(in crate::marker_ui) fn atlas(
     }
     let rows = &map.previous_rows;
     let selected = map.previous_selected.unwrap_or(0);
-    let n = rows.len().min(13);
-    let start = selected.saturating_sub(6).min(rows.len() - n);
+    let n = rows.len().min(if tabs.is_some() { 12 } else { 13 });
+    let start = selected.saturating_sub(n / 2).min(rows.len() - n);
     let (y, height) = panel(116. + 37. * n as f32);
     heading(&mut c, x, y, 312., height, "CHALLENGE MAP", &map.title);
     if n > 0 {
