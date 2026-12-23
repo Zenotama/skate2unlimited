@@ -321,41 +321,49 @@ Release SHA-256 `2F04C146A1EF8ED99E2F26C490725C1AFE083847E9643324A631A3CAFD3D3D2
 
 ## Regional map and city transit
 
-**Theme Settings → New Map** opts into the same full-screen travel
-directory under all four menu styles. Its default is Off. The setting
-does not replace the minimap or change any HUD preset. Selecting Off
-restores the package's normal Challenge Map.
+**Theme Settings → New Map** adds game tabs to the Studio Challenge Map.
+It defaults to Off, which keeps each package's existing map. When enabled,
+all four packages use the saved Studio presentation for this screen.
+The HUD, minimap and other menus retain their own settings.
 
-| Control | Directory | View Map |
+LB and RB change tabs from any list or destination panel. Switching
+games opens that game's root and clears the previous selection. The
+browser starts on the current game and skips unavailable games.
+
+| Tab | Contents |
+| --- | --- |
+| Skate 1 | Own the Spot and Locations |
+| Skate 2 | The regular Stuff categories, including nested location types, Property, Hall of Meat and local Skate 2 DLC when available |
+| Skate 3 | Each district and installed park with available destinations |
+| All | Combined map with a circular cursor |
+
+The game tabs share Studio's picker, full-resolution overhead preview,
+icon renderer, compass, scale and prompt strip. The career controller
+still filters categories by progress. It handles the info screen, service
+dismissal, purchases, retries and the Hall of Meat panel. Free Skate
+uses its own locations and omits challenges.
+
+| Control | Game tab | All |
 | --- | --- | --- |
-| LB / RB | Change game or select All | Change game or select All |
-| Up / Down | Move between entries | Cycle pins with the D-pad |
-| Left / Right | Jump through the list | Cycle pins with the D-pad |
-| A | Open View Map or select the highlighted entry | Select the highlighted pin |
-| X | Cycle all places, challenges and teleports | Same |
-| Y | Fit the current map and enter cursor mode | Fit the current map |
-| Left stick | Navigate the directory | Move the circular cursor |
+| D-pad | Move through the list | Cycle pins, including overlaps |
+| A | Open a category, inspect a destination or confirm | Select the highlighted pin |
+| X | Switch available and completed lists at the Skate 2 root when offered | Filter activities and teleports |
+| Y | Toggle compact and full map | Fit all maps |
+| Left stick | Navigate menus | Pan |
 | LT / RT | | Zoom out / in |
 | Right stick click | | Recenter on the player |
-| B | Return to pause | Return to the directory |
+| B | Back one level | Return to the preceding tab |
 
-The map is schematic. Each city or district uses its own overhead
+The All tab is schematic. Each city or district uses its own overhead
 projection. The distance between cities has no physical meaning.
-A shared cursor pans across the entire region in All. Amber marks
-activities, coral marks replays and mint marks travel. The D-pad
-can explicitly choose an overlapping marker. A press in open water
-has no destination. The charts build from installed streams as needed,
-one linked sheet at a time. A missing image leaves pins available.
+Amber marks activities, coral marks replays and mint marks travel.
+A press in open water has no destination. The charts build from
+installed streams as needed, one linked sheet at a time.
 
 [Region](../../crates/skate2-core/src/ui/region.rs) uses the existing
-FELocation catalog, Skate 1 converted locators, and Skate 3 district
-and pack teleports. Career adds eligible activities from its active
-and completed Stuff lists with known spawn points, including the
-converted Skate 1 Own the Spot entries. The ordinary career controller
-still handles purchasing, dismissal, retry and travel. Free Skate
-only supplies teleports. The map does not turn multiplayer missions
-into solo challenges or merge collision worlds. Only installed and
-linked content is available.
+FELocation catalog, converted Skate 1 locators and linked Skate 3 spots.
+The combined map adds active and completed career entries with known
+spawn points. Multiplayer missions stay in their own modes.
 
 ### Transit stops
 
@@ -380,7 +388,7 @@ radii, schematic crossing and names for the services are PC additions.
 The existing flight, terrain and scene handoff do the actual travel.
 No new vehicle, cutscene or game archive is required.
 
-### Release checks
+### Earlier directory and transit checks (before game tabs)
 
 Windows release SHA-256 `E1E0D3C1A6045CB5427B08D91CBBC9716FECB0478F4DFF1BBADFB2F344CFF4E3`.
 
@@ -421,3 +429,30 @@ Final release playtests repeated all four map styles, the legacy map,
 the Waterfront to Matrix Plaza shuttle and the Loading Docks to Waterfront
 ferry with silent audio and scratch saves. All seven runs exited normally.
 The installed executable matched the release digest above.
+
+### Studio map tabs release checks
+
+Windows release SHA-256 `DEC44A114371E8BFD6D7FBFE1481B24252E978D6D037BCEF56A6630E98956AF3`.
+
+232 focused checks passed, including 213 core tests, four checks against
+game data and 15 integration and route tests. The regression cases cover
+game-specific categories, passing list controls through to the regular
+controllers, bumper edges, the All cursor and Free Skate filtering.
+
+Six silent runs used scratch saves and the existing companion archives.
+For captures set `SKATE2_DIAGNOSTIC_ATLAS` to comma-separated frontend
+ticks, then use `SKATE2_DIAGNOSTIC_PRESSES` after the pause picker opens
+the map. In `main-menu-gameplay` capture from tick 1540, or from 2950 in
+`main-menu-freeskate` with a starting location selected.
+
+- Studio opened Locations and Landmarks, toggled full map, then switched
+  to Skate 1 and launched Junk Jiving from Own the Spot.
+- The Skate 3 package previewed University and Downtown and teleported
+  to The Carvatron in University.
+- The Skate 1 package opened Locations, cycled pins on All, returned
+  with B and switched to Skate 2.
+- Original toggled the completed list and launched Rock the Gap.
+- With New Map off, Studio still showed the existing Downloaded group.
+- Free Skate started at the Library. The Skate 2 Locations list opened
+  into types, then LB switched to Skate 1. Oliver Elementary showed a
+  Teleport confirmation. Back and RB returned to Skate 2.

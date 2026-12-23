@@ -3976,27 +3976,37 @@ impl LiveSkatingClient {
                     }
                 }
             }
-            // A scripted visit to the regional directory in an actual save.
-            // Navigate the ordinary pause picker, then let DIAGNOSTIC_PRESSES
-            // drive the same controller bindings as an interactive session.
-            if matches!(demo,ControlsDemo::MainMenuGameplay)
-                && let Ok(frames)=std::env::var("SKATE2_DIAGNOSTIC_ATLAS")
+            // Open the map through the actual pause picker in career or Free Skate.
+            if matches!(demo, ControlsDemo::MainMenuGameplay | ControlsDemo::MainMenuFreeskate)
+                && let Ok(frames) = std::env::var("SKATE2_DIAGNOSTIC_ATLAS")
             {
-                let tick=self.frontend_demo_ticks;
-                if tick==1060 {sample.buttons=0x0010;}
-                if (1100..1610).contains(&tick) && tick%30==0 {
-                    let pause=self.session.pause_menu_snapshot();
-                    if pause.visible && !self.session.map_menu_snapshot().visible{
-                        sample.buttons=if pause.options()[pause.selected]==skate2_core::ui::pause_menu::PauseMenuOption::Map {0x1000}else{0x0002};
+                let tick = self.frontend_demo_ticks;
+                let start = if matches!(demo, ControlsDemo::MainMenuFreeskate) { 2490 } else { 1060 };
+                if tick == start { sample.buttons = 0x0010; }
+                if (start + 40..start + 550).contains(&tick) && tick % 30 == 0 {
+                    let pause = self.session.pause_menu_snapshot();
+                    if pause.visible && !self.session.map_menu_snapshot().visible {
+                        sample.buttons = if pause.options()[pause.selected] == skate2_core::ui::pause_menu::PauseMenuOption::Map {
+                            0x1000
+                        } else {
+                            0x0002
+                        };
                     }
                 }
-                if frames.split(',').any(|n|n.parse().ok()==Some(tick)){
-                    let snapshot=self.session.map_menu_snapshot();
-                    if let Some(m)=snapshot.atlas{
-                        eprintln!("Atlas {tick} tab={} rows={} focus={} cursor={:?} pin={:?}",m.tab,
-                            m.rows().count(),m.focus,m.cursor,m.selected().map(|n|&m.pins[n].title));
-                    }else{
-                        eprintln!("Atlas {tick} map={} world={:?}",snapshot.visible,self.session.loaded_additional_world());
+                if frames.split(',').any(|n| n.parse().ok() == Some(tick)) {
+                    let snapshot = self.session.map_menu_snapshot();
+                    if let Some(atlas) = &snapshot.atlas {
+                        let (rows, selected) = if atlas.tab == 0 {
+                            (atlas.rows().count(), atlas.focus)
+                        } else if let Some(view) = &snapshot.career {
+                            (view.rows.len(), view.selected)
+                        } else {
+                            (snapshot.rows(self.session.map_locations()).len(), snapshot.selected)
+                        };
+                        eprintln!("Atlas {tick} tab={} rows={rows} focus={selected} cursor={:?} pin={:?}",
+                            atlas.tab, atlas.cursor, atlas.selected().map(|n| &atlas.pins[n].title));
+                    } else {
+                        eprintln!("Atlas {tick} map={} world={:?}", snapshot.visible, self.session.loaded_additional_world());
                     }
                     crate::render_window::request_diagnostic_capture();
                 }
