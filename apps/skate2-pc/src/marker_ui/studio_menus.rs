@@ -214,6 +214,8 @@ pub(in crate::marker_ui) fn settings(
         Some(Row::Theme(Setting::Windows)) => "Off locks widths. Fit content follows the text.",
         Some(Row::Theme(Setting::WindowWidth)) => "Change panel width without resizing text.",
         Some(Row::Theme(Setting::HudScale)) => "Adjust gameplay widgets independently of menus.",
+        Some(Row::Theme(Setting::NewMap)) => "One regional map for every theme. LB and RB switch games. A opens the cursor.",
+        Some(Row::Theme(Setting::Transit)) => "Shuttles and a ferry between Waterfront and Loading Docks.",
         Some(Row::Theme(Setting::RoundFade)) => "Challenges, player changes, cutscenes and session markers.",
         Some(Row::Theme(Setting::OwnedStyle | Setting::KilledStyle)) => "Uses the linked game movie when available. Falls back to Skate 2.",
         Some(Row::Theme(Setting::ClockFormat)) => "Show the Sidekick clock in 24-hour or 12-hour time.",

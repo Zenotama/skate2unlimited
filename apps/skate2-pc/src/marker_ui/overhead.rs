@@ -13,27 +13,7 @@ use skate2_formats::{
 use std::collections::HashMap;
 const STREAM: &str = r"data\content\world\stream";
 pub(super) const LOCAL:&str="studio_local.texture";
-#[derive(Clone,Copy,Debug)]
-pub(crate) struct Layout {pub center:[f32;2],pub span:f32}
-impl Layout {
-    const MAIN:Self=Self{center:[0.;2],span:4096.};
-    pub(crate) fn for_world(mounts:&MountSet,world:&str)->Option<Self>{
-        if world=="BAM" {return Some(Self::MAIN);}
-        // The two remote Skate 1 parks reach x=2487 and z=2006.
-        // Keep both clear of the feathered edge and leave room to pan.
-        if world.eq_ignore_ascii_case("S1_BAM") {return Some(Self{center:[400.,-50.],span:5100.});}
-        let idx=CollectionMap::parse(&mounts.read_path(&format!(r"{STREAM}\{world}\{world}_Pres.xsm")).ok()?).ok()?;
-        let mut lo=[f32::INFINITY;2];
-        let mut hi=[f32::NEG_INFINITY;2];
-        for e in idx.collections {
-            let mut parts=e.filename.split('_').skip(1);
-            let (Some(x),Some(z))=(parts.next().and_then(|s|s.parse::<f32>().ok()),parts.next().and_then(|s|s.parse::<f32>().ok())) else {continue;};
-            for (i,v) in [x,z].into_iter().enumerate(){lo[i]=lo[i].min(v);hi[i]=hi[i].max(v);}
-        }
-        if !lo[0].is_finite(){return Some(Self::MAIN);}
-        Some(Self{center:std::array::from_fn(|i|(lo[i]+hi[i])*0.5),span:(hi[0]-lo[0]).max(hi[1]-lo[1])+480.})
-    }
-}
+pub(crate) use skate2_core::ui::region::Layout;
 struct Sheet {
     layout:Layout,
     height: Vec<i16>,
@@ -676,5 +656,54 @@ impl Preview {
             })
             .min_by(|a, b| distance(a).total_cmp(&distance(b)))
             .map(|p| p.localization_key.clone())
+    }
+}
+
+// Keep a compact mip chain for each linked district. Build at most one
+// sheet at a time, in tab order. The existing 4K caches and the live
+// minimap texture remain independent of this overview.
+#[derive(Default)]
+pub(super) struct Tiles {
+    worker:Option<(String,std::thread::JoinHandle<Option<NativeTexture>>)>,
+    missing:std::collections::HashSet<String>,
+}
+pub(super) fn tile_name(world:&str)->String{
+    if world=="BAM"{IMAGE.into()}else{format!("regional_{world}.texture").to_ascii_lowercase()}
+}
+impl Tiles {
+    pub(super) fn missing(&self,world:&str)->bool{
+        self.missing.contains(world) || (world=="BAM" && !pending() && ready().is_none())
+    }
+    pub(super) fn poll(&mut self, mounts:&Arc<MountSet>,atlas:&skate2_core::ui::region::Atlas,
+             textures:&super::Textures)->Option<NativeTexture>{
+        if let Some((_,worker))=&self.worker{
+            if !worker.is_finished(){return None}
+            let (id,worker)=self.worker.take()?;
+            if let Ok(Some(texture))=worker.join(){return Some(texture)}
+            self.missing.insert(id);
+        }
+        let selected=atlas.selected().map(|n|&atlas.pins[n].world);
+        let sheet=atlas.sheets.iter()
+            .filter(|s|s.world!="BAM" && (s.game==atlas.tab||atlas.tab==0)
+                 && !self.missing(&s.world) && !textures.contains_key(&tile_name(&s.world)))
+            .min_by_key(|s|(Some(&s.world)!=selected,s.side<300.))?;
+        let world=sheet.world.clone();
+        let layout=sheet.layout;
+        let source=skate2_core::skate3::linked().filter(|s|s.district(&world).is_some())
+            .map_or_else(||Arc::clone(mounts),|s|Arc::clone(&s.mounts));
+        let name=world.clone();
+        let worker=std::thread::Builder::new().name("Regional overhead".into()).spawn(move||{
+            let mut tex=load(&source,&name,layout)?;
+            tex.name=tile_name(&name);
+            let max=if name=="S1_BAM"{2048}else{1024};
+            tex.linear_levels.retain(|l|l.width<=max);
+            tex.width=tex.linear_levels.first()?.width;
+            tex.height=tex.width;
+            tex.mip_levels=tex.linear_levels.len() as u32;
+            for (n,level) in tex.linear_levels.iter_mut().enumerate(){level.level=n as _;}
+            Some(tex)
+        }).ok()?;
+        self.worker=Some((world,worker));
+        None
     }
 }

@@ -331,6 +331,7 @@ pub(crate) struct MarkerUi {
     preview: overhead::Preview,
     studio_radar: bool,
     local_atlas: overhead::LocalAtlas,
+    tiles: overhead::Tiles,
     district_sheet: Option<overhead::Layout>,
     flat_since: Option<Instant>,
     minimap_heading: f32,
@@ -1228,7 +1229,7 @@ impl MarkerUi {
             minimap_frame: Default::default(),
             minimap_icons: Vec::new(),
             studio_bearing: Default::default(),
-            preview: Default::default(), studio_radar: false, local_atlas:Default::default(),district_sheet:None,flat_since:None,
+            preview: Default::default(), studio_radar: false, local_atlas:Default::default(),tiles:Default::default(),district_sheet:None,flat_since:None,
             minimap_heading: 0.,
             district_key: None,
             zone_key: DEFAULT_ZONE,
@@ -1980,6 +1981,19 @@ impl MarkerUi {
         self.studio_radar=false;
         self.district_sheet=None;
         self.preview.layout=None;
+        if snapshot.visible && let Some(atlas)=&snapshot.atlas {
+            if let Some(mounts)=&self.preview.mounts {
+                overhead::start(std::sync::Arc::clone(mounts));
+                if !self.textures.contains_key(overhead::IMAGE) && let Some(texture)=overhead::ready(){
+                    self.textures.extend(renderer.upload_ui_textures(std::iter::once(texture))?);
+                }
+                if let Some(texture)=self.tiles.poll(mounts,atlas,&self.textures){
+                    self.textures.extend(renderer.upload_ui_textures(std::iter::once(&texture))?);
+                }
+            }
+            self.map_facts.snapshot=snapshot.clone();
+            return Ok(());
+        }
         if style.menus() {
             self.preview.select(snapshot,locations);
             if self.preview.world=="BAM" {
@@ -2476,6 +2490,14 @@ impl MarkerUi {
         let studio = skate2_core::hud_theme::current().menus();
         let size = renderer.dimensions();
         let mut presented = None;
+        if self.map_facts.snapshot.visible && let Some(atlas)=&self.map_facts.snapshot.atlas {
+            self.studio_pages.reset();
+            let font=self.assets.fonts.values().find(|f|f.file.eq_ignore_ascii_case("helvetica_presto"))
+                .unwrap_or(&self.assets.fonts[&self.fps_font]);
+            studio::regional::draw(&self.assets,font,size,&mut batches,atlas,&self.tiles,&self.textures,
+                self.map_facts.snapshot.career.as_ref().and_then(|v|v.popup));
+            return renderer.update_marker_ui(scene,&self.textures,batches);
+        }
         self.assets.package_motion.begin(size);
         if studio && self.trick_guide.open() {
             studio_screens::tricks(&self.assets, size, &mut batches, &self.trick_guide)?;

@@ -2647,7 +2647,29 @@ impl<T, C> SelectedLiveSession<T, C> {
         }
         let input = self.inner.bound_input.as_mut().expect("ready input");
         if self.map_menu.snapshot().visible {
-            if policy.has_focus && frontend_input.option && crate::hud_theme::current().menus()
+            use crate::ui::region::Action;
+            let mut picked=None;
+            if let Some(atlas)=self.map_menu.state.atlas.as_mut()
+                && self.career.as_ref().and_then(|c|c.challenge_map_view()).is_none_or(|v|v.popup.is_none()){
+                if !policy.has_focus{return Ok(SelectedQueuedFrameOutcome::Frontend)}
+                match atlas.update(frontend_input){
+                    Action::Stay=>return Ok(SelectedQueuedFrameOutcome::Frontend),
+                    Action::Close=>{
+                        if let Some(career)=self.career.as_mut(){career.close_challenge_map();}
+                        self.map_menu.close();
+                        self.pause_menu.reenter();
+                        return Ok(SelectedQueuedFrameOutcome::Frontend)
+                    }
+                    Action::Go(n)=>{
+                        let p=atlas.pins[n].clone();
+                        if std::env::var_os("SKATE2_TRACE_CAREER").is_some(){
+                            eprintln!("Regional map select {} {} {:?}",p.world,p.title,p.kind);
+                        }
+                        picked=Some(p);
+                    }
+                }
+            }
+            if self.map_menu.state.atlas.is_none() && policy.has_focus && frontend_input.option && crate::hud_theme::current().menus()
                 && self.career.as_ref().and_then(|career| career.challenge_map_view()).is_none_or(|view| view.popup.is_none())
             {
                 self.map_menu.toggle_view();
@@ -2663,7 +2685,7 @@ impl<T, C> SelectedLiveSession<T, C> {
                     back: frontend_input.cancel,
                     switch_list: frontend_input.misc,
                 });
-                let action = career.update_challenge_map(map_input);
+                let action = career.update_challenge_map(map_input,picked.as_ref());
                 if matches!(action, MapAction::TeleportChallenge(_) | MapAction::RetryChallenge(_) | MapAction::TeleportLocation(_) | MapAction::TeleportSkate3(_) | MapAction::TeleportImported(_)) {
                     // DismissAndTeleportCallback826750f0 sends the service's
                     // unspawn before fading/moving stream focus. The map is
@@ -2757,7 +2779,9 @@ impl<T, C> SelectedLiveSession<T, C> {
             if policy.has_focus {
                 let assets = self.inner.assets.as_ref().expect("ready assets");
                 let locations = self.map_locations.as_deref().unwrap_or(&assets.map_catalog.locations);
-                match self.map_menu.update(frontend_input, locations) {
+                let action = picked.map_or_else(||self.map_menu.update(frontend_input,locations),
+                    |p|crate::ui::map_menu::MapMenuAction::Teleport(p.key));
+                match action {
                     crate::ui::map_menu::MapMenuAction::None => {},
                     crate::ui::map_menu::MapMenuAction::Close => {
                         self.map_menu.close();
@@ -2769,7 +2793,9 @@ impl<T, C> SelectedLiveSession<T, C> {
                         // career's map's does.
                         let skate3 = crate::skate3::linked()
                             .and_then(|data| data.spot(key).map(|(district, spot)| (district.spec.stream, district.render_location, spot.transform)));
-                        let (world, transform) = match skate3 {
+                        let (world, transform) = if let Some(d)=crate::skate1_city::destination(key) {
+                            (self.world_operation(key,Some(crate::skate1_city::WORLD)).unwrap_or_default(),d.transform)
+                        } else { match skate3 {
                             Some((stream, location, transform)) => {
                                 eprintln!("travel: skate 3 teleport into {stream}");
                                 (self.world_operation(location, Some(stream)).unwrap_or_default(), transform)
@@ -2780,7 +2806,7 @@ impl<T, C> SelectedLiveSession<T, C> {
                                 // The Map's other destinations are the main world's.
                                 (self.world_operation(u64::MAX, None).unwrap_or_default(), transform)
                             }
-                        };
+                        }};
                         self.start_world_travel(world, transform, false);
                         self.map_flight = true;
                     },
@@ -3032,7 +3058,43 @@ impl<T, C> SelectedLiveSession<T, C> {
             if let Some(career) = self.career.as_mut() {
                 career.open_challenge_map(self.additional_location);
             }
+            use crate::ui::region::{Atlas,Kind,Pin};
+            if crate::hud_theme::current().index(crate::hud_theme::Setting::NewMap)!=0
+                && let Some(assets)=self.inner.assets.as_ref(){
+                let mut pins=Vec::new();
+                let linked=crate::skate3::linked();
+                let mut locations=assets.map_catalog.locations.clone();
+                if self.online.game.is_none() && self.party_play.game.is_none(){
+                    locations.extend(crate::ui::map_menu::skate1_locations());
+                    locations.extend(crate::ui::map_menu::skate3_locations());
+                }
+                for p in locations {
+                    let (game,world)=if p.category==crate::ui::map_menu::MapCategory::Skate1{
+                        (1,crate::skate1_city::WORLD)
+                    } else if let Some(d)=p.category.skate3_area().and_then(|i|linked.as_ref()?.districts.get(i)){
+                        (3,d.spec.stream)
+                    }else{(2,"BAM")};
+                    if !pins.iter().any(|v:&Pin| v.game==game && v.key==p.key){
+                        pins.push(Pin{key:p.key,game,title:p.localization_key,kind:Kind::Travel,
+                            world:world.into(),point:p.world_position});
+                    }
+                }
+                if let Some(career)=&self.career{career.regional_pins(&assets.mounts,&mut pins);}
+                let world=self.loaded_additional_world().unwrap_or("BAM");
+                let player=self.inner.local_index_presentation().ok().flatten()
+                    .and_then(|v|v.published_root_position()).map(|p|[p[0],p[2]]);
+                let atlas=Atlas::build(&assets.mounts,pins,world,player);
+                if std::env::var_os("SKATE2_TRACE_CAREER").is_some(){
+                    for s in atlas.sheets.iter(){
+                        eprintln!("Regional map {} travel={} activities={}",s.world,
+                            atlas.pins.iter().filter(|p|p.world==s.world && p.kind==Kind::Travel).count(),
+                            atlas.pins.iter().filter(|p|p.world==s.world && p.kind!=Kind::Travel).count());
+                    }
+                }
+                self.map_menu.state.atlas=Some(atlas);
+            }
         }
+        let input = self.inner.bound_input.as_mut().expect("ready input");
         if was_paused && pause.visible && !pause.jacked && policy.has_focus && frontend_input.select
             && self.pause_menu.selected_option() == crate::ui::pause_menu::PauseMenuOption::Settings {
             // GameBackEnd::IsFreeSkateMode: a game without the career's challenge system.
@@ -3183,11 +3245,27 @@ impl<T, C> SelectedLiveSession<T, C> {
                 let previous = frontend_input.left || frontend_input.up;
                 let next = frontend_input.right || frontend_input.down;
                 if selected.is_none() || previous != next {
-                    self.subway_choice = crate::skate1_city::subway(from, selected, if previous { -1 } else { 1 })
-                        .and_then(|d| d.stop.map(|to| (from, to)));
+                    self.subway_choice = if from>=crate::ui::region::FIRST {
+                        crate::ui::region::step(from,selected,previous)
+                    } else {
+                        crate::skate1_city::subway(from, selected, if previous { -1 } else { 1 })
+                            .and_then(|d| d.stop.map(|to| (from, to)))
+                    };
                     if std::env::var_os("SKATE2_TRACE_CAREER").is_some() {
                         eprintln!("Subway menu {:?} LB={spectate_bumper}", self.subway_choice);
                     }
+                }
+                if !spectate_bumper && frontend_input.select
+                    && let Some(to)=selected.filter(|&to|to>=crate::ui::region::FIRST)
+                    && let Some((stream,location,transform))=self.transit_target(to)
+                {
+                    let world=self.world_operation(location,stream).unwrap_or_default();
+                    self.subway_choice=None;
+                    self.subway_dismissed=Some(to);
+                    eprintln!("City transit {from} to {to} via {stream:?}");
+                    self.start_world_travel(world,transform,true);
+                    self.map_flight=true;
+                    return Ok(SelectedQueuedFrameOutcome::Frontend);
                 }
                 if (spectate_cycle || (!spectate_bumper && selected.is_some() && frontend_input.select))
                     && let Some(exit) = self.subway_exit()
@@ -4526,11 +4604,32 @@ impl<T, C> SelectedLiveSession<T, C> {
         self.time_travel_stance.is_some()
     }
 
+    fn transit_target(&self,id:usize)->Option<(Option<&'static str>,u64,[f32;16])>{
+        let stop=crate::ui::region::terminal(id)?;
+        if stop.game==2 {
+            return Some((None,u64::MAX,self.inner.assets.as_ref()?.map_catalog.transform(stop.key)?));
+        }
+        let data=crate::skate3::linked()?;
+        let (district,spot)=data.spot(stop.key)?;
+        Some((Some(district.spec.stream),district.render_location,spot.transform))
+    }
+
     fn subway_station(&self, phone: bool) -> Option<usize> {
         if self.map_travel.is_some() || self.online.game.is_some() || self.party_play.game.is_some()
             || self.career.as_ref().is_some_and(career::CareerSession::main_challenge_active)
-            || !self.inner.terrain.as_ref()?.additional_world().is_some_and(crate::skate1_city::is_world)
         { return None; }
+        let held=self.inner.terrain.as_ref()?.additional_world();
+        if !held.is_some_and(crate::skate1_city::is_world){
+            use crate::ui::region::{FIRST,TERMINALS};
+            if crate::hud_theme::current().index(crate::hud_theme::Setting::Transit)!=0{return None}
+            let [x,y,z]=self.inner.local_index_presentation().ok().flatten()?.published_root_position()?;
+            return (FIRST..FIRST+TERMINALS.len()).find(|&id|{
+                if (TERMINALS[id-FIRST].game==3)!=held.is_some(){return false}
+                let Some((stream,_,t))=self.transit_target(id) else{return false};
+                stream.unwrap_or("BAM").eq_ignore_ascii_case(held.unwrap_or("BAM"))
+                    && (x-t[12]).hypot(z-t[14])<if phone{16.}else{9.} && (y-t[13]).abs()<3.5
+            });
+        }
         self.career.as_ref().and_then(career::CareerSession::train_station).or_else(|| {
             // With a live trigger tester the automatic list uses only original
             // regions. The PC phone shortcut also works on the station apron.

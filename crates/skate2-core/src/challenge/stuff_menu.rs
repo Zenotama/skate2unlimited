@@ -1271,6 +1271,21 @@ pub struct ChallengeMap {
 }
 
 impl ChallengeMap {
+    pub(crate) fn regional_select(&mut self, world:&World, pin:&crate::ui::region::Pin)->MapAction{
+        use crate::ui::region::Kind;
+        self.sounds.push("FE_SOUND_CORE_A_BUTTON");
+        self.menu.populate_active=pin.kind!=Kind::Retry;
+        self.info=Some(match (pin.kind,pin.game){
+            (Kind::Travel,1)=>Info::ImportedLocation(pin.key),
+            (Kind::Travel,3)=>Info::Skate3Location(pin.key),
+            (Kind::Travel,_)=>Info::Location(pin.key),
+            (Kind::Property,_)=>Info::Property(pin.key),
+            _=>Info::Challenge(pin.key),
+        });
+        if pin.kind==Kind::Property {self.select_property(world,pin.key)}
+        else {self.request_teleport(world)}
+    }
+
     /// `OnEnter` (`0x826539e8`) then `OnLoaded` (`0x826879b8`): the menu is initialized, its rows
     /// listed (screen state 10, in select mode, so the picker's highlight does nothing), then the
     /// Stuff region activated (`SetHighlightRegion` `0x8265ef80`: `FilterIcons()`, active mode,
@@ -1762,7 +1777,14 @@ mod tests {
         assert_eq!(SUB_CATEGORIES[0][11], cat::DOWNLOADED);
         assert_eq!(StuffMenu::num_sub_categories(cat::CAREER), 6);
         assert_eq!(StuffMenu::num_sub_categories(cat::LOCATIONS), 5);
-        assert_eq!(StuffMenu::num_sub_categories(cat::DOWNLOADED), 5 + crate::skate3::AREA_SLOTS);
+        // The flat table retains two Skate 2 groups and two Skate 1 groups
+        // around the district slots. The retired Skate It slot stays empty.
+        let downloads = SUB_CATEGORIES[cat::DOWNLOADED as usize];
+        assert_eq!(&downloads[..2], &[cat::DLC_SPAWN_POINTS, cat::DLC_CAREER]);
+        assert_eq!(&downloads[2..2 + crate::skate3::AREA_SLOTS], &SKATE3_DISTRICTS);
+        assert_eq!(&downloads[2 + crate::skate3::AREA_SLOTS..], &[cat::SKATE1, cat::SKATE1_SPOTS]);
+        let shown = if grouped_downloads() { 3 } else { downloads.len() };
+        assert_eq!(StuffMenu::num_sub_categories(cat::DOWNLOADED), shown);
         assert_eq!(StuffMenu::num_sub_categories(cat::TUTORIAL), 0);
         assert_eq!(StuffMenu::num_sub_categories(cat::LEAF), 0);
         assert_eq!(CATEGORY_HAL[5], "ID_STUFFMENU_CATEGORY_TUTORIAL");

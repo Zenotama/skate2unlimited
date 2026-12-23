@@ -118,6 +118,7 @@ pub struct MapImage {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MapMenuSnapshot {
+    pub atlas: Option<super::region::Atlas>,
     pub expanded: bool,
     pub cursor: Option<super::city_map::Cursor>,
     pub visible: bool,
@@ -243,6 +244,7 @@ impl MapMenuController {
     }
 
     pub fn close(&mut self) {
+        self.state.atlas = None;
         self.state.visible = false;
     }
 

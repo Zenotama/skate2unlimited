@@ -1718,20 +1718,73 @@ impl CareerSession {
         }
     }
 
+    /// Freeze the eligible entries on opening the atlas. Build both lists
+    /// without changing the native menu history or its visual icon filter.
+    pub(super) fn regional_pins(&self, mounts: &skate2_formats::mount::MountSet,
+        pins: &mut Vec<crate::ui::region::Pin>) {
+        use crate::challenge::stuff_menu::{self as map, category as cat};
+        use crate::ui::region::{Kind, Pin};
+        let Some(active) = &self.challenge_map else { return };
+        let world = self.system.world();
+        let mut completed = active.menu.clone();
+        completed.populate_active = false;
+        completed.populate_menus(world);
+        // Keep career unlocks intact, including Slappy's gate on the location groups.
+        pins.retain(|p| p.game != 2 || active.menu.items(cat::LOCATIONS).iter().any(|v|v.key == p.key));
+        for item in active.menu.items(cat::DLC_SPAWN_POINTS) {
+            if pins.iter().any(|p|p.key==item.key) {continue}
+            if let Some(file) = map::location_world_file(world,item.key)
+                && let Some(spawn) = map::location_spawn(world,item.key)
+                && let Ok(transform) = self.world_spawn_point(mounts,&file,&spawn) {
+                pins.push(Pin{key:item.key, game:2, title:item.hal_id.clone(), kind:Kind::Travel,
+                    world:crate::challenge::sponsors::world_file_name(&file).into_owned(),
+                    point:[transform[12],transform[14]]});
+            }
+        }
+        for menu in [&active.menu,&completed] {
+            for category in [cat::SKATE1_SPOTS,cat::SPOTS,cat::CAREER,cat::RACES,cat::SCONTESTS,
+                cat::TCONTESTS,cat::TUTORIAL,cat::BONUS,cat::FOLLOW,cat::SMAG,cat::THRASHER,
+                cat::FILM,cat::DEMO,cat::PRO,cat::POOLS,cat::PROPERTY,cat::DLC_CAREER] {
+                for item in menu.items(category) {
+                    let key=item.key;
+                    if pins.iter().any(|p|p.key==key) { continue }
+                    let Some(t)=self.challenge_teleport_transform(key) else {continue};
+                    let file=map::challenge_world_location(world,key)
+                        .and_then(|k|map::location_world_file(world,k))
+                        .map(|s|crate::challenge::sponsors::world_file_name(&s).into_owned())
+                        .unwrap_or_else(||"BAM".into());
+                    let (game,stream)=if crate::skate1_city::spots::is_solo(key) || crate::skate1_city::is_world(&file) {
+                        (1,crate::skate1_city::WORLD.to_owned())
+                    } else if let Some(d)=crate::skate3::linked().and_then(|data|data.district(&file).map(|d|d.spec.stream)){
+                        (3,d.to_owned())
+                    } else { (2,file) };
+                    let kind=if category==cat::PROPERTY {Kind::Property}
+                        else if !menu.populate_active {Kind::Retry} else {Kind::Challenge};
+                    let point=world.map_icons.icons.iter().find(|icon|icon.challenge_key==key)
+                        .map_or([t[12],t[14]],|icon|icon.position);
+                    pins.push(Pin{key,game,title:item.hal_id.clone(),kind,world:stream,point});
+                }
+            }
+        }
+    }
+
     /// One front-end update of the open map: `OnUpdate` (`0x82687b38`), then the input the state
     /// receives while it has focus.
     pub(super) fn update_challenge_map(
         &mut self,
         input: Option<crate::challenge::stuff_menu::MapInput>,
+        pin: Option<&crate::ui::region::Pin>,
     ) -> crate::challenge::stuff_menu::MapAction {
         let Some(map) = self.challenge_map.as_mut() else {
             return crate::challenge::stuff_menu::MapAction::None;
         };
         let world = self.system.world_mut();
         crate::challenge::stuff_menu::ChallengeMap::tick(world);
-        let action = input.map_or(crate::challenge::stuff_menu::MapAction::None, |input| {
-            map.update(world, input)
-        });
+        let action = match (pin,input) {
+            (Some(p),_)=>map.regional_select(world,p),
+            (_,Some(i))=>map.update(world,i),
+            _=>crate::challenge::stuff_menu::MapAction::None,
+        };
         self.sounds.append(&mut map.take_sounds());
         action
     }

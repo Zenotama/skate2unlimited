@@ -62,6 +62,8 @@ pub enum Setting {
     BarLayout,
     OwnedStyle,
     KilledStyle,
+    NewMap,
+    Transit,
     // Derived from the persisted fields above. Keep this sentinel last.
     Preset,
 }
@@ -112,6 +114,8 @@ impl Setting {
             Self::PhoneStyle => "Phone Style",
             Self::MeatStyle => "Hall of Meat Style",
             Self::BarStyle => "Session Bar Style",
+            Self::NewMap => "New Map",
+            Self::Transit => "City Transit",
             Self::OwnedStyle => "Owned Banner",
             Self::KilledStyle => "Killed Banner",
             Self::BarLayout => "Session Layout",
@@ -163,6 +167,8 @@ impl Setting {
             Self::MotionSpeed => &[("normal","Normal"),("quick","Quick"),("slow","Slow")],
             Self::OwnedStyle => &[("skate2","Skate 2"),("skate1","Skate 1"),("skate3","Skate 3")],
             Self::KilledStyle => &[("skate2","Skate 2"),("skate3","Skate 3")],
+            Self::NewMap => &[("off","Off"),("on","On")],
+            Self::Transit => &[("on","On"),("off","Off")],
             Self::RoundFade => &[("white","White"),("blur","Blur"),("pixel","Pixelate"),("black","Black"),("none","None"),("static","TV Static")],
             Self::RowStyle => &[("rules","Lines"),("bands","Alternating"),("none","Off")],
             Self::WindowsMusic => &[("off","Off"),("on","On")],
@@ -217,6 +223,8 @@ impl Setting {
             Self::TrickStyle => "skate2-menu-tricks.txt",
             Self::Animation => "skate2-menu-animation.txt",
             Self::MotionSpeed => "skate2-menu-speed.txt",
+            Self::NewMap => "skate2-menu-atlas.txt",
+            Self::Transit => "skate2-menu-transit.txt",
             Self::RoundFade => "skate2-menu-round.txt",
             Self::RowStyle => "skate2-menu-dividers.txt",
             Self::MenuSounds => "skate2-menu-sounds.txt",
@@ -366,7 +374,7 @@ fn preferences() -> &'static RwLock<Preferences> {
         let root = save_root();
         let settings = [Setting::ScreenEdges, Setting::RevertPop, Setting::Studio, Setting::Menus, Setting::Backdrop, Setting::Palette, Setting::Type, Setting::Symbols, Setting::Anchor, Setting::Opacity, Setting::Scale, Setting::MapIcons, Setting::MinimapStyle, Setting::SongOrder, Setting::Sidekick, Setting::ClockFormat, Setting::CompassStyle,
             Setting::Location, Setting::Case, Setting::AutoCenter, Setting::LookOnly, Setting::IdleView, Setting::IdleDelay, Setting::PhoneZoom,
-            Setting::TrickPosition, Setting::GoalPosition, Setting::PulsePosition, Setting::BailScorePosition, Setting::RadarPosition, Setting::PhonePosition, Setting::BarPosition, Setting::HelperPosition, Setting::EventsPosition, Setting::ClockPosition, Setting::WindowsMusic, Setting::Windows, Setting::WindowWidth, Setting::HudScale, Setting::TrickStyle, Setting::Animation, Setting::MotionSpeed, Setting::RoundFade, Setting::RowStyle, Setting::TimerPosition, Setting::MenuSounds, Setting::MuteReda, Setting::TrickAccent, Setting::ChallengeStyle, Setting::TimerStyle, Setting::PhoneStyle, Setting::MeatStyle, Setting::BarStyle, Setting::ClockStyle, Setting::EventsStyle, Setting::HelperStyle, Setting::PanelPalette, Setting::BarLayout, Setting::OwnedStyle, Setting::KilledStyle];
+            Setting::TrickPosition, Setting::GoalPosition, Setting::PulsePosition, Setting::BailScorePosition, Setting::RadarPosition, Setting::PhonePosition, Setting::BarPosition, Setting::HelperPosition, Setting::EventsPosition, Setting::ClockPosition, Setting::WindowsMusic, Setting::Windows, Setting::WindowWidth, Setting::HudScale, Setting::TrickStyle, Setting::Animation, Setting::MotionSpeed, Setting::RoundFade, Setting::RowStyle, Setting::TimerPosition, Setting::MenuSounds, Setting::MuteReda, Setting::TrickAccent, Setting::ChallengeStyle, Setting::TimerStyle, Setting::PhoneStyle, Setting::MeatStyle, Setting::BarStyle, Setting::ClockStyle, Setting::EventsStyle, Setting::HelperStyle, Setting::PanelPalette, Setting::BarLayout, Setting::OwnedStyle, Setting::KilledStyle, Setting::NewMap, Setting::Transit];
         RwLock::new(Preferences(settings.map(|setting| {
             std::fs::read_to_string(root.join(setting.file())).ok()
                 .and_then(|saved| {

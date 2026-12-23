@@ -203,6 +203,25 @@ pub(in crate::marker_ui) fn subway(
 ) -> RenderResult<()> {
     use skate2_core::skate1_city::subway_stops;
     const INK: [f32; 4] = [0.025, 0.038, 0.054, 0.90];
+    if let Some(stop)=skate2_core::ui::region::terminal(from) {
+        let mut c=canvas(assets,size,out)?;
+        let mint=[0.27,0.94,0.79,1.];
+        c.rect(36.,90.,310.,58.,INK);
+        c.text(if stop.game==2{"SAN VAN TRANSIT"}else{"CARVERTON TRANSIT"},51.,100.,12.,276.,mint);
+        c.text(stop.name,51.,120.,19.,274.,WHITE);
+        let mut y=151.;
+        for (id,target) in skate2_core::ui::region::routes(from){
+            let ferry=target.game!=stop.game;
+            let color=if id==to{DARK}else{WHITE};
+            c.rect(36.,y,310.,44.,if id==to{mint}else{INK});
+            c.text(if ferry{"FERRY"}else{"LOCAL"},51.,y+16.,11.,63.,color);
+            c.text(target.name,121.,y+13.,16.,216.,color);
+            y+=46.;
+        }
+        c.rect(36.,y,310.,38.,INK);
+        c.text("A   Travel       B   Close",51.,y+11.,14.,280.,WHITE);
+        return Ok(())
+    }
     let Some((_, origin)) = subway_stops().find(|s| s.0 == from) else { return Ok(()) };
     let mut c = canvas(assets, size, out)?;
     let (x, y, w) = (36., 90., 264.);

@@ -5,6 +5,8 @@ use super::{
     glyph_quads, quad,
 };
 use skate2_core::ui::edit_skater::{EditSkaterMenu as Menu, EditSkaterView};
+#[path="regional.rs"]
+pub(super) mod regional;
 type Color = [f32; 4];
 const INK: Color = [0.025, 0.038, 0.054, 0.85];
 const PANEL: Color = [0.115, 0.15, 0.19, 0.86];

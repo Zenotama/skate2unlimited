@@ -46,6 +46,7 @@ pub mod chase_arrows;
 
 pub mod city_map;
 pub mod map_menu;
+pub mod region;
 
 pub mod map_viewport;
 pub mod minimap;
