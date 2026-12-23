@@ -12,7 +12,7 @@ const CATEGORIES: [u64; 7] = [
 ];
 const PLUS: u64 = u64::MAX;
 fn plus_entry(id:u64)->Option<crate::plus::Trick>{
-    crate::plus::Trick::ALL.get(usize::try_from(id).ok()?).copied()
+    crate::plus::Trick::REGISTERED.get(usize::try_from(id).ok()?).copied()
 }
 const SUBCATEGORIES: u64 = 0x57035d975f71d506;
 const HAS_SUBMENU: u64 = 0xa990472b974734c3;
@@ -101,7 +101,7 @@ impl Controller {
     fn select(&mut self) {
         self.history[self.level]=self.selected;
         if self.level==0 && self.collection()==PLUS {
-            self.menus[2]=(0..crate::plus::Trick::ALL.len() as u64).collect();
+            self.menus[2]=(0..crate::plus::Trick::REGISTERED.len() as u64).collect();
             self.level=2;
             self.selected=0;
         }else if self.level==0 {

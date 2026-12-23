@@ -12,8 +12,17 @@ fn unlimited_pages_return_to_their_parent() {
                     page: Page::Options,
                     ..Default::default()
                 };
-                assert_eq!(s.rows().last(), Some(&Row::UnlimitedSettings));
-                assert_eq!(s.rows().contains(&Row::PhysicsSettings), skate3_linked);
+                // Physics is always listed. Without the optional game it
+                // follows Unlimited and only exposes the base physics row.
+                let rows = s.rows();
+                let physics = rows.iter().position(|&r| r == Row::PhysicsSettings).unwrap();
+                if skate3_linked {
+                    assert_eq!(rows[physics - 1], Row::VideoSettings);
+                    assert_eq!(rows.last(), Some(&Row::UnlimitedSettings));
+                } else {
+                    assert_eq!(rows[physics - 1], Row::UnlimitedSettings);
+                    assert_eq!(physics + 1, rows.len());
+                }
                 for nested in [
                     Row::ThemeSettings,
                     Row::CityMapSettings,

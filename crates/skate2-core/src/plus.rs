@@ -7,8 +7,12 @@ use crate::{
     ui::gameplay_modes::{self, PhysicsMode},
 };
 
+// Park the experiment without deleting its profile value or changing the
+// retail Skate 3 catalog. Keep menu, diagnostics, scoring and input in sync.
+pub(crate) const AVAILABLE: bool = false;
+
 pub(crate) fn enabled() -> bool {
-    gameplay_modes::physics() == PhysicsMode::Skate2Plus
+    AVAILABLE && gameplay_modes::physics() == PhysicsMode::Skate2Plus
 }
 
 pub(crate) fn trace(args: std::fmt::Arguments<'_>) {
@@ -25,7 +29,7 @@ macro_rules! moves {
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub(crate) enum Trick { $($key,)* }
         impl Trick {
-            pub(crate) const ALL: &'static [Self] = &[$(Self::$key,)*];
+            pub(crate) const REGISTERED: &'static [Self] = if AVAILABLE { &[$(Self::$key,)*] } else { &[] };
             pub(crate) const fn id(self) -> i32 { (FIRST + self as usize) as i32 }
             pub(crate) const fn name(self) -> &'static str { match self { $(Self::$key => $name,)* } }
             pub(crate) const fn label(self) -> &'static str { match self { $(Self::$key => concat!("#", $label),)* } }
@@ -61,7 +65,7 @@ moves! {
 
 impl Trick {
     pub(crate) fn from_id(id: i32) -> Option<Self> {
-        Self::ALL.get((id as usize).checked_sub(FIRST)?).copied()
+        Self::REGISTERED.get((id as usize).checked_sub(FIRST)?).copied()
     }
     pub(crate) fn is_freestyle_flip(self) -> bool {
         matches!(

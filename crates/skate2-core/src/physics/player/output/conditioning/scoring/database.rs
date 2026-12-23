@@ -103,7 +103,7 @@ impl TrickDatabase {
     ) -> Result<(), ScoreError> {
         settings.is_valid = false;
         let Some(&index) = self.indices.get(&key) else {
-            if let Some(&t) = crate::plus::Trick::ALL.iter().find(|t| skate2_formats::attrib::string_hash64(t.name()) == key) {
+            if let Some(&t) = crate::plus::Trick::REGISTERED.iter().find(|t| skate2_formats::attrib::string_hash64(t.name()) == key) {
                 return self.plus(t, settings);
             }
             return Ok(());
@@ -115,7 +115,7 @@ impl TrickDatabase {
         name: &str,
         settings: &mut TrickSettings,
     ) -> Result<(), ScoreError> {
-        if let Some(&t) = crate::plus::Trick::ALL.iter().find(|t| t.name() == name) {
+        if let Some(&t) = crate::plus::Trick::REGISTERED.iter().find(|t| t.name() == name) {
             return self.plus(t, settings);
         }
         let key = skate2_formats::attrib::string_hash64(&name.to_ascii_lowercase());

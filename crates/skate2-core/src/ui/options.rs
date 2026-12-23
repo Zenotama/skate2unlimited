@@ -537,6 +537,11 @@ pub struct Snapshot {
     pub city_map: crate::skate1_city::settings::Preferences,
 }
 impl Snapshot {
+    #[must_use]
+    pub fn physics(&self) -> PhysicsMode {
+        super::gameplay_modes::effective_physics(self.modes.physics, self.skate3_linked)
+    }
+
     pub fn disabled_reason(&self, row: Row) -> Option<&'static str> {
         match row {
             Row::Weather => Some("Vanilla"),
@@ -625,7 +630,7 @@ impl Snapshot {
             Page::StickSettings => STICK_SETTINGS,
             Page::LeftStick | Page::RightStick => STICK,
             Page::PollingDelay => POLLING_DELAY,
-            Page::Physics => match self.modes.physics {
+            Page::Physics => match self.physics() {
                 PhysicsMode::Skate2 | PhysicsMode::Skate2Plus => PHYSICS_SKATE2,
                 PhysicsMode::Skate3 => PHYSICS_SKATE3,
             },
@@ -1347,9 +1352,10 @@ impl Controller {
         let step = |index: usize, count: usize| if forward { (index + 1) % count } else { (index + count - 1) % count };
         match row {
             Row::PhysicsMode => {
-                let order: &[PhysicsMode] = if self.state.skate3_linked {
-                    &[PhysicsMode::Skate2, PhysicsMode::Skate2Plus, PhysicsMode::Skate3]
-                } else { &[PhysicsMode::Skate2, PhysicsMode::Skate2Plus] };
+                let order = super::gameplay_modes::physics_choices(self.state.skate3_linked);
+                if order.len() == 1 {
+                    return;
+                }
                 let index = order.iter().position(|&p| p==modes.physics).unwrap_or(0);
                 modes.physics = order[step(index,order.len())];
             }
@@ -1532,6 +1538,27 @@ mod tests {
         let mut input = PauseMenuInput::default();
         f(&mut input);
         input
+    }
+    #[test]
+    fn paused_plus_and_unlinked_physics_keep_the_profile_preference() {
+        let mut menu = Controller::default();
+        menu.state.page = Page::Physics;
+        for physics in [PhysicsMode::Skate2Plus, PhysicsMode::Skate3] {
+            let saved = PcGameplayModes { physics, ..PcGameplayModes::default() };
+            menu.load_modes(saved);
+            assert_eq!(menu.snapshot().physics(), PhysicsMode::Skate2);
+            assert_eq!(menu.snapshot().rows(), PHYSICS_SKATE2);
+            menu.step_mode(Row::PhysicsMode, true);
+            assert_eq!(menu.modes(), saved);
+            assert!(!menu.modes_dirty());
+        }
+        menu.state.skate3_linked = true;
+        assert_eq!(menu.snapshot().rows(), PHYSICS_SKATE3);
+        menu.step_mode(Row::PhysicsMode, false);
+        assert_eq!(menu.snapshot().physics(), PhysicsMode::Skate2);
+        menu.step_mode(Row::PhysicsMode, true);
+        assert_eq!(menu.snapshot().physics(), PhysicsMode::Skate3);
+        assert!(!menu.modes_dirty());
     }
     #[test]
     fn independent_toggles_and_back_stack_save_boundary() {

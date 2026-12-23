@@ -2164,7 +2164,7 @@ pub(super) const SCORABLES: [ScorableInfo; 269] = [
 ];
 pub(super) fn plus_entries() -> &'static [ScorableInfo] {
     static TABLE: std::sync::OnceLock<Vec<ScorableInfo>> = std::sync::OnceLock::new();
-    TABLE.get_or_init(|| crate::plus::Trick::ALL.iter().map(|&t| ScorableInfo {
+    TABLE.get_or_init(|| crate::plus::Trick::REGISTERED.iter().map(|&t| ScorableInfo {
         id: t.id(), consumed: -1, base: -1,
         category: match t.kind() { 5 => 1, 8 => 0, _ => 3 },
         trick_type: t.kind(), name: t.name(),

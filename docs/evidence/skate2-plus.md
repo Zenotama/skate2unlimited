@@ -1,5 +1,13 @@
 # Skate 2 Plus
 
+**Paused.** The following notes describe the earlier experimental build.
+A profile saved with Plus now plays as Skate 2. The stored value is retained
+until you change physics. Plus is absent from the physics selector, trick
+guide, diagnostic choices and scoring catalog. Linked Skate 3 remains available.
+See the [stability review](unlimited-stability.md) for regression checks.
+
+## Earlier build
+
 Choose **Options → Physics Settings → Physics → Skate 2 Plus**. Skate 2
 remains the default. Profile values 0 and 1 retain Skate 2 and Skate 3,
 retired value 2 still loads Skate 2, and Plus uses 3. Skate 3 is optional.

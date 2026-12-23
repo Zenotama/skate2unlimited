@@ -56,7 +56,14 @@ mod scoring_catalog;
 mod skate3_catalog;
 #[cfg(feature = "skate3-runtime")]
 const _: () = assert!(skate3_catalog::CAPACITY <= crate::plus::FIRST);
-pub(super) const SCORABLE_CAPACITY: usize = crate::plus::FIRST + crate::plus::Trick::ALL.len();
+pub(super) const SCORABLE_CAPACITY: usize = if crate::plus::AVAILABLE {
+    crate::plus::FIRST + crate::plus::Trick::REGISTERED.len()
+} else {
+    #[cfg(feature = "skate3-runtime")]
+    { skate3_catalog::CAPACITY }
+    #[cfg(not(feature = "skate3-runtime"))]
+    { scoring_catalog::SCORABLES.len() }
+};
 #[cfg(feature = "skate3-runtime")]
 pub(crate) fn skate3_trick_strings() -> Result<Vec<(u32, Vec<u16>)>, String> { skate3_catalog::localized_tricks() }
 /// Cross-game IDs are resolved by the shared authored FastString name.

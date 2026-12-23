@@ -24,4 +24,4 @@ EA's original description names darkslides and underflips as new in Skate 3. The
 - **No-Comply Shuvit, Pressure Flip, Primo, Railflip, Rollo, Casper, Truckstand and Truckstand Fingerflip** have no matching retail scoring IDs in either catalog. Skate 3's ordinary grab fingerflips are separate shared entries, available as pose and hand-release references for Truckstand Fingerflip.
 - Skate 3's board-contact animation attributes suggest a useful shared model for future tricks. Tag the frame when the foot hooks, the hand releases or the catch occurs. Keep the physics event and the live pose synchronized. That would improve underflips and hand-assisted tricks, and is a better foundation for an original impossible than reusing a kickflip's roll angle.
 
-The catalog and mode trace in this audit establish porting routes. The follow-up [Skate 2 Plus](skate2-plus.md) mode adds optional underflips and darkslides while retaining the original Skate 2 mode.
+The catalog and mode trace in this audit establish porting routes. The follow-up [Skate 2 Plus](skate2-plus.md) experiment with underflips and darkslides is currently paused.

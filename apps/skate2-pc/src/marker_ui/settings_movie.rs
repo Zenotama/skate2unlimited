@@ -531,7 +531,7 @@ pub(super) fn options_row(assets: &Assets, state: &Snapshot, row: Row) -> Render
             Row::Vibration => on_off(state.vibration),
             Row::PollingRate => state.sticks.polling.label(),
             Row::BackgroundInput => on_off(state.sticks.background_input),
-            Row::PhysicsMode => state.modes.physics.label(),
+            Row::PhysicsMode => state.physics().label(),
             Row::Difficulty => state.modes.difficulty.label(),
             Row::Weather => "Vanilla",
             Row::PuddlePhysics => on_off(state.modes.puddle_physics),
