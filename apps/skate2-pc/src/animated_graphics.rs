@@ -181,6 +181,22 @@ mod tests {
     }
 
     #[test]
+    fn gallery_keeps_full_size_pixels_and_disposal_without_mips() {
+        let gif = sample(&[[255, 0, 0, 255], [0; 4]]);
+        let preview = Animation::preview(gif.clone());
+        let mut stream = Stream::new(&preview.sources()[0]).unwrap();
+        for now in [0, 80, 290] {
+            let frame = stream.advance(Duration::from_millis(now)).unwrap();
+            let update = preview.paint(std::slice::from_ref(&frame));
+            assert_eq!(update.levels.len(), 1);
+            let level = &update.levels[0];
+            assert_eq!(level.row_pitch as usize, frame.width * 4);
+            assert_eq!(level.height as usize, frame.height);
+            assert_eq!(level.data.as_slice(), frame.pixels.as_flattened());
+        }
+    }
+
+    #[test]
     fn reject_invalid_streams_and_leave_stills_static() {
         let still = sample(&[[0, 100, 20, 255]]);
         assert!(poster(still.clone()).unwrap().gif.is_none());

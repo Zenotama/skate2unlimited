@@ -523,11 +523,11 @@ pub(super) fn draw(
             },
         ),
         ("Y", &v.help_y),
-        ("RB", if v.can_randomize { "Randomize" } else { match v.rows.get(v.selected).and_then(|row| row.favorite) {
+        ("RB", match v.rows.get(v.selected).and_then(|row| row.favorite) {
             Some(true) => "Unfavorite",
             Some(false) => "Favorite",
             None => "",
-        }}),
+        }),
         ("START", &v.help_start),
     ] {
         if txt.is_empty() {

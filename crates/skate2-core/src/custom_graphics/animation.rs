@@ -26,6 +26,18 @@ impl std::fmt::Debug for Animation {
 }
 
 impl Animation {
+    /// The gallery uses only the full-resolution frame. Do not build a
+    /// character mip chain or allocate a new graphics worker every UI tick.
+    pub fn preview(bytes: Arc<[u8]>) -> Self {
+        Self::new(vec![bytes], |frames| {
+            let frame = &frames[0];
+            DecalUpdate {
+                asset: 0, origin: [0, 0],
+                levels: mip_levels((**frame).clone(), [frame.width, frame.height]),
+            }
+        })
+    }
+
     pub(super) fn single(bytes: Arc<[u8]>) -> Self {
         Self::new(vec![bytes], |frames| DecalUpdate {
             asset: super::GRIP_ART,

@@ -294,6 +294,7 @@ pub enum EditSkaterOption {
     OutfitSlot = 232,
     OutfitSave = 233,
     OutfitLoad = 234,
+    RestoreDefaults = 237,
     ProStationary = 235,
     DeckShape = 236,
     Stubble = 241,
@@ -1264,6 +1265,7 @@ impl EditSkaterOption {
             },
             Self::OutfitSlot => OptionDefinition { title:"#Skater Slot", description:"#Browse to preview. Load Skater keeps the change. Back restores your current look.", submenu:None, kind:"selector" },
             Self::OutfitSave => OptionDefinition { title:"#Save Current", description:"#Save the equipped selection, ignoring the preview. Press twice to replace a saved slot.", submenu:None, kind:"option" },
+            Self::RestoreDefaults => OptionDefinition { title:"#Restore Defaults", description:"#Press twice to start fresh with the current gender. Saved slots and owned items are kept.", submenu:None, kind:"option" },
             Self::OutfitLoad => OptionDefinition { title:"#Load Skater", description:"#Restore this model, appearance, style and board. Missing or locked items cancel the load.", submenu:None, kind:"option" },
             Self::PartUndo => OptionDefinition {
                 title: "ID_CAC_MORPHING_UNDO",
@@ -1597,7 +1599,7 @@ impl EditSkaterMenu {
                 O::BackAlleyPete, O::Clothes, O::Board,
                 O::EditSkaterStyle, O::CustomGraphics, O::SlappysMerch, O::Studio, O::Outfits,
             ],
-            Self::Outfits => &[O::OutfitSlot, O::OutfitSave, O::OutfitLoad],
+            Self::Outfits => &[O::OutfitSlot, O::OutfitSave, O::OutfitLoad, O::RestoreDefaults],
             Self::CustomGraphics => &[O::Graphic1, O::Graphic2, O::Graphic3, O::Graphic4,O::Graphic5,O::Graphic6,O::Graphic7,O::Graphic8],
             Self::GraphicSlot | Self::GraphicAdjust => &[],
             Self::LogoSources => &[O::LogoStock, O::LogoSkate3, O::LogoLocal],
@@ -2350,7 +2352,6 @@ pub enum TattooPreviewCamera {
 #[derive(Clone, Debug, PartialEq)]
 pub struct EditSkaterView {
     pub studio: bool,
-    pub can_randomize: bool,
     pub source_filter: Option<&'static str>,
     pub gender_confirmation: Option<usize>,
     /// `Finish`'s (`0x8268b828`) `ID_CAC_EXIT_CAC_CONFIRMATION` Yes/No popup and its option.

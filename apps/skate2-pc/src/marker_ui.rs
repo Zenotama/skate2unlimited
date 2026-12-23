@@ -352,6 +352,7 @@ pub(crate) struct MarkerUi {
     hud_binding: skate2_core::challenge::hud::HudBinding,
     editor: edit_skater_movie::EditSkaterMovie,
     editor_view: Option<skate2_core::ui::edit_skater::EditSkaterView>,
+    gallery: Option<std::sync::Arc<crate::animated_graphics::Playback>>,
     jacked_request: bool,
     studio_pages: studio_screens::Screens,
     map_facts: MapRenderFacts,
@@ -1235,6 +1236,7 @@ impl MarkerUi {
             hud_binding: Default::default(),
             editor,
             editor_view: None,
+            gallery: None,
             jacked_request:false,
             studio_pages: Default::default(),
             map_facts: MapRenderFacts { snapshot: Default::default(), locations: Vec::new(), player: None },
@@ -1787,7 +1789,16 @@ impl MarkerUi {
         ->RenderResult<(bool,bool)> {
         self.geometry_pending = false;
         self.advance_movies(now)?;
-        if self.editor_view.as_ref() != Some(view) {
+        let new_slot = match (self.editor_view.as_ref().and_then(|v| v.graphic_preview.as_ref()), view.graphic_preview.as_ref()) {
+            (Some(old), Some(next)) => !std::sync::Arc::ptr_eq(old, next),
+            (None, None) => false,
+            _ => true,
+        };
+        if new_slot || !view.visible { self.gallery = None; }
+        if view.visible && self.gallery.is_none() && let Some(gif) = view.graphic_preview.as_ref().and_then(|v| v.gif.clone()) {
+            self.gallery = crate::animated_graphics::Playback::start(skate2_core::custom_graphics::Animation::preview(gif));
+        }
+        if new_slot || self.editor_view.as_ref() != Some(view) {
         let names:Vec<_>=view.rows.iter().skip(view.window_start).take(16).filter_map(|r|r.texture.clone()).collect();
         if self.assets.ensure_cac_textures(mounts,&names)? {
         let uploaded = renderer.upload_ui_textures(self.assets.textures.iter()
@@ -1828,16 +1839,23 @@ impl MarkerUi {
                 None=>None,
             };
         }
-        if let Some(image) = view.graphic_preview.as_ref()
-            && self.editor_view.as_ref().and_then(|old| old.graphic_preview.as_ref())
-                .is_none_or(|old| !std::sync::Arc::ptr_eq(old, image))
-        {
-            let level = skate2_formats::material::LinearTextureLevel {
+        self.editor.update(&self.assets,&localized)?;
+        self.receipt.update(&self.assets,view.receipt.as_ref())?;
+        self.editor_view = Some(view.clone());
+        }
+        // Playback advances even on a stationary selection. Retain the last
+        // frame between deadlines and upload the poster on a slot change.
+        let frame = self.gallery.as_ref().and_then(|worker| worker.poll())
+            .and_then(|update| update.levels.into_iter().next());
+        if let Some(level) = frame.or_else(|| {
+            let image = view.graphic_preview.as_ref().filter(|_| new_slot)?;
+            Some(skate2_formats::material::LinearTextureLevel {
                 level: 0, face: 0, width: image.width as u32, height: image.height as u32,
                 width_in_blocks: image.width as u32, height_in_blocks: image.height as u32,
                 bytes_per_block: 4, row_pitch: image.width as u32 * 4,
                 data: image.pixels.iter().flatten().copied().collect(),
-            };
+            })
+        }) {
             let texture = skate2_core::texture::NativeTexture {
                 dictionary_index: 0, guid: 0, name: "custom_graphics_slot_preview.texture".into(),
                 texture_type: skate2_formats::material::TextureType::TwoDimensional,
@@ -1847,10 +1865,6 @@ impl MarkerUi {
                 packed_mips: false, mip_data_offset: 0, encoded_data: Vec::new(), linear_levels: vec![level],
             };
             self.textures.extend(renderer.upload_ui_textures(std::iter::once(&texture))?);
-        }
-        self.editor.update(&self.assets,&localized)?;
-        self.receipt.update(&self.assets,view.receipt.as_ref())?;
-        self.editor_view = Some(view.clone());
         }
         let mut batches=Vec::new();
         self.assets.package_motion.begin(renderer.dimensions());

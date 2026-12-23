@@ -165,23 +165,18 @@ are referenced, so replacing artwork changes the appearance of saved skaters.
 A missing required asset can prevent a load. Old category preset files stay
 on disk and are ignored. RB favorites and the X filter in clothing grids remain.
 
-### Randomizing the equipped skater
+### Starting a fresh skater
 
-Press **RB** on Body, Clothing or Board in Edit Skater to roll the
-whole category. Enter one of those menus and highlight a row to roll
-only that row. The footer shows Randomize where it is available.
+In Edit Skater, open Skater Slots and select Restore Defaults. Press A again
+to confirm. Moving off the entry cancels confirmation. This uses the creation
+defaults for the current gender, resets the active look, board dimensions,
+body scale, style and gestures, and starts a fresh undo history. Save the old
+look to a slot first if you may want it back. The reset keeps owned parts,
+the other closet and saved slot files. It replaces the former RB randomizer.
 
-- Body covers Skin through Piercings. Gender stays selected.
-- Clothing covers Hats through Accessories. A whole outfit gets one
-  top selected from all the compatible shirt, hoodie, jacket and
-  sweater entries because they share one equipment slot.
-- Board covers Decks through Board Width, including tuning and dimensions.
-
-Opening a row ends the randomize shortcut. RB still handles favorites
-in the item browser. Eligible installed parts follow the editor's
-availability and unlock rules, including linked and modded items. An
-empty pool leaves that item alone. Rolls do not purchase items or
-overwrite slots. Skater Slots is the last item on the main page.
+Animated custom graphics now play while highlighted in the gallery. The
+preview uses the same frame delays and transparency as the equipped graphic.
+See the [content checks](unlimited-content.md) for coverage.
 
 ## Studio game assets and sound
 
@@ -530,7 +525,7 @@ the two handoffs. Captures were spaced about 75 milliseconds apart.
 
 ### Catalog shortcuts, imported themes and speech checks
 
-An Edit Skater controller sweep on a scratch profile exercised RB
+Before Restore Defaults replaced randomization, an editor sweep exercised RB
 on all 32 targets (3 categories, 8 Body rows, 11 Clothing rows and
 10 Board rows). It opened Skin to check that Randomize disappeared,
 then returned through Board Width to the editor root. The test

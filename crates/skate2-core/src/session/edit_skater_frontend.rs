@@ -18,8 +18,6 @@ use std::sync::Arc;
 mod custom_colour;
 #[path = "edit_skater_outfits.rs"]
 mod outfits;
-#[path = "edit_skater_randomize.rs"]
-mod randomize;
 use custom_colour::ColourPicker;
 use crate::appearance_finish::{Finish, GRIP_STYLES};
 #[path = "edit_skater_colour_filter.rs"]
@@ -54,6 +52,7 @@ pub(crate) struct EditSkaterFrontend {
     favorites: std::collections::BTreeSet<(u8,u64,u64)>,
     favorite_down: bool,
     confirm_save: bool,
+    confirm_reset: bool,
     outfit: u8,
     outfit_status: Option<&'static str>,
     pub(crate) graphics: crate::custom_graphics::Slots,
@@ -213,7 +212,7 @@ mod parity_tests {
     }
     #[test]
     #[ignore = "requires original SKATE2_GAME_ROOT assets"]
-    fn randomize_keeps_other_categories_and_the_receipt() {
+    fn reset_restores_the_factory_look_without_emptying_the_closet() {
         use skate2_formats::mount::{MountSet, MountedBig, SKATE2_ARCHIVES};
         let root = std::path::PathBuf::from(std::env::var_os("SKATE2_GAME_ROOT").expect("game root"));
         let mut mounts = MountSet::new();
@@ -229,25 +228,14 @@ mod parity_tests {
             let shop = EditSkaterShop::new(&db, 0, &|_, _| true, &|_, _| false).unwrap();
             let mut frontend = EditSkaterFrontend::new(db.clone(), vault.clone(), record,
                 EditSkaterPolicy { unlock_all_clothing: true }, shop, false).unwrap();
-            use EditSkaterOption as O;
-            for (option, allowed) in [
-                (O::BackAlleyPete, &[2,3,9][..]),
-                (O::Clothes, &[5,6,7,15,17,18,19,20,21,23,25]),
-                (O::Board, &[11, 12, 13]),
-            ] {
-                let before = frontend.record.installed_parts;
-                let scales = frontend.current_body_scales().values();
-                assert!(frontend.randomize(option).unwrap());
-                for (slot, old) in before.iter().enumerate() {
-                    if !allowed.contains(&slot) {
-                        assert_eq!(*old, frontend.record.installed_parts[slot]);
-                    }
-                }
-                if option != O::BackAlleyPete {
-                    assert_eq!(scales, frontend.current_body_scales().values());
-                }
-                assert!(frontend.shop.receipt().is_empty());
-            }
+            let expected = frontend.record.installed_parts;
+            let owned = frontend.record.owned_parts.clone();
+            frontend.record.installed_parts[11] = CacPartId::invalid();
+            frontend.restore_defaults().unwrap();
+            assert_eq!(frontend.record.installed_parts, expected);
+            assert_eq!(frontend.record.owned_parts, owned);
+            assert_eq!(frontend.record.data.is_male, male);
+            assert!(frontend.shop.receipt().is_empty());
         }
     }
     /// PC port: the colour picker opens on a hair colour (a row of tints; an eye colour is a part)
@@ -589,6 +577,7 @@ impl EditSkaterFrontend {
             favorites: outfits::favorites(),
             favorite_down: false,
             confirm_save: false,
+            confirm_reset: false,
             outfit: 0,
             outfit_status: None,
             graphics: Default::default(),
@@ -912,6 +901,7 @@ impl EditSkaterFrontend {
         self.favorite_down = input.bumpers[1];
         if input.up || input.down || input.left || input.right || input.start || input.back {
             self.confirm_save = false;
+            self.confirm_reset = false;
         }
         if self.graphic_pending {
             return Ok(e);
@@ -1006,18 +996,6 @@ impl EditSkaterFrontend {
         if input.misc && !self.controller.busy && self.controller.menu()==EditSkaterMenu::TattooSources {
             self.tattoos.zone=(self.tattoos.zone+tattoos::LAYER)%(2*tattoos::LAYER);
             self.sounds.push(FeSoundRequest::Play("FE_SOUND_CORE_NAV_RIGHT"));
-            return Ok(e);
-        }
-        if favorite && let Some(row) = self.random_target() {
-            self.confirm_save = false;
-            let changed = self.randomize(row).unwrap_or_else(|error| {
-                eprintln!("Skater randomization cancelled: {error}");
-                false
-            });
-            self.sounds.push(FeSoundRequest::Play(if changed {
-                "FE_SOUND_CORE_A_BUTTON"
-            } else { "FE_SOUND_CORE_ERROR" }));
-            e.recipe_changed = changed;
             return Ok(e);
         }
         if favorite && self.can_filter() && self.controller.visible && !self.controller.busy
@@ -1596,6 +1574,23 @@ impl EditSkaterFrontend {
                         self.action(a, e)?;
                     }
                 }
+                O::RestoreDefaults => {
+                    if !self.confirm_reset {
+                        self.confirm_reset = true;
+                        return Ok(());
+                    }
+                    self.confirm_reset = false;
+                    self.outfit_status = Some(match self.restore_defaults() {
+                        Ok(()) => {
+                            e.recipe_changed = true;
+                            "Defaults restored"
+                        }
+                        Err(err) => {
+                            eprintln!("Cannot restore default appearance: {err}");
+                            "Reset failed"
+                        }
+                    });
+                }
                 O::OutfitSave | O::OutfitLoad => {
                     let path = self.outfit_path();
                     let save = o == O::OutfitSave;
@@ -1794,6 +1789,34 @@ impl EditSkaterFrontend {
         self.refresh_body_mods();
         Ok(())
     }
+    // Start from the same parts and morphs as character creation. Only
+    // replace the equipped appearance. The slot browser may be previewing
+    // a different model and must never supply the source or destination.
+    fn restore_defaults(&mut self) -> RecordResult<()> {
+        let male = self.record.data.is_male;
+        let mut fresh = record_ops::fresh_record(&self.db, &self.vault, male)?;
+        let custom = fresh.customizations_bytes()?.to_vec();
+        fresh.owned_parts.clone_from(&self.record.owned_parts);
+        fresh.rebuild_unused_owned_slots(CacPartId::invalid())?;
+        fresh.closet_and_customizations.clone_from(&self.record.closet_and_customizations);
+        fresh.replace_customizations(&custom)?;
+        record_ops::store_outfit(&mut fresh, usize::from(!male))?;
+        fresh.encode()?;
+        let gestures = PcGestureSettings::default();
+        gestures.validate()?;
+        crate::board_size::restore([crate::board_size::STOCK; 2])?;
+        self.set_gesture_settings(gestures)?;
+        self.skate3_style = PcSkate3Style::default();
+        *self.body_scales.for_appearance_mut(male, false) = Default::default();
+        self.controller.skate1_merchandise = self.beta_wardrobe.has_skate1() && male;
+        self.preview = None;
+        self.preset_preview = None;
+        self.undo = fresh.clone();
+        self.record = fresh;
+        self.refresh_body_mods();
+        Ok(())
+    }
+
     fn outfit_path(&self) -> std::path::PathBuf {
         crate::unlimited_animations::settings_root().join(format!("skater-slot-{}.bin", self.outfit + 1))
     }
@@ -3025,6 +3048,9 @@ impl EditSkaterFrontend {
                             row.title.push_str(" (Equipped)");
                         }
                     }
+                    EditSkaterOption::RestoreDefaults if self.confirm_reset => {
+                        row.title = "#Press A to Reset".into();
+                    }
                     EditSkaterOption::OutfitSave if self.confirm_save => {
                         row.title = "#Press A to Replace".into();
                     }
@@ -3170,7 +3196,6 @@ impl EditSkaterFrontend {
         };
         Ok(EditSkaterView {
             studio: crate::hud_theme::current().studio(),
-            can_randomize: self.random_target().is_some(),
             source_filter: self.can_filter().then_some(SOURCES[self.source]),
             gender_confirmation: self.gender_confirmation,
             exit_confirmation: self.exit_confirmation,

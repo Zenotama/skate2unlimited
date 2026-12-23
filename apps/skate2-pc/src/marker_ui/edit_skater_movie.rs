@@ -168,13 +168,12 @@ impl EditSkaterMovie {
                 .named(&["mWallet", "mBalanceTitle", "LABELTEXT"])?,
             &assets.localize("ID_CAC_WALLET_TITLE")?,
         );
-        let randomize = String::from("Randomize");
         // mBack is the authored animated Finished chevrons, not a Back label.
         // createskater never hides it; retain its native timeline visibility.
         buttons(
             self.root.named(&["mDone", "mButtonhelp", "mButtonmenu"])?,
             assets,
-            &[("B", &view.help_b), ("A", &view.help_a), if view.can_randomize { ("RB", &randomize) } else { ("X", &view.help_x) }, ("Y", &view.help_y)],
+            &[("B", &view.help_b), ("A", &view.help_a), ("X", &view.help_x), ("Y", &view.help_y)],
             "Marker_streak", 24., 0xffff_ffec,
         )?;
         buttons(
@@ -736,7 +735,7 @@ mod tests {
             < child(help, "mButton0").unwrap().entry.matrix.tx);
 
         let mut movie = EditSkaterMovie::new(&assets).unwrap();
-        let mut view = EditSkaterView { can_randomize: false, source_filter: None, studio: false, gender_confirmation: None, exit_confirmation: None, visible: true,
+        let mut view = EditSkaterView { source_filter: None, studio: false, gender_confirmation: None, exit_confirmation: None, visible: true,
             menu: skate2_core::ui::edit_skater::EditSkaterMenu::EditSkaterMain,
             title: "Edit Skater".into(), rows: vec![EditSkaterRow { kind: "option".into(),
                 title: "Body Mods".into(), ..Default::default() }, slider_row],
