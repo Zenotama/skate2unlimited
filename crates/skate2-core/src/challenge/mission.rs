@@ -188,6 +188,9 @@ pub struct MissionFrame {
     pub current_pattern_matches: [bool; 3],
     /// `mCurrentAirData.mInitialTrick`'s scorable id, -1 when it is not valid.
     pub current_air_initial_scorable: i32,
+    /// Linked solo objectives read the current air and the tricks begun this tick.
+    pub current_air_half_spins: i32,
+    pub tricks_begun: [Option<u64>; 4],
     /// `mFinishedSequenceScore`, which stays after the update that finished it.
     pub finished_sequence_score: u32,
     pub line_score: i32,

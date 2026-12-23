@@ -786,6 +786,60 @@ fn is_in_coffin(_: &mut Lua<World>, world: &mut World, _: &NativeCall) -> R {
     boolean(objective_frame(world).is_some_and(|frame| frame.active_tricks.iter().any(|&(valid, id)| valid && id == SCORABLE_COFFIN)))
 }
 
+/// Tricks.BeganTrickGroup (0x82d47370) reads mTricksBegun, independent
+/// of the tricks which ended this frame.
+fn began_trick_group(_: &mut Lua<World>, world: &mut World, call: &NativeCall) -> R {
+    let group = hash64(&get_string(call, 0).unwrap_or_default());
+    let Some(keys) = objective_frame(world).map(|f| f.tricks_begun) else { return boolean(false) };
+    boolean(keys.into_iter().flatten().any(|key| world.trick_groups.is_trick_in_group(&world.db, key, group)))
+}
+
+// TU3 queries used by linked Film, Photo and Lot scripts. Read the objective
+// skater's scoring output without changing the host VM's native address table.
+fn current_spin(_: &mut Lua<World>, world: &mut World, _: &NativeCall) -> R {
+    let spins = objective_frame(world).map_or(0, |f| f.current_air_half_spins);
+    Ok(vec![int(spins.saturating_abs().saturating_mul(180))])
+}
+
+fn air_completed(_: &mut Lua<World>, world: &mut World, _: &NativeCall) -> R {
+    boolean(objective_frame(world).is_some_and(|f| f.finished_air.is_some_and(|air| air.landed_successfully)))
+}
+
+fn finished_score(_: &mut Lua<World>, world: &mut World, _: &NativeCall) -> R {
+    Ok(vec![int(objective_frame(world).map_or(0, |f| f.finished_sequence_score.cast_signed()))])
+}
+
+// The Secret Tunnel and Dan Drehobl's Photo query earlier goals by
+// zero-based index, comparing the result with Flow.eObjectiveStatus.Complete.
+fn objective_status(_: &mut Lua<World>, world: &mut World, call: &NativeCall) -> R {
+    let state = world.objective_closure
+        .and_then(|c| world.objectives.group_index(c.group))
+        .and_then(|g| world.objectives.groups[g].objectives.get(usize::try_from(get_int(call, 0)).ok()?))
+        .map_or(objectives::Status::Disabled, |o| o.state);
+    Ok(vec![int(state as i32)])
+}
+
+pub(crate) const LINKED_QUERIES: [(&str, &str, NativeFn<World>); 4] = [
+    ("Flow", "GetObjectiveStatus", objective_status),
+    ("ObjectiveAir", "GetCurrentDegreesOfSpin", current_spin),
+    ("ObjectiveAir", "AirCompleted", air_completed),
+    ("ObjectivePoints", "GetFinishedSequenceScore", finished_score),
+];
+
+pub(crate) fn bind_linked_queries(lua: &mut Lua<World>) {
+    let flow = lua.create_table();
+    let status = lua.create_table();
+    lua.table_mut(status).set_str("Complete", int(objectives::Status::Complete as i32));
+    lua.table_mut(flow).set_str("eObjectiveStatus", Value::Table(status));
+    lua.set_global("Flow", Value::Table(flow));
+    for (module, method, function) in LINKED_QUERIES {
+        if let Value::Table(table) = lua.get_global(module) {
+            let native = lua.create_native(method, function, Vec::new());
+            lua.table_mut(table).set_str(method, native);
+        }
+    }
+}
+
 pub(crate) fn natives() -> Vec<(&'static str, &'static str, NativeFn<World>)> {
     vec![
         ("ObjectiveTrigger", "EnteredVolume", entered_volume),
@@ -818,6 +872,7 @@ pub(crate) fn natives() -> Vec<(&'static str, &'static str, NativeFn<World>)> {
         ("Stance", "IsSwitch", is_switch),
         ("Tricks", "DidSpecificTrick", did_specific_trick),
         ("Tricks", "DidSpecificTrickThisFrame", did_specific_trick_this_frame),
+        ("Tricks", "BeganTrickGroup", began_trick_group),
         ("Tricks", "DidSpecificTrickGroup", did_specific_trick_group),
         ("Tricks", "DidSpecificTrickGroupThisFrame", did_specific_trick_group_this_frame),
         ("ObjectivePoints", "GetSequencePoints", get_sequence_points),

@@ -985,6 +985,9 @@ impl ChallengeSystem {
         let lua = &mut self.objectives;
         lua.print = Some(print_sink);
         binder::bind_modules(lua, &objective_natives::MODULES, &objective_natives::natives());
+        if crate::skate3::linked().is_some() {
+            objective_natives::bind_linked_queries(lua);
+        }
         let init = lua.load_source(objective_natives::INIT_VARS.as_bytes(), objective_natives::INIT_VARS)?;
         lua.call(&mut self.world, &init, &[])?;
         attrib_lua::bind_metatables(lua);

@@ -211,6 +211,14 @@ impl PhysicalPlayerPhysOut {
             wiping_out: filtered.filtered_physics_state == FilteredPhysicsState::Wipeout,
             finished_pattern_matches: scoring.finished_sequence_pattern_matches.did_match,
             current_pattern_matches: scoring.current_sequence_pattern_matches.did_match,
+            current_air_half_spins: scoring.current_air_data.player_spin180_count,
+            tricks_begun: std::array::from_fn(|i| {
+                let begun = &scoring.tricks_begun;
+                let entry = begun.elements.get(i)?;
+                let settings = &entry.trick_scoring_settings;
+                (i < usize::try_from(begun.num_entries).unwrap_or(0) && settings.is_valid)
+                    .then_some(settings.trick_attrib_key)
+            }),
             current_air_initial_scorable: {
                 let launch = &scoring.current_air_data.initial_trick.trick_scoring_settings;
                 if launch.is_valid { launch.scorable_id } else { -1 }
