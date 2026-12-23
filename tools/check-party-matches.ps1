@@ -38,25 +38,37 @@ foreach ($mode in 'spot', 'hom', 'skate') {
             $mission = @{ spot = 'ots'; hom = 'hom'; skate = 'skate' }[$mode]
             if ($match -notmatch "career graph \S*$mission\S*: enter ") { throw 'wrong challenge' }
             if ($mode -eq 'skate') {
-                $successes = [regex]::Matches($match, ': enter leader_success\b').Count
-                $misses = [regex]::Matches($match, ': enter follower_not_copy\b').Count
-                if ($successes -lt 5 -or $misses -lt 5 -or $turns -notmatch '(01){4}') {
-                    throw "insufficient tricks or letters ($successes set, $misses missed, turns $turns)"
+                # The Campus script sets and deliberately misses five tricks.
+                # Check which turn owns each event, not just the two totals.
+                $pattern = '(?m)^Party match \d+: turn prompt .*? player Some\((\d+)\) change step 0\b|^career graph \S*skate\S*: enter (leader_success|follower_not_copy)\b'
+                $sequence = ([regex]::Matches($match, $pattern) | ForEach-Object {
+                    if ($_.Groups[1].Success) { $_.Groups[1].Value }
+                    elseif ($_.Groups[2].Value -eq 'leader_success') { 'S' }
+                    else { 'M' }
+                }) -join ''
+                if ($sequence -ne ('0S1M' * 5)) {
+                    throw "expected five alternating sets and misses, got $sequence"
                 }
             } elseif ($turns -ne '010101') {
                 throw "expected three rounds, got turns $turns"
             }
-            $actions = [regex]::Matches($after, 'Party Play change \d+: step (\d+) presses (0x\w+)')
-            $steps = ($actions | ForEach-Object { $_.Groups[1].Value }) -join ''
-            $prompt = $after -match 'turn prompt .* change step 8'
-            if ($steps -eq '01234567' -and $prompt) {
-                $action = 'change game'
-            } elseif ($steps -eq '0' -and $actions[0].Groups[2].Value -eq '0x1000' -and $prompt) {
-                $action = 'rematch'
-            } elseif ($steps -eq '0' -and $returned -and $actions[0].Groups[2].Value -eq '0x2000') {
-                $action = 'exit'
-            } else {
-                throw "no follow-up screen after steps $steps"
+            # Match the follow-up requested by test-party-matches.ps1, including
+            # the second visit to results after cancelling Change Game.
+            $action = @{ original = 'rematch'; studio = 'exit'; skate1 = 'rematch'; skate3 = 'change game' }[$style]
+            $expected = switch ($action) {
+                'rematch' { '0=0x1000 turn' }
+                'exit' { '0=0x2000 menu' }
+                'change game' { '0=0x4000 1=0x0008 2=0x0002 3=0x0008 4=0x2000 results 5=0x4000 6=0x0004 7=0x1000 turn' }
+            }
+            $events = '(?m)^Party Play change \d+: step (\d+) presses (0x\w+)|^Party match \d+: (results Some\(|returned to main menu|turn prompt .*? player Some\(0\) change step 8\b)'
+            $observed = ([regex]::Matches($after, $events) | ForEach-Object {
+                if ($_.Groups[1].Success) { "$($_.Groups[1].Value)=$($_.Groups[2].Value)" }
+                elseif ($_.Groups[3].Value.StartsWith('results')) { 'results' }
+                elseif ($_.Groups[3].Value.StartsWith('returned')) { 'menu' }
+                else { 'turn' }
+            }) -join ' '
+            if ($observed -ne $expected -or ($action -eq 'exit' -and !$returned)) {
+                throw "expected $action after results, got '$observed'"
             }
             Write-Output "$case passed ($($turns.Length) turns, results, $action)"
         } catch {
