@@ -28,7 +28,7 @@ use std::sync::Arc;
 
 /// `GlobalShaderData` subset read by these effects, in WGSL `Globals` order,
 /// then the WorldPainter-blended `material_sky/default` `m_params[0..2]`.
-pub(crate) const GLOBALS_SIZE: u64 = 480 + 16 * 256 + super::light_grid::GRID_BYTES as u64 + 416 * 16
+pub(crate) const GLOBALS_SIZE: u64 = 480 + 16 * 256 + super::light_grid::GRID_BYTES as u64 + 418 * 16
     + super::light_grid::DISTANT_BYTES as u64;
 
 /// TEXCOORD1 (lightmap UV, or baseenvironment `lm_norm`), TANGENT, then
@@ -1941,7 +1941,7 @@ fn effect_pipeline(
 }
 
 /// Globals, global resources and the shared helper functions.
-pub(super) const COMMON: &str = concat!(include_str!("colour.wgsl"),include_str!("scene_tone.wgsl"),include_str!("local_lights.wgsl"),include_str!("cloud_volume.wgsl"),r"
+pub(super) const COMMON: &str = concat!(include_str!("colour.wgsl"),include_str!("scene_tone.wgsl"),include_str!("local_lights.wgsl"),include_str!("cloud_volume.wgsl"),include_str!("travel_ground.wgsl"),r"
 const SHADOW_RECEIVER_VIEW:u32=0u;
 fn shadow_receiver_view(shadow:f32,n_dot_l:f32)->vec4<f32>{
     // Red identifies precisely the native nDotL<=0 bypass inside shadow.
@@ -1972,6 +1972,7 @@ struct Globals {
     light_grid: array<vec4<u32>,576>,
     blood_bounds:array<vec4<f32>,32>,
     blood: array<vec4<f32>,384>,
+    travel_ground: array<vec4<f32>,2>,
 }
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(0) @binding(7) var cloud_volume: texture_3d<f32>;
@@ -2070,7 +2071,7 @@ fn blood_hash(cell:vec2<f32>) -> vec3<f32> {
     let q = p + dot(p,p.yzx + 33.33);
     return fract((q.xxy + q.yzz) * q.zyx);
 }
-fn blood_surface(base:vec3<f32>, pos:vec3<f32>) -> vec3<f32> {
+fn stain_albedo(base:vec3<f32>, pos:vec3<f32>) -> vec3<f32> {
     if globals.blood[0].w <= 0. {return base;}
     let surface = cross(dpdx(pos), dpdy(pos));
     // Accumulate a single wet surface before shading. Smoothly join
@@ -2808,7 +2809,7 @@ struct PsIn {
 
 fn default_lit(input: PsIn) -> vec4<f32> {
     var diffuse = albedo_sample(i_diffuse, wrap_sampler, input.uv.xy);
-    diffuse = vec4<f32>(blood_surface(diffuse.rgb,input.world),diffuse.a);
+    diffuse = vec4<f32>(ground_albedo(diffuse.rgb,input.world),diffuse.a);
     if input.lightmap_channel.w < -1.5 {
         diffuse.a = textureSample(i_chromaticity, wrap_sampler, input.uv.xy).a;
     }
@@ -3094,7 +3095,7 @@ fn skate1_glass(input: PsIn, diffuse: vec3<f32>, decal_mask: f32) -> vec4<f32> {
 }
 
 fn environment_tone(input: PsIn, albedo: vec3<f32>) -> vec4<f32> {
-    let surface=blood_surface(albedo,input.world);
+    let surface=ground_albedo(albedo,input.world);
     let overlay_sample = textureSample(i_macrooverlay, wrap_sampler, input.uv.xy * input.data_constants.x).rgb;
     let overlay = clamp((overlay_sample - vec3<f32>(0.5)) * input.data_constants.z + vec3<f32>(0.5), vec3<f32>(0.0), vec3<f32>(1.0));
     let raw_masks = textureSample(i_specular, wrap_sampler, input.uv.xy).xyz;
@@ -3129,7 +3130,7 @@ fn environment_tone(input: PsIn, albedo: vec3<f32>) -> vec4<f32> {
     let kd = tangent_light(nd, vec3<f32>(0.64, 0.64, 0.420465), tangent_space_light);
     let diffuse_colour = apply_overlay(overlay, surface);
     let diff_term = lightmap.rgb * kd;
-    let spec_term = specular_term(input.world, light, world_normal, view_dir, spec_masks, lightmap.a);
+    let spec_term = ground_gloss * specular_term(input.world, light, world_normal, view_dir, spec_masks, lightmap.a);
 
     let out_colour = vec4<f32>(diff_term * diffuse_colour + spec_term + window_light(input.world,input.normal,input.uv.xy,input.material.zw,raw_masks.b) + night_light(input.world,world_normal,surface,spec_masks.rg), 1.0);
     return fog_bloom_tone(out_colour * input.material.y, input.fog, globals.envattributes2.x);
@@ -3243,7 +3244,7 @@ struct PsIn {
 // after every texture fetch.
 @fragment fn defaultPS(input: PsIn) -> @location(0) vec4<f32> {
     var diffuse = albedo_sample(i_diffuse, wrap_sampler, input.uv.xy);
-    diffuse = vec4<f32>(blood_surface(diffuse.rgb,input.world),diffuse.a);
+    diffuse = vec4<f32>(ground_albedo(diffuse.rgb,input.world),diffuse.a);
     let masks = textureSample(i_specular, wrap_sampler, input.uv.xy).xyz;
     let view_dir = normalize(globals.view_position.xyz - input.world);
     let normal = input.normal;
@@ -3258,7 +3259,7 @@ struct PsIn {
         50.0,
         shadow_inv_lerp, input.world, normal
     );
-    let spec_term = specular_term(input.world, globals.light_direction.xyz, normal, view_dir, masks, lightmap.a);
+    let spec_term = ground_gloss * specular_term(input.world, globals.light_direction.xyz, normal, view_dir, masks, lightmap.a);
     let local=night_light(input.world,normal,diffuse.rgb,masks.rg)
         + window_light(input.world,normal,input.uv.xy,input.material.zw,masks.b);
     let out_colour = (vec4<f32>(lightmap.rgb,1.0)*diffuse + vec4<f32>(local,0.0))*diffuse.a + vec4<f32>(spec_term,0.0);
@@ -3514,7 +3515,7 @@ const DECAL_ZBIAS: &str = r"
 // test (GREATEREQUAL 16) rejects on after every texture fetch.
 @fragment fn defaultPS(input: PsIn) -> @location(0) vec4<f32> {
     var diffuse = albedo_sample(i_diffuse, wrap_sampler, input.uv.xy);
-    diffuse = vec4<f32>(blood_surface(diffuse.rgb,input.world),diffuse.a);
+    diffuse = vec4<f32>(ground_albedo(diffuse.rgb,input.world),diffuse.a);
     let masks = textureSample(i_specular, wrap_sampler, input.uv.xy).xyz;
     let normal = 2.0 * textureSample(i_normal, wrap_sampler, input.uv.xy).xyz - 1.0;
     // half3x3(tangent, binormal, normal) has those as rows.
@@ -3539,7 +3540,7 @@ const DECAL_ZBIAS: &str = r"
     ));
     let kd = tangent_light(normal, vec3<f32>(0.64, 0.64, 0.420465), tangent_space_light);
     let diff_term = lightmap.rgb * kd;
-    let spec_term = calculated_specular_term(light, world_normal, view_dir, masks, lightmap.a);
+    let spec_term = ground_gloss * calculated_specular_term(light, world_normal, view_dir, masks, lightmap.a);
     let out_colour = vec4<f32>(diff_term, 1.0) * diffuse + vec4<f32>(spec_term+artificial_light(input.world,world_normal,diffuse.rgb), 0.0);
     if (diffuse.a < 16.0 * 0.0039215689) {
         discard;
@@ -3640,7 +3641,7 @@ const S3_LIT: &str = r"
 // direction (-0.14, 0.5, 0.9), tinted (2.1, 1.8, 1.5) and scaled by the green shadowed lightmap
 // and the specular map's x, its power 10 + 290 y.
 fn s3_lighting(input: PsIn, raw_albedo: vec3<f32>) -> S3Lighting {
-    let albedo=blood_surface(raw_albedo,input.world);
+    let albedo=ground_albedo(raw_albedo,input.world);
     if globals.view_position.w == 31104. { return S3Lighting(albedo, vec3<f32>(1.), input.normal, normalize(globals.view_position.xyz-input.world), vec3<f32>(0.)); }
     let specular = textureSample(i_specular, wrap_sampler, input.uv.xy).xyz;
     let n = 2.0 * textureSample(i_normal, wrap_sampler, input.uv.xy).xyz - 1.0;
@@ -3656,7 +3657,7 @@ fn s3_lighting(input: PsIn, raw_albedo: vec3<f32>) -> S3Lighting {
     let reflected = reflect(select(vec3<f32>(-0.14, 0.5, 0.9),light,dynamic_enabled()), world_normal);
     let highlight = pow(clamp(dot(view_dir, -reflected), 0.0, 1.0), 10.0 + specular.y * 290.0);
     let colour = select(2.3956184 * facing,1.,dynamic_enabled()) * lit * albedo
-        + highlight * vec3<f32>(2.1, 1.8, 1.5) * lit.g * specular.x;
+        + ground_gloss * highlight * vec3<f32>(2.1, 1.8, 1.5) * lit.g * specular.x;
     return S3Lighting(colour, lit, world_normal, view_dir, specular);
 }
 
@@ -3744,7 +3745,7 @@ const S3_BASE_DECAL_BINDINGS: &str = r"
 /// uv * macroOverlayUVScale, which `decalenvironment` lerps from 1 by `overlay_weight`.
 const S3_BASE: &str = r"
 fn s3_base_lighting(input: PsIn, raw_albedo: vec3<f32>, overlay_weight: f32) -> S3Lighting {
-    let albedo=blood_surface(raw_albedo,input.world);
+    let albedo=ground_albedo(raw_albedo,input.world);
     let uv = input.uv.xy;
     let macro_sample = textureSample(i_macrooverlay, wrap_sampler, uv * input.data_constants.x).rgb;
     let detail = textureSample(i_detail, wrap_sampler, uv * input.data_constants.y).xy;
@@ -3769,7 +3770,7 @@ fn s3_base_lighting(input: PsIn, raw_albedo: vec3<f32>, overlay_weight: f32) -> 
     let reflected = reflect(select(vec3<f32>(-0.14, 0.5, 0.9),light,dynamic_enabled()), world_normal);
     let highlight = pow(clamp(dot(view_dir, -reflected), 0.0, 1.0), 10.0 + specular.y * 290.0);
     let colour = select(2.3956184 * facing,1.,dynamic_enabled()) * lit * tint * albedo
-        + highlight * vec3<f32>(2.1, 1.8, 1.5) * lit.g * specular.x;
+        + ground_gloss * highlight * vec3<f32>(2.1, 1.8, 1.5) * lit.g * specular.x;
     return S3Lighting(colour, lit, world_normal, view_dir, specular);
 }
 
@@ -3911,7 +3912,7 @@ struct PsIn {
     let reflected = reflect(select(vec3<f32>(-0.14, 0.5, 0.9),globals.light_direction.xyz,dynamic_enabled()), normal);
     let highlight = pow(clamp(dot(view_dir, -reflected), 0.0, 1.0), 10.0 + specular.y * 290.0);
     let colour = diffuse.rgb * lit * diffuse.a + reflection
-        + highlight * vec3<f32>(2.1, 1.8, 1.5) * lit.g * specular.x;
+        + ground_gloss * highlight * vec3<f32>(2.1, 1.8, 1.5) * lit.g * specular.x;
     let alpha = diffuse.a * diffuse.a;
     if (alpha < 16.0 * 0.0039215689) {
         discard;
@@ -3967,7 +3968,7 @@ fn s3_unlit_vs(position: vec3<f32>, uv: vec2<f32>, lightmap_uv: vec2<f32>, m_par
 
 fn s3_unlit_colour(input: PsIn) -> vec4<f32> {
     let diffuse = seasonal_light(albedo_sample(i_diffuse, wrap_sampler, input.uv.xy), input.winter_vegetation, input.uv.xy);
-    let colour = blood_surface(diffuse.rgb,input.world) * s3_shadowed_lightmap(input.world, input.uv.zw);
+    let colour = ground_albedo(diffuse.rgb,input.world) * s3_shadowed_lightmap(input.world, input.uv.zw);
     return vec4<f32>(colour * input.material.y * input.fog.a + input.fog.rgb, diffuse.a);
 }
 

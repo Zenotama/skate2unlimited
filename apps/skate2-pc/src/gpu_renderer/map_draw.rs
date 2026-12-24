@@ -975,6 +975,7 @@ impl GpuMapBuilder {
             alternate_skies: self.pipelines.alternate_skies.get().cloned().unwrap_or_default(),
             objects: self.objects,
             blood: [[0.;4];384],
+            travel_ground: [[0.;4];2],
             street_lamps:self.street_lamps,
             anti_frustums: self.anti_frustums,
             instances,
@@ -1183,6 +1184,7 @@ struct CachedShadowCommands {
 /// One immutable generation of map draws. Only the camera changes per frame.
 pub(crate) struct GpuMap {
     pub(crate) blood: [[f32; 4]; 384],
+    pub(crate) travel_ground: [[f32; 4]; 2],
     alternate_skies: [Option<Arc<wgpu::BindGroup>>; 2],
     objects: Vec<MapObject>,
     street_lamps: Vec<[f32;3]>,
@@ -1573,7 +1575,11 @@ impl GpuMap {
         }
         // Cluster by the longest world axis, retaining all live marks.
         // A fragment rejects a whole group with a single bounds test.
-        let offset = bytes.len() - super::light_grid::DISTANT_BYTES - 416 * 16;
+        let ground = bytes.len() - super::light_grid::DISTANT_BYTES - 32;
+        for (dst, v) in bytes[ground..].chunks_exact_mut(4).zip(self.travel_ground.iter().flatten()) {
+            dst.copy_from_slice(&v.to_ne_bytes());
+        }
+        let offset = ground - 416 * 16;
         let mut sites = [[0.0_f32;8];192];
         let mut count = 0;
         let mut min = [f32::MAX;3];

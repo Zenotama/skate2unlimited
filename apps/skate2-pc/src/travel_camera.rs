@@ -73,6 +73,8 @@ pub(super) struct Flight {
     subject: Point,
     air_time: f32,
     lane: Option<(f32, f32)>,
+    road: Option<Point>,
+    separation: f32,
     turn: f32,
     origin: Point,
     goal: Point,
@@ -95,6 +97,8 @@ impl Flight {
             subject: origin,
             air_time: 0.,
             lane: None,
+            road: None,
+            separation: 2.08,
             turn: 0.,
             origin,
             goal,
@@ -121,6 +125,8 @@ impl Flight {
         }
         if previous < MIDDLE && self.time >= MIDDLE {
             self.lane = None;
+            self.road = None;
+            self.separation = 2.08;
             self.turn = 0.;
         }
         if (self.staged() || self.style == Style::Orbit)
@@ -331,12 +337,17 @@ fn local_scenes_hold_a_fixed_shot_and_uncover_at_the_new_skater() {
         }
         scene.time = MIDDLE * 0.3;
         let shot = scene.camera(view);
-        let (shift, mesh) = scene.props(shot, [0.; 3], None);
-        assert!(shift[1] < 0. && !mesh.is_empty() && mesh.len() % 4 == 0);
-        assert!(
-            mesh.iter()
-                .all(|v| v.position.iter().all(|f| f.is_finite()))
-        );
+        let (shift, mesh) = scene.props(shot, [0.; 3]);
+        assert!(shift[1] < 0. && mesh.is_empty());
+        if style==Style::Cab {
+            let cab=scene.taxi().unwrap();
+            assert!(cab.root.iter().all(|v|v.is_finite()));
+            assert_eq!(scene.portal()[3],0.);
+            assert!((cab.root[13]+1.22).abs()<0.004);
+        } else {
+            assert!(scene.taxi().is_none());
+            assert!(scene.portal()[3]>1.2);
+        }
         scene.time = MIDDLE * 0.75;
         assert!(scene.concealed());
         assert_eq!(shot.position, scene.camera(view).position);
@@ -350,13 +361,16 @@ fn local_scenes_hold_a_fixed_shot_and_uncover_at_the_new_skater() {
             pt[0] < dest[0] || end[1] < dest[1] - 1.
         });
         scene.time = MIDDLE * 1.7;
+        scene.pick_lane(view, dest, &|pt, end| {
+            pt[0] < dest[0] || end[1] < dest[1] - 1.
+        });
         let end = scene.camera(view);
         assert!(!scene.concealed());
         assert!((end.position[0] - dest[0] - shot.position[0]).abs() < 0.001);
-        assert!((scene.props(end, dest, None).0[1] - shift[1]).abs() < 0.001);
+        assert!((scene.props(end, dest).0[1] - shift[1]).abs() < 0.001);
         scene.time = END;
         assert_eq!(scene.camera(view).position, view.position);
-        assert_eq!(scene.props(view, dest, None).0, [0.; 3]);
+        assert_eq!(scene.props(view, dest).0, [0.; 3]);
     }
 }
 
@@ -387,7 +401,7 @@ fn launch_tracks_subject_across_world_swap_without_cover() {
         };
         flight.land(hips);
         let camera = flight.camera(v);
-        let (shift, _) = flight.props(camera, hips, None);
+        let (shift, _) = flight.props(camera, hips);
         let pt: Point = std::array::from_fn(|i| hips[i] + shift[i]);
         let m = camera.clip_from_world;
         let project = |i: usize| m[i] * pt[0] + m[i + 4] * pt[1] + m[i + 8] * pt[2] + m[i + 12];

@@ -48,7 +48,7 @@ fn terrain_tone(input: PsIn, has_decal: bool) -> vec4<f32> {
         let decal=albedo_sample(i_last,clamp_sampler,input.decal);
         diffuse=mix(diffuse,decal.rgb,decal.a);
     }
-    diffuse=blood_surface(diffuse,input.world);
+    diffuse=ground_albedo(diffuse,input.world);
     let masks=mix(mask0,mask1,surface_blend);
     let light=globals.light_direction.xyz;
     let csm=csm_shadow_map(vec4<f32>(input.world,1.),vec3<f32>(-0.005,10.,25.));

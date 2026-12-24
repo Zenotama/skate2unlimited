@@ -29,7 +29,7 @@
     let distance=(horizontal_length*floor_fraction*input.data_constants.x)/view.y;
     let strip_uv=(input.world.xz+normalize(view.xz)*distance)*0.3;
     let strip=albedo_sample(i_diffuse2,wrap_sampler,strip_uv).rgb;
-    let colour=blood_surface(diffuse.rgb+strip*(1.0-diffuse.a),input.world);
+    let colour=ground_albedo(diffuse.rgb+strip*(1.0-diffuse.a),input.world);
     let specular=specular_term(input.world,light,world_normal,view,masks,lightmap.a);
     // Only the glazing receives interior light. Prefer the ceiling shader's
     // native floor count when the texture has a continuous curtain wall.

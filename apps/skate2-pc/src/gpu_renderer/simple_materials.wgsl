@@ -160,7 +160,7 @@ fn incandescent_colour(input: PsIn) -> vec4<f32> {
     let chroma=textureSample(i_chromaticity,clamp_sampler,uv).rgb;
     let lighting=vec4<f32>(lm*lm*chroma*4.5,lm*lm);
     let diffuse=albedo_sample(i_diffuse,wrap_sampler,input.uv.xy);
-    let albedo = blood_surface(diffuse.rgb,input.world);
+    let albedo = ground_albedo(diffuse.rgb,input.world);
     let surface = cross(dpdx(input.world), dpdy(input.world));
     let facing = select(-surface, surface, dot(surface, globals.view_position.xyz-input.world) >= 0.);
     let normal = facing * inverseSqrt(max(dot(facing,facing), 1.e-12));

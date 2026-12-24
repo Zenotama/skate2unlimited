@@ -1,14 +1,35 @@
-//! Travel-only world geometry. The particle pass supplies depth-tested unlit
-//! quads. The opaque travel pass writes depth, including between panels.
+//! Travel staging in world coordinates. Meshes and materials stay in their native passes.
 use super::{CameraView, END, Flight, MIDDLE, Point, Style, dot, lerp, pitch, smooth};
 use skate2_core::world_particles::ParticleVertex;
 use std::f32::consts::TAU;
-type Ink = [f32; 4];
-const BLACK: Ink = [0.012, 0.014, 0.019, 1.];
-const TRIM: Ink = [0.091, 0.10, 0.12, 1.];
-const CHROME: Ink = [0.65, 0.68, 0.69, 1.];
-const GOLD: Ink = [0.94, 0.47, 0.024, 1.];
-const GLASS: Ink = [0.048, 0.108, 0.16, 1.];
+// The stock taxi bind pose places the front axle along local +Z.
+#[derive(Clone, Copy, Debug)]
+pub(in super::super) struct CabPose {
+    pub(in super::super) root: [f32; 16],
+    pub(in super::super) distance: f32,
+}
+
+fn ground(point: Point, blocked: &impl Fn(Point, Point) -> bool) -> Option<f32> {
+    // travel_lane_blocked casts a 22 cm sphere. Find the first support
+    // from above, including the radius in the final height correction.
+    let start = offset(point, [0., 1., 0.], -0.18);
+    let mut low = start;
+    low[1] -= 2.4;
+    if !blocked(start, low) {
+        return None;
+    }
+    let mut high = start[1];
+    for _ in 0..10 {
+        let mid = (low[1] + high) * 0.5;
+        if blocked(start, [low[0], mid, low[2]]) {
+            low[1] = mid;
+        } else {
+            high = mid;
+        }
+    }
+    Some(high - 0.22)
+}
+
 fn offset(a: Point, b: Point, d: f32) -> Point {
     std::array::from_fn(|i| a[i] + b[i] * d)
 }
@@ -40,59 +61,114 @@ impl Flight {
         if self.style != Style::Cab || self.lane.is_some() {
             return;
         }
+        // The spawn marker is initially above the pavement. Wait for the
+        // body to settle before locking the shot and probing the road.
+        if self.arriving() && self.phase() > 0.82 {
+            return;
+        }
         let mut best = u32::MAX;
-        // Rotate the entire stationary shot when the original camera faces
-        // a wall. A lengthwise cast alone misses a divider parallel to the
-        // lane and a solid curb when the cast starts inside it.
         let center = if self.holding() { self.origin } else { hips };
-        let v = if self.holding() { self.start } else { v };
+        let v = if self.holding() {
+            self.start
+        } else {
+            self.arrival.unwrap_or(v)
+        };
+        let ground_y = ground(center, blocked).unwrap_or(center[1] - 0.92);
         let mut pivot = center;
-        pivot[1] -= 0.44;
-        'shots: for turn in [0., 1.05, -1.05, 2.10, -2.10, TAU / 2.] {
-            let shot = super::sky::yaw(v, turn);
-            let mut eye = offset(center, forwards(shot), -5.5);
-            eye[1] += 1.24;
-            let blocked_camera = blocked(center, eye);
-            for lane in [(1., 0.52), (-1., 0.52), (1., -0.36), (-1., -0.36)] {
-                let (r, f) = axes(shot, lane);
-                let mut penalty = if blocked_camera { 80 } else { 0 };
-                for x in [1.24, 1.94, 2.64] {
-                    let wheel = offset(pivot, r, x);
-                    if blocked(offset(wheel, f, -2.7), offset(wheel, f, 2.7)) {
-                        penalty += 16;
+        pivot[1] = ground_y + 0.46;
+        let direction = if self.arriving() { -1. } else { 1. };
+        // Prefer a short walk. In a bowl or beside a divider also try a
+        // pickup a little farther away, without moving the simulation.
+        'shots: for separation in [2.08, 3.45, 4.8] {
+            for step in [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6] {
+                let turn = step as f32 * TAU / 12.;
+                let shot = super::sky::yaw(v, turn);
+                for lane in [
+                    (1., -0.72),
+                    (-1., -0.72),
+                    (1., -0.32),
+                    (-1., -0.32),
+                    (1., 0.32),
+                    (-1., 0.32),
+                ] {
+                    let (r, f) = axes(shot, lane);
+                    let mut eye = offset(center, forwards(shot), -6.65);
+                    eye[1] += 1.17;
+                    eye = offset(eye, shot.right, lane.0 * separation * 0.46);
+                    let mut penalty = if blocked(center, eye) { 120 } else { 0 };
+                    let stop = offset(offset(pivot, r, separation), f, direction * 0.66);
+                    if blocked(eye, stop) {
+                        penalty += 80;
                     }
-                    for z in [-2., -0.7, 0., 0.7, 2.] {
-                        let low = offset(wheel, f, z);
-                        let up = offset(low, [0., 1., 0.], 1.48);
-                        if blocked(up, low) || blocked(pivot, low) {
-                            penalty += 12;
+                    for x in [-0.88, 0., 0.88] {
+                        let wheel = offset(stop, r, x);
+                        if blocked(offset(wheel, f, -2.85), offset(wheel, f, 2.85)) {
+                            penalty += 60;
                         }
-                        // Reject drop-offs as well as high spots.
-                        if !blocked(up, offset(low, [0., 1., 0.], -0.92)) {
-                            penalty += 6;
+                        for z in [-2.5, -1.52, 0., 1.52, 2.5] {
+                            let low = offset(wheel, f, z);
+                            let up = offset(low, [0., 1., 0.], 1.42);
+                            if blocked(up, low) {
+                                penalty += 36;
+                            }
+                            if !blocked(up, offset(low, [0., 1., 0.], -0.55)) {
+                                penalty += 24;
+                            }
                         }
-                    }
-                    if blocked(offset(wheel, f, 2.7), offset(wheel, f, 17.)) {
-                        penalty += 2;
+                        if blocked(wheel, offset(wheel, f, 16.)) {
+                            penalty += 16;
+                        }
+                        if blocked(wheel, offset(wheel, f, -9.)) {
+                            penalty += 5;
+                        }
+                        if penalty >= best {
+                            break;
+                        }
                     }
                     if penalty >= best {
-                        break;
+                        continue;
                     }
-                }
-                if penalty < best {
-                    best = penalty;
-                    self.lane = Some(lane);
-                    self.turn = turn;
-                    if best == 0 {
-                        break 'shots;
+                    // Fit the chassis to its real axle footprint, and reject
+                    // cases where a wheel would straddle a kerb or a drop.
+                    let mut heights = [0.; 4];
+                    for (h, (x, z)) in heights.iter_mut().zip([
+                        (-0.846, 1.778),
+                        (0.846, 1.778),
+                        (-0.846, -1.417),
+                        (0.846, -1.417),
+                    ]) {
+                        let mut at = offset(offset(stop, r, x), f, z * direction);
+                        at[1] = center[1];
+                        *h = ground(at, blocked).unwrap_or(ground_y);
+                    }
+                    let [a, b, c, d] = heights;
+                    let grade = (a + b - c - d) * direction / (2. * 3.195);
+                    let camber = (b + d - a - c) / (4. * 0.846);
+                    let level = (a + b + c + d) * 0.25 - grade * direction * 0.1805;
+                    let uneven = (a + d - b - c).abs()
+                        + (level - ground_y).abs()
+                        + grade.abs()
+                        + camber.abs();
+                    penalty += (uneven * 64.) as u32;
+                    penalty += ((separation - 2.) * 2.) as u32;
+                    if penalty < best {
+                        best = penalty;
+                        self.lane = Some(lane);
+                        self.turn = turn;
+                        self.separation = separation;
+                        self.road =
+                            Some([level, grade.clamp(-0.23, 0.23), camber.clamp(-0.23, 0.23)]);
+                        if best <= 2 {
+                            break 'shots;
+                        }
                     }
                 }
             }
         }
         if std::env::var_os("SKATE2_DIAGNOSTIC_TRAVEL_SHOTS").is_some() {
             eprintln!(
-                "Taxi lane {:?} turn {} clearance penalty {best}",
-                self.lane, self.turn
+                "Taxi lane {:?} turn {} clearance penalty {best} ground {ground_y} separation {} road {:?}",
+                self.lane, self.turn, self.separation, self.road
             );
         }
     }
@@ -112,7 +188,11 @@ impl Flight {
     pub(in super::super) fn land(&mut self, hips: Point) {
         self.subject = hips;
         if self.arriving() && self.staged() {
-            self.anchor.get_or_insert(hips);
+            if self.phase() > 0.80 && matches!(self.style, Style::Cab | Style::Tunnel) {
+                self.anchor = Some(hips);
+            } else {
+                self.anchor.get_or_insert(hips);
+            }
         }
     }
     fn center(&self) -> Point {
@@ -128,10 +208,14 @@ impl Flight {
         };
         let v = super::sky::yaw(v, self.turn * p);
         let f = forwards(v);
-        let mut eye = offset(self.center(), f, if cab { -5.5 } else { -3.6 });
-        eye[1] += if cab { 1.24 } else { 2.0 };
+        let mut eye = offset(self.center(), f, if cab { -6.65 } else { -3.6 });
+        eye[1] += if cab { 1.17 } else { 2.0 };
         if cab {
-            eye = offset(eye, v.right, self.lane.unwrap_or((1., 0.)).0 * 0.92);
+            eye = offset(
+                eye,
+                v.right,
+                self.lane.unwrap_or((1., 0.)).0 * self.separation * 0.46,
+            );
         }
         let m = v.clip_from_world;
         let angle = m[7].atan2(m[3].hypot(m[11]));
@@ -142,7 +226,6 @@ impl Flight {
         &self,
         v: CameraView,
         hips: Point,
-        deck: Option<[f32; 16]>,
     ) -> (Point, Vec<ParticleVertex>) {
         if self.style == Style::Launch {
             return self.sky_props();
@@ -151,296 +234,52 @@ impl Flight {
             return Default::default();
         }
         let p = self.phase();
-        let mut center = self.center();
+        let center = self.center();
         let mut shift = std::array::from_fn(|i| (center[i] - hips[i]) * smooth(p / 0.14));
-        let h = deck
-            .map(|d| hips[1] - d[13] + 0.085)
-            .filter(|h| (0.52..1.16).contains(h))
-            .unwrap_or(0.92);
-        center[1] -= h - 0.026;
-        let f = forwards(v);
-        let mut geo = Mesh {
-            center,
-            right: v.right,
-            f,
-            vertices: Vec::new(),
-        };
         if self.style == Style::Tunnel {
-            let open = smooth((p - 0.03) / 0.25) * smooth((0.85 - p) / 0.19);
             shift[1] -= 2.65 * ((p - 0.24) / 0.42).clamp(0., 1.).powi(2);
-            if open > 0. {
-                geo.tunnel(open);
-            }
         } else {
             let seated = smooth((p - 0.245) / 0.18);
-            let lane = self.lane.unwrap_or((1., 0.39));
-            let (r, f) = axes(v, lane);
-            shift = offset(shift, r, 1.55 * seated);
-            shift[1] -= 0.54 * seated;
-            let direction = if self.arriving() { -1. } else { 1. };
-            let run = 31. * ((p - 0.5) / 0.47).max(0.).powi(2);
-            let pickup = 10. * (1. - (p / 0.17).min(1.)).powi(2);
-            let z = run - pickup + direction * 0.54;
-            geo.center = offset(offset(center, r, 1.94), f, z);
-            geo.right = r;
-            geo.f = f.map(|x| x * direction);
-            geo.cab(
-                smooth((p - 0.15) / 0.115) * smooth((0.51 - p) / 0.10),
-                z * direction,
-                lane.0 * direction,
-            );
+            let (r, _) = axes(v, self.lane.unwrap_or((1., -0.59)));
+            shift = offset(shift, r, (self.separation - 0.44) * seated);
+            shift[1] -= 0.66 * seated;
         }
-        (shift, geo.vertices)
+        (shift, Vec::new())
     }
-}
 
-struct Mesh {
-    center: Point,
-    right: Point,
-    f: Point,
-    vertices: Vec<ParticleVertex>,
-}
-impl Mesh {
-    fn face(&mut self, points: [Point; 4], color: Ink) {
-        let points = points.map(|[x, y, z]| {
-            let mut w = offset(offset(self.center, self.right, x), self.f, z);
-            w[1] += y;
-            w
-        });
-        self.vertices.extend(points.map(|position| ParticleVertex {
-            position,
-            color,
-            uv: [0.5; 2],
-        }));
-    }
-    fn tunnel(&mut self, open: f32) {
-        for i in 0..64 {
-            let point = |j: i32, r: f32, y: f32| {
-                let a = j as f32 * TAU / 64.;
-                let r = r * open * (1. + 0.028 * (7. * a).sin() + 0.016 * (17. * a).cos());
-                [r * a.cos(), y * open, r * a.sin()]
-            };
-            let dirt = 0.073 + 0.04 * ((i * 17) as f32).sin();
-            for (r, h, s, k, ink) in [
-                (1.19, 0., 1.04, 0.07, [dirt * 1.7, dirt, dirt * 0.57, 1.]),
-                (1.04, 0.07, 0.95, 0.09, [0.32 + dirt, 0.21, 0.114, 1.]),
-                (0.95, 0.09, 0.78, 0.018, [dirt, 0.04, 0.026, 1.]),
-                (0.78, 0.018, 0., 0.012, [0.003, 0.002, 0.006, 1.]),
-            ] {
-                self.face(
-                    [
-                        point(i, r, h),
-                        point(i + 1, r, h),
-                        point(i + 1, s, k),
-                        point(i, s, k),
-                    ],
-                    ink,
-                );
-            }
+    pub(in super::super) fn portal(&self) -> [f32; 4] {
+        if self.style != Style::Tunnel {
+            return [0.; 4];
         }
+        let p = self.phase();
+        let open = smooth((p - 0.03) / 0.25) * smooth((0.85 - p) / 0.19);
+        let [x, y, z] = self.center();
+        [x, y - 0.92, z, 1.22 * open]
     }
-    fn block(&mut self, [x, y, z]: Point, [w, h, l]: Point, ink: Ink) {
-        let a = x - w;
-        let b = x + w;
-        let c = y - h;
-        let d = y + h;
-        let e = z - l;
-        let f = z + l;
-        for t in [a, b] {
-            self.face([[t, c, e], [t, c, f], [t, d, f], [t, d, e]], ink);
+
+    pub(in super::super) fn taxi(&self) -> Option<CabPose> {
+        if self.style != Style::Cab {
+            return None;
         }
-        for t in [e, f] {
-            self.face([[a, c, t], [a, d, t], [b, d, t], [b, c, t]], ink);
-        }
-        self.face(
-            [[a, d, e], [a, d, f], [b, d, f], [b, d, e]],
-            ink.map(|v| (v * 1.17).min(1.)),
-        );
-    }
-    fn cab(&mut self, door: f32, distance: f32, facing: f32) {
-        let lamp = [1., 0.93, 0.72, 1.];
-        self.face(
-            [
-                [-1., 0., -2.25],
-                [1., 0., -2.25],
-                [1., 0., 2.25],
-                [-1., 0., 2.25],
+        let p = self.phase();
+        let direction = if self.arriving() { -1. } else { 1. };
+        let shot = self.arrival.unwrap_or(self.start);
+        let (r, f) = axes(super::sky::yaw(shot, self.turn), self.lane?);
+        let z = 31. * ((p - 0.5) / 0.47).max(0.).powi(2) - 14. * (1. - (p / 0.20).min(1.)).powi(2)
+            + direction * 0.66;
+        let mut at = offset(offset(self.center(), r, self.separation), f, z);
+        let [level, grade, camber] = self.road?;
+        at[1] = level + grade * (z - direction * 0.66);
+        let unit = |d: Point| d.map(|x| x / dot(d, d).sqrt());
+        let forward = unit([f[0] * direction, grade * direction, f[2] * direction]);
+        let normal = unit(offset(offset([0., 1., 0.], f, -grade), r, -camber));
+        let side = unit(super::cross(normal, forward));
+        Some(CabPose {
+            root: [
+                side[0], side[1], side[2], 0., normal[0], normal[1], normal[2], 0., forward[0],
+                forward[1], forward[2], 0., at[0], at[1], at[2], 1.,
             ],
-            [0., 0., 0., 0.52],
-        );
-        self.block([0., 0.555, 0.], [0.83, 0.33, 2.13], GOLD);
-        self.block([0., 0.24, 0.], [0.8, 0.06, 2.08], BLACK);
-        for sign in [-1., 1.] {
-            let front = sign > 0.;
-            let z = 2.15 * sign;
-            self.block([0., 0.405, z], [0.855, 0.069, 0.053], TRIM);
-            self.block([0., 0.485, z], [0.858, 0.012, 0.054], CHROME);
-            self.block(
-                [0., 0.66, z],
-                [0.396, 0.128, 0.018],
-                if front { BLACK } else { TRIM },
-            );
-            if front {
-                for j in 0..5 {
-                    self.block(
-                        [0., 0.557 + j as f32 * 0.05, z + 0.026],
-                        [0.365, 0.007, 0.008],
-                        CHROME,
-                    );
-                }
-            }
-            self.block([0., 0.458, z * 1.034], [0.179, 0.065, 0.012], lamp);
-            for side in [-1., 1.] {
-                self.block(
-                    [0.612 * side, 0.687, z],
-                    [0.199, 0.098, 0.031],
-                    if front {
-                        lamp
-                    } else {
-                        [0.86, 0.013, 0.004, 1.]
-                    },
-                );
-                self.block(
-                    [0.785 * side, 0.687, z + sign * 0.04],
-                    [0.026, 0.083, 0.012],
-                    GOLD,
-                );
-            }
-            self.face(
-                [
-                    [-0.821, 0.878, sign * 1.44],
-                    [0.821, 0.878, sign * 1.44],
-                    [0.676, 1.438, sign * 0.794],
-                    [-0.676, 1.438, sign * 0.794],
-                ],
-                GLASS,
-            );
-            self.face(
-                [
-                    [sign * 0.821, 0.878, sign * 1.44],
-                    [sign * 0.83, 0.878, sign * 0.97],
-                    [sign * 0.68, 1.438, sign * 0.79],
-                    [sign * 0.68, 1.438, sign * 0.79],
-                ],
-                GOLD,
-            );
-            self.face(
-                [
-                    [sign * 0.821, 0.878, -sign * 1.44],
-                    [sign * 0.83, 0.878, -sign * 0.97],
-                    [sign * 0.68, 1.438, -sign * 0.79],
-                    [sign * 0.68, 1.438, -sign * 0.79],
-                ],
-                GOLD,
-            );
-            let x = 0.84 * sign;
-            self.block([x, 0.572, 0.], [0.017, 0.29, 0.994], BLACK);
-            for j in 0..2 {
-                let rear = j == 0;
-                let angle = if rear && sign < 0. { door * 1.14 } else { 0. };
-                let (s, c) = angle.sin_cos();
-                let panel = |q: f32, y: f32, bias: f32| {
-                    [
-                        x + sign * (0.03 + bias + q * s - 0.137 * (y - 0.88).max(0.) / 0.55),
-                        y,
-                        1. - j as f32 - q * c,
-                    ]
-                };
-                let mut pane = |a, b, h, k, col| {
-                    let bias = if a == 0. && b == 0.986 { 0. } else { 0.009 };
-                    self.face(
-                        [
-                            panel(a, h, bias),
-                            panel(b, h, bias),
-                            panel(b, k, bias),
-                            panel(a, k, bias),
-                        ],
-                        col,
-                    )
-                };
-                pane(0., 0.986, 0.28, 0.883, GOLD);
-                pane(0., 0.986, 0.884, 1.43, BLACK);
-                pane(0.04, 0.95, 0.912, 1.39, GLASS);
-                for i in 0..10 {
-                    let a = i as f32 * 0.097;
-                    let y = 0.637 + (i % 2) as f32 * 0.068;
-                    pane(a, a + 0.097, y, y + 0.068, BLACK);
-                }
-                pane(0.71, 0.9, 0.797, 0.83, TRIM);
-            }
-            self.block([x * 1.12, 0.964, 0.874], [0.11, 0.057, 0.063], TRIM);
-            for z in [-1.41, 1.41] {
-                for j in 0..24 {
-                    let edge = |k: i32, r: f32, t: f32| {
-                        let (s, c) = (k as f32 * TAU / 24. + distance / 0.34).sin_cos();
-                        [sign * t, 0.331 + r * s, z + r * c]
-                    };
-                    self.face(
-                        [
-                            edge(j, 0.344, 0.88),
-                            edge(j + 1, 0.344, 0.88),
-                            edge(j + 1, 0.344, 0.616),
-                            edge(j, 0.344, 0.616),
-                        ],
-                        BLACK,
-                    );
-                    for (r, t, col) in [
-                        (0.344, 0.223, BLACK),
-                        (0.223, 0.194, CHROME),
-                        (0.194, 0.065, if j % 4 == 0 { CHROME } else { TRIM }),
-                        (0.065, 0., CHROME),
-                    ] {
-                        self.face(
-                            [
-                                edge(j, r, 0.897),
-                                edge(j + 1, r, 0.897),
-                                edge(j + 1, t, 0.897),
-                                edge(j, t, 0.897),
-                            ],
-                            col,
-                        );
-                    }
-                }
-            }
-        }
-        self.block([0., 1.449, 0.], [0.705, 0.034, 0.827], GOLD);
-        self.block([0., 1.517, 0.113], [0.303, 0.047, 0.166], BLACK);
-        self.block(
-            [0., 1.62, 0.113],
-            [0.28, 0.088, 0.145],
-            [1., 0.78, 0.19, 1.],
-        );
-        // Two-sided illuminated roof lettering.
-        for side in [-1., 1.] {
-            for (i, rows) in [
-                [7, 2, 2, 2, 2],
-                [2, 5, 7, 5, 5],
-                [5, 5, 2, 5, 5],
-                [7, 2, 2, 2, 7],
-            ]
-            .iter()
-            .enumerate()
-            {
-                for (j, bits) in rows.iter().enumerate() {
-                    for k in 0..3 {
-                        if bits & (4 >> k) == 0 {
-                            continue;
-                        }
-                        let x = side * facing * ((i * 4 + k) as f32 - 7.) * 0.031;
-                        let y = 1.68 - j as f32 * 0.028;
-                        let z = 0.113 + side * 0.152;
-                        self.face(
-                            [
-                                [x, y, z],
-                                [x + 0.024, y, z],
-                                [x + 0.024, y - 0.027, z],
-                                [x, y - 0.027, z],
-                            ],
-                            BLACK,
-                        );
-                    }
-                }
-            }
-        }
+            distance: z * direction,
+        })
     }
 }

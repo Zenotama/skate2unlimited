@@ -1154,7 +1154,7 @@ impl LiveSkatingView {
             flight.camera(view)
         });
         let (travel_shift, travel_geometry) = self.flight.as_ref().map_or_else(Default::default, |flight|
-            flight.props(view, local.hips_position, local.palette.deck_world()));
+            flight.props(view, local.hips_position));
         scene.stereo_planes=Some(view.planes);
         // PC port addition, Skate During Turn Wait: the local skater's own camera for the corner,
         // while the frame shows another player's.
@@ -1213,7 +1213,16 @@ impl LiveSkatingView {
         }
         let span = profile::span(profile::VIEW_MAP_FRAME);
         self.map.frame(renderer, scene, now)?;
-        if let Some(map) = scene.map.as_mut() { map.blood = retained.blood; }
+        let taxi = self.flight.as_ref().and_then(travel_camera::Flight::taxi);
+        if let Some(map) = scene.map.as_mut() {
+            map.blood = retained.blood;
+            map.travel_ground = if let Some(cab) = taxi {
+                let m = cab.root;
+                [[m[12], m[13], m[14], -1.], [m[8], m[9], m[10], 0.]]
+            } else {
+                [self.flight.as_ref().map_or([0.; 4], travel_camera::Flight::portal), [0.; 4]]
+            };
+        }
         drop(span);
         let party_results = self.party_results();
         if let Some((assets, postfx)) = scene.postfx.as_mut() {
@@ -1493,6 +1502,11 @@ impl LiveSkatingView {
         }
         if !drawn(ENTITY_VEHICLE, 0, false) {
             scene.dynamic_objects.truncate(dynamic_objects);
+        }
+        if let Some(cab) = taxi {
+            let m = cab.root;
+            let probe = self.map.light_probe_at([m[12], m[13] + 0.8, m[14]]);
+            self.vehicles.draw_taxi(renderer, m, cab.distance, probe, &mut scene_vehicles)?;
         }
         scene.dynamic_objects.extend(scene_vehicles);
         drop(span);

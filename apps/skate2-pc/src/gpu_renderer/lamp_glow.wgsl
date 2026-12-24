@@ -5,7 +5,7 @@ struct LampView {
     @size(336) environment:vec4<f32>,
     solar:vec4<f32>,
     // Skip the local grid and mark buffers after the nearby sources.
-    @size(19968) lamps:array<vec4<f32>,256>,
+    @size(20000) lamps:array<vec4<f32>,256>,
     distant:array<vec4<f32>,384>,
 }
 @group(0) @binding(0) var<uniform> frame:LampView;

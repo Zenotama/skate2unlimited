@@ -47,6 +47,8 @@ pub(crate) struct VehicleRender {
     pub(crate) headlamps: Vec<([[f32; 3]; 2], [f32; 3])>,
     textures: BTreeMap<u64, GpuTexture>,
     entities: BTreeMap<u32, Entity>,
+    taxi: Option<(VehicleAnimation, SceneVehicle)>,
+    taxi_unavailable: bool,
 }
 impl VehicleRender {
     pub(crate) fn new(mounts: Arc<MountSet>, environment: Arc<EnvironmentLighting>) -> Self {
@@ -59,8 +61,65 @@ impl VehicleRender {
             headlamps: Vec::new(),
             textures: BTreeMap::new(),
             entities: BTreeMap::new(),
+            taxi: None,
+            taxi_unavailable: false,
         }
     }
+    // Travel has no VehicleMan entity. Keep an independent LOD0 pose so
+    // disabling traffic or streaming into another city cannot evict the cab.
+    fn load_taxi(&mut self, renderer: &GpuRenderer) -> RenderResult<(VehicleAnimation, SceneVehicle)> {
+        let name = "taxi_sedan_01";
+        let path = skate2_core::nis::characters::recipe_path("vehicle", name);
+        let mut recipe = skate2_formats::recipe::CharacterRecipe::parse(&self.mounts.read_path(&path)?)?;
+        recipe.category = 2;
+        let scene = skate2_core::mounted_character_scene::own_character_scene_category(
+            &self.mounts, &recipe, "vehicle",
+        )?;
+        if self.database.is_none() {
+            self.database = Some(AndaleDatabase::parse(
+                &self.mounts.read_path(r"data\anim\VehiclesDB.abin")?,
+            )?);
+        }
+        let pose = VehicleAnimation::new(
+            self.database.as_ref().expect("loaded"), name, Arc::new(scene), 0,
+        )?;
+        let meshes = self.upload(renderer, &pose.palette, None)?;
+        let objects = meshes.iter()
+            .map(|m| renderer.create_dynamic_object(Arc::clone(&m.model)))
+            .collect();
+        Ok((pose, SceneVehicle { meshes, objects }))
+    }
+
+    pub(crate) fn draw_taxi(
+        &mut self,
+        renderer: &GpuRenderer,
+        root: [f32; 16],
+        distance: f32,
+        irradiance: [[f32; 4]; 9],
+        draws: &mut Vec<DynamicObjectDraw>,
+    ) -> RenderResult<()> {
+        if self.taxi.is_none() && !self.taxi_unavailable {
+            match self.load_taxi(renderer) {
+                Ok(cab) => self.taxi = Some(cab),
+                Err(err) => {
+                    self.taxi_unavailable = true;
+                    eprintln!("Travel taxi unavailable: {err}");
+                }
+            }
+        }
+        let Some((pose, car)) = &mut self.taxi else { return Ok(()) };
+        // Radius measured at the front and rear wheel pivots in VehiclesDB.
+        let (s, c) = (distance / (2. * 0.312_866)).sin_cos();
+        let spin = [s, 0., 0., c];
+        pose.update(&skate2_core::presentation_restore::living_world::VehicleWheels {
+            front: spin, spin, lights: [0.; 4],
+        }, root)?;
+        car.draws(
+            &pose.palette, root, [root[12], root[13], root[14]],
+            [[0.94, 0.47, 0.018, 1.], [0.94, 0.47, 0.018, 1.]], irradiance, draws,
+        )
+    }
+
     pub(crate) fn wheel_positions<'a>(
         &'a self,
         visuals: &'a [SelectedVehicleVisual],
