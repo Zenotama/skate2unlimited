@@ -203,25 +203,6 @@ pub(in crate::marker_ui) fn subway(
 ) -> RenderResult<()> {
     use skate2_core::skate1_city::subway_stops;
     const INK: [f32; 4] = [0.025, 0.038, 0.054, 0.90];
-    if let Some(stop)=skate2_core::ui::region::terminal(from) {
-        let mut c=canvas(assets,size,out)?;
-        let mint=[0.27,0.94,0.79,1.];
-        c.rect(36.,90.,310.,58.,INK);
-        c.text(if stop.game==2{"SAN VAN TRANSIT"}else{"CARVERTON TRANSIT"},51.,100.,12.,276.,mint);
-        c.text(stop.name,51.,120.,19.,274.,WHITE);
-        let mut y=151.;
-        for (id,target) in skate2_core::ui::region::routes(from){
-            let ferry=target.game!=stop.game;
-            let color=if id==to{DARK}else{WHITE};
-            c.rect(36.,y,310.,44.,if id==to{mint}else{INK});
-            c.text(if ferry{"FERRY"}else{"LOCAL"},51.,y+16.,11.,63.,color);
-            c.text(target.name,121.,y+13.,16.,216.,color);
-            y+=46.;
-        }
-        c.rect(36.,y,310.,38.,INK);
-        c.text("A   Travel       B   Close",51.,y+11.,14.,280.,WHITE);
-        return Ok(())
-    }
     let Some((_, origin)) = subway_stops().find(|s| s.0 == from) else { return Ok(()) };
     let mut c = canvas(assets, size, out)?;
     let (x, y, w) = (36., 90., 264.);
@@ -244,6 +225,52 @@ pub(in crate::marker_ui) fn subway(
         c.prompt(button, x + dx, top + 12., WHITE);
         c.text(label, x + dx + 30., top + 12., 14., 80., WHITE);
     }
+    Ok(())
+}
+
+fn action_button(c: &mut Canvas<'_>, button: &str, x: f32, mid: f32, color: [f32;4]) {
+    if matches!(button, "LEFT" | "RIGHT" | "UP" | "DOWN") && !matches!(hud_theme::current().index(Setting::Symbols),2|5|6) {
+        let cx = x + 26.;
+        let (key, uv) = ui::studio_pins::direction(button == "DOWN");
+        c.paint([cx - 12., mid - 12., cx + 12., mid + 12.], uv, color, Some(key));
+        if matches!(button, "LEFT" | "RIGHT") {
+            // Rotate only this quad inside the same antialiased arrow cell.
+            let [u0, v0, u1, v1] = uv;
+            for v in c.out.last_mut().unwrap().vertices.iter_mut().rev().take(6) {
+                let (x, y) = ((v[4] - u0) / (u1 - u0), (v[5] - v0) / (v1 - v0));
+                let (u, w) = if button == "RIGHT" { (y, 1. - x) } else { (1. - y, x) };
+                v[4] = u0 + u * (u1 - u0);
+                v[5] = v0 + w * (v1 - v0);
+            }
+        }
+    } else {
+        c.prompt(button, x + 17., mid - 6., color);
+    }
+}
+
+pub(in crate::marker_ui) fn move_objects(a: &Assets, size: (u32,u32), out: &mut Vec<Batch>,
+    [upright, reset, marker, member, full]: [bool; 5]) -> RenderResult<()> {
+    let start = out.len();
+    let mut c = canvas(a, size, out)?;
+    let x = 32.;
+    let y = 16.;
+    let w = 270.;
+    let label = if marker && member { "ID_ACTIONOVERLAY_REMOVE" }
+        else if marker && full { "ID_ACTIONOVERLAY_MAX_OBJS" } else { "ID_ACTIONOVERLAY_ADD" };
+    let rows = [("UP", "Upright Object".to_owned(), !upright),
+                ("DOWN", "Reset Objects".to_owned(), !reset),
+                (if marker && member { "LEFT" } else { "RIGHT" }, localized(a,label), marker && (member || !full))];
+    panels::panel(&mut c, Setting::PhoneStyle, [x,y,w,154.]);
+    c.prompt("RB", x+14., y+14., accent());
+    c.text("Move Objects", x+56., y+12., 16., w-68., WHITE);
+    c.rect(x+14., y+40., w-28., 1., [0.68,0.77,0.84,0.35]);
+    for (i,(button,text,enabled)) in rows.into_iter().enumerate() {
+        let mid = y+61.+34.*i as f32;
+        let muted = [0.61,0.68,0.74,0.78];
+        action_button(&mut c,button,x,mid,if enabled { accent() } else { muted });
+        c.text(&text,x+56.,mid-6.5,13.,w-70.,if enabled { WHITE } else { muted });
+    }
+    ui::hud_themes::edge(&mut c.out[start..], size, -1.);
     Ok(())
 }
 
@@ -303,23 +330,7 @@ pub(in crate::marker_ui) fn sidekick(
         let mid = y + 61. + 34. * i as f32;
         let muted = [0.61, 0.68, 0.74, 0.78];
         let color = if *active { accent() } else { muted };
-        if matches!(*button, "LEFT" | "RIGHT" | "UP" | "DOWN") && !matches!(hud_theme::current().index(Setting::Symbols),2|5|6) {
-            let cx = x + 26.;
-            let (key, uv) = ui::studio_pins::direction(*button == "DOWN");
-            c.paint([cx - 12., mid - 12., cx + 12., mid + 12.], uv, color, Some(key));
-            if matches!(*button, "LEFT" | "RIGHT") {
-                // Rotate only this quad inside the same antialiased arrow cell.
-                let [u0, v0, u1, v1] = uv;
-                for v in c.out.last_mut().unwrap().vertices.iter_mut().rev().take(6) {
-                    let (x, y) = ((v[4] - u0) / (u1 - u0), (v[5] - v0) / (v1 - v0));
-                    let (u, w) = if *button == "RIGHT" { (y, 1. - x) } else { (1. - y, x) };
-                    v[4] = u0 + u * (u1 - u0);
-                    v[5] = v0 + w * (v1 - v0);
-                }
-            }
-        } else {
-            c.prompt(button, x + 17., mid - 6., color);
-        }
+        action_button(&mut c, button, x, mid, color);
         c.text(
             &localized(a, label),
             x + 57.,

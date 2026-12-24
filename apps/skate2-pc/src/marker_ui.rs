@@ -2710,7 +2710,11 @@ impl MarkerUi {
         if custom_challenge {
             let mut center=Vec::new();
             let mut roots=vec![&self.spectator.root,&self.activity_overlay.root,&self.central.root,&self.throwdown_message.root,&self.countdown.root];
-            if let Some(action)=self.action_overlay.active_panel() {roots.push(action);}
+            if let Some(params) = self.action_overlay.move_objects() {
+                studio_screens::move_objects(&self.assets, size, &mut batches, params)?;
+            } else if let Some(action) = self.action_overlay.active_panel() {
+                roots.push(action);
+            }
             if let Some(movie)=&self.skate3_throwdown_message {roots.push(&movie.root);}
             studio_screens::gameplay::captions(&self.assets,size,&mut center,&roots,studio_screens::gameplay::Anchor::Center(&self.abd.root))?;
             batches.extend(center);

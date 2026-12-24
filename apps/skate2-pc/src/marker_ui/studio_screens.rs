@@ -432,11 +432,11 @@ fn map_tabs(c: &mut Canvas<'_>, atlas: &skate2_core::ui::region::Atlas, left: f3
     c.rect(left, 24., right - left, 44., paper());
     c.prompt("LB", left + 16., 40., WHITE);
     c.prompt("RB", right - 46., 40., WHITE);
-    let available = [1, 2, 3, 0].into_iter().filter(|&game| atlas.available(game));
+    let available = [1, 2, 3].into_iter().filter(|&game| atlas.available(game));
     let pitch = (right - left - 124.) / available.clone().count() as f32;
     for (index, game) in available.enumerate() {
         let x = left + 62. + index as f32 * pitch;
-        let text = ["All", "Skate 1", "Skate 2", "Skate 3"][game as usize];
+        let text = ["Skate 1", "Skate 2", "Skate 3"][game as usize - 1];
         let active = atlas.tab == game;
         if active {
             c.rect(x + 2., 29., pitch - 4., 34., accent());
@@ -1885,4 +1885,4 @@ mod classic_radar;
 mod navigation;
 #[path="studio_preview.rs"]
 mod preview;
-pub(in crate::marker_ui) use navigation::{compass, radar, sidekick, phone_clock, subway};
+pub(in crate::marker_ui) use navigation::{compass, move_objects, radar, sidekick, phone_clock, subway};

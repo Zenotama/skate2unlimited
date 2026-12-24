@@ -44,14 +44,19 @@ pub(super) struct ActionOverlayMovie {
     visible: bool,
     /// `mDMOHUD` and `mOTSHUD`: which outro `Show(false)` plays.
     dmo_hud: bool,
+    dmo_params: [bool; 5],
     ots_hud: bool,
 }
 
 impl ActionOverlayMovie {
     pub fn new(assets: &Assets) -> RenderResult<Self> {
-        let mut movie = Self { root: Clip::new(assets, 32, 0)?, visible: false, dmo_hud: false, ots_hud: false };
+        let mut movie = Self { root: Clip::new(assets, 32, 0)?, visible: false, dmo_hud: false, dmo_params: [false; 5], ots_hud: false };
         movie.calls(assets)?;
         Ok(movie)
+    }
+
+    pub(super) fn move_objects(&self) -> Option<[bool; 5]> {
+        (self.visible && self.dmo_hud).then_some(self.dmo_params)
     }
 
     pub(super) fn active_panel(&self)->Option<&Clip>{
@@ -122,6 +127,7 @@ impl ActionOverlayMovie {
 
     /// actionoverlay2.InitDMOHUD (APT 0x3bf8): authored rows and button labels.
     fn init_dmo(&mut self, assets: &Assets, params: [bool; 5]) -> RenderResult<()> {
+        self.dmo_params = params;
         let [upright_disabled, reset_disabled, marker, member, full] = params;
         let panel = self.root.named(&["mDmo"])?;
         for (name, dim) in [("DMO0", upright_disabled), ("DMO1", reset_disabled),
