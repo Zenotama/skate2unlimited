@@ -3,6 +3,8 @@ use std::ops::{Add, Mul, Sub};
 // Share the existing skin-space matrix and joint helpers with the travel overlay.
 #[path = "../flight_pose.rs"]
 pub(crate) mod flight;
+#[path = "../taxi_pose.rs"]
+pub(crate) mod taxi;
 
 pub const BONES: usize = 148;
 pub const HANDSET_SCALE: f32 = 1.24;

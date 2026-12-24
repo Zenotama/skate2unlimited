@@ -74,6 +74,7 @@ pub(super) struct Flight {
     air_time: f32,
     lane: Option<(f32, f32)>,
     road: Option<Point>,
+    route: Option<Vec<Point>>,
     separation: f32,
     turn: f32,
     origin: Point,
@@ -98,6 +99,7 @@ impl Flight {
             air_time: 0.,
             lane: None,
             road: None,
+            route: None,
             separation: 2.08,
             turn: 0.,
             origin,
@@ -113,7 +115,7 @@ impl Flight {
         self.time += dt.clamp(0., 0.065)
             * match self.style {
                 Style::Quick => 2.5,
-                Style::Cab => 0.4,
+                Style::Cab => 0.29,
                 Style::Launch => 0.49,
                 Style::Orbit => 0.35,
                 Style::Tunnel => 0.69,
@@ -126,6 +128,7 @@ impl Flight {
         if previous < MIDDLE && self.time >= MIDDLE {
             self.lane = None;
             self.road = None;
+            self.route = None;
             self.separation = 2.08;
             self.turn = 0.;
         }
@@ -329,11 +332,36 @@ fn local_scenes_hold_a_fixed_shot_and_uncover_at_the_new_skater() {
         ],
     };
     let dest = [420., 3., 112.];
+    // Same street on arrival and departure. A curved lane must steer the
+    // cab in the traffic direction even though the shot clock reverses.
+    for sign in [-1., 1.] {
+        for arrival in [false, true] {
+            let mut scene = Flight::new(view, [0.; 3], dest, Style::Cab, 0);
+            let clock = |p| if arrival {END - MIDDLE*p} else {MIDDLE*p};
+            scene.time = clock(0.40);
+            scene.try_road(view, [0.;3], &|_| Some((-32..=32).map(|i| {
+                let d = i as f32;
+                [sign * 3. + 0.006 * d * d, -0.92, d]
+            }).collect()), &|_,_|false);
+            let parked = scene.taxi().unwrap();
+            assert!(parked.door * sign > 1. && parked.root[10] > 0.99);
+            assert!(scene.boarding().is_some() && !scene.concealed());
+            scene.time = clock(0.62);
+            let shut = scene.taxi().unwrap();
+            assert_eq!(shut.root, parked.root);
+            assert_eq!(shut.door, 0.);
+            assert!(scene.concealed());
+            scene.time = clock(0.94);
+            let moving = scene.taxi().unwrap();
+            assert!(moving.root[12] > parked.root[12] + 1.);
+            assert_eq!(moving.root[8] < 0., arrival);
+        }
+    }
     for style in [Style::Tunnel, Style::Cab] {
         let mut scene = Flight::new(view, [0.; 3], dest, style, 0);
         scene.pick_lane(view, [0.; 3], &|pt, end| pt[0] < 0. || end[1] < -1.);
         if style == Style::Cab {
-            assert_eq!(scene.lane.unwrap().0, 1.);
+            assert!(scene.lane.unwrap().1 > 0., "the cab must not hide the rider");
         }
         scene.time = MIDDLE * 0.3;
         let shot = scene.camera(view);
@@ -366,8 +394,28 @@ fn local_scenes_hold_a_fixed_shot_and_uncover_at_the_new_skater() {
         });
         let end = scene.camera(view);
         assert!(!scene.concealed());
-        assert!((end.position[0] - dest[0] - shot.position[0]).abs() < 0.001);
-        assert!((scene.props(end, dest).0[1] - shift[1]).abs() < 0.001);
+        if style == Style::Cab {
+            // Reversing traffic can change which shot clears the obstacle.
+            // In either case the shot must hold still through the exit.
+            scene.time = MIDDLE * 1.4;
+            assert_eq!(scene.camera(view).position, end.position);
+            scene.time = MIDDLE * 1.7;
+            let cab = scene.taxi().unwrap();
+            let door = [cab.root[12] - dest[0], 0., cab.root[14] - dest[2]];
+            let eye = [end.position[0] - dest[0], 0., end.position[2] - dest[2]];
+            let side = [cab.root[0], 0., cab.root[2]];
+            assert!((dot(eye,side)-dot(door,side))*dot(door,side)<0., "{eye:?} {side:?} {door:?}");
+        } else {
+            assert!((end.position[0] - dest[0] - shot.position[0]).abs() < 0.001);
+        }
+        // Walk bob is distance-dependent on the cab route. The tunnel
+        // always has the same depth curve at either end.
+        let height = scene.props(end, dest).0[1];
+        if style == Style::Tunnel {
+            assert!((height - shift[1]).abs() < 0.001);
+        } else {
+            assert!((height - shift[1]).abs() < 0.033);
+        }
         scene.time = END;
         assert_eq!(scene.camera(view).position, view.position);
         assert_eq!(scene.props(view, dest).0, [0.; 3]);

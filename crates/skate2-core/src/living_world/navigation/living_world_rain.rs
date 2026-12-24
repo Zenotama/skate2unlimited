@@ -30,6 +30,8 @@ use network::{Intersection, Road, SuperRoad};
 pub(crate) mod removal;
 #[path = "living_world_rain_spatial.rs"]
 pub(crate) mod spatial;
+#[path = "pickup_lane.rs"]
+mod pickup_lane;
 use crate::living_world_grind_services::dmo_locators::LocatorKdTree;
 #[path = "living_world_traffic_light.rs"]
 pub(crate) mod traffic;

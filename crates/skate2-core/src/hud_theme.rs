@@ -151,7 +151,7 @@ impl Setting {
             Self::Case => &[("caps","Uppercase"),("sentence","Sentence case")],
             Self::AutoCenter => &[("on","On"),("off","Off")],
             Self::LookOnly => &[("normal","Original"),("only","Camera only")],
-            Self::IdleView => &[("off","Off"),("head","First person"),("scenic","Scenic")],
+            Self::IdleView => &[("off","Off"),("head","First person"),("circle","Circle"),("scenic","Scenic")],
             Self::IdleDelay => &[("30","30 seconds"),("60","1 minute"),("120","2 minutes"),("10","10 seconds")],
             Self::PhoneZoom => &[("off","Off"),("on","On")],
             Self::MenuSounds => &[("original","Skate 2"),("skate1","Skate 1"),("skate3","Skate 3"),("silent","Silent")],

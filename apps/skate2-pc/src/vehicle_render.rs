@@ -24,7 +24,11 @@ use std::{
 #[path = "vehicle_lenses.rs"]
 mod lenses;
 
+#[path = "taxi_door.rs"]
+mod taxi_door;
+
 struct Mesh {
+    door: i8,
     part: usize,
     mesh: usize,
     model: Arc<GpuDynamicObjectModel>,
@@ -83,7 +87,7 @@ impl VehicleRender {
         let pose = VehicleAnimation::new(
             self.database.as_ref().expect("loaded"), name, Arc::new(scene), 0,
         )?;
-        let meshes = self.upload(renderer, &pose.palette, None)?;
+        let meshes = self.upload(renderer, &pose.palette, None, true)?;
         let objects = meshes.iter()
             .map(|m| renderer.create_dynamic_object(Arc::clone(&m.model)))
             .collect();
@@ -95,6 +99,7 @@ impl VehicleRender {
         renderer: &GpuRenderer,
         root: [f32; 16],
         distance: f32,
+        door: f32,
         irradiance: [[f32; 4]; 9],
         draws: &mut Vec<DynamicObjectDraw>,
     ) -> RenderResult<()> {
@@ -114,10 +119,19 @@ impl VehicleRender {
         pose.update(&skate2_core::presentation_restore::living_world::VehicleWheels {
             front: spin, spin, lights: [0.; 4],
         }, root)?;
+        let start = draws.len();
         car.draws(
             &pose.palette, root, [root[12], root[13], root[14]],
             [[0.94, 0.47, 0.018, 1.], [0.94, 0.47, 0.018, 1.]], irradiance, draws,
-        )
+        )?;
+        for (mesh, draw) in car.meshes.iter().zip(&mut draws[start..]) {
+            if mesh.door != 0 && f32::from(mesh.door) * door < 0. {
+                if let Some(vehicle)=&mut draw.vehicle {
+                    taxi_door::pivot(&mut vehicle.rows, door);
+                }
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn wheel_positions<'a>(
@@ -202,7 +216,7 @@ impl VehicleRender {
                     lod,
                 )?;
                 if !self.meshes.contains_key(&mesh_key) {
-                    let meshes = self.upload(renderer, &animation.palette, None)?;
+                    let meshes = self.upload(renderer, &animation.palette, None, false)?;
                     self.meshes.insert(mesh_key, Arc::new(meshes));
                 }
                 let meshes = &self.meshes[&mesh_key];
@@ -321,6 +335,7 @@ impl VehicleRender {
         renderer: &GpuRenderer,
         palette: &CharacterPalette,
         local_bounds: Option<[[f32; 3]; 2]>,
+        taxi: bool,
     ) -> RenderResult<Vec<Mesh>> {
         let scene = palette.scene();
         let keys = scene
@@ -433,22 +448,28 @@ impl VehicleRender {
                     .map(vehicle_bone_index)
                     .max()
                     .ok_or("vehicle mesh has no bone indices")?;
-                let uploaded = renderer.upload_dynamic_object_model(
-                    vec![DynamicObjectMeshInput {
-                        geometry: &mesh.geometry,
-                        material: gpu,
+                let pieces = taxi.then(|| taxi_door::split(&mesh.geometry)).flatten();
+                let body = [(0,&mesh.geometry)];
+                let groups = pieces.as_ref().map(|p|[(0,&p[0]),(-1,&p[1]),(1,&p[2])]);
+                for &(door,geometry) in groups.as_ref().map_or(&body[..], |g| &g[..]) {
+                    let uploaded = renderer.upload_dynamic_object_model(
+                        vec![DynamicObjectMeshInput {
+                            geometry,
+                            material: Arc::clone(&gpu),
+                            effect,
+                            draw_order: u8::try_from(binding.draw_order)?,
+                        }],
+                        bounds,
+                    )?;
+                    result.push(Mesh {
+                        door,
+                        part: part_index,
+                        mesh: mesh_index,
+                        model: uploaded,
+                        maximum_bone,
                         effect,
-                        draw_order: u8::try_from(binding.draw_order)?,
-                    }],
-                    bounds,
-                )?;
-                result.push(Mesh {
-                    part: part_index,
-                    mesh: mesh_index,
-                    model: uploaded,
-                    maximum_bone,
-                    effect,
-                });
+                    });
+                }
             }
         }
         Ok(result)
@@ -580,7 +601,7 @@ impl VehicleRender {
         palette: &CharacterPalette,
         local_bounds: [[f32; 3]; 2],
     ) -> RenderResult<SceneVehicle> {
-        let meshes = self.upload(renderer, palette, Some(local_bounds))?;
+        let meshes = self.upload(renderer, palette, Some(local_bounds), false)?;
         let objects = meshes
             .iter()
             .map(|m| renderer.create_dynamic_object(Arc::clone(&m.model)))

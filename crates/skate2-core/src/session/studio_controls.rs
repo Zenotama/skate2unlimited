@@ -5,16 +5,28 @@ use crate::{
     nis::manager::NisCamera,
 };
 
+#[path = "scenic_skater.rs"]
+mod scenic;
+
 #[derive(Default, Clone, Copy)]
 pub(crate) struct Filter {
     pub music: bool,
     pub walking: bool,
     pub look_only: bool,
     pub idle: bool,
+    pub scenic: Option<scenic::Drive>,
 }
 impl Filter {
     pub(crate) fn apply(self, p: &mut XboxPadSample) {
         crate::phone_music::filter(&mut p.buttons,self.music);
+        if let Some(drive) = self.scenic {
+            if scenic::takeover(p) { return; }
+            p.buttons |= drive.buttons;
+            p.left_x = drive.steer;
+            p.right_x = drive.flick[0];
+            p.right_y = drive.flick[1];
+            return;
+        }
         if self.idle || (self.walking && self.look_only) {
             p.right_x = 0;
             p.right_y = 0;
@@ -25,6 +37,7 @@ impl Filter {
 #[derive(Default)]
 pub(crate) struct Controls {
     pub camera: Option<NisCamera>,
+    pub scenic: scenic::Rider,
     pub camera_cut: bool,
     pub idle_view: bool,
     pub pressed: u16,
@@ -41,6 +54,7 @@ impl Controls {
         self.idle_look = [0.; 2];
         self.anchor = None;
         self.idle_view = false;
+        self.scenic = Default::default();
         self.pressed = 0;
         self.camera = None;
     }
@@ -68,7 +82,9 @@ impl Controls {
         let moving = packet.is_some_and(|p| axis(p.left_x) != 0. || axis(p.left_y) != 0.);
         // Require rest to enter. Once latched, only locomotion or a jump
         // releases the camera. Idle look consumes the unfiltered right stick.
-        let active = moving || jumping || (!self.idle_view && packet.is_some_and(|p| {
+        let auto = self.idle_view && prefs.index(Setting::IdleView) == 3;
+        // The skater's own ollie is not a request for manual control.
+        let active = moving || (jumping && !auto) || (auto && packet.as_ref().is_some_and(scenic::takeover)) || (!self.idle_view && packet.is_some_and(|p| {
             p.buttons != 0 || p.left_trigger > 24 || p.right_trigger > 24 || dx != 0. || dy != 0.
         }));
         self.pressed = packet.map_or(0, |p| p.buttons);
@@ -85,6 +101,7 @@ impl Controls {
         let delay = [30, 60, 120, 10][prefs.index(Setting::IdleDelay)] * 60;
         let idle = prefs.index(Setting::IdleView);
         self.idle_view = idle != 0 && self.idle >= delay;
+        if !self.idle_view || idle != 3 { self.scenic = Default::default(); }
         if self.idle_view {
             self.orbit = None;
             self.idle_look[0] -= dx * if invert[0] { -0.048 } else { 0.048 };
@@ -92,7 +109,10 @@ impl Controls {
             let [pan, tilt] = self.idle_look;
             let t = (self.idle - delay) as f32 / 60.;
             let yaw = forward[0].atan2(forward[2]);
-            if idle == 1 {
+            if idle == 3 {
+                self.camera = Some(view(root, yaw + pan + 0.52 * (t * 0.27).sin(),
+                    tilt - 0.21, 4.6 + 0.6 * (t * 0.34).sin(), fov));
+            } else if idle == 1 {
                 let eye = [
                     root[0] + 0.30 * yaw.sin(),
                     root[1] + 0.71,
@@ -173,7 +193,7 @@ mod tests {
         };
         let mut f = Filter {
             music: false, walking: false,
-            look_only: true, idle: false,
+            look_only: true, idle: false, scenic: None,
         };
         f.apply(&mut p);
         assert_eq!(

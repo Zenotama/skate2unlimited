@@ -2198,7 +2198,6 @@ impl<T, C> SelectedLiveSession<T, C> {
         // PRES history alive while paused; SIM is drained but never enqueued.
         let walking=self.offboard_stick_frames().is_some();
         let prefs=crate::hud_theme::current();
-        let input = self.inner.bound_input.as_mut().expect("ready input");
         let interactive= self.replay_editor.is_none() && self.replay_clock.is_none()
             && self.main_menu.is_none() && !self.pause_menu.snapshot().visible
             && !self.options_menu.visible() && self.editor.is_none()
@@ -2207,7 +2206,23 @@ impl<T, C> SelectedLiveSession<T, C> {
         let mut packet=None;
         let local_play=interactive && self.online.game.is_none() && self.party_play.game.is_none()
             && self.map_travel.is_none() && !self.main_menu_pending;
+        let scenic_enabled = prefs.index(crate::hud_theme::Setting::IdleView) == 3;
+        let free = local_play && !self.passive_bail && self.bail_ticks == 0
+            && !self.career.as_ref().or(self.freeskate.challenges.as_ref())
+                .is_some_and(|c| c.main_challenge_active());
+        let scenic = if free && scenic_enabled && self.controls.idle_view
+            && let Some(root) = self.inner.presentation_runtime.as_ref().and_then(|r| r.published_hips_position())
+            && let Some((_, heading)) = self.map_player_pose()
+        {
+            let mut rider = std::mem::take(&mut self.controls.scenic);
+            let drive = rider.tick(root, heading, walking, self.inner.ai.as_ref().map(|ai| &ai.paths),
+                |a, b| self.fragment_sweep(a,b,0.14).ok().flatten().is_some());
+            self.controls.scenic = rider;
+            Some(drive)
+        } else { None };
+        let input = self.inner.bound_input.as_mut().expect("ready input");
         let filter=crate::studio_controls::Filter {
+            scenic,
             idle: local_play && self.controls.idle_view,
             music: local_play && prefs.menus() && prefs.studio_sidekick(),
             walking:local_play && walking,look_only:prefs.index(crate::hud_theme::Setting::LookOnly)!=0,
@@ -4070,7 +4085,7 @@ impl<T, C> SelectedLiveSession<T, C> {
                 let camera_prefs = crate::hud_theme::current();
                 let requested = camera_prefs.index(CameraSetting::IdleView) != 0
                     || (walking && (filter.look_only || camera_prefs.index(CameraSetting::AutoCenter) != 0));
-                if !local_play || impact.as_ref().is_some_and(|c| c.p.is_wiping_out) {
+                if !local_play || (scenic_enabled && !free) || impact.as_ref().is_some_and(|c| c.p.is_wiping_out) {
                     self.controls.cancel_view();
                 } else if requested
                     && let Some(root) = self.inner.presentation_runtime.as_ref().and_then(|r| r.published_hips_position())
@@ -4631,6 +4646,13 @@ impl<T, C> SelectedLiveSession<T, C> {
     }
     /// Test a proposed taxi lane against resident collision at bumper height.
     /// No simulation entities or streaming requests are added for the shot.
+    /// Snapshot a nearby RAIN lane without reserving traffic slots or consuming RNG.
+    pub fn travel_road(&self, hips: [f32; 3]) -> Option<Vec<[f32; 3]>> {
+        let world = self.inner.world.as_ref()?.world.lock().ok()?;
+        let living = world.grind_services.living_world().lock().ok()?;
+        living.rain.as_ref()?.pickup_lane(hips)
+    }
+
     pub fn travel_lane_blocked(&self, start:[f32;3], end:[f32;3]) -> bool {
         let Some(world) = self.inner.world.as_ref() else { return false };
         let Some(terrain) = self.inner.terrain.as_ref() else { return false };

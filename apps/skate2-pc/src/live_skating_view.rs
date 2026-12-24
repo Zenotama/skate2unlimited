@@ -129,7 +129,7 @@ impl LiveSkatingView {
     pub(crate) fn take_screen_events(&mut self) -> crate::marker_ui::ScreenEvents {
         self.marker_ui.as_mut().map_or_else(Default::default, crate::marker_ui::MarkerUi::take_screen_events)
     }
-    pub(crate) fn step_flight(&mut self, blocked: impl Fn([f32; 3]) -> bool, lane: impl Fn([f32;3],[f32;3])->bool, target: Option<[f32; 3]>, time_travel: bool, dt: f32, scene: &mut GpuScene) -> bool {
+    pub(crate) fn step_flight(&mut self, blocked: impl Fn([f32; 3]) -> bool, lane: impl Fn([f32;3],[f32;3])->bool, road: impl Fn([f32;3])->Option<Vec<[f32;3]>>, target: Option<[f32; 3]>, time_travel: bool, dt: f32, scene: &mut GpuScene) -> bool {
         scene.travel = [0.; 4];
         if !self.draws_between_ticks() || self.retained.as_ref().is_some_and(|r| r.in_replay) {
             self.flight = None;
@@ -161,6 +161,7 @@ impl LiveSkatingView {
             let rising = flight.holding();
             if flight.advance(dt, target) {
                 if (flight.holding() || flight.arriving()) && let Some(frame) = &self.retained {
+                    flight.try_road(frame.camera, frame.local.hips_position, &road, &lane);
                     flight.pick_lane(frame.camera, frame.local.hips_position, &lane);
                 }
                 scene.travel = flight.effect();
@@ -1263,6 +1264,8 @@ impl LiveSkatingView {
         let launch = self.flight.as_ref().filter(|f| f.airborne());
         let loose = if let Some(flight) = launch {
             sidekick::loose_pose(local.palette, flight.loose_motion())?
+        } else if let Some(motion)=self.flight.as_ref().and_then(travel_camera::Flight::boarding) {
+            sidekick::board_taxi(local.palette, motion)?
         } else {
             None
         };
@@ -1425,8 +1428,14 @@ impl LiveSkatingView {
         {
             audio.play_gameplay_one_shot(samples);
         }
-        for object in &mut scene.objects[..self.bindings.len()] {
+        let stow_board = self.flight.as_ref().and_then(travel_camera::Flight::boarding).is_some();
+        for (binding, object) in self.bindings.iter().zip(&mut scene.objects) {
             object.hidden = self.flight.as_ref().is_some_and(travel_camera::Flight::concealed)
+                || (stow_board && {
+                    let part = &local.palette.skinning().parts[binding.part_mesh().0];
+                    matches!(local.palette.scene().components[part.component_index].name.as_str(),
+                        "SkateBoard" | "SkateTruck" | "SkateWheel")
+                })
                 || !drawn(local.entity_type, 0, local.players_recipe);
         }
         let mut at = self.bindings.len();
@@ -1525,7 +1534,7 @@ impl LiveSkatingView {
         if let Some(cab) = taxi {
             let m = cab.root;
             let probe = self.map.light_probe_at([m[12], m[13] + 0.8, m[14]]);
-            self.vehicles.draw_taxi(renderer, m, cab.distance, probe, &mut scene_vehicles)?;
+            self.vehicles.draw_taxi(renderer, m, cab.distance, cab.door, probe, &mut scene_vehicles)?;
         }
         scene.dynamic_objects.extend(scene_vehicles);
         drop(span);
