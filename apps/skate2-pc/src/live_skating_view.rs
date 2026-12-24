@@ -1260,6 +1260,15 @@ impl LiveSkatingView {
             );
         }
         self.lighting.update_tick(self.map.light_probe_at(local.hips_position), retained.simulation_tick);
+        let launch = self.flight.as_ref().filter(|f| f.airborne());
+        let loose = if let Some(flight) = launch {
+            sidekick::loose_pose(local.palette, flight.loose_motion())?
+        } else {
+            None
+        };
+        if let Some(palette) = &loose {
+            local.palette = palette;
+        }
         let active_skater = match retained.shadow_skater {
             ShadowSkater::Local => Some(&mut local),
             ShadowSkater::Party(_) => None,
@@ -1267,7 +1276,7 @@ impl LiveSkatingView {
         };
         let mut sidekick = None;
         let mut phone_owner = None;
-        if let Some(skater) = active_skater {
+        if let Some(skater) = active_skater.filter(|_| launch.is_none()) {
             sidekick = self.sidekick.pose(skater.palette, &self.mounts)?;
             if let Some(frame) = &sidekick {
                 skater.palette = &frame.palette;
@@ -1361,8 +1370,18 @@ impl LiveSkatingView {
                         let rows=local.palette.mesh_rows(index,mesh).map_err(|e|format!("chain palette {e:?}"))?;
                         object.set_chain_swing(self.chain.advance(retained.simulation_tick,rows.rows));
                     }
+                    // Leave the entire board assembly at the takeoff point. At the
+                    // other end the native on-foot pose owns it again. Never bank
+                    // the wheels or deck with the airborne rider.
+                    let board = matches!(name.as_str(), "SkateBoard" | "SkateTruck" | "SkateWheel");
+                    let mut shift = travel_shift;
+                    let mut bank = self.flight.as_ref().map_or([0.;3],travel_camera::Flight::bank);
+                    if launch.is_some() && board {
+                        shift = [0.;3];
+                        bank = [0.;3];
+                    }
                     object.set_travel_pose(dust,local.hips_position[1]-camera.camera[1],
-                        [travel_shift,local.hips_position,self.flight.as_ref().map_or([0.;3],travel_camera::Flight::bank)]);
+                        [shift,local.hips_position,bank]);
                     object.set_injuries(wounds);
                     object.set_deck_break(if matches!(name.as_str(),"SkateBoard"|"SkateTruck"|"SkateWheel") {
                         retained.deck_break
@@ -1376,8 +1395,8 @@ impl LiveSkatingView {
                     let mut bounds=local.bounds;
                     let mut position=local.hips_position;
                     for i in 0..3 {
-                        position[i]+=travel_shift[i];
-                        for corner in &mut bounds {corner[i]+=travel_shift[i];}
+                        position[i]+=shift[i];
+                        for corner in &mut bounds {corner[i]+=shift[i];}
                     }
                     renderer.set_character_shadow_bounds(object, position, bounds)?;
                 }

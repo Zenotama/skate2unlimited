@@ -210,7 +210,12 @@ impl GpuRenderer {
                 });
             }
             self.validate_cpu_character_stream(geometry)?;
-            self.update_cpu_character_vertices(object, geometry, pose.source_generation)?;
+            self.update_cpu_character_vertices(
+                object,
+                geometry,
+                pose.source_generation,
+                !detached && overlay.is_some(),
+            )?;
         }
         self.update_character_object(object, &pose)
     }

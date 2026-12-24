@@ -787,27 +787,21 @@ Release SHA-256
 * Underground and Taxi are new presentation sequences under Travel
   Camera for both destination and time travel. Both wait under cover
   for the existing stream handoff. The player's rendered palette moves
-  independently of their simulation position. The tunnel and taxi use
-  depth-tested geometry in the particle pass. The door and wheels animate
-  around the passenger pickup, with a fixed camera during the drive.
-  Boarding is a staged translation and dip, without a full-body skeletal
-  clip. Neither prop changes collision. The taxi path is camera-relative
-  and does not navigate obstacles. A steep incline, wall or low ceiling
-  can obscure or intersect these effects.
+  independently of their simulation position. See the travel presentation
+  notes below for the current rendering paths and their limits.
 * SKATE2_DIAGNOSTIC_TRAVEL_SHOTS requests frames across each new
   sequence. SKATE2_DIAGNOSTIC_ATLAS logs simulation completions at
   sampled menu ticks for paused and live comparisons.
-* Taxi tests three swept bumper-height lines along each proposed lane
-  on both sides of the rider against resident terrain. Rank the near
-  passenger area above the longer exit path, then lock the view.
-  Non-transparent scene props write depth separately from smoke and dust.
 * Skater Flight uses the same native streaming gate without a screen
   cover. Its camera rotates the arm with the projection and follows the
-  hips on a world-space arc. The published bind rows for body, clothing
-  and board bank together around that point. Clouds and slipstream lines
-  continue moving while the flight waits at altitude. Use the normal
-  on-foot teleport command on arrival. The arc and lean are presentation
-  effects and do not generate an airborne trick, score or bail.
+  hips on a world-space arc. The rider leaves the deck, trucks and wheels
+  behind, then recovers into the normal on-foot teleport pose on arrival.
+  The 148-joint SkaterPresentationDB hierarchy supplies the shoulder, elbow,
+  hip and knee pivots. Render-time rotations carry their child joints, twist
+  helpers and simulated clothing with them. The limbs, body roll, clouds and
+  slipstream continue moving while the flight waits at altitude. This is
+  a procedural loose-limbed pose. It does not run a physics bail, change
+  the stored animation or score an airborne trick.
 
 * Orbit pitches up from the native view into an overhead shot, then
   renders a lit sphere behind the climb. The shared streaming barrier
@@ -852,3 +846,52 @@ respecting the device texture limit. No external texture pack is needed.
   on a 2048-square texture, without rebuilding on the repeated inputs.
   Check other body types, large sleeve seams, GIF playback, persistent
   bail stains and deck wear visually in extended play.
+
+### Taxi and Underground material pass
+
+These two effects are Unlimited additions. Neither sequence is a recovered
+retail camera. They leave the travel destination, collision, traffic census
+and player physics unchanged.
+
+* **Taxi** uses the mounted vehicle recipe for `taxi_sedan_01` at LOD 0.
+  It goes through the same material resolver, skinned palette, glass,
+  reflection, lighting and shadow passes as scene vehicles. VehicleAnimation
+  uses the original VehiclesDB pose and wheel order. A probe against the
+  retail disc with an identity root placed both axles at 0.312866 m high,
+  with wheel centres at X ±0.846 and Z +1.778 / −1.417 m. This is high
+  confidence evidence for the wheel footprint. Paint constants, route
+  scoring and passenger movement are presentation choices. The rig has
+  root, chassis and wheel bones only. Boarding still uses a translated
+  pose and a dip with a closed door. A fixed shot and local swept tests
+  choose between approach lanes. A tight spot may have no clear path,
+  and moving traffic is outside those tests. A missing recipe is logged
+  without breaking the streaming gate.
+* **Underground** uses a world-space fracture mask in the environment
+  shaders. The cut surface keeps the current material's diffuse sampling,
+  lighting and shadows. The distance along the view ray to the far edge
+  determines falloff into the shaft. Suppress pavement gloss inside the
+  opening. This is shaded relief, with the existing road depth occluding
+  the sinking body. It does not excavate the mesh. The mask is limited
+  to upward-facing or gently sloping terrain near the player and does
+  not cover independent props.
+* The global buffer places two travel vectors after the stain records and
+  before the distant lamp array. Keep LampView aligned. A zero radius
+  leaves ordinary surfaces alone. A negative value marks the soft contact
+  shadow under the chassis. A positive value is the opening radius in metres.
+
+### Travel validation on the route to The Carvatron
+
+* Start in the native city and use the Studio challenge map to select
+  The Carvatron in the University district. Run each camera separately
+  with travel frame captures and the mounted companion packs. Inspect
+  both sides of the handoff and check that the map closes and control
+  returns. The taxi run used live menus.
+* The departure cab cleared the curved wall. The tunnel opened through
+  blue concrete at departure and through the track apron on arrival.
+  The Flight captures showed the skater alone above the city, with
+  different arm and leg angles across the sky and the board in hand
+  on the ground. These checks cover one route. Narrow alleys, other
+  clothing combinations and steep takeoff spots need wider playtesting.
+* Targeted tests cover camera recovery, motion during a held stream,
+  limb lengths and unchanged board joints. The local lane and portal
+  sweep also checked 30, 60 and 144 Hz on three grades.

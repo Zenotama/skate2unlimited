@@ -940,9 +940,19 @@ mod tests;
 impl GpuRenderer {
     /// Update the already allocated selected vertex stream after native CPU
     /// skinning/cloth publication. Channel/layout ownership stays on the object.
-    pub(crate) fn update_cpu_character_vertices(&self,object:&GpuObject,geometry:&NativeMeshGeometry,generation:u64)->RenderResult<()> {
+    pub(crate) fn update_cpu_character_vertices(
+        &self,
+        object: &GpuObject,
+        geometry: &NativeMeshGeometry,
+        generation: u64,
+        animated_overlay: bool,
+    ) -> RenderResult<()> {
         let c=object.character.as_ref().ok_or(CharacterGpuError::NotCharacterObject)?;
-        if generation==c.generation{return Ok(());}
+        // A flight can hold the same simulation tick for the whole stream gate.
+        // Its posed clothing still follows the render-time joints each frame.
+        if generation == c.generation && !animated_overlay {
+            return Ok(());
+        }
         let bytes = Self::current_character_vertex_layout(object, geometry)?;
         if bytes.len() as u64!=object.mesh.vertices.size(){return Err("CPU cloth vertex update changed allocated layout/size".into());}
         self.queue.write_buffer(&object.mesh.vertices,0,&bytes);

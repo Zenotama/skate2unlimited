@@ -72,7 +72,7 @@ impl Flight {
             + 0.39 * (self.time * TAU / END).sin();
         let tilt = m[7].atan2(m[3].hypot(m[11]));
         let slope = 0.16 + 0.28 * (self.time * TAU / END + PI).sin();
-        let distance = 3.35 + 1.2 * (PI * self.time / END).sin();
+        let distance = 3.28 + 0.46 * (PI * self.time / END).sin();
         // Rotate the arm with the lens. Lerp of absolute eye positions
         // swings through the subject when the destination is behind us.
         let base_arm = plus(base.position, pivot, -1.);
@@ -113,6 +113,11 @@ impl Flight {
         pitch(v, plus(self.location(), arm, 1.), 0.)
     }
 
+    pub(in super::super) fn loose_motion(&self) -> (f32, f32, f32) {
+        let weight = smooth(self.climb() / 0.18);
+        (weight, self.air_time, self.time / END)
+    }
+
     pub(in super::super) fn bank(&self) -> Point {
         if !self.airborne() {
             return [0.; 3];
@@ -120,8 +125,9 @@ impl Flight {
         let k = smooth(self.climb() / 0.53);
         let [x, _, z] = self.bearing();
         // Rotation vector around the cross-track axis in world space.
-        let angle = k * (1.05 - 0.28 * (self.time * TAU / END).sin());
-        [z * angle, 0., -x * angle]
+        let angle = k * (1.16 - 0.48 * (self.time * TAU / END).sin());
+        let roll = k * (0.35 * (self.air_time * 2.7).sin() + 0.14 * (self.air_time * 4.4).sin());
+        [z * angle + x * roll, 0., -x * angle + z * roll]
     }
     pub(super) fn sky_props(&self) -> (Point, Vec<ParticleVertex>) {
         let center = self.location();

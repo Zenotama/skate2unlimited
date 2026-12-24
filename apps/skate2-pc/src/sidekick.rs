@@ -20,6 +20,27 @@ mod model;
 #[path = "sidekick/pose.rs"]
 mod pose;
 
+pub(super) fn loose_pose(
+    palette: &CharacterPalette,
+    motion: (f32, f32, f32),
+) -> RenderResult<Option<CharacterPalette>> {
+    if motion.0 <= 0. || palette.world_transform().is_none() {
+        return Ok(None);
+    }
+    let Some(source) = palette.skater_pose() else { return Ok(None) };
+    let Ok(mut skin) = <[pose::Matrix; pose::BONES]>::try_from(source) else {
+        return Ok(None);
+    };
+    let Ok(bind) = palette.skinning().hierarchy_inverse_bind_pose.as_ref().try_into() else {
+        return Ok(None);
+    };
+    if !pose::flight::flail(&mut skin, bind, motion) {
+        return Ok(None);
+    }
+    Ok(Some(palette.with_skater_body_pose(&skin)?))
+}
+
+
 const SWIVEL_POINT: f32 = 0.62;
 const HANDSET_ATLAS: &[u8; model::ATLAS_BYTES] = include_bytes!("sidekick/assets/handset.bgra");
 const SWIVEL_SAMPLES: [&[u8]; 2] = [

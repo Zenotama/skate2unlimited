@@ -413,8 +413,20 @@ fn launch_tracks_subject_across_world_swap_without_cover() {
         );
         assert!(!flight.concealed());
         assert_eq!(flight.effect()[0], 9.);
+        if n == 0 || n == 64 {
+            assert_eq!(flight.loose_motion().0, 0.);
+            assert_eq!(flight.bank(), [0.; 3]);
+        }
         if n == 32 {
             assert!(pt[1] > 120. && flight.bank()[0].abs() > 0.5);
+            let bank = flight.bank();
+            for _ in 0..60 {
+                assert!(flight.advance(1. / 60., Some(goal)));
+            }
+            let (weight, seconds, phase) = flight.loose_motion();
+            assert_eq!((weight, phase), (1., 0.5));
+            assert!((seconds - 1.).abs() < 0.001);
+            assert_ne!(bank, flight.bank());
         }
         if n == 64 {
             assert_eq!(shift, [0.; 3]);
