@@ -1151,7 +1151,7 @@ fn diagnostic_grip_tint() -> Option<[f32; 3]> {
     })
 }
 
-fn diffuse_guid(
+pub(crate) fn diffuse_guid(
     material: &crate::presentation::PresentationMaterial,
 ) -> Result<u64, CharacterMaterialError> {
     raster_guid(

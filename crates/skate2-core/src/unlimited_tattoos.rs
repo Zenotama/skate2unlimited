@@ -2,11 +2,10 @@
 use crate::{
     character::CharacterScene,
     custom_graphics::{self, Image, artwork::{self, read_logo, read_logo_path}},
-    texture::NativeTexture,
 };
 use skate2_formats::{
     big::djb2, cac_parts::CacPartDb, mount::{MountSet, MountedBig},
-    recipe::{CharacterRecipe, customizations::{CharacterCustomizations, Colour, TextureStamp}},
+    recipe::customizations::{CharacterCustomizations, Colour, TextureStamp},
     skater_profile::CacPartId,
 };
 use std::{path::Path, sync::{Arc, OnceLock}};
@@ -181,7 +180,6 @@ pub(crate) fn is_placement_stamp(stamp: &TextureStamp) -> bool {
 
 pub(crate) fn apply(
     mounts: &MountSet,
-    recipe: &CharacterRecipe,
     scene: &mut CharacterScene,
     active: Option<u8>,
     patches: &mut Vec<LivePatch>,
@@ -220,10 +218,10 @@ pub(crate) fn apply(
         Some(Arc::new(ink))
     });
     if let Some((slot, atlas)) = slot.zip(stock) {
-        apply_atlas(atlas, custom, &mut scene.textures[slot].texture, &choices, &inks, active, patches);
+        apply_atlas(atlas, custom, &mut scene.textures[slot], &choices, &inks, active, patches);
     }
     if choices[FRONT_TORSO].is_some() || choices[NATIVE_ZONES..].iter().any(Option::is_some) {
-        surface::apply(mounts, recipe, scene, &choices, &inks, active, patches);
+        surface::apply(scene, &choices, &inks, active, patches);
     }
 }
 
@@ -239,8 +237,7 @@ fn read_artwork(mounts: &MountSet, stock: Option<&Image>, custom: &CharacterCust
         return Ok(image);
     }
     if let Some(index) = id.checked_sub(LOCAL_BASE).filter(|index| *index < custom_graphics::COUNT as u64) {
-        return custom_graphics::shared_artwork(custom, index as usize)
-            .or_else(|| custom_graphics::loaded_slots()[index as usize].as_deref().cloned())
+        return custom_graphics::tattoo_artwork(custom, index as usize)
             .ok_or_else(|| "custom slot empty".into());
     }
     if let Some(design) = IMPORTED.get().and_then(|all| all.iter().find(|design| design.id == id)) {
@@ -328,7 +325,7 @@ fn cell_bounds(atlas: &Image, cell: u8) -> ([usize; 2], [usize; 2]) {
 fn apply_atlas(
     mut atlas: Image,
     custom: &mut CharacterCustomizations,
-    texture: &mut NativeTexture,
+    target: &mut crate::character::CharacterTextureAsset,
     choices: &[Option<Design>; ZONES],
     artwork: &[Option<Arc<Ink>>; ZONES],
     active: Option<u8>,
@@ -341,9 +338,10 @@ fn apply_atlas(
         let index = usize::from(zone);
         index != FRONT_TORSO && artwork.get(index).is_some_and(Option::is_some)
     }) {
-        let dims = [atlas.width, atlas.height].map(|side| side.max(1024));
+        let dims = [atlas.width, atlas.height].map(|side| side.max(2048));
         atlas = surface::upscale(atlas, dims);
     }
+    let mut motion = surface::Motion::default();
     let mut occupied = [false; 8];
     for &[zone, cell] in &custom.embedded {
         if choices.get(usize::from(zone)).is_none_or(Option::is_none) && cell < 8 {
@@ -374,12 +372,15 @@ fn apply_atlas(
         surface::paste(&mut atlas, origin, &painted_cell);
         if active == Some(*zone) {
             patches.push(patch);
+        } else if active.is_none() {
+            motion.add(patch, design.placement);
         }
         occupied[cell] = true;
         *current = cell as u8;
         painted = true;
     }
     if painted {
-        custom_graphics::replace_texture(texture, atlas);
+        target.animation = motion.plan(&atlas, target.texture.guid);
+        custom_graphics::replace_texture(&mut target.texture, atlas);
     }
 }

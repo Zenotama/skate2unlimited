@@ -69,7 +69,7 @@ impl Drag {
         }
     }
 
-    pub fn step(&mut self, axes: [f32; 3], rotate: i32, aspect: f32, steps: f32) -> Placement {
+    pub fn step(&mut self, axes: [f32; 3], rotate: i32, _aspect: f32, steps: f32) -> Placement {
         let [du, dv, ds] = axes.map(|v| {
             if v.is_finite() && v.abs() > 0.01 {
                 v.clamp(-1., 1.)
@@ -82,29 +82,14 @@ impl Drag {
         *y = (*y + dv * 5. * steps).clamp(-500., 500.);
         *inverse = (*inverse - ds * 0.1 * steps).clamp(1., 15.);
         *angle = (*angle + rotate as f32 * 0.01_f32.to_degrees() * steps).rem_euclid(360.);
-        let mut p = Placement {
+        let p = Placement {
             x: x.round() as i16,
             y: y.round() as i16,
             scale: (500. / *inverse).round() as i16,
             angle: (angle.round() as i16).rem_euclid(360),..Default::default()
         };
-        let [w, h] = half_size(p, aspect);
-        let (sin, cos) = p.rotation();
-        let extents = [cos.abs() * w + sin.abs() * h, sin.abs() * w + cos.abs() * h];
-        let fit = (0.5 / extents[0].max(extents[1])).min(1.);
-        if fit < 1. {
-            p.scale = (f32::from(p.scale) * fit).floor().max(33.) as i16;
-            *inverse = 500. / f32::from(p.scale);
-        }
-        let [max_x, max_y] = extents.map(|size| ((0.5 - size * fit).max(0.) * 1000.) as i16);
-        if p.x.abs() > max_x {
-            p.x = p.x.clamp(-max_x, max_x);
-            *x = p.x.into();
-        }
-        if p.y.abs() > max_y {
-            p.y = p.y.clamp(-max_y, max_y);
-            *y = p.y.into();
-        }
+        // The skin charts clip at the region boundary. Overscan lets a design
+        // reach a UV seam and keeps translation available at large scales.
         p
     }
 }
@@ -123,7 +108,12 @@ pub(super) struct Ink {
 
 impl Ink {
     pub fn new(image: Image) -> Option<Self> {
-        let (origin, end) = ink_bounds(&image)?;
+        // Animated frames can move outside the poster's opaque bounds.
+        let (origin, end) = if image.gif.is_some() && image.width > 0 && image.height > 0 {
+            ([0, 0], [image.width - 1, image.height - 1])
+        } else {
+            ink_bounds(&image)?
+        };
         let size = std::array::from_fn(|i| end[i] - origin[i] + 1);
         Some(Self {
             other:None, image,
@@ -136,9 +126,10 @@ impl Ink {
         self.size[0] as f32 / self.size[1] as f32
     }
 
-    pub fn brush(&self, p: Placement) -> impl Fn([f32; 2]) -> [u8; 4] + '_ {
-        let base=self.single(p);
-        let other=self.other.as_ref().map(|(ink,place,over)|(ink.single(*place),*over));
+    pub fn brush<'a>(&'a self, p: Placement, frames: [Option<&'a Image>; 2])
+        -> impl Fn([f32; 2]) -> [u8; 4] + 'a {
+        let base=self.single(p, frames[0]);
+        let other=self.other.as_ref().map(|(ink,place,over)|(ink.single(*place,frames[1]),*over));
         move |xy|{
             let pixel=base(xy);
             let Some((brush,over))=&other else{return pixel};
@@ -151,7 +142,9 @@ impl Ink {
         }
     }
 
-    fn single(&self,p:Placement)->impl Fn([f32;2])->[u8;4]+'_ {
+    fn single<'a>(&'a self, p: Placement, frame: Option<&'a Image>) -> impl Fn([f32;2])->[u8;4]+'a {
+        let image = frame.filter(|f| f.width == self.image.width && f.height == self.image.height)
+            .unwrap_or(&self.image);
         let [w, h] = half_size(p, self.aspect());
         let (sin, cos) = p.rotation();
         let dx = f32::from(p.x) / 1000.;
@@ -170,10 +163,10 @@ impl Ink {
             });
             let (left, top) = (x as usize, y as usize);
             let (right, bottom) = (
-                (left + 1).min(self.image.width - 1),
-                (top + 1).min(self.image.height - 1),
+                (left + 1).min(image.width - 1),
+                (top + 1).min(image.height - 1),
             );
-            let get = |x, y| self.image.pixels[y * self.image.width + x];
+            let get = |x, y| image.pixels[y * image.width + x];
             let [a, b, c, d] = [
                 get(left, top),
                 get(right, top),

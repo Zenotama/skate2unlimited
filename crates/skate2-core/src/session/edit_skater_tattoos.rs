@@ -196,9 +196,9 @@ impl EditSkaterFrontend {
             let mut custom = CharacterCustomizations::parse_prefix(self.record.customizations_bytes()?)?.0;
             tattoos::set_design(&mut custom, self.tattoos.zone, Some(adjust.worn));
             self.record.replace_customizations(&custom.encode()?)?;
-            if adjust.patches.is_empty() {
-                effects.recipe_changed = true;
-            } else if !finish && !input.back {
+            // No drawable surface (e.g. hidden by a custom head) cannot be
+            // repaired by rebuilding the same recipe on every stick tick.
+            if !finish && !input.back && !adjust.patches.is_empty() {
                 effects.decal_updates = adjust.patches.iter().map(|patch| patch.update(placement)).collect();
             }
         }

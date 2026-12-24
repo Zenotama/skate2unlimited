@@ -1,15 +1,7 @@
 //! Paint tattoo artwork into the skater's own skin texture using its mesh UVs.
 use super::{Design, FRONT_TORSO, Ink, NATIVE_ZONES, Placement, ZONES};
 use crate::{character::CharacterScene as Scene, custom_graphics::{self, DecalUpdate, Image, artwork}};
-use skate2_formats::{
-    mount::MountSet,
-    recipe::CharacterRecipe,
-    render::{
-        NativeMeshGeometry, NativeVertexAttributeValues, OptimizedRenderMeshData,
-        R_OPTI_MESH_DATA_TYPE_ID, VertexSemantic,
-    },
-    rw4::Arena,
-};
+use skate2_formats::render::{NativeMeshGeometry, NativeVertexAttributeValues, VertexSemantic};
 use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Clone, Copy)]
@@ -72,8 +64,12 @@ impl Patch {
     }
 
     pub fn render(&self, placement: Placement) -> Image {
+        self.render_frame(placement, [None; 2])
+    }
+
+    fn render_frame(&self, placement: Placement, frames: [Option<&Image>; 2]) -> Image {
         let mut image = self.base.clone();
-        let brush = self.ink.brush(placement);
+        let brush = self.ink.brush(placement, frames);
         let [width, height] = [image.width, image.height];
         let mut write = |index: usize, point| {
             let ink = brush(point);
@@ -120,6 +116,63 @@ impl Patch {
             origin: self.origin.map(|offset| offset as u32),
             levels: custom_graphics::mip_levels(self.render(placement), self.minimum),
         }
+    }
+}
+
+// One worker per texture. Combine independently timed zones and both
+// layers into one aligned subresource write, preserving static neighbours.
+#[derive(Default)]
+pub(super) struct Motion {
+    sources: Vec<Arc<[u8]>>,
+    patches: Vec<(Patch, Placement, [Option<usize>; 2])>,
+}
+
+impl Motion {
+    pub fn add(&mut self, patch: Patch, placement: Placement) {
+        let streams = [Some(patch.ink.as_ref()), patch.ink.other.as_ref().map(|o| o.0.as_ref())]
+            .map(|ink| {
+                let bytes = ink?.image.gif.as_ref()?;
+                Some(self.sources.iter().position(|held| held == bytes).unwrap_or_else(|| {
+                    self.sources.push(bytes.clone());
+                    self.sources.len() - 1
+                }))
+            });
+        if streams.iter().any(Option::is_some) {
+            self.patches.push((patch, placement, streams));
+        }
+    }
+
+    pub fn plan(self, image: &Image, asset: u64) -> Option<custom_graphics::Animation> {
+        if self.patches.is_empty() { return None; }
+        let mut origin = [image.width, image.height];
+        let mut end = [0; 2];
+        for (patch, _, _) in &self.patches {
+            for (i, extent) in [patch.base.width, patch.base.height].into_iter().enumerate() {
+                origin[i] = origin[i].min(patch.origin[i]);
+                end[i] = end[i].max(patch.origin[i] + extent);
+            }
+        }
+        let size = std::array::from_fn(|i| end[i] - origin[i]);
+        let base = crop(image, origin, size);
+        Some(custom_graphics::Animation::new(self.sources, move |frames| {
+            let mut out = base.clone();
+            for (patch, placement, streams) in &self.patches {
+                let tile = patch.render_frame(*placement, streams.map(|i| i.map(|n| frames[n].as_ref())));
+                let [x,y] = std::array::from_fn(|i| patch.origin[i] - origin[i]);
+                if let Some(samples) = &patch.samples {
+                    for &Sample { texel: [u,v], .. } in samples {
+                        out.pixels[(v+y)*out.width+u+x] = tile.pixels[v*tile.width+u];
+                    }
+                } else {
+                    paste(&mut out, [x,y], &tile);
+                }
+            }
+            DecalUpdate {
+                asset,
+                origin: origin.map(|n| n as u32),
+                levels: custom_graphics::mip_levels(out, size.map(|n| (n/16).max(1))),
+            }
+        }))
     }
 }
 
@@ -181,16 +234,16 @@ pub(super) fn upscale(source: Image, [width, height]: [usize; 2]) -> Image {
 }
 
 pub(super) fn apply(
-    mounts: &MountSet,
-    recipe: &CharacterRecipe,
     scene: &mut Scene,
     designs: &[Option<Design>; ZONES],
     artwork: &[Option<Arc<Ink>>; ZONES],
     active: Option<u8>,
     patches: &mut Vec<Patch>,
 ) {
-    for (index, (dims, mut maps)) in skin_maps(mounts, recipe, scene, designs) {
-        let texture = &mut scene.textures[index].texture;
+    for (index, (dims, mut maps)) in skin_maps(scene, designs) {
+        let target = &mut scene.textures[index];
+        let texture = &mut target.texture;
+        let mut motion = Motion::default();
         let Some(level) = texture.linear_levels.first() else { continue };
         let Ok(base) = artwork::decode(texture.pixel_format, level) else {
             continue;
@@ -218,10 +271,13 @@ pub(super) fn apply(
             paste(&mut base, patch.origin, &patch.render(design.placement));
             if Some(zone) == active {
                 patches.push(patch);
+            } else if active.is_none() {
+                motion.add(patch, design.placement);
             }
             painted = true;
         }
         if painted {
+            target.animation = motion.plan(&base, texture.guid);
             custom_graphics::replace_texture(texture, base);
         }
     }
@@ -230,130 +286,57 @@ pub(super) fn apply(
 type ZoneMaps = BTreeMap<usize, BTreeMap<[usize; 2], Sample>>;
 type TextureMaps = BTreeMap<usize, ([usize; 2], ZoneMaps)>;
 
-fn skin_maps(
-    mounts: &MountSet,
-    recipe: &CharacterRecipe,
-    scene: &Scene,
-    designs: &[Option<Design>; ZONES],
-) -> TextureMaps {
-    let Some(custom) = &scene.customizations else {
-        return BTreeMap::new();
-    };
+fn skin_maps(scene: &Scene, designs: &[Option<Design>; ZONES]) -> TextureMaps {
+    let Some(custom) = &scene.customizations else { return BTreeMap::new() };
     let mut mapped = BTreeMap::new();
-    for component in &recipe.components {
-        let (colour_key, zones): (_, &[usize]) = match component.name.as_str() {
-            "Rostral" => (2, &[6, 7]),
-            "Arm" => (3, &[8, 9, 10, 11]),
-            "OuterTorso" => (5, &[FRONT_TORSO, 8, 9, 10, 11]),
+    for component in &scene.components {
+        let zones: &[usize] = match component.name.as_str() {
+            "Rostral" => &[FRONT_TORSO, 6, 7],
+            "Arm" => &[8, 9, 10, 11],
+            "OuterTorso" | "InnerTorso" => &[FRONT_TORSO, 8, 9, 10, 11],
             _ => continue,
         };
-        if zones.iter().all(|&zone| designs[zone].is_none()) {
-            continue;
-        }
+        if zones.iter().all(|&zone| designs[zone].is_none()) { continue; }
         for model in &component.models {
-            let Some(lod) = model.lods.iter().min_by_key(|l| l.level) else {
-                continue;
-            };
-            let surfaces: Vec<_> = lod
-                .material_instances
-                .iter()
-                .map(|instance| {
-                    let material = instance.materials.first()?;
-                    if colour_key != 3
-                        && !custom.colours.iter().any(|c| {
-                            c.key == colour_key
-                                && c.model_id == model.asset_id
-                                && c.material_id == material.asset_id
-                        })
-                    {
-                        return None;
-                    }
-                    let diffuse = material
-                        .shader_parameters
-                        .iter()
-                        .find(|p| p.channel_name == "diffuse")?
-                        .asset_id;
-                    scene
-                        .textures
-                        .iter()
-                        .position(|t| t.source_asset_id == diffuse)
-                })
-                .collect();
-            if surfaces.iter().all(Option::is_none) {
-                continue;
-            }
-            let path = format!(
-                "data\\content\\createacharacter\\model\\{}\\{}\\0x{:016x}.rx2",
-                recipe.schema_name, component.name, lod.arena_asset_id
-            );
-            let Ok(bytes) = mounts.read_path(&path) else {
-                continue;
-            };
-            let Ok(resources) = Arena::split_file_resources(&bytes) else {
-                continue;
-            };
-            let Ok(arena) = Arena::parse(&resources) else {
-                continue;
-            };
-            if std::env::var_os("SKATE2_TRACE_TATTOOS").is_some() {
-                eprintln!(
-                    "Tattoo mesh {}: {:?}; optimized meshes {}",
-                    component.name,
-                    surfaces,
-                    arena
-                        .dictionary
-                        .iter()
-                        .filter(|e| e.type_id == R_OPTI_MESH_DATA_TYPE_ID)
-                        .count()
-                );
-            }
-            for (entry, index) in arena
-                .dictionary
-                .iter()
-                .filter(|e| e.type_id == R_OPTI_MESH_DATA_TYPE_ID)
-                .zip(surfaces)
-            {
-                let (Some(index), Some(bytes)) = (index, arena.object_bytes(&resources, entry))
-                else {
+            let Some(lod) = model.lods.iter().min_by_key(|l| l.level) else { continue };
+            // Use the renderer's actual mesh/material association after CAS rebind,
+            // including morphed heads. Dictionary order does not identify a face.
+            for mesh in &lod.arena.meshes {
+                let Some(material) = mesh.material.and_then(|id| lod.arena.materials.get(id)) else { continue };
+                let Ok(guid) = crate::character::material_admission::diffuse_guid(material) else { continue };
+                let Some(index) = scene.bound_texture_index(guid) else { continue };
+                if !zones.contains(&6) && zones.contains(&FRONT_TORSO)
+                    && !material.channels.iter().any(|ch| ch.shader_input == "decal")
+                    && !lod.material_instances.iter().flat_map(|i| &i.materials).any(|mat|
+                        mat.shader_parameters.iter().any(|p| p.channel_name == "diffuse" && p.asset_id == guid)
+                        && custom.colours.iter().any(|c| c.key == 5 && c.model_id == model.asset_id
+                            && c.material_id == mat.asset_id))
+                {
                     continue;
-                };
-                let Ok(mesh) = OptimizedRenderMeshData::parse(bytes) else {
-                    continue;
-                };
-                let Ok(geometry) = mesh.decode_geometry(&arena, &resources) else {
-                    continue;
-                };
+                }
                 let texture = &scene.textures[index].texture;
-                let high_detail = colour_key != 2 && designs[8..].iter().any(Option::is_some);
-                // Increase diffuse resolution only for decorated surfaces. Keep
-                // the higher frequency of new ink without resampling the base twice.
-                let scale = if high_detail { 6 } else { 4 };
                 let proposed = [texture.width, texture.height]
-                    .map(|v| v.saturating_mul(scale).min(v.max(2048)) as usize);
-                let (dims, maps) = mapped
-                    .entry(index)
-                    .or_insert_with(|| (proposed, BTreeMap::new()));
-                project(&geometry, *dims, zones, designs, !custom.is_male, maps);
+                    .map(|v| v.saturating_mul(8).min(v.max(2048)) as usize);
+                let (dims, maps) = mapped.entry(index).or_insert_with(|| (proposed, BTreeMap::new()));
+                project(&mesh.geometry, *dims, zones, designs, !custom.is_male, maps);
                 if std::env::var_os("SKATE2_TRACE_TATTOOS").is_some() {
-                    let hand_overlap = maps.get(&8).zip(maps.get(&9)).map(|(left, right)| {
-                        left.keys()
-                            .filter(|pixel| right.contains_key(*pixel))
-                            .count()
-                    });
-                    eprintln!(
-                        "Tattoo surface {} {:016x} {:?}: {:?}, hand overlap {hand_overlap:?}",
-                        component.name,
-                        model.asset_id,
-                        dims,
-                        maps.iter()
-                            .map(|(zone, entries)| (*zone, entries.len()))
-                            .collect::<Vec<_>>()
-                    );
+                    eprintln!("Tattoo surface {} {guid:016x} {dims:?}: {:?}", component.name,
+                        maps.iter().map(|(zone, entries)| (*zone, entries.len())).collect::<Vec<_>>());
                 }
             }
         }
     }
     mapped
+}
+
+// The bottom of Rostral includes the upper sternum. Use one chart in bind
+// space for both sides of that mesh seam, independent of each material's UVs.
+fn upper_body([x, y, z]: [f32; 3]) -> Option<(usize, [f32; 2])> {
+    if z < 0.005 || y < 1.065 { return None; }
+    if y >= 1.485 && x.abs() <= 0.09 {
+        return Some((7, [0.5 + x / 0.18, (1.575 - y) / 0.09]));
+    }
+    (x.abs() <= 0.215 && y <= 1.51).then_some((FRONT_TORSO, [0.5 + x / 0.43, (1.51 - y) / 0.445]))
 }
 
 fn project(
@@ -410,18 +393,15 @@ fn project(
         }
     }
     let chart = |p: [f32; 3]| {
-        let [u, v, front] = [fraction(p[0], x), fraction(p[1], y), fraction(p[2], z)];
+        let [u, front] = [fraction(p[0], x), fraction(p[2], z)];
+        // Same normalized stream conversion as surface_vertex and sample_upper_body.
+        let bind = [p[0] * 2., p[1] * 2. + 0.8, p[2] * 2.];
         if zones.contains(&6) {
-            if front < 0.50 {
-                return None;
-            }
-            if v >= 0.34 {
-                Some((6, [(u - 0.08) / 0.84, (0.96 - v) / 0.62]))
-            } else {
-                Some((7, [(u - 0.22) / 0.56, (0.33 - v) / 0.30]))
-            }
-        } else if zones.contains(&FRONT_TORSO) && (0.275..=0.725).contains(&u) {
-            (front > 0.42).then_some((FRONT_TORSO, [(u - 0.275) / 0.45, (0.975 - v) / 0.975]))
+            if bind[1] < 1.575 { return upper_body(bind); }
+            if front < 0.50 || x[1]-x[0] < 0.05 { return None; }
+            Some((6, [(u - 0.08) / 0.84, (y[1] - p[1]) / (y[1] - 0.3875).max(1e-5)]))
+        } else if zones.contains(&FRONT_TORSO) && bind[0].abs() <= 0.215 {
+            upper_body(bind)
         } else {
             let side = usize::from(u < 0.50);
             let reach = (u - 0.5).abs() * 2.;
@@ -459,7 +439,7 @@ fn project(
                 };
                 // The female torso atlas stores the sports bra in a separate
                 // island below the chest skin, even on the same material.
-                if female
+                if female && !zones.contains(&6)
                     && zone == FRONT_TORSO
                     && (texel[0] >= dims[0] / 2 || texel[1] >= dims[1] / 2)
                 {
@@ -499,5 +479,39 @@ fn raster([a, b, c]: [[f32; 2]; 3], dims: [usize; 2], mut pixel: impl FnMut([usi
                 pixel([x, y], [1. - b - c, b, c]);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn neck_stops_at_collar_and_chest_has_a_shared_chart() {
+        for point in [[0.,1.48,0.09], [-0.16,1.43,0.07], [0.16,1.43,0.07]] {
+            assert_eq!(upper_body(point).unwrap().0, FRONT_TORSO);
+        }
+        assert_eq!(upper_body([0.,1.54,0.07]).unwrap().0, 7);
+        assert_eq!(upper_body([0.32,1.37,0.05]), None);
+        assert_eq!(upper_body([0.,1.39,-0.10]), None);
+    }
+
+    #[test]
+    fn moving_ink_clears_the_previous_frame_and_can_overscan() {
+        let still = Image { gif: None, width: 16, height: 16, pixels: vec![[255;4]; 256] };
+        let mut source = still.clone();
+        source.gif = Some(Arc::from([0u8; 2]));
+        let patch = Patch::cell([16,0],[16,16],Arc::new(Ink::new(source).unwrap()));
+        let mut drag = super::super::placement::Drag::new(Placement::default());
+        let oversized = drag.step([0.,0.,1.],0,1.,50.);
+        assert!(oversized.scale > 200);
+        let mut motion = Motion::default();
+        motion.add(patch, oversized);
+        let plan = motion.plan(&Image { gif: None, width: 32, height: 16, pixels: vec![[255;4];512] }, 5).unwrap();
+        let frame = |rgba| plan.paint(&[Arc::new(Image { pixels: vec![rgba; 256], ..still.clone() })]);
+        let dark = frame([0,0,0,255]);
+        assert_eq!(dark.origin, [16,0]);
+        assert_ne!(dark.levels, frame([0,0,0,0]).levels);
+        assert_eq!(frame([255;4]).levels, frame([0;4]).levels);
     }
 }

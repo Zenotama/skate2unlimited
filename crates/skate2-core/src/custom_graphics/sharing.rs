@@ -50,6 +50,14 @@ pub fn put(custom: &mut CharacterCustomizations, index: usize, image: &Image) {
     custom.stamp_capacity = custom.stamp_capacity.max(custom.stamps.len() as u32);
 }
 
+// Never substitute an unrelated local slot for another skater's shared logo.
+pub(super) fn matches_local(custom: &CharacterCustomizations, index: usize, image: &Image) -> bool {
+    let Some(header) = custom.stamps.iter().find(|s| s.key == FIRST_KEY + index as u8)
+        else { return true };
+    let thumbnail = canvas::rectangular(image).then(|| canvas::square_thumbnail(image));
+    header.model_id == TAG && header.stamp_material_id == hash(&blocks(thumbnail.as_ref().unwrap_or(image)))
+}
+
 pub fn get(custom: &CharacterCustomizations, index: usize) -> Option<Image> {
     if index >= COUNT {
         return None;

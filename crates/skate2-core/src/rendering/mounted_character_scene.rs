@@ -391,7 +391,7 @@ fn decode_character_scene(
     crate::skate3::tattoos::fit_limbs(mounts, category, &mut scene);
     crate::custom_graphics::apply_to_scene(&mut scene);
     if category == "createacharacter" {
-        crate::unlimited_tattoos::apply(mounts, recipe, &mut scene, active_tattoo, tattoo_patches);
+        crate::unlimited_tattoos::apply(mounts, &mut scene, active_tattoo, tattoo_patches);
     }
     if category == "createacharacter" {
         crate::pants_cuffs::apply(&mut scene);

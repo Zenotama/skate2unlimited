@@ -280,6 +280,16 @@ pub(crate) fn shared_artwork(custom: &CharacterCustomizations, index: usize) -> 
     sharing::get(custom, index)
 }
 
+pub(crate) fn tattoo_artwork(custom: &CharacterCustomizations, index: usize) -> Option<Image> {
+    let slots = loaded_slots();
+    if let Some(image) = slots.get(index)?.as_deref()
+        && sharing::matches_local(custom, index, image)
+    {
+        return Some(image.clone());
+    }
+    shared_artwork(custom, index)
+}
+
 pub(crate) fn pack_artwork(custom: &mut CharacterCustomizations, index: usize, image: &Image) {
     sharing::put(custom, index, image);
 }
