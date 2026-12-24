@@ -131,11 +131,28 @@ impl PoseLayer {
     }
 }
 
+// Skate 1 pedestrian clips contain joint-local offsets from the rig.
+// Keep both halves of the skinning transform, computed once per model.
+struct Rig {
+    rest: Vec<Matrix>,
+    inverse: Vec<Matrix>,
+}
+
+impl Rig {
+    fn new(inverse: Vec<Matrix>, order: &[(usize, usize)]) -> Result<Self> {
+        let mut rest = vec![IDENTITY; inverse.len()];
+        for &(bone, parent) in order {
+            let bind = invert_affine(&inverse[bone])?;
+            rest[bone] = if parent == LIMIT { bind } else { multiply(&inverse[parent], &bind) };
+        }
+        Ok(Self { rest, inverse })
+    }
+}
+
 struct Playback {
     clips: BTreeMap<String, Clip>,
     parent_order: Vec<(usize, usize)>,
-    inverse_bind: Vec<Matrix>,
-    model_binds: BTreeMap<String, Vec<Matrix>>,
+    model_binds: BTreeMap<String, Rig>,
     host_bones: Vec<Option<usize>>,
     layers: Vec<PoseLayer>,
     mouth: Clip,
@@ -185,12 +202,6 @@ fn load(archive: &skate2_formats::mount::MountedBig) -> Result<Playback> {
         .ok_or("Skate 1 pedestrian bind pose absent")?;
     let mut local = vec![packed::IDENTITY; bones];
     bind.sample(0, &mut local)?;
-    let mut global = [IDENTITY; LIMIT];
-    world_pose(&local, &parent_order, &mut global);
-    let inverse_bind = global[..bones]
-        .iter()
-        .map(invert_affine)
-        .collect::<Result<Vec<_>>>()?;
     let mut layers = Vec::new();
     let mut mouth = None;
     for (name, parts) in [
@@ -285,35 +296,32 @@ fn load(archive: &skate2_formats::mount::MountedBig) -> Result<Playback> {
         })
         .collect::<Result<_>>()?;
     let bind_file = r"data\skate1\animation\pedestrian_binds.json";
-    let model_binds = if archive.archive().find_name(bind_file).is_some() {
-        let models: BTreeMap<String, BTreeMap<String, Matrix>> =
-            serde_json::from_slice(&archive.read_path(bind_file)?)?;
-        models
-            .into_iter()
-            .map(|(name, bind)| {
-                let rows = native
-                    .hierarchy
-                    .bone_names
-                    .iter()
-                    .enumerate()
-                    .map(|(i, bone)| {
-                        bind.get(bone)
-                            .copied()
-                            .filter(|matrix| matrix.iter().all(|x| x.is_finite()))
-                            .unwrap_or(inverse_bind[i])
-                    })
-                    .collect();
-                (name, rows)
-            })
-            .collect()
-    } else {
-        BTreeMap::new()
-    };
+    let models: BTreeMap<String, BTreeMap<String, Matrix>> =
+        serde_json::from_slice(&archive.read_path(bind_file)?)?;
+    // Some recipes only include upper-body matrices in their first mesh.
+    // Other recipes on this same skeleton supply the missing lower limbs.
+    let mut shared = BTreeMap::new();
+    for model in models.values() {
+        for (name, &matrix) in model {
+            if matrix != IDENTITY && matrix.iter().all(|v| v.is_finite()) {
+                shared.entry(name).or_insert(matrix);
+            }
+        }
+    }
+    let mut model_binds = BTreeMap::new();
+    for (name, model) in &models {
+        let inverse = native.hierarchy.bone_names.iter().map(|bone| {
+            model.get(bone).filter(|m| **m != IDENTITY && m.iter().all(|v| v.is_finite()))
+                .or_else(|| shared.get(bone)).copied()
+                .or_else(|| matches!(bone.as_str(), "trajectory" | "prop_root").then_some(IDENTITY))
+                .ok_or_else(|| format!("Missing pedestrian joint {bone} in {name}"))
+        }).collect::<std::result::Result<Vec<_>, _>>()?;
+        model_binds.insert(name.to_lowercase(), Rig::new(inverse, &parent_order)?);
+    }
     let (mouth, mouth_slots) = mouth.ok_or("Skate 1 speaking clip unavailable")?;
     Ok(Playback {
         clips,
         parent_order,
-        inverse_bind,
         model_binds,
         host_bones,
         layers,
@@ -451,14 +459,14 @@ fn invert_affine(matrix: &Matrix) -> Result<Matrix> {
     Ok(inverse)
 }
 
-fn world_pose(local: &[AndaleSqt], order: &[(usize, usize)], global: &mut [Matrix; LIMIT]) {
+fn world_pose(rig: &Rig, local: &[AndaleSqt], order: &[(usize, usize)], global: &mut [Matrix; LIMIT]) {
     for &(bone, parent) in order {
         // The stock living-world transform carries this actor's actual path
         // displacement and yaw. The authored trajectory bone is excluded.
         global[bone] = if bone == 0 {
             IDENTITY
         } else {
-            let pose = local_matrix(local[bone]);
+            let pose = multiply(&rig.rest[bone], &local_matrix(local[bone]));
             if parent == LIMIT {
                 pose
             } else {
@@ -561,7 +569,8 @@ pub(crate) fn pose(actor: &mut Option<Actor>, schema: &str, world: &Matrix, id: 
         state.walk,
         ((state.speed - 0.12) / 0.8).clamp(0.0, 1.0),
     );
-    let bones = playback.inverse_bind.len();
+    let rig = playback.model_binds.get(&name)?;
+    let bones = rig.rest.len();
     let mut local = [packed::IDENTITY; LIMIT];
     let mut moving = [packed::IDENTITY; LIMIT];
     let idle = &playback.clips[idle_choices[state.idle_variant]];
@@ -599,12 +608,53 @@ pub(crate) fn pose(actor: &mut Option<Actor>, schema: &str, world: &Matrix, id: 
         });
     }
     let mut global = [IDENTITY; LIMIT];
-    world_pose(&local[..bones], &playback.parent_order, &mut global);
-    let inverse_bind = playback
-        .model_binds
-        .get(&name)
-        .unwrap_or(&playback.inverse_bind);
+    world_pose(rig, &local[..bones], &playback.parent_order, &mut global);
     Some(playback.host_bones.iter().map(|bone| {
-        bone.map_or(IDENTITY, |index| multiply(&global[index], &inverse_bind[index]))
+        bone.map_or(IDENTITY, |index| multiply(&global[index], &rig.inverse[index]))
     }).collect())
+}
+
+#[cfg(test)]
+mod rig_tests {
+    use super::*;
+
+    #[test]
+    fn rest_offsets_cancel_and_children_follow_parent_pivots() {
+        let mut hip = IDENTITY;
+        hip[13] = -1.;
+        let mut head = hip;
+        head[13] = -1.6;
+        let order = order_parents(&[-1, 0, 1]).unwrap();
+        let rig = Rig::new(vec![IDENTITY, hip, head], &order).unwrap();
+        let mut global = [IDENTITY; LIMIT];
+        let mut local = [packed::IDENTITY; 3];
+        world_pose(&rig, &local, &order, &mut global);
+        assert_eq!(multiply(&global[2], &head), IDENTITY);
+        local[1].rotation = [0., 0., 1., 0.];
+        world_pose(&rig, &local, &order, &mut global);
+        assert!((global[2][13] - 0.4).abs() < 1e-5);
+    }
+
+    #[test]
+    #[ignore = "requires SKATE1_CITY_PACK"]
+    fn linked_pedestrian_clips_retain_skeleton_height() -> Result<()> {
+        let path = std::env::var("SKATE1_CITY_PACK")?;
+        let archive = skate2_formats::mount::MountedBig::open(std::path::Path::new(&path), false)?;
+        let bank = load(&archive)?;
+        assert!(!bank.model_binds.is_empty());
+        for (model, rig) in &bank.model_binds {
+            for (clip, motion) in &bank.clips {
+                for frame in &motion.frames {
+                    let mut global = [IDENTITY; LIMIT];
+                    world_pose(rig, frame, &bank.parent_order, &mut global);
+                    // Skate 1 head and both ankles, including split-mesh recipes.
+                    assert!((1.2..1.95).contains(&global[8][13]), "{model} {clip}");
+                    for ankle in [19, 23] {
+                        assert!((-0.1..0.6).contains(&global[ankle][13]), "{model} {clip}");
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
 }
