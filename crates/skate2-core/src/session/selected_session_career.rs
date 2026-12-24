@@ -3132,8 +3132,10 @@ impl<T, C> SelectedLiveSession<T, C> {
         system.world_mut().tick = self.inner.selected_tick.as_ref().map_or(0, |tick| tick.presentation_tick());
         system.world_mut().random = random;
         system.world_mut().dynamic_hulls.teleport_hold = self.map_travel.is_some();
-        system.world_mut().skate1_city = self.inner.terrain.as_ref()
-            .and_then(|terrain| terrain.additional_world()).is_some_and(crate::skate1_city::is_world);
+        let stream = self.inner.terrain.as_ref().and_then(|terrain| terrain.additional_world());
+        system.world_mut().skate1_city = stream.is_some_and(crate::skate1_city::is_world);
+        let district = stream.and_then(crate::skate3::district_spec).map(|d| d.stream);
+        crate::challenge::signup::set_spot_district(system.world_mut(), district);
         system.update(loading, 1.0 / 60.0);
         // cChallengeAssetManager::Update ends with cPathedHullLoader::Update:
         // this update's hull requests, then each finished hull's OnComplete.

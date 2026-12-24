@@ -95,7 +95,7 @@ fn activity_pointer(world: &mut World, activity: usize) -> Field {
 pub(crate) fn init(world: &mut World) {
     for activity in 0..world.activities.activities.len() {
         let debug_only = global_attribute(world, activity, DEBUG_ONLY).and_then(|a| a.bool(0)).unwrap_or(false);
-        if !debug_only && !world.activities.activities[activity].name.starts_with("s3_solo_")
+        if !debug_only
             && challenge_type(world, activity) == OWN_THE_SPOT && discovery_radius(world, activity) > 0.0 {
             world.ots_discovery.all.push(activity);
         }
@@ -135,7 +135,20 @@ pub(crate) fn update(world: &mut World) {
         return;
     }
     let Some(base) = world.player.tester_base else { return };
-    let current = world.ots_discovery.tree.collisions(super::characters::tester_bounds(base));
+    let mut current = world.ots_discovery.tree.collisions(super::characters::tester_bounds(base));
+    // Different cities share coordinates. Never stream a foreign Sim hull
+    // just because the tester crossed the same X/Y/Z in a different city.
+    current.retain(|&index| {
+        let Some(id) = world.ots_discovery.tree.entry(index) else { return false };
+        let activity = &world.activities.activities[id];
+        if activity.name.starts_with("s3_solo_") {
+            return world.spot_district.is_some_and(|district| {
+                crate::skate3::linked().is_some_and(|d| d.solo_event(activity.key)
+                    .is_some_and(|e| e.stream == district))
+            });
+        }
+        world.spot_district.is_none()
+    });
     let (_, exited) = super::trigger_tester::enter_exit(&world.ots_discovery.previous, &current);
     for index in exited {
         let Some(activity) = world.ots_discovery.tree.entry(index) else { continue };

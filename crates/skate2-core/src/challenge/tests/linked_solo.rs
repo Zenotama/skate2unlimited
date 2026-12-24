@@ -56,6 +56,12 @@ fn linked_solo_challenges() {
             if event.category != super::super::stuff_menu::category::S3_SPOTS {
                 assert!(world.activities.find(event.key).is_none());
             } else if world.activities.find(event.key).is_some() {
+                let items = map.menu.items(super::super::stuff_menu::category::S3_SPOTS);
+                assert!(items.iter().any(|item| item.key == event.key), "missing map entry {}", event.title);
+                super::super::signup::set_spot_district(world, Some(event.stream));
+                super::super::signup::check_linked_signup(world, event.key, true);
+                super::super::signup::set_spot_district(world, None);
+                super::super::signup::check_linked_signup(world, event.key, false);
                 let pins = super::super::map_icons::nearby_icons(world, event.stream, event.position, false);
                 assert!(pins.iter().any(|p| p.visible && p.position == event.position && p.texture.starts_with("mini_spot")));
             }

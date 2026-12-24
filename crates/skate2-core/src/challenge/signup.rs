@@ -273,13 +273,52 @@ fn tree_remove(world: &mut World, activity: usize) {
     }
 }
 
+#[cfg(test)]
+pub(crate) fn check_linked_signup(world: &mut World, key: u64, expected: bool) {
+    let id = world.activities.find(key).unwrap();
+    assert_eq!(world.signup.entries.iter().flatten().any(|(a, _)| *a == id), expected,
+        "signup {}", world.activities.activities[id].name);
+    if expected {
+        let link = crate::skate3::linked().unwrap();
+        let event = link.solo_event(key).unwrap();
+        let location = location_name(world, id).unwrap();
+        let pin = location_position(world, &location).unwrap();
+        assert_eq!([pin[0], pin[2]], event.position, "pin {}", event.title);
+        world.player.tester_base = Some([pin[0], pin[1], pin[2]]);
+        update(world);
+        assert!(world.signup.prompt.contains(&id), "no prompt for {} in {:?}", event.title, world.signup.state);
+    }
+}
+
+pub(crate) fn set_spot_district(world: &mut World, district: Option<&'static str>) {
+    if world.spot_district == district { return; }
+    world.spot_district = district;
+    if world.signup.state == SignUpState::WaitingForDPadUp {
+        hide_prompt(world);
+        world.signup.state = SignUpState::WaitingForSignUpVolume;
+    }
+    reevaluate_activity_prereqs(world, world.activities.game_load_flags);
+}
+
 /// `cChallengeSignUpManager::ReevaluateActivityPrereqs` (`0x82db35a0`).
 pub(crate) fn reevaluate_activity_prereqs(world: &mut World, flags: u32) {
     if !world.signup.game_loaded {
         return;
     }
     let all = world.signup.all.clone();
-    let passed = evaluate_for_prereqs(world, &all, flags, "IgnorePrereqForSignup");
+    let mut passed = evaluate_for_prereqs(world, &all, flags, "IgnorePrereqForSignup");
+    // Linked spots have no host progression signpost. Match the map's
+    // playable activity set, but only within the current stream.
+    passed.retain(|&a| !world.activities.activities[a].name.starts_with("s3_solo_"));
+    if let Some(stream) = world.spot_district
+        && let Some(data) = crate::skate3::linked()
+    {
+        passed.extend(data.solo.iter()
+            .filter(|e| e.category == super::stuff_menu::category::S3_SPOTS && e.stream == stream)
+            .filter_map(|e| world.activities.find(e.key)));
+        passed.sort_unstable();
+        passed.dedup();
+    }
     let cached = std::mem::take(&mut world.signup.passed);
     for &failed in cached.iter().filter(|a| passed.binary_search(a).is_err()) {
         tree_remove(world, failed);

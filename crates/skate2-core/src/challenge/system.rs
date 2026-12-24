@@ -584,6 +584,7 @@ pub struct World {
     pub(crate) beta_callouts: crate::beta_trick_callouts::Career,
     pub(crate) beta_profile_awards: u32,
     pub(crate) skate1_city: bool,
+    pub(crate) spot_district: Option<&'static str>,
     /// `Sk8ChallengeSystem::CrowdManager` and the `cCrowdPositionBuffer` it fills.
     pub crowds: crowd::CrowdManager,
     /// `Sk8ChallengeSystem::ServiceManager`.
@@ -910,6 +911,7 @@ impl ChallengeSystem {
                 beta_callouts: crate::beta_trick_callouts::Career::default(),
                 beta_profile_awards: 0,
                 skate1_city: false,
+                spot_district: None,
                 crowds: crowd::CrowdManager::default(),
                 services: ServiceManager::default(),
                 films: super::film::FilmManager::default(),
