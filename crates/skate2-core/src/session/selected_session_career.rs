@@ -779,7 +779,7 @@ impl CareerSession {
         // Keep the multiplayer activity list and the profile free skate DB unchanged.
         if let Some(skate3) = skate3 {
             if solo {
-                skate3.graft_solo(&mut db);
+                skate3.graft_spots(&mut db);
             } else {
                 skate3.graft_online_challenges(&mut db);
             }
@@ -1707,8 +1707,8 @@ impl CareerSession {
 
     /// The challenge system's map icons as the HUD minimap draws them
     /// (`MapIconManager::RenderMiniMapIcons` `0x826311f0`).
-    pub(super) fn challenge_icons(&self) -> Vec<crate::ui::minimap::Icon> {
-        crate::challenge::map_icons::minimap_icons(self.system.world())
+    pub(super) fn challenge_icons(&self, stream: &str, position: [f32; 2]) -> Vec<crate::ui::minimap::Icon> {
+        crate::challenge::map_icons::nearby_icons(self.system.world(), stream, position, self.main_challenge_active())
     }
 
     /// `FrontEndState_ChallengeMap::OnEnter` (`0x826539e8`) and `OnLoaded` (`0x826879b8`), with the

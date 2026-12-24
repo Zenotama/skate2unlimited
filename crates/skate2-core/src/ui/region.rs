@@ -197,7 +197,7 @@ impl Atlas {
         self.rows().nth(self.focus.checked_sub(1)?)
     }
     pub fn available(&self, tab: u8) -> bool {
-        matches!(tab, 0 | 2) || self.pins.iter().any(|p| p.game == tab)
+        tab == 2 || (matches!(tab, 1 | 3) && self.pins.iter().any(|p| p.game == tab))
     }
 
     fn fit(&mut self) {
@@ -347,77 +347,6 @@ impl Layout {
     }
 }
 
-// PC transit links use real spawn points. Keep their IDs outside Skate's
-// nine train regions. A missing linked district removes that connection.
-#[derive(Clone, Copy)]
-pub struct Stop {
-    pub name: &'static str,
-    pub key: u64,
-    pub game: u8,
-}
-pub const TERMINALS: [Stop; 6] = [
-    Stop {
-        name: "Waterfront",
-        key: 0xb8498233e89e527e,
-        game: 2,
-    },
-    Stop {
-        name: "Loading Docks",
-        key: 0x4a2ffcbaa99e4efd,
-        game: 3,
-    },
-    Stop {
-        name: "Matrix Plaza",
-        key: 0xb38cc7f632afd57c,
-        game: 2,
-    },
-    Stop {
-        name: "San Van Dam",
-        key: 0x4adc8476222c08db,
-        game: 2,
-    },
-    Stop {
-        name: "Campus Entrance",
-        key: 0x2786d0ad71bbc009,
-        game: 3,
-    },
-    Stop {
-        name: "Plaza of Solitude",
-        key: 0x8c5ab8bd10194ad4,
-        game: 3,
-    },
-];
-pub const FIRST: usize = 100;
-pub fn terminal(id: usize) -> Option<Stop> {
-    TERMINALS.get(id.checked_sub(FIRST)?).copied()
-}
-pub fn routes(from: usize) -> impl Iterator<Item = (usize, Stop)> {
-    let origin = terminal(from);
-    let linked = crate::skate3::linked();
-    TERMINALS.into_iter().enumerate().filter_map(move |(n, s)| {
-        let id = FIRST + n;
-        let here = origin?;
-        let ferry = from <= FIRST + 1 && n <= 1;
-        if from == id || (s.game != here.game && !ferry) {
-            return None;
-        }
-        if s.game == 3 && linked.as_ref()?.spot(s.key).is_none() {
-            return None;
-        }
-        Some((id, s))
-    })
-}
-pub fn step(from: usize, to: Option<usize>, previous: bool) -> Option<(usize, usize)> {
-    let choices = routes(from).map(|p| p.0).collect::<Vec<_>>();
-    let n = choices.len();
-    if n == 0 {
-        return None;
-    }
-    let selected = to.and_then(|v| choices.iter().position(|&p| p == v));
-    let i = selected.map_or(0, |i| (i + if previous { n - 1 } else { 1 }) % n);
-    Some((from, choices[i]))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -457,9 +386,7 @@ mod tests {
         assert_eq!(a.tab, 3);
         a.update(Default::default());
         a.update(right);
-        assert_eq!((a.tab, a.rows().count()), (0, 4));
-        a.update(Default::default());
-        a.update(right);
+        assert!(!a.available(0));
         assert_eq!((a.tab, a.rows().count()), (1, 1));
     }
     #[test]
@@ -511,7 +438,7 @@ mod tests {
         assert!((a.zoom - initial * 1.045).abs() < 1e-5);
     }
     #[test]
-    fn game_tabs_pass_native_controls_through_and_all_uses_cursor() {
+    fn game_tabs_pass_native_controls_through_and_wrap() {
         let mut a = sample();
         for input in [
             PauseMenuInput {
@@ -535,12 +462,12 @@ mod tests {
         };
         assert_eq!(a.update(rb), Action::Switch(3));
         a.update(Default::default());
-        assert_eq!(a.update(rb), Action::Stay);
-        assert!(a.cursor.is_some());
-        a.update(PauseMenuInput {
-            cancel: true,
+        assert_eq!(a.update(rb), Action::Switch(1));
+        a.update(Default::default());
+        assert_eq!(a.update(PauseMenuInput {
+            bumpers: [true, false],
             ..Default::default()
-        });
+        }), Action::Switch(3));
         assert_eq!(a.tab, 3);
         assert!(a.cursor.is_none());
     }
@@ -575,14 +502,6 @@ mod tests {
                 categories
             );
             assert!(rows.iter().all(|r| r.count == 1));
-        }
-    }
-    #[test]
-    fn inland_shuttles_have_no_direct_intercity_service() {
-        for n in 2..TERMINALS.len() {
-            assert!(
-                routes(FIRST + n).all(|(id, s)| id != FIRST + n && s.game == TERMINALS[n].game)
-            );
         }
     }
 }

@@ -39,6 +39,14 @@ impl Skate3Data {
         self.solo.iter().find(|event| event.key == key)
     }
 
+    // Keep the unfinished solo conversions out of the live activity database.
+    pub(crate) fn graft_spots(&self, db: &mut AttribDb) {
+        for event in self.solo.iter().filter(|e| e.category == cat::S3_SPOTS) {
+            self.graft_event(db, event);
+        }
+    }
+
+    #[cfg(test)]
     pub(crate) fn graft_solo(&self, db: &mut AttribDb) {
         // The Quarry and industrial trick lists use TU3's eight-entry
         // tre-flip group, which is absent in Skate 2's challenge bank.

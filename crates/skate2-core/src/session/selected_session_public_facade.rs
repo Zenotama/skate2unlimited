@@ -2208,6 +2208,7 @@ impl<T, C> SelectedLiveSession<T, C> {
         let local_play=interactive && self.online.game.is_none() && self.party_play.game.is_none()
             && self.map_travel.is_none() && !self.main_menu_pending;
         let filter=crate::studio_controls::Filter {
+            idle: local_play && self.controls.idle_view,
             music: local_play && prefs.menus() && prefs.studio_sidekick(),
             walking:local_play && walking,look_only:prefs.index(crate::hud_theme::Setting::LookOnly)!=0,
         };
@@ -2266,8 +2267,18 @@ impl<T, C> SelectedLiveSession<T, C> {
         let frontend_input = if map_challenge_loading { Default::default() } else { frontend_input };
         let main_challenge = self.career.as_ref().is_some_and(|career| career.main_challenge_active());
         let party_play = self.options_menu.visible() && self.party_play_mode()?;
+        // Only an offline StartHub owns this pause. Loading, results, editor and
+        // network synchronization retain their own simulation gates.
+        let live_setting = || crate::hud_theme::current().index(crate::hud_theme::Setting::LiveMenus) != 0;
+        let was_live = live_setting();
         let options = self.audio.update_options(&mut self.options_menu, frontend_input, policy.has_focus,
             main_challenge, party_play)?;
+        let local_game = self.main_menu.is_none() && self.online.game.is_none() && self.editor.is_none();
+        let unpaused = local_game && live_setting();
+        if local_game && was_live != unpaused && self.pause_menu.snapshot().visible {
+            self.inner.bound_input.as_ref().expect("ready input").try_set_frontend_pause(!unpaused)
+                .map_err(|e| SelectedLiveError::failed(Stage::PreupdateInput, e))?;
+        }
         if options != music_player_session::OptionsOutcome::Hidden {
             if options == music_player_session::OptionsOutcome::Exited {
                 // Options pops back with mbKeepPrevious: Show(true) runs MainMenu::OnGainFocus8264a018,
@@ -2280,7 +2291,7 @@ impl<T, C> SelectedLiveSession<T, C> {
                 }
             }
             // Net::ResumeGame (0x82791ca8): an online game simulates under Options as well.
-            if !self.online.network_resumed {
+            if !self.online.network_resumed && !(unpaused && self.pause_menu.snapshot().visible) {
                 return Ok(SelectedQueuedFrameOutcome::Frontend);
             }
         }
@@ -2290,7 +2301,7 @@ impl<T, C> SelectedLiveSession<T, C> {
         let profile_open = self.skate_profile.visible();
         if profile_open {
             self.update_skate_profile(frontend_input, policy.has_focus);
-            if !self.online.network_resumed {
+            if !self.online.network_resumed && !(unpaused && self.pause_menu.snapshot().visible) {
                 return Ok(SelectedQueuedFrameOutcome::Frontend);
             }
         }
@@ -2540,10 +2551,16 @@ impl<T, C> SelectedLiveSession<T, C> {
                             supported_city_landing(ground, position)
                         } else { Ok(near) }
                     });
+                    let safe = safe.and_then(|near| {
+                        if self.time_travel_stance.is_some() { return Ok(near); }
+                        let placed = crate::skate1_city::time_travel::board_landing(
+                            ground, near.unwrap_or(position), [transform[8], transform[10]])?;
+                        Ok((placed != position).then_some(placed))
+                    });
                     if let Some(safe) = safe.map_err(|e| SelectedLiveError::failed(Stage::TerrainResident, e))?
                     {
                         if std::env::var_os("SKATE2_TRACE_TIME_TRAVEL").is_some() {
-                            eprintln!("Time Travel: no resident floor at {position:?}, using paired landing {safe:?}");
+                            eprintln!("Travel: adjusted landing {position:?} to {safe:?}");
                         }
                         transform[12..15].copy_from_slice(&safe);
                         self.map_travel = Some(transform);
@@ -2560,6 +2577,13 @@ impl<T, C> SelectedLiveSession<T, C> {
                     .map_err(|e| SelectedLiveError::failed(Stage::SessionMarker, e))?;
                 self.map_travel_generation = Some(generation.wrapping_add(1));
                 self.map_travel_ready_seen = false;
+                // A Skater Flight trip ends in the native on-foot state. Leave
+                // challenge, party and network spawns under their existing owners.
+                if self.map_flight && self.online.game.is_none() && self.party_play.game.is_none()
+                    && crate::ui::travel_style::current().mode(self.time_travel_stance.is_some())
+                        == crate::ui::travel_style::Style::Launch {
+                    self.map_travel_on_board = false;
+                }
                 let marker = self.inner.session_marker.as_mut().expect("ready session marker");
                 if let Some(marker) = marker.marker.as_mut() { marker.clear_for_world_travel(); }
                 marker.teleport.send_flow(crate::session_marker::player_ui::TeleportToPosition {
@@ -2622,6 +2646,8 @@ impl<T, C> SelectedLiveSession<T, C> {
         let round_syncing = self.online_round_syncing();
         let online_loading_screen = self.online_loading_screen();
         let nis_on_round_ticks = self.online_round_ticking();
+        let browsing_map = self.map_menu.state.visible;
+        'map_input: {
         if self.map_menu.state.visible && policy.has_focus
             && let Some(cursor) = self.map_menu.state.cursor.as_mut()
         {
@@ -2641,11 +2667,12 @@ impl<T, C> SelectedLiveSession<T, C> {
                         self.start_world_travel(Default::default(),transform,false);
                         self.map_flight = true;
                     }else{cursor.rejected=true;}
+                } else if unpaused {
+                    break 'map_input;
                 }
                 return Ok(SelectedQueuedFrameOutcome::Frontend);
             }
         }
-        let input = self.inner.bound_input.as_mut().expect("ready input");
         if self.map_menu.snapshot().visible {
             use crate::ui::region::Action;
             let mut picked=None;
@@ -2653,6 +2680,7 @@ impl<T, C> SelectedLiveSession<T, C> {
                 && self.career.as_ref().and_then(|c|c.challenge_map_view()).is_none_or(|v|v.popup.is_none()){
                 if !policy.has_focus{return Ok(SelectedQueuedFrameOutcome::Frontend)}
                 match atlas.update(frontend_input){
+                    Action::Stay if unpaused => break 'map_input,
                     Action::Stay=>return Ok(SelectedQueuedFrameOutcome::Frontend),
                     Action::Browse => {}
                     Action::Switch(game) => {
@@ -2745,6 +2773,7 @@ impl<T, C> SelectedLiveSession<T, C> {
                 };
                 let world_file = world_location.and_then(|location| crate::challenge::stuff_menu::location_world_file(career.system.world(), location));
                 let destination = match action {
+                    MapAction::None if unpaused => break 'map_input,
                     MapAction::None | MapAction::TeleportSkate3(_) | MapAction::TeleportImported(_) => return Ok(SelectedQueuedFrameOutcome::Frontend),
                     MapAction::Close => {
                         career.close_challenge_map();
@@ -2795,6 +2824,7 @@ impl<T, C> SelectedLiveSession<T, C> {
                 let action = picked.map_or_else(||self.map_menu.update(frontend_input,locations),
                     |p|crate::ui::map_menu::MapMenuAction::Teleport(p.key));
                 match action {
+                    crate::ui::map_menu::MapMenuAction::None if unpaused => break 'map_input,
                     crate::ui::map_menu::MapMenuAction::None => {},
                     crate::ui::map_menu::MapMenuAction::Close => {
                         self.map_menu.close();
@@ -2827,6 +2857,9 @@ impl<T, C> SelectedLiveSession<T, C> {
             }
             return Ok(SelectedQueuedFrameOutcome::Frontend);
         }
+        }
+        let input = self.inner.bound_input.as_mut().expect("ready input");
+        let frontend_input = if browsing_map { Default::default() } else { frontend_input };
         // An online round's sync point: kPAUSE_STATE_ONLINE and Net::PauseGame hold the
         // simulation until every player has reached it.
         if round_syncing {
@@ -3011,7 +3044,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             // fresh screen and waits for IntroComplete. Do not feed the Blog's
             // closing B into its parent, or release the parent's FRONTEND pause.
             self.pause_menu.reenter();
-            input.try_set_frontend_pause(true)
+            input.try_set_frontend_pause(!unpaused)
                 .map_err(|e| SelectedLiveError::failed(Stage::PreupdateInput, e))?;
             self.apply_career_outputs()?;
             return Ok(SelectedQueuedFrameOutcome::Frontend);
@@ -3154,7 +3187,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             }
         }
         if was_paused != pause.visible {
-            input.try_set_frontend_pause(pause.visible)
+            input.try_set_frontend_pause(pause.visible && !unpaused)
                 .map_err(|e| SelectedLiveError::failed(Stage::PreupdateInput, e))?;
         }
         if !was_paused && pause.visible && !pause.jacked {
@@ -3226,7 +3259,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             }
             // Net::ResumeGame (0x82791ca8): an online game simulates under the front end, the
             // skater without PlayerUI's focus.
-            if !self.online.network_resumed {
+            if !self.online.network_resumed && !unpaused {
                 return Ok(SelectedQueuedFrameOutcome::Frontend);
             }
         }
@@ -3261,27 +3294,11 @@ impl<T, C> SelectedLiveSession<T, C> {
                 let previous = frontend_input.left || frontend_input.up;
                 let next = frontend_input.right || frontend_input.down;
                 if selected.is_none() || previous != next {
-                    self.subway_choice = if from>=crate::ui::region::FIRST {
-                        crate::ui::region::step(from,selected,previous)
-                    } else {
-                        crate::skate1_city::subway(from, selected, if previous { -1 } else { 1 })
-                            .and_then(|d| d.stop.map(|to| (from, to)))
-                    };
+                    self.subway_choice = crate::skate1_city::subway(from, selected, if previous { -1 } else { 1 })
+                        .and_then(|d| d.stop.map(|to| (from, to)));
                     if std::env::var_os("SKATE2_TRACE_CAREER").is_some() {
                         eprintln!("Subway menu {:?} LB={spectate_bumper}", self.subway_choice);
                     }
-                }
-                if !spectate_bumper && frontend_input.select
-                    && let Some(to)=selected.filter(|&to|to>=crate::ui::region::FIRST)
-                    && let Some((stream,location,transform))=self.transit_target(to)
-                {
-                    let world=self.world_operation(location,stream).unwrap_or_default();
-                    self.subway_choice=None;
-                    self.subway_dismissed=Some(to);
-                    eprintln!("City transit {from} to {to} via {stream:?}");
-                    self.start_world_travel(world,transform,true);
-                    self.map_flight=true;
-                    return Ok(SelectedQueuedFrameOutcome::Frontend);
                 }
                 if (spectate_cycle || (!spectate_bumper && selected.is_some() && frontend_input.select))
                     && let Some(exit) = self.subway_exit()
@@ -4062,13 +4079,15 @@ impl<T, C> SelectedLiveSession<T, C> {
                     let [x,z] = self.map_player_pose().map_or([matrix[8], matrix[10]], |(_,dir)| dir);
                     let fov = self.inner.world.as_ref().and_then(|w| w.local.try_camera_producer_projection().ok())
                         .map_or(55., |proj| proj.chosen_fov_y_degrees);
-                    self.controls.camera_tick(camera_prefs, packet, walking, root, [x,0.,z], matrix,
+                    let jumping = impact.as_ref().is_some_and(|c| c.p.is_starting_to_jump || c.p.is_jumping
+                        || c.p.is_starting_standing_jump || c.p.hippy_jump_strength > 0);
+                    self.controls.camera_tick(camera_prefs, packet, walking, jumping, root, [x,0.,z], matrix,
                         fov, [self.audio.settings.invert_x, self.audio.settings.invert_y]);
                 } else {
                     self.controls.cancel_view();
                     self.controls.pressed = packet.map_or(0, |p| p.buttons);
                 }
-                self.controls.phone_idle=local_play && self.bail_ticks==0 && packet.is_some_and(|p|{
+                self.controls.phone_idle=local_play && !self.controls.idle_view && self.bail_ticks==0 && packet.is_some_and(|p|{
                     let allowed=if crate::phone_music::open(){0x410f}else{0xe103};
                     p.buttons&!allowed==0 && p.left_trigger<24 && p.right_trigger<24 &&
                         [p.left_x,p.left_y,p.right_x,p.right_y].iter().all(|v|v.unsigned_abs()<6000)
@@ -4388,7 +4407,10 @@ impl<T, C> SelectedLiveSession<T, C> {
     #[must_use]
     pub fn audio_paused(&self) -> bool {
         // Net::ResumeGame masks the front end's kPAUSE_STATE_FRONTEND in an online game.
-        let frontend = !self.online.network_resumed && self.frontend_audio_state().is_some_and(|state| state.paused);
+        let live = self.main_menu.is_none() && self.online.game.is_none() && self.editor.is_none()
+            && self.pause_menu.snapshot().visible
+            && crate::hud_theme::current().index(crate::hud_theme::Setting::LiveMenus) != 0;
+        let frontend = !live && !self.online.network_resumed && self.frontend_audio_state().is_some_and(|state| state.paused);
         if self.main_menu.is_some() {
             return frontend;
         }
@@ -4607,6 +4629,16 @@ impl<T, C> SelectedLiveSession<T, C> {
         self.map_travel.filter(|_| !self.flight_hold && !self.map_travel_dispatched && (self.frontend_fade.covered() || self.time_travel_in_progress()))
             .map(|m| [m[12], m[13], m[14]])
     }
+    /// Test a proposed taxi lane against resident collision at bumper height.
+    /// No simulation entities or streaming requests are added for the shot.
+    pub fn travel_lane_blocked(&self, start:[f32;3], end:[f32;3]) -> bool {
+        let Some(world) = self.inner.world.as_ref() else { return false };
+        let Some(terrain) = self.inner.terrain.as_ref() else { return false };
+        let Ok(ground) = terrain.ground_pool_for(&world.world) else { return false };
+        ground.trajectory_sweep_sphere_segment(start, end, 0.22)
+            .is_ok_and(|hit| hit.is_some())
+    }
+
     /// Detect an overhead obstruction before raising the travel camera.
     pub fn travel_ceiling(&self, [x,y,z]: [f32;3]) -> bool {
         let Some(world) = self.inner.world.as_ref() else { return false };
@@ -4620,32 +4652,12 @@ impl<T, C> SelectedLiveSession<T, C> {
         self.time_travel_stance.is_some()
     }
 
-    fn transit_target(&self,id:usize)->Option<(Option<&'static str>,u64,[f32;16])>{
-        let stop=crate::ui::region::terminal(id)?;
-        if stop.game==2 {
-            return Some((None,u64::MAX,self.inner.assets.as_ref()?.map_catalog.transform(stop.key)?));
-        }
-        let data=crate::skate3::linked()?;
-        let (district,spot)=data.spot(stop.key)?;
-        Some((Some(district.spec.stream),district.render_location,spot.transform))
-    }
-
     fn subway_station(&self, phone: bool) -> Option<usize> {
         if self.map_travel.is_some() || self.online.game.is_some() || self.party_play.game.is_some()
             || self.career.as_ref().is_some_and(career::CareerSession::main_challenge_active)
         { return None; }
         let held=self.inner.terrain.as_ref()?.additional_world();
-        if !held.is_some_and(crate::skate1_city::is_world){
-            use crate::ui::region::{FIRST,TERMINALS};
-            if crate::hud_theme::current().index(crate::hud_theme::Setting::Transit)!=0{return None}
-            let [x,y,z]=self.inner.local_index_presentation().ok().flatten()?.published_root_position()?;
-            return (FIRST..FIRST+TERMINALS.len()).find(|&id|{
-                if (TERMINALS[id-FIRST].game==3)!=held.is_some(){return false}
-                let Some((stream,_,t))=self.transit_target(id) else{return false};
-                stream.unwrap_or("BAM").eq_ignore_ascii_case(held.unwrap_or("BAM"))
-                    && (x-t[12]).hypot(z-t[14])<if phone{16.}else{9.} && (y-t[13]).abs()<3.5
-            });
-        }
+        if !held.is_some_and(crate::skate1_city::is_world) { return None; }
         self.career.as_ref().and_then(career::CareerSession::train_station).or_else(|| {
             // With a live trigger tester the automatic list uses only original
             // regions. The PC phone shortcut also works on the station apron.

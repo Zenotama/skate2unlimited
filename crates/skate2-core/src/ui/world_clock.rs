@@ -136,11 +136,50 @@ pub(crate) fn ambient_limit(limit: i32, traffic: bool) -> i32 {
     };
     let busy=if traffic {rise(4.,8.)*(1.-rise(19.,24.))} else {rise(5.,10.)*(1.-rise(17.,23.))};
     let night=if traffic {0.42} else {0.24};
+    let activity = if crate::hud_theme::current().index(crate::hud_theme::Setting::CityLife) != 0 {
+        let city = if crate::skate1_city::active() { 1 }
+            else if crate::skate3::district_active() { 3 } else { 2 };
+        local_activity(city, hour, traffic)
+    } else { night+(1.-night)*busy };
     let shelter=match weather() {
         Weather::Storm | Weather::Snow if !traffic => 0.62,
         Weather::Rain | Weather::Drizzle if !traffic => 0.80,
         Weather::Snow if traffic => 0.80,
         _ => 1.,
     };
-    ((limit as f32 * (night+(1.-night)*busy)*shelter).round() as i32).clamp(1,limit)
+    ((limit as f32 * activity*shelter).round() as i32).clamp(1,limit)
+}
+
+// Optional PC schedules. Scale new ambient arrivals only, preserving the
+// authored road/population masks, user limits and reserved challenge actors.
+fn local_activity(city: u8, hour: f32, traffic: bool) -> f32 {
+    // Midnight, early morning, breakfast, midday, after school, evening, midnight.
+    let levels = match (city, traffic) {
+        (1, false) => [0.28, 0.18, 0.96, 0.72, 1., 0.81, 0.28],
+        (1, true)  => [0.33, 0.28, 0.86, 0.69, 0.90, 0.61, 0.33],
+        (3, false) => [0.36, 0.17, 0.68, 1., 0.95, 0.87, 0.36],
+        (3, true)  => [0.29, 0.46, 1., 0.86, 0.82, 0.55, 0.29],
+        (_, false) => [0.32, 0.16, 0.72, 0.93, 1., 0.71, 0.32],
+        (_, true)  => [0.36, 0.29, 1., 0.66, 1., 0.68, 0.36],
+    };
+    let times = [0., 5., 8., 12., 17., 20., 24.];
+    let hour = hour.rem_euclid(24.);
+    let i = times.partition_point(|&t| t <= hour).saturating_sub(1).min(5);
+    let t = (hour-times[i]) / (times[i+1]-times[i]);
+    levels[i] + (levels[i+1]-levels[i])*t*t*(3.-2.*t)
+}
+
+#[test]
+fn city_activity_wraps_and_respects_density_limits() {
+    for city in 1..=3 {
+        for traffic in [false,true] {
+            for m in 0..1440 {
+                assert!((0.0..=1.0).contains(&local_activity(city, m as f32/60., traffic)));
+            }
+            assert_eq!(local_activity(city, 0., traffic), local_activity(city, 24., traffic));
+        }
+    }
+    assert!(local_activity(1, 8., false) > local_activity(1, 12., false));
+    assert!(local_activity(2, 17., true) > local_activity(2, 12., true));
+    assert!(local_activity(3, 12., false) > local_activity(3, 8., false));
 }

@@ -10,11 +10,12 @@ pub(crate) struct Filter {
     pub music: bool,
     pub walking: bool,
     pub look_only: bool,
+    pub idle: bool,
 }
 impl Filter {
     pub(crate) fn apply(self, p: &mut XboxPadSample) {
         crate::phone_music::filter(&mut p.buttons,self.music);
-        if self.walking && self.look_only {
+        if self.idle || (self.walking && self.look_only) {
             p.right_x = 0;
             p.right_y = 0;
         }
@@ -31,11 +32,13 @@ pub(crate) struct Controls {
     idle: u32,
     anchor: Option<[f32; 3]>,
     orbit: Option<(f32, f32)>,
+    idle_look: [f32; 2],
 }
 impl Controls {
     pub fn cancel_view(&mut self) {
         self.orbit = None;
         self.idle = 0;
+        self.idle_look = [0.; 2];
         self.anchor = None;
         self.idle_view = false;
         self.pressed = 0;
@@ -49,6 +52,7 @@ impl Controls {
         prefs: Preferences,
         packet: Option<XboxPadSample>,
         walking: bool,
+        jumping: bool,
         root: [f32; 3],
         forward: [f32; 3],
         live: [f32; 16],
@@ -61,21 +65,18 @@ impl Controls {
             v.signum() * (v.abs() - 0.20).max(0.) / 0.8
         };
         let (dx, dy) = packet.map_or((0., 0.), |p| (axis(p.right_x), axis(p.right_y)));
-        let active = packet.is_some_and(|p| {
-            p.buttons != 0
-                || p.left_trigger > 24
-                || p.right_trigger > 24
-                || axis(p.left_x) != 0.
-                || axis(p.left_y) != 0.
-                || dx != 0.
-                || dy != 0.
-        });
+        let moving = packet.is_some_and(|p| axis(p.left_x) != 0. || axis(p.left_y) != 0.);
+        // Require rest to enter. Once latched, only locomotion or a jump
+        // releases the camera. Idle look consumes the unfiltered right stick.
+        let active = moving || jumping || (!self.idle_view && packet.is_some_and(|p| {
+            p.buttons != 0 || p.left_trigger > 24 || p.right_trigger > 24 || dx != 0. || dy != 0.
+        }));
         self.pressed = packet.map_or(0, |p| p.buttons);
         // Filter out balance and breathing motion. Compare total displacement
         // from rest so a slow roll still cancels the view.
         let [x, y, z] = *self.anchor.get_or_insert(root);
         self.idle =
-            if active || (root[0] - x).hypot(root[2] - z) > 0.30 || (root[1] - y).abs() > 0.40 {
+            if active || (!self.idle_view && ((root[0] - x).hypot(root[2] - z) > 0.30 || (root[1] - y).abs() > 0.40)) {
                 self.anchor = None;
                 0
             } else {
@@ -85,6 +86,10 @@ impl Controls {
         let idle = prefs.index(Setting::IdleView);
         self.idle_view = idle != 0 && self.idle >= delay;
         if self.idle_view {
+            self.orbit = None;
+            self.idle_look[0] -= dx * if invert[0] { -0.048 } else { 0.048 };
+            self.idle_look[1] = (self.idle_look[1] + dy * if invert[1] { -0.033 } else { 0.033 }).clamp(-0.92, 1.);
+            let [pan, tilt] = self.idle_look;
             let t = (self.idle - delay) as f32 / 60.;
             let yaw = forward[0].atan2(forward[2]);
             if idle == 1 {
@@ -93,18 +98,19 @@ impl Controls {
                     root[1] + 0.71,
                     root[2] + 0.30 * yaw.cos(),
                 ];
-                self.camera = Some(view(eye, yaw, -0.10, 0., fov.max(53.)));
+                self.camera = Some(view(eye, yaw + pan, tilt - 0.10, 0., fov.max(53.)));
             } else {
                 self.camera = Some(view(
                     root,
-                    yaw + t * 0.13,
-                    -0.24 - 0.12 * (t * 0.19).sin(),
+                    yaw + pan + t * 0.13,
+                    tilt - 0.24 - 0.12 * (t * 0.19).sin(),
                     7. + 2. * (t * 0.23).sin(),
                     fov,
                 ));
             }
             return;
         }
+        self.idle_look = [0.; 2];
         let free = prefs.index(Setting::AutoCenter) != 0;
         if !walking || (!free && prefs.index(Setting::LookOnly) == 0) {
             self.orbit = None;
@@ -167,13 +173,18 @@ mod tests {
         };
         let mut f = Filter {
             music: false, walking: false,
-            look_only: true,
+            look_only: true, idle: false,
         };
         f.apply(&mut p);
         assert_eq!(
             (p.buttons, p.left_trigger, p.right_trigger, p.right_x),
             (0x5000, 255, 255, 16000)
         );
+        f.idle = true;
+        let mut during_idle = p;
+        f.apply(&mut during_idle);
+        assert_eq!([during_idle.right_x, during_idle.right_y], [0, 0]);
+        f.idle = false;
         f.walking = true;
         f.apply(&mut p);
         assert_eq!([p.right_x, p.right_y], [0, 0]);

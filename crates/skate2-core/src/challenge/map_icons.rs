@@ -19,6 +19,64 @@ use super::{
 };
 use std::collections::BTreeMap;
 
+// Unlimited's linked cities share coordinates with the base game. Resolve
+// challenge pins against the loaded stream, never the last map tab.
+pub(crate) fn nearby_icons(world: &World, stream: &str, player: [f32; 2], playing: bool) -> Vec<crate::ui::minimap::Icon> {
+    use crate::ui::minimap::Icon;
+    let one = crate::skate1_city::is_world(stream);
+    let three = crate::skate3::linked().filter(|d| d.district(stream).is_some());
+    let mut icons = minimap_icons(world);
+    if one || three.is_some() {
+        // The backend can still hold the previous world's career icons.
+        for (pin, source) in icons.iter_mut().zip(&world.map_icons.icons) {
+            if source.challenge_key != 0 && !playing { pin.visible = false; }
+        }
+    }
+    let mut push = |position: [f32; 2], texture: &str| {
+        if (position[0]-player[0]).hypot(position[1]-player[1]) < 270.
+            && !icons.iter().any(|p| p.visible && p.position == position && p.texture == texture) {
+            icons.push(Icon { texture: texture.into(), position, rotation: 0., scale: 1.,
+                visible: true, fade_at_edge: true, maximum_range: 270., pinch_point: false });
+        }
+    };
+    if !playing {
+        for skater in world.skaters.iter().filter(|s| !s.local) {
+            if world.players.as_deref().is_some_and(|p| p.player_type(skater.player) == PLAYER_TYPE_HUMAN) {
+                continue;
+            }
+            let pos = [skater.position[0], skater.position[2]];
+            if !at_origin(pos) { push(pos, "mini_pro.Texture"); }
+        }
+        let mut spot = |key, position| {
+            if world.activities.find(key).is_none() { return; }
+            let save = |name| signpost_progress::challenge_save_data(world, key, name);
+            let target = world.db.attribute(class::CHALLENGES, key, field::POINT_REQUIREMENT)
+                .and_then(|a| a.i32(0)).unwrap_or(0);
+            push(position, if save("Killed It") != 0 { "mini_spotkilled.Texture" }
+                else if target > 0 && save("ABD Points Earned") >= target { "mini_spotowned.Texture" }
+                else { "mini_spotfound.Texture" });
+        };
+        if let Some(data) = three {
+            for e in data.solo.iter().filter(|e| e.stream.eq_ignore_ascii_case(stream)
+                && e.category == super::stuff_menu::category::S3_SPOTS) {
+                spot(e.key, e.position);
+            }
+        } else if one {
+            for key in crate::skate1_city::spots::keys(false) {
+                if let Some(name) = super::stuff_menu::challenge_location(world, key)
+                    && let Some(transform) = world.location(hash_value32(&name)) {
+                    let pos = [transform[12],transform[14]];
+                    if !at_origin(pos) { spot(key, pos); }
+                }
+            }
+            for d in crate::skate1_city::destinations().iter().filter(|d| d.stop.is_some()) {
+                push([d.transform[12], d.transform[14]], "mini_teleport.Texture");
+            }
+        }
+    }
+    icons
+}
+
 /// Attribute keys the icons read.
 mod field {
     /// `fe_map_icons.maximumRange`.

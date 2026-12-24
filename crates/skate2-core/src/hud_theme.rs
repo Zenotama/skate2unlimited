@@ -63,8 +63,10 @@ pub enum Setting {
     OwnedStyle,
     KilledStyle,
     NewMap,
-    Transit,
+    TrailStyle,
+    CityLife,
     SpotReplay,
+    LiveMenus,
     // Derived from the persisted fields above. Keep this sentinel last.
     Preset,
 }
@@ -116,7 +118,9 @@ impl Setting {
             Self::MeatStyle => "Hall of Meat Style",
             Self::BarStyle => "Session Bar Style",
             Self::NewMap => "New Map",
-            Self::Transit => "City Transit",
+            Self::TrailStyle => "Challenge Markers",
+            Self::CityLife => "City Activity",
+            Self::LiveMenus => "Unpaused Menus",
             Self::SpotReplay => "Owned / Killed Replay",
             Self::OwnedStyle => "Owned Banner",
             Self::KilledStyle => "Killed Banner",
@@ -151,7 +155,7 @@ impl Setting {
             Self::IdleDelay => &[("30","30 seconds"),("60","1 minute"),("120","2 minutes"),("10","10 seconds")],
             Self::PhoneZoom => &[("off","Off"),("on","On")],
             Self::MenuSounds => &[("original","Skate 2"),("skate1","Skate 1"),("skate3","Skate 3"),("silent","Silent")],
-            Self::MuteReda | Self::SpotReplay => &[("off","Off"),("on","On")],
+            Self::MuteReda | Self::LiveMenus | Self::SpotReplay => &[("off","Off"),("on","On")],
             Self::Preset => &[("custom","Custom"),("skate1","Skate 1"),("skate2","Skate 2"),("skate3","Skate 3"),("studio","Studio"),("broadcast","Broadcast"),("sideline","Sideline")],
             Self::BarLayout => &[("default","By style"),("single","Single Bar")],
             Self::PanelPalette => &[("studio","Studio"),("skate1","Skate 1"),("skate2","Skate 2"),("skate3","Skate 3")],
@@ -170,7 +174,8 @@ impl Setting {
             Self::OwnedStyle => &[("skate2","Skate 2"),("skate1","Skate 1"),("skate3","Skate 3")],
             Self::KilledStyle => &[("skate2","Skate 2"),("skate3","Skate 3")],
             Self::NewMap => &[("off","Off"),("on","On")],
-            Self::Transit => &[("on","On"),("off","Off")],
+            Self::CityLife => &[("standard","Standard"),("local","Local Hours")],
+            Self::TrailStyle => &[("original","Skate 2"),("skate1","Skate 1"),("skate3","Skate 3"),("purple","Skate 3 Purple"),("off","Off")],
             Self::RoundFade => &[("white","White"),("blur","Blur"),("pixel","Pixelate"),("black","Black"),("none","None"),("static","TV Static")],
             Self::RowStyle => &[("rules","Lines"),("bands","Alternating"),("none","Off")],
             Self::WindowsMusic => &[("off","Off"),("on","On")],
@@ -226,7 +231,9 @@ impl Setting {
             Self::Animation => "skate2-menu-animation.txt",
             Self::MotionSpeed => "skate2-menu-speed.txt",
             Self::NewMap => "skate2-menu-atlas.txt",
-            Self::Transit => "skate2-menu-transit.txt",
+            Self::TrailStyle => "skate2-challenge-markers.txt",
+            Self::CityLife => "skate2-city-activity.txt",
+            Self::LiveMenus => "skate2-live-menus.txt",
             Self::SpotReplay => "skate2-spot-replay.txt",
             Self::RoundFade => "skate2-menu-round.txt",
             Self::RowStyle => "skate2-menu-dividers.txt",
@@ -377,7 +384,8 @@ fn preferences() -> &'static RwLock<Preferences> {
         let root = save_root();
         let settings = [Setting::ScreenEdges, Setting::RevertPop, Setting::Studio, Setting::Menus, Setting::Backdrop, Setting::Palette, Setting::Type, Setting::Symbols, Setting::Anchor, Setting::Opacity, Setting::Scale, Setting::MapIcons, Setting::MinimapStyle, Setting::SongOrder, Setting::Sidekick, Setting::ClockFormat, Setting::CompassStyle,
             Setting::Location, Setting::Case, Setting::AutoCenter, Setting::LookOnly, Setting::IdleView, Setting::IdleDelay, Setting::PhoneZoom,
-            Setting::TrickPosition, Setting::GoalPosition, Setting::PulsePosition, Setting::BailScorePosition, Setting::RadarPosition, Setting::PhonePosition, Setting::BarPosition, Setting::HelperPosition, Setting::EventsPosition, Setting::ClockPosition, Setting::WindowsMusic, Setting::Windows, Setting::WindowWidth, Setting::HudScale, Setting::TrickStyle, Setting::Animation, Setting::MotionSpeed, Setting::RoundFade, Setting::RowStyle, Setting::TimerPosition, Setting::MenuSounds, Setting::MuteReda, Setting::TrickAccent, Setting::ChallengeStyle, Setting::TimerStyle, Setting::PhoneStyle, Setting::MeatStyle, Setting::BarStyle, Setting::ClockStyle, Setting::EventsStyle, Setting::HelperStyle, Setting::PanelPalette, Setting::BarLayout, Setting::OwnedStyle, Setting::KilledStyle, Setting::NewMap, Setting::Transit, Setting::SpotReplay];
+            Setting::TrickPosition, Setting::GoalPosition, Setting::PulsePosition, Setting::BailScorePosition, Setting::RadarPosition, Setting::PhonePosition, Setting::BarPosition, Setting::HelperPosition, Setting::EventsPosition, Setting::ClockPosition, Setting::WindowsMusic, Setting::Windows, Setting::WindowWidth, Setting::HudScale, Setting::TrickStyle, Setting::Animation, Setting::MotionSpeed, Setting::RoundFade, Setting::RowStyle, Setting::TimerPosition, Setting::MenuSounds, Setting::MuteReda, Setting::TrickAccent, Setting::ChallengeStyle, Setting::TimerStyle, Setting::PhoneStyle, Setting::MeatStyle, Setting::BarStyle, Setting::ClockStyle, Setting::EventsStyle, Setting::HelperStyle, Setting::PanelPalette, Setting::BarLayout, Setting::OwnedStyle, Setting::KilledStyle, Setting::NewMap, Setting::TrailStyle, Setting::CityLife, Setting::SpotReplay, Setting::LiveMenus];
+        debug_assert!(settings.iter().enumerate().all(|(i, &key)| key as usize == i));
         RwLock::new(Preferences(settings.map(|setting| {
             std::fs::read_to_string(root.join(setting.file())).ok()
                 .and_then(|saved| {
@@ -432,6 +440,40 @@ pub(crate) fn adjust(setting: Setting, forward: bool) -> io::Result<()> {
         save(setting,(at + if forward {1} else {len-1})%len)?;
     }
     Ok(())
+}
+
+#[test]
+fn idle_look_survives_other_controls_until_movement_or_jump() {
+    use crate::{input_pad::XboxPadSample, studio_controls::Controls};
+    for mode in [1, 2] {
+        let mut prefs = Preferences::default();
+        prefs.0[Setting::IdleView as usize] = mode;
+        prefs.0[Setting::IdleDelay as usize] = 3;
+        let pad = XboxPadSample {
+            buttons: 0, left_trigger: 0, right_trigger: 0,
+            left_x: 0, left_y: 0, right_x: 0, right_y: 0,
+        };
+        let tick = |state: &mut Controls, packet, jump| state.camera_tick(prefs, Some(packet),
+            false, jump, [0.; 3], [0.,0.,1.], [0.; 16], 55., [false;2]);
+        for jump in [false, true] {
+            let mut state = Controls::default();
+            for _ in 0..600 { tick(&mut state, pad, false); }
+            assert!(state.idle_view);
+            let before = state.camera.unwrap().matrix;
+            let mut p = pad;
+            p.buttons = 0x0100;
+            p.right_trigger = 200;
+            p.right_x = 24000;
+            p.right_y = -17000;
+            tick(&mut state, p, false);
+            assert!(state.idle_view);
+            assert_ne!(before, state.camera.unwrap().matrix);
+            if !jump { p.left_x = 24000; }
+            tick(&mut state, p, jump);
+            assert!(!state.idle_view);
+            assert!(state.camera.is_none());
+        }
+    }
 }
 
 #[test]

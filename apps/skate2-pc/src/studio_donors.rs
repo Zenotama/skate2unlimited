@@ -2,7 +2,7 @@
 use skate2_formats::mount::MountedBig;
 use std::path::{Path, PathBuf};
 
-pub(crate) fn archive(root: &Path, game: u8, member: &str) -> Option<MountedBig> {
+fn roots(root: &Path, game: u8) -> impl Iterator<Item = PathBuf> {
     let (env, iso) = if game == 1 {
         ("SKATE1_GAME_ROOT", "Skate1/Skate_1_English.iso")
     } else {
@@ -22,7 +22,14 @@ pub(crate) fn archive(root: &Path, game: u8, member: &str) -> Option<MountedBig>
     ]
     .into_iter()
     .flatten()
-    .find_map(|base| MountedBig::open(base.join(member), false).ok())
+}
+
+pub(crate) fn archive(root: &Path, game: u8, member: &str) -> Option<MountedBig> {
+    roots(root, game).find_map(|base| MountedBig::open(base.join(member), false).ok())
+}
+
+pub(crate) fn loose(root: &Path, game: u8, member: &str) -> Option<Vec<u8>> {
+    roots(root, game).find_map(|base| skate2_formats::host_path::read(&base.join(member)).ok())
 }
 
 pub(crate) fn menu_banks(root: &Path, system: &mut skate2_audio::system::AudioSystem) {

@@ -426,7 +426,7 @@ fn the_first_career_nis_animates_its_character_from_the_scene_clip() {
     // The scene's recipes too: a character without one is left out.
     for archive in SKATE2_ARCHIVES {
         let path = archive.path_under(std::path::Path::new(&root));
-        if path.is_file() {
+        if skate2_formats::host_path::is_file(&path) {
             mounts.push(MountedBig::open(path, archive.use_external_header).unwrap());
         }
     }
@@ -569,7 +569,7 @@ fn snapping_records_stand_on_the_ground_the_simulation_finds() {
     let mut mounts = MountSet::new();
     for archive in SKATE2_ARCHIVES {
         let path = archive.path_under(std::path::Path::new(&root));
-        if path.is_file() {
+        if skate2_formats::host_path::is_file(&path) {
             mounts.push(MountedBig::open(path, archive.use_external_header).unwrap());
         }
     }
@@ -672,7 +672,7 @@ fn the_tutorial_nis_preloads_and_plays_the_ollie_gesture_tip_from_its_overlay_ch
     let mut mounts = MountSet::new();
     for archive in SKATE2_ARCHIVES {
         let path = archive.path_under(std::path::Path::new(&root));
-        if path.is_file() {
+        if skate2_formats::host_path::is_file(&path) {
             mounts.push(MountedBig::open(path, archive.use_external_header).unwrap());
         }
     }
@@ -807,7 +807,7 @@ fn the_first_spot_outro_freezes_on_its_owned_interval_for_a_second() {
     let mut mounts = MountSet::new();
     for archive in SKATE2_ARCHIVES {
         let path = archive.path_under(std::path::Path::new(&root));
-        if path.is_file() {
+        if skate2_formats::host_path::is_file(&path) {
             mounts.push(MountedBig::open(path, archive.use_external_header).unwrap());
         }
     }

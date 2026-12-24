@@ -32,6 +32,8 @@ struct LoadedAssets {
 }
 
 pub(crate) struct VisualIndicatorView {
+    mounts: Arc<MountSet>,
+    style: usize,
     presentation: ViPresentation,
     textures: Textures,
     vertices: Vertices,
@@ -45,9 +47,33 @@ pub(crate) struct VisualIndicatorView {
     loaded: Option<bool>,
 }
 
-/// Reads and parses the two files.
-fn load(mounts: &MountSet) -> RenderResult<LoadedAssets> {
-    let bytes = mounts.read_path(vi_presentation::ASSET_PATH)?;
+fn style() -> usize {
+    skate2_core::hud_theme::current().index(skate2_core::hud_theme::Setting::TrailStyle)
+}
+
+fn load(mounts: &MountSet, style: usize) -> RenderResult<LoadedAssets> {
+    match read_set(mounts, style) {
+        Err(e) if style != 0 => {
+            eprintln!("Challenge marker pack {style} unavailable ({e}), using Skate 2");
+            read_set(mounts, 0)
+        }
+        result => result,
+    }
+}
+
+fn read_set(mounts: &MountSet, style: usize) -> RenderResult<LoadedAssets> {
+    use crate::studio_donors::{archive, loose};
+    let root = mounts.archives().iter().find_map(|a| {
+        let path = a.data_path();
+        path.ends_with("miscboot.big").then(|| path.ancestors().nth(3)).flatten()
+    }).unwrap_or(std::path::Path::new(""));
+    let three = matches!(style, 2 | 3);
+    let bytes = if three {
+        archive(root, 3, "data/big/miscload.big").ok_or("no Skate 3 models")?
+            .read_path(vi_presentation::ASSET_PATH)?
+    } else {
+        mounts.read_path(vi_presentation::ASSET_PATH)?
+    };
     let resources = Rw4Arena::split_file_resources(&bytes)?;
     let arena = Rw4Arena::parse(&resources)?;
     let mut indicators = Vec::new();
@@ -61,20 +87,57 @@ fn load(mounts: &MountSet) -> RenderResult<LoadedAssets> {
             .ok_or("visual indicator data range is invalid")?;
         indicators.push(VisualIndicatorData::parse(object)?);
     }
-    let bytes = mounts.read_path(vi_presentation::TEXTURE_PATH)?;
+    let bytes = if three {
+        archive(root, 3, "data/big/miscboot.big").ok_or("no Skate 3 textures")?
+            .read_path(vi_presentation::TEXTURE_PATH)?
+    } else {
+        mounts.read_path(vi_presentation::TEXTURE_PATH)?
+    };
     let resources = Rw4Arena::split_file_resources(&bytes)?;
     let arena = Rw4Arena::parse(&resources)?;
-    let textures = skate2_core::mounted_character_scene::own_texture_arena(&arena, &resources)?;
+    let mut textures = skate2_core::mounted_character_scene::own_texture_arena(&arena, &resources)?;
+    // Keep the director's asset IDs and objective state colours. Skate 1 uses
+    // visual treatments rather than VI splines, so retain the host geometry.
+    if style == 1 {
+        let bytes = loose(root, 1, "data/content/world/models/visual_treatments_Textures.rx2")
+            .ok_or("no Skate 1 treatments")?;
+        let res = Rw4Arena::split_file_resources(&bytes)?;
+        let arena = Rw4Arena::parse(&res)?;
+        let mut donors = skate2_core::mounted_character_scene::own_texture_arena(&arena, &res)?;
+        for (target, source) in [("orange", "ribbonbrushstoke_128x512_d_"), ("background", "ribbon_alpha2_")] {
+            let dst = textures.textures.iter_mut().find(|t| t.name == format!("visual_indicator_{target}.Texture"))
+                .ok_or("missing ribbon slot")?;
+            let i = donors.textures.iter().position(|t| t.name.starts_with(source)).ok_or("missing brush")?;
+            let mut donor = donors.textures.swap_remove(i);
+            donor.guid = dst.guid;
+            *dst = donor;
+        }
+    } else if three {
+        for (from, to) in [("background", if style == 3 { "bg_purple" } else { "bg_orange" }),
+                           ("orange", "purple")] {
+            if from == "orange" && style != 3 { continue; }
+            let find = |name: &str| textures.textures.iter()
+                .position(|t| t.name == format!("visual_indicator_{name}.Texture")).ok_or("missing Skate 3 ribbon");
+            let (i,j) = (find(from)?, find(to)?);
+            let id = textures.textures[i].guid;
+            textures.textures[i].guid = textures.textures[j].guid;
+            textures.textures[j].guid = id;
+        }
+    }
+    eprintln!("Challenge markers loaded style {style}, {} textures", textures.textures.len());
     Ok(LoadedAssets { indicators, textures })
 }
 
 impl VisualIndicatorView {
     pub(crate) fn new(mounts: Arc<MountSet>) -> Self {
+        let style = style();
+        let source = Arc::clone(&mounts);
         let loading = std::thread::Builder::new()
             .name("sk8 indicator load".to_owned())
-            .spawn(move || load(&mounts).map_err(|error| error.to_string()))
+            .spawn(move || load(&source, style).map_err(|error| error.to_string()))
             .ok();
         Self {
+            mounts, style,
             presentation: ViPresentation::new(),
             textures: Textures::default(),
             vertices: Vertices::default(),
@@ -95,7 +158,7 @@ impl VisualIndicatorView {
                     return false;
                 }
                 Some(loading) => loading.join().unwrap_or_else(|_| Err("the visual indicator loader panicked".to_owned())),
-                None => load(mounts).map_err(|error| error.to_string()),
+                None => load(mounts, self.style).map_err(|error| error.to_string()),
             };
             let loaded = assets.map_err(Into::into).and_then(|assets| self.take_in(renderer, &assets));
             if let Err(error) = &loaded {
@@ -135,6 +198,11 @@ impl VisualIndicatorView {
         shown: (u32, f32),
         nis: Option<&NisView>,
     ) -> Option<Frame> {
+        let selected = style();
+        if selected == 4 { return None; }
+        if selected != self.style {
+            *self = Self::new(Arc::clone(&self.mounts));
+        }
         if !self.ready(renderer, mounts) {
             return None;
         }

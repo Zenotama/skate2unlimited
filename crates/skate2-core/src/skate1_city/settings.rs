@@ -36,10 +36,10 @@ impl Setting {
             Self::Pedestrians => "Pedestrian Density",
             Self::Traffic => "Traffic Density",
             Self::Gates => "Gate Access (Re-enter City)",
-            Self::PositionalAmbience => "Positional Ambience",
-            Self::FollowCamera => "Follow Camera",
+            Self::PositionalAmbience => "Skate 1 Positional Ambience",
+            Self::FollowCamera => "Skate 1 Follow Camera",
             Self::Lens => "Skate 1 Camera Effects",
-            Self::Exposure => "Adaptive Exposure",
+            Self::Exposure => "Skate 1 Adaptive Exposure",
             Self::PedestrianRoster => "Pedestrian Roster",
             Self::TrafficRoster => "Traffic Roster",
         }

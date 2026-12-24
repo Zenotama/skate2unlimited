@@ -372,9 +372,14 @@ const PHYSICS_SKATE3: &[Row] = &[Row::PhysicsMode, Row::Difficulty, Row::ShuvBou
 // Keep Vanilla presets saved while Dynamic owns the sky and grade.
 const VANILLA_LIGHTING: &[Row] = &[Row::DayCycle, Row::Weather];
 const REMASTERED_LIGHTING: &[Row] =
-    &[Row::ClockHour, Row::Timecycle, Row::Timescale];
+    &[Row::ClockHour, Row::Timecycle, Row::Timescale, Row::Theme(Theme::CityLife)];
 
-const AUDIO: &[Row] = &[Row::SfxVolume, Row::DialogueVolume, Row::MusicVolume, Row::Theme(Theme::MuteReda)];
+use crate::skate1_city::settings::Setting as CitySetting;
+const AUDIO: &[Row] = &[Row::SfxVolume, Row::DialogueVolume, Row::MusicVolume, Row::Theme(Theme::MuteReda),
+    Row::CityMap(CitySetting::PositionalAmbience)];
+const CAMERA: &[Row] = &[Row::Theme(Theme::AutoCenter), Row::Theme(Theme::LookOnly),
+    Row::Theme(Theme::IdleView), Row::Theme(Theme::IdleDelay), Row::Theme(Theme::PhoneZoom),
+    Row::CityMap(CitySetting::FollowCamera), Row::CityMap(CitySetting::Lens)];
 /// `gGameOptionsScreens` rows 7, 3 and 5 without `eSk8FEGameOption_VideoCalibration`, whose
 /// FE state 0 calibration screen is not ported. The PC Field of View row is last, in a game only.
 const VIDEO_MAIN_MENU: &[Row] = &[Row::Subtitles, Row::OnlineSpeed];
@@ -405,7 +410,7 @@ fn theme_rows(prefs: crate::hud_theme::Preferences, in_game: bool) -> &'static [
         std::array::from_fn(|mask| {
             let mut rows = Vec::new();
             if mask & 1 != 0 { rows.extend([Row::Hud, Row::MiniMap]); }
-            rows.extend([Theme::Menus, Theme::Scale, Theme::RoundFade, Theme::NewMap, Theme::Transit, Theme::SpotReplay].map(Row::Theme));
+            rows.extend([Theme::Menus, Theme::Scale, Theme::RoundFade, Theme::NewMap, Theme::TrailStyle, Theme::SpotReplay].map(Row::Theme));
             if mask & 2 != 0 {
                 rows.extend([Theme::Preset, Theme::Windows].map(Row::Theme));
                 if mask & 16 != 0 { rows.push(Row::Theme(Theme::WindowWidth)); }
@@ -436,10 +441,6 @@ fn theme_rows(prefs: crate::hud_theme::Preferences, in_game: bool) -> &'static [
 const CITY_MAP: &[Row] = &[
     Row::CityMap(crate::skate1_city::settings::Setting::Pedestrians),
     Row::CityMap(crate::skate1_city::settings::Setting::Traffic),
-    Row::CityMap(crate::skate1_city::settings::Setting::Lens),
-    Row::CityMap(crate::skate1_city::settings::Setting::Exposure),
-    Row::CityMap(crate::skate1_city::settings::Setting::PositionalAmbience),
-    Row::CityMap(crate::skate1_city::settings::Setting::FollowCamera),
     Row::CityMap(crate::skate1_city::settings::Setting::Gates),
     Row::CityMap(crate::skate1_city::settings::Setting::PedestrianRoster),
     Row::CityMap(crate::skate1_city::settings::Setting::TrafficRoster),
@@ -450,7 +451,7 @@ const STICK_SETTINGS: &[Row] = &[Row::LeftStick, Row::RightStick, Row::ResetStic
 const STICK: &[Row] = &[Row::StickMultiplier, Row::StickDeadzone, Row::StickAntiDeadzone];
 /// `FE_SOUND_CAS_SLIDER`, which Edit Skater loops while a morph knob moves (`OnUpdate` 0x82670400).
 const SLIDER_SOUND: &str = "FE_SOUND_CAS_SLIDER";
-const fn display(postfx: Row) -> [Row; 9] { [
+const fn display(postfx: Row) -> [Row; 10] { [
     postfx,
     Row::Fisheye,
     Row::FrameRateCap,
@@ -459,10 +460,11 @@ const fn display(postfx: Row) -> [Row; 9] { [
     Row::Msaa,
     Row::FpsCounter,
     Row::Fullscreen,
+    Row::CityMap(CitySetting::Exposure),
     Row::Brightness,
 ] }
-const DISPLAY: [Row;9] = display(Row::PostFx);
-const LIGHTING_DISPLAY: [Row;9] = display(Row::PostFxMenu);
+const DISPLAY: [Row;10] = display(Row::PostFx);
+const LIGHTING_DISPLAY: [Row;10] = display(Row::PostFxMenu);
 const POSTFX: &[Row] = &[
     Row::PostFx,
     Row::LightingPage(LightingSection::Lighting), Row::LightingPage(LightingSection::Atmosphere),
@@ -568,6 +570,10 @@ impl Snapshot {
 
     #[must_use]
     pub fn rows(&self) -> &'static [Row] {
+        // The linked-city controls stay at the end so existing row indices are stable.
+        let linked = |rows: &'static [Row], count: usize| {
+            if self.city_map_installed { rows } else { &rows[..rows.len() - count] }
+        };
         match self.page {
             Page::Hidden => &[],
             Page::Graphics => {
@@ -604,7 +610,7 @@ impl Snapshot {
                         if mask & 1 != 0 { rows.extend([Row::GraphicsSettings, Row::WeatherSettings]); }
                         rows.extend([Row::GraphicsGroup(Group::Improvements), Row::HdrCalibration, Row::ThemeSettings]);
                         if mask & 2 != 0 { rows.push(Row::CityMapSettings); }
-                        rows.extend([Row::CameraSettings, Row::TravelStyle, Row::GoreSettings]);
+                        rows.extend([Row::CameraSettings, Row::TravelStyle, Row::GoreSettings, Row::Theme(Theme::LiveMenus)]);
                         rows
                     }));
                 &MENUS[usize::from(self.clock.dynamic()) + 2 * usize::from(self.city_map_installed)]
@@ -613,20 +619,28 @@ impl Snapshot {
             Page::Options if self.in_game => IN_GAME,
             Page::Options if self.skate3_linked => FRONT_END_LINKED,
             Page::Options => FRONT_END,
-            Page::Audio => AUDIO,
+            Page::Audio => linked(AUDIO, 1),
             Page::Video => match self.video {
                 VideoScreen::MainMenu => VIDEO_MAIN_MENU,
                 VideoScreen::Game => VIDEO_GAME,
                 VideoScreen::FreeSkate => VIDEO_FREESKATE,
             },
             Page::Travel => &[Row::Travel(0),Row::Travel(1),Row::Travel(2)],
-            Page::Camera => &[Row::Theme(Theme::AutoCenter), Row::Theme(Theme::LookOnly),
-                Row::Theme(Theme::IdleView), Row::Theme(Theme::IdleDelay), Row::Theme(Theme::PhoneZoom)],
+            Page::Camera => linked(CAMERA, 2),
             Page::Theme => theme_rows(self.hud_theme, self.in_game),
             Page::CityMap => CITY_MAP,
             Page::Control => CONTROL,
-            Page::Display if self.lighting.is_some() => &LIGHTING_DISPLAY,
-            Page::Display => &DISPLAY,
+            Page::Display => {
+                // Keep Up from the first row as the brightness shortcut.
+                static STANDARD: std::sync::LazyLock<[Vec<Row>; 2]> = std::sync::LazyLock::new(||
+                    [DISPLAY, LIGHTING_DISPLAY].map(|rows| rows.into_iter()
+                        .filter(|r| !matches!(r, Row::CityMap(_))).collect()));
+                match (self.city_map_installed, self.lighting.is_some()) {
+                    (true, true) => &LIGHTING_DISPLAY,
+                    (true, false) => &DISPLAY,
+                    (false, lighting) => &STANDARD[usize::from(lighting)],
+                }
+            }
             Page::PostFx => POSTFX,
             Page::Lighting(section) => lighting_rows(section),
             Page::Online => ONLINE,
@@ -933,6 +947,7 @@ impl Controller {
         self.state.hud_theme = crate::hud_theme::current();
         self.state.clock = super::world_clock::current();
         self.state.city_map_installed = crate::skate1_city::installed();
+        self.state.city_map = crate::skate1_city::settings::current();
         self.state.page = Page::Options;
         self.state.selected = 0;
         self.held = None;
@@ -1537,6 +1552,27 @@ impl Controller {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn city_controls_belong_to_their_respective_pages() {
+        let mut menu = Snapshot::default();
+        for (page, setting) in [
+            (Page::Camera, CitySetting::Lens),
+            (Page::Camera, CitySetting::FollowCamera),
+            (Page::Display, CitySetting::Exposure),
+            (Page::Audio, CitySetting::PositionalAmbience),
+        ] {
+            let row = Row::CityMap(setting);
+            menu.page = page;
+            menu.city_map_installed = false;
+            assert!(!menu.rows().contains(&row));
+            menu.city_map_installed = true;
+            assert!(menu.rows().contains(&row));
+            menu.page = Page::CityMap;
+            assert!(!menu.rows().contains(&row));
+            assert_eq!(menu.rows().len(), 5);
+        }
+    }
     fn press(f: impl FnOnce(&mut PauseMenuInput)) -> PauseMenuInput {
         let mut input = PauseMenuInput::default();
         f(&mut input);

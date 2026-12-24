@@ -2,7 +2,7 @@
 //! full-resolution map, current category icons and ordinary picker.
 use super::super::{Textures, overhead, vertex};
 use super::{Assets, Batch, Canvas, Color, IDENTITY, WHITE, glyph_quads};
-use skate2_core::ui::region::{Atlas, Kind, Pin, TERMINALS};
+use skate2_core::ui::region::{Atlas, Kind, Pin};
 const SEA: Color = [22. / 255., 34. / 255., 38. / 255., 1.];
 const NIGHT: Color = [0.022, 0.034, 0.055, 0.91];
 const MINT: Color = [0.31, 0.94, 0.78, 1.];
@@ -75,8 +75,6 @@ fn label(p: &Pin) -> (&'static str, Color) {
         Kind::Challenge => ("CHALLENGE", GOLD),
         Kind::Retry => ("REPLAY", CORAL),
         Kind::Property => ("PROPERTY", GOLD),
-        Kind::Travel if TERMINALS.iter().take(2).any(|s| s.key == p.key) => ("FERRY", MINT),
-        Kind::Travel if TERMINALS.iter().any(|s| s.key == p.key) => ("SHUTTLE", MINT),
         Kind::Travel => ("TRAVEL", MINT),
     }
 }
@@ -162,28 +160,6 @@ pub(super) fn draw(
         };
         c.caption(&title.to_uppercase(), x + 8., y + 6., 10., w - 13., WHITE);
     }
-    // A dashed sea crossing joins the actual ferry pins, never the unrelated
-    // local coordinate origins of the two cities.
-    if atlas.tab == 0 {
-        let endpoint = |id: usize| {
-            atlas
-                .pins
-                .iter()
-                .find(|p| p.key == TERMINALS[id].key)
-                .map(|p| project(p.point))
-        };
-        if let (Some([x, y]), Some([u, v])) = (endpoint(0), endpoint(1)) {
-            let count = (((x - u).hypot(y - v) / 9.) as usize).clamp(1, 500);
-            for j in 0..count {
-                let t = j as f32 / count as f32;
-                let a = x + (u - x) * t;
-                let b = y + (v - y) * t;
-                if (0.0..1280.).contains(&a) && (70.0..625.).contains(&b) {
-                    c.ring(a, b, 0., 1.75, MINT);
-                }
-            }
-        }
-    }
     for n in atlas.rows() {
         let p = &atlas.pins[n];
         let [x, y] = project(p.point);
@@ -203,9 +179,6 @@ pub(super) fn draw(
             c.ring(x, y, 0., r, colour);
         } else {
             c.ring(x, y, r * 0.32, r, colour);
-        }
-        if TERMINALS.iter().any(|s| s.key == p.key) {
-            c.ring(x, y, r + 2., r + 3., WHITE);
         }
     }
     if let Some(player) = atlas

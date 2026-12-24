@@ -262,6 +262,25 @@ fn clear_footprint(
     Ok(true)
 }
 
+/// PC linked maps have both floor-height and raised player locators.
+/// Test the centre and both axles against resident collision. Keep a raised
+/// locator and never pull it down to a lower deck of a bridge.
+pub(crate) fn board_landing(
+    ground: &crate::static_ground_pool::StaticGroundPool, mut p: [f32; 3], forward: [f32; 2],
+) -> Result<[f32; 3], skate2_formats::collision::CollisionError> {
+    let y = p[1];
+    for distance in [0., -0.19, 0.19] {
+        let x = p[0] + distance * forward[0];
+        let z = p[2] + distance * forward[1];
+        if let Some(hit) = ground.trajectory_sweep_sphere_segment([x,y+0.28,z],[x,y-0.18,z],0.)?
+            && hit.normal[1] >= 0.80 {
+            // Same board clearance as SkaterManager::AdjustSpawnPosition.
+            p[1] = p[1].max(hit.position[1] + 0.15);
+        }
+    }
+    Ok(p)
+}
+
 /// A bounded search in the resident world. Never choose a street many
 /// metres below a bridge just because its horizontal coordinates match.
 pub(crate) fn local_landing(

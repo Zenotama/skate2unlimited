@@ -68,7 +68,7 @@ impl super::MarkerUi {
                     return Ok(());
                 }
                 1 => return super::studio_screens::compass(&self.assets,size,batches,&self.minimap_frame,
-                    &self.minimap_icons,self.studio_bearing,self.hud.active() && !style.studio_sidekick()),
+                    if self.district_sheet.is_some(){&[]}else{&self.minimap_icons},self.studio_bearing,self.hud.active() && !style.studio_sidekick()),
                 _ => {}
             }
         }
@@ -82,7 +82,9 @@ impl super::MarkerUi {
             .ok_or("minimap custom component absent")?;
         if component.clip.visible {
             let transform=concatenate(matrix,component.entry.matrix);
-            for icon in self.minimap_icons.iter().chain(&self.minimap_frame.dynamic_icons) {
+            let linked = skate2_core::skate3::district_active() || self.district_sheet.is_some();
+            let local = if linked { &[][..] } else { &self.minimap_icons[..] };
+            for icon in local.iter().chain(&self.minimap_frame.dynamic_icons) {
                 let Some((offset,alpha))=skate2_core::ui::minimap::placement(icon,
                     self.minimap_frame.position,self.minimap_heading) else {continue};
                 // An unregistered texture draws the native's "missingtexture" (0x8262ea90),

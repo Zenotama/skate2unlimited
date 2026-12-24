@@ -38,6 +38,30 @@ fn linked_solo_challenges() {
     }
     let _link = RestoreLink(crate::skate3::linked());
     crate::skate3::set_linked(Some(Arc::clone(&data)));
+    {
+        let mut live = AttribDb::load_career(&mounts).unwrap();
+        data.graft_spots(&mut live);
+        let global = mounts.read_path(r"data\script\challenge\global.lua").unwrap();
+        let mut system = ChallengeSystem::new_career(Arc::new(live), &global).unwrap();
+        system.world_mut().locations.extend(data.locator_transforms());
+        system.set_boot_flow_executed();
+        system.start_in_game(false);
+        system.game_load();
+        system.loading_reset();
+        let world = system.world_mut();
+        let mut map = super::super::stuff_menu::ChallengeMap::open(world);
+        map.switch_game(world, 3);
+        assert_eq!(map.view(world).rows.len(), 2);
+        for event in &data.solo {
+            if event.category != super::super::stuff_menu::category::S3_SPOTS {
+                assert!(world.activities.find(event.key).is_none());
+            } else if world.activities.find(event.key).is_some() {
+                let pins = super::super::map_icons::nearby_icons(world, event.stream, event.position, false);
+                assert!(pins.iter().any(|p| p.visible && p.position == event.position && p.texture.starts_with("mini_spot")));
+            }
+        }
+    }
+    // Exercise the archived conversions separately from the shipping catalog.
     data.graft_solo(&mut db);
     use crate::challenge::tricks::{TRICK_GROUP_CLASS, TRICKS};
     assert_eq!(

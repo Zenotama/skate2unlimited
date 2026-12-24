@@ -9,15 +9,23 @@ pub enum Style {
     Full,
     Quick,
     Dust,
+    Tunnel,
+    Cab,
+    Launch,
+    Orbit,
     Fade,
 }
-const ALL: [Style; 4] = [
+const ALL: [Style; 8] = [
     Style::Full,
     Style::Quick,
     Style::Dust,
+    Style::Tunnel,
+    Style::Cab,
+    Style::Launch,
+    Style::Orbit,
     Style::Fade,
 ];
-const NAMES: [&str; 4] = ["Full Flight", "Quick Flight", "Dust", "Off"];
+const NAMES: [&str; 8] = ["Full Flight", "Quick Flight", "Dust", "Underground", "Taxi", "Skater Flight", "Orbit", "Off"];
 const COVERS: [&str; 4] = ["Blur", "Pixelate", "Black", "None"];
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Settings([usize; 3]);
@@ -32,7 +40,7 @@ impl Settings {
         let mut lines = file.lines().map(str::trim);
         let parse = |s: &str| {
             if s == "Original Fade" {
-                3
+                ALL.len() - 1
             } else {
                 NAMES.iter().position(|&v| v == s).unwrap_or_default()
             }
@@ -88,6 +96,11 @@ pub fn adjust(index: usize, forward: bool) -> io::Result<Settings> {
 }
 #[test]
 fn legacy_and_independent_choices() {
+    let scenes = Settings::parse("Underground\nTaxi\nNone");
+    assert_eq!((scenes.mode(false), scenes.mode(true), scenes.cover()), (Style::Tunnel, Style::Cab, 3));
+    assert_eq!(Settings::parse("Orbit").mode(false), Style::Orbit);
+    let sky = Settings::parse("Skater Flight");
+    assert_eq!((sky.mode(false),sky.mode(true)), (Style::Launch,Style::Launch));
     let old = Settings::parse("Launch\nDust\nNight Sky");
     assert_eq!(old.mode(false), Style::Full);
     assert_eq!(old.mode(true), Style::Dust);
