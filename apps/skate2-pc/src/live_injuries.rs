@@ -251,6 +251,11 @@ impl Frame {
                 continue;
             }
             let [x, y, z] = self.site(i);
+            // Recovered contact stain. Reserve a fractional component for
+            // the variation so integer region and bone indices stay intact.
+            let (level, stain) = if i != 23 && level >= 128 {
+                (4 + ((level >> 6) & 1), f32::from((level & 63) + 1) / 128.)
+            } else { (level, 0.) };
             if i==23 && level>=7 {
                 let code=level-7;
                 let yaw=f32::from(code%8)*std::f32::consts::FRAC_PI_4;
@@ -288,7 +293,7 @@ impl Frame {
                 x,
                 y,
                 z,
-                (joint.unwrap_or(0) * 256 + i * 8 + usize::from(level.min(7))) as f32,
+                (joint.unwrap_or(0) * 256 + i * 8 + usize::from(level.min(7))) as f32 + stain,
             ];
         }
         if exposed > 0 && std::env::var_os("SKATE2_TRACE_HOM_INJURIES").is_some() {

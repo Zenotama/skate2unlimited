@@ -230,12 +230,19 @@ fn cas_colour(input:Output)->vec4<f32>{
  var tattoo=stamp.custom[3];var tattoo_alpha=alpha_sample.g;
  var skin_damage=stamp.custom[6];
  if alpha_sample.r!=0. {tattoo=stamp.custom[2];tattoo_alpha=alpha_sample.r;skin_damage=stamp.custom[5];}
- var tattoo_index=0.;
+ // Unassigned skin and the sentinel slot must be white, never cell zero.
+ var tattoo_index=8.;
  if tattoo_alpha>.8 {tattoo_index=tattoo.w;}else if tattoo_alpha>.6 {tattoo_index=tattoo.z;}
  else if tattoo_alpha>.4 {tattoo_index=tattoo.y;}else if tattoo_alpha>.2 {tattoo_index=tattoo.x;}
- let tattoo_scale=select(vec2<f32>(.25,.5),vec2<f32>(0.),tattoo_index>7.);
+ let tattoo_scale=vec2<f32>(.25,.5);
  let tattoo_offset=vec2<f32>(.25*f32(i32(floor(tattoo_index))%4),select(0.,.5,tattoo_index>3.));
- let tattoo_sample=textureSample(cas_decal,normal_sampler,uv*tattoo_scale+tattoo_offset);
+ // Derive the footprint before switching atlas cells. A filtered mask edge
+ // must not select a low mip or pull ink through the neighbouring arm.
+ let pad=min(vec2<f32>(.2),max(1./(vec2<f32>(textureDimensions(cas_decal))*tattoo_scale),
+                             abs(uv_dx)+abs(uv_dy)));
+ let tattoo_uv=clamp(uv,pad,vec2<f32>(1.)-pad)*tattoo_scale+tattoo_offset;
+ let tattoo_sample=textureSampleGrad(cas_decal,normal_sampler,tattoo_uv,
+                                    uv_dx*tattoo_scale,uv_dy*tattoo_scale);
  var sample=albedo_sample(diffuse,diffuse_sampler,grip_uv(input.uv.xy,input.bind_position));
  // Limit anisotropy across the inseam when the thighs separate. Use
  // a small neighbouring patch of the same atlas, anchored in garment
@@ -367,12 +374,12 @@ fn cas_colour(input:Output)->vec4<f32>{
  if (mode==0. || mode==3.) && stamp.custom[2].w>0. && all(input.uv.xy>=stamp.custom[3].xy) && all(input.uv.xy<=stamp.custom[3].zw) {
    colour=vec4<f32>(min(sample.xyz,vec3<f32>(stamp.custom[2].w))*stamp.custom[2].xyz,1.);
  }
- colour=vec4<f32>(board_finish(face_finish(iris_finish(colour.xyz,input.uv.xy,input.bind_position.x),input.bind_position),input.uv.xy,sqrt(sample.xyz),input.bind_position,surface_alpha,surface_alpha_sampler),colour.a);
+ colour=vec4<f32>(board_unworn(face_finish(iris_finish(colour.xyz,input.uv.xy,input.bind_position.x),input.bind_position),input.uv.xy,sqrt(sample.xyz),input.bind_position,surface_alpha,surface_alpha_sampler),colour.a);
  if uv.x>0. && uv.y>0. && !belt && !cloth {
    if mode==0. || (mode==3. && uv.x<1. && uv.y<1.) {
      let decal=decal_sample;colour=colour*(1.-decal.a)+decal*decal.a;
    } else if mode==1. {
-     colour*=tattoo_sample;
+     if tattoo_index<8. && all(uv<=vec2<f32>(1.)) { colour*=tattoo_sample; }
      if tattoo_alpha>.2 {
        let lane=select(select(0u,1u,tattoo_alpha>.4),select(2u,3u,tattoo_alpha>.8),tattoo_alpha>.6);
        let damage=u32(skin_damage[lane]);
@@ -397,19 +404,19 @@ fn cas_colour(input:Output)->vec4<f32>{
  }
  if (mode==0. || mode==3.) && !belt && !cloth {
    let dirt=dirt_sample;
-   let amount=select(stamp.custom[4].y,1.,mode==3.);
+   let stock=select(stamp.custom[4].y,1.,mode==3.);
+   let amount=select(stock,deck_wear(stock),stamp.custom[12].w==3.);
    colour=(colour*(1.-dirt.a)+dirt*dirt.a)*amount+(1.-amount)*colour;
  }
  let wear=stamp.custom[4].y;
- if wear>0. && !belt && (mode==0. || mode==3.) {
+ if stamp.custom[12].w==3. {
+   let cas=mode==0. || mode==3.;
+   let amount=deck_wear(select(0.,select(wear,1.,mode==3.),cas));
+   colour=vec4<f32>(deck_abrasion(colour.rgb,input.uv.xy,input.bind_position,amount,select(0.,dirt_sample.a,cas)),colour.a);
+ } else if wear>0. && !belt && (mode==0. || mode==3.) {
    let at=input.bind_position;
-   let deck=all(stamp.custom[3].zw>stamp.custom[3].xy);
    let abrasion=sin(at.x*249.+sin(at.y*118.))*sin(at.z*370.+at.y*114.);
-   if deck {
-     let scratch=smoothstep(.87,.97,abs(sin(input.uv.x*385.+sin(input.uv.y*32.)*.8)));
-     let bare=smoothstep(.52,1.,abs(input.uv.y-.5)*2.);
-     colour=vec4<f32>(mix(colour.rgb,vec3<f32>(.46,.29,.13),wear*scratch*bare*.64),colour.a);
-   }else if abs(at.x)<.24 {
+   if !all(stamp.custom[3].zw>stamp.custom[3].xy) && abs(at.x)<.24 {
      let knee=1.-smoothstep(.02,.085,abs(at.y-.485));
      let seam=abs(at.y-.49+.006*abrasion+.012*sin(at.x*44.));
      let fibre=(1.-smoothstep(.002,.008,seam))*smoothstep(.3,.82,wear);

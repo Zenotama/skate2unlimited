@@ -839,6 +839,21 @@ fn grip_cutout(pattern:u32,st:vec2<f32>)->f32 {
         case 7u: {return 1.-smoothstep(.015,.020,abs(u+abs(v)*.27));}
         case 8u: {return (1.-smoothstep(.12,.18,abs(fract((u+abs(v)*.19)*9.)-.5)))*step(.04,abs(v));}
         case 9u: {return smoothstep(.18,.25,sin(atan2(v,4.*u+.0001)*12.));}
+        case 10u: {return 1.-smoothstep(.016,.024,abs(abs(v)-.38));}
+        case 11u: {return 1.-smoothstep(.025,.038,abs(v-.20*sin(u*19.))); }
+        case 12u: {
+            let crosscut=abs(fract(vec2<f32>(4.*u+v,4.*u-v)*2.5)-.5);
+            return 1.-smoothstep(.045,.065,min(crosscut.x,crosscut.y));
+        }
+        case 13u: {
+            let r=length(vec2<f32>(4.*u,v));
+            return (1.-smoothstep(.38,.40,r))*(1.-smoothstep(.15,.21,abs(fract(r*8.)-.5)));
+        }
+        case 14u: {return 1.-smoothstep(.008,.012,min(abs(u-.21-v*.12),abs(u-.25-v*.12)));}
+        case 15u: {
+            let cell=vec2<f32>(u*16.+.5*floor(v*4.),v*4.);
+            return 1.-smoothstep(.16,.20,length(fract(cell)-.5));
+        }
         default: {return 0.;}
     }
 }
@@ -856,30 +871,58 @@ fn deck_bolt_mask(uv:vec2<f32>,source:vec3<f32>)->f32 {
     return window*smoothstep(.34,.48,luminance);
 }
 
+fn wear_hash(p:vec2<f32>)->f32 {
+    var h=fract(p.xyx*vec3<f32>(.1031,.1030,.0973));
+    h+=dot(h,h.yzx+33.33);
+    return fract((h.x+h.y)*h.z);
+}
+fn wear_noise(p:vec2<f32>)->f32 {
+    let i=floor(p);
+    let f=fract(p);
+    let w=f*f*(3.-2.*f);
+    return mix(mix(wear_hash(i),wear_hash(i+vec2<f32>(1.,0.)),w.x),
+               mix(wear_hash(i+vec2<f32>(0.,1.)),wear_hash(i+vec2<f32>(1.)),w.x),w.y);
+}
+
 fn board_finish(rgb:vec3<f32>,uv:vec2<f32>,source:vec3<f32>,bind:vec3<f32>,art:texture_2d<f32>,art_sampler:sampler)->vec3<f32> {
     if stamp.custom[12].w==6. {return rgb;}
     let base=board_unworn(rgb,uv,source,bind,art,art_sampler);
+    return deck_abrasion(base,uv,bind,deck_wear(0.),0.);
+}
+
+fn deck_wear(dirt:f32)->f32 {
     let preset=stamp.custom[21].y;
-    let wear=select(stamp.custom[20].y, (preset-1.)*.25, preset>0.);
+    return clamp(select(max(stamp.custom[20].y,dirt), (preset-1.)*.25, preset>0.),0.,1.);
+}
+
+fn deck_abrasion(base:vec3<f32>,uv:vec2<f32>,bind:vec3<f32>,wear:f32,mask:f32)->vec3<f32> {
     if stamp.custom[12].w!=3. || wear<=0. {return base;}
-    // Local board coordinates keep the marks fixed across tricks and fractures.
+    // Keep the original graphic and damage decals. Do not cut grooves in
+    // the grip. The rail islands receive chips but no wheel or slide wear.
+    if in_finish_rectangle(uv,stamp.custom[3]) {return base;}
+    let rail=in_finish_rectangle(uv,stamp.custom[14]) || in_finish_rectangle(uv,stamp.custom[15]);
     let q=bind.xz;
-    let grain=fract(sin(dot(floor(q*vec2<f32>(560.,180.)),vec2<f32>(17.21,43.15)))*731.31);
-    // Grind tracks run across the belly, rail chips follow the edge,
-    // and repeated tail strikes expose progressively larger ply patches.
-    let bottom=select(1.,.075,in_finish_rectangle(uv,stamp.custom[3]));
-    let edge=smoothstep(.093,.106,abs(q.x)+grain*.008);
-    let rough=.015*sin(92.*q.x)+.007*sin(147.*q.y)+grain*.024;
-    let tips=smoothstep(.408-.041*wear,.434,abs(q.y)+rough+select(.0,.021,q.y<0.));
-    let tracks=q.y+.16*q.x+.002*sin(38.*q.x);
-    let lane=floor(tracks*670.);
-    let strength=fract(sin(lane*15.97)*7395.);
-    let groove=1.-smoothstep(.035,.34,abs(fract(tracks*670.)-.5));
-    let scuffed=1.-smoothstep(.02,.154,abs(tracks+.025)+rough);
-    let score=groove*smoothstep(.34,.90,strength)*(.55+grain*.67);
-    let scuff=bottom*scuffed*(.19*grain+score*1.17);
-    let wood=stamp.custom[13].rgb*(.59+.22*grain+.11*sin(q.x*872.+sin(q.y*82.)));
-    return mix(base,wood,clamp(wear*(scuff+tips+edge*grain*.76),0.,.95));
+    let grit=wear_hash(floor(q*820.));
+    let chips=wear_noise(q*94.)*.58+wear_noise(q*257.)*.27+grit*.15;
+    let edge=smoothstep(.092,.106,abs(q.x)+.018*(chips-.5));
+    let end=smoothstep(.403-.045*wear,.424,abs(q.y)+.049*(chips-.48)+select(0.,.018,q.y<0.));
+    // Two crossing families of interrupted scratches through a rubbed belly.
+    let drag=wear_noise(vec2<f32>(q.x*13.,(q.y+q.x*.21)*425.));
+    let tear=wear_noise(vec2<f32>(q.x*22.,(q.y-q.x*.34)*161.));
+    let mottle=wear_noise(q*23.+vec2<f32>(.9,4.2));
+    let belly=1.-smoothstep(.012,.065+.092*wear,abs(q.y+.13*q.x+.052*(mottle-.42)));
+    let scrape=belly*(.26+drag*.56+tear*.32+.63*(chips-.5)+.41*(mottle-.5));
+    // Four short, curved wheel-contact patches flanking the truck mounts.
+    let wheel=vec2<f32>(abs(q.x)-.079,abs(q.y)-.192);
+    let arc=length(wheel*vec2<f32>(1.55,1.));
+    let bite=(1.-smoothstep(.005,.019,abs(arc-.023)+.009*(chips-.5)))*
+        smoothstep(.052,.083,abs(q.x))*(.54+.61*mottle);
+    let abrasion=max(select(max(scrape,bite),0.,rail),max(edge*.73,end)*(.54+chips));
+    // The original CAS dirty layer shapes the boundaries of exposed paint.
+    let depth=abrasion*wear*(.92+.35*mask);
+    let wood=stamp.custom[13].rgb*(.72+.26*grit+.13*sin(q.x*872.+mottle*6.));
+    let faded=mix(base,base*.64+wood*.34,smoothstep(.0,.48,depth));
+    return mix(faded,wood,smoothstep(.32,.76,depth));
 }
 // Derive the sign of each atlas axis from the original island. This keeps
 // mirrored decks upright and uses the changed width only for the silhouette.

@@ -22,7 +22,8 @@ pub(crate) enum Finish {
 }
 
 pub(crate) const FACE: [Finish; 4] = [Finish::Freckles, Finish::Scar, Finish::Eyeliner, Finish::FacePaint];
-pub(crate) const GRIP_STYLES: [&str; 10] = ["Plain", "Center Stripe", "Split Grip", "Checkerboard", "Diamond Cutout", "Lightning Cutout", "Twin Pinstripes", "Chevron", "Fishbone", "Sunburst"];
+pub(crate) const GRIP_STYLES: [&str; 16] = ["Plain", "Center Stripe", "Split Grip", "Checkerboard", "Diamond Cutout", "Lightning Cutout", "Twin Pinstripes", "Chevron", "Fishbone", "Sunburst",
+    "Rail Cuts", "Sine Wave", "Crosshatch", "Bullseye", "Racing Slashes", "Offset Dots"];
 
 impl Finish {
     pub(crate) fn for_row(row: Row) -> Option<Self> {

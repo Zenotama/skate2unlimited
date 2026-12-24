@@ -70,6 +70,7 @@ pub(crate) struct Spatter {
     bailing: bool,
     last_bail: Option<[f32; 3]>,
     stains: [u8; 25],
+    contact_strength: [f32; 25],
 }
 
 impl Spatter {
@@ -106,11 +107,17 @@ impl Spatter {
     // Only surface colour survives recovery. Never carry a broken joint,
     // face deformation or exposed-bone draw into a new life.
     pub fn cosmetics(&mut self, levels: [u8; 25]) -> [u8; 25] {
-        if !self.bailing { return self.stains; }
-        for (mark, level) in self.stains.iter_mut().zip(levels) {
-            *mark = (*mark).max(level.min(5));
+        if self.bailing { return levels; }
+        // Only the strongest direct hits survive. The high bit is a dry
+        // cosmetic mark in the replay byte, never a new fracture level.
+        let mut result = [0; 25];
+        for _ in 0..3 {
+            let Some((i, _)) = self.contact_strength.iter().enumerate()
+                .filter(|&(i, &strength)| result[i] == 0 && strength > 0.)
+                .max_by(|a,b| a.1.total_cmp(b.1)) else { break };
+            result[i] = self.stains[i];
         }
-        std::array::from_fn(|i| levels[i].max(self.stains[i]))
+        result
     }
 
     pub fn rows(&self) -> [[f32; 4]; 384] {
@@ -157,6 +164,16 @@ impl Spatter {
             if let Some(h) = hit {
                 if h.direct_ratio >= 0.26 && h.acceleration >= 3. {
                     self.struck[i] = true;
+                    let strength = h.direct_ratio * h.acceleration;
+                    // Byte 23 has its own skull pose encoding. Do not persist
+                    // its deformation or copy propagated skeletal damage.
+                    if i != 23 && strength > self.contact_strength[i] && h.direct_ratio >= 0.42 {
+                        let seed = h.point.into_iter().chain(h.normal)
+                            .fold(i as u32, |n, x| n.rotate_left(7) ^ x.to_bits());
+                        self.contact_strength[i] = strength;
+                        self.stains[i] = 128 | (seed.wrapping_mul(0x9e37_79b9) >> 26) as u8
+                            | if level >= 5 { 64 } else { 0 };
+                    }
                     self.bleeding[i] = 48 * u16::from(level-3);
                 }
                 self.deposit(h, i, level);
@@ -194,6 +211,24 @@ impl Spatter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn recovery_only_retains_local_contacts() {
+        let mut s = Spatter::default();
+        s.observe_bail([0.;4], true);
+        let mut hits = [None;25];
+        hits[4] = Some(Impact { direct_ratio: 0.86, world: false, point: [1.,2.,3.],
+            normal: [0.,1.,0.], acceleration: 7., force: 90. });
+        s.update([5;25], hits);
+        assert_eq!(s.cosmetics([5;25]), [5;25]);
+        s.observe_bail([0.;4], false);
+        let stains = s.cosmetics([0;25]);
+        assert_eq!(stains.iter().filter(|&&x| x != 0).count(), 1);
+        assert!(stains[4] >= 128);
+        assert_eq!(stains, s.cosmetics([0;25]));
+        s.observe_bail([0.;4], true);
+        s.observe_bail([0.;4], false);
+        assert_eq!(s.cosmetics([0;25]), [0;25]);
+    }
     #[test]
     fn release_stays_on_injured_chain() {
         let mut levels = [0; 25];

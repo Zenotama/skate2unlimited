@@ -17,6 +17,21 @@ fn wound_colour(base:vec3<f32>,p:vec3<f32>)->vec4<f32> {
         let along=normalize(cross(vec3<f32>(0.,1.,0.),out));
         let facing=dot(rel,out);
         let loc=vec2<f32>(dot(rel,along),rel.y);
+        let variant=fract(hit.w);
+        if variant>0. {
+            // A dry, dragged transfer with a torn margin and broken islands.
+            let phase=variant*117.+f32(i)*2.8;
+            let axis=vec2<f32>(cos(phase),sin(phase));
+            let q=loc-vec2<f32>(sin(phase*3.),cos(phase*7.))*.028;
+            let s=dot(axis,q);
+            let t=dot(vec2<f32>(-axis.y,axis.x),q)+.004*sin(phase+s*120.);
+            let fibres=sin(t*915.+s*57.+phase)*sin(s*356.+t*91.);
+            let edge=.15*sin(s*230.+phase)+.17*cos(t*377.-s*120.)+.22*fibres;
+            let blot=length(vec2<f32>(s/.056,t/.019))+edge+.28*s/.056;
+            let dry=(1.-smoothstep(.24,.88+.18*(severity-4.),blot))*smoothstep(.0,.024,facing);
+            result=mix(result,base*vec3<f32>(.41,.09,.08)+vec3<f32>(.046,.004,.003),dry*.86);
+            continue;
+        }
         let grain=sin(dot(p,vec3<f32>(459.,718.,123.)))*sin(dot(p,vec3<f32>(567.,-412.,609.)));
         let ripple=sin(loc.y*157.+2.*sin(loc.x*135.))*.003+grain*.002;
         let wide=.021+.0048*severity;

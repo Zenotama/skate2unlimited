@@ -876,7 +876,8 @@ mod tests {
         assert_eq!(b.rows()[0][0], 0.);
         b.cosmetics([6; 25]);
         b.observe_bail([300., 0., 0., 0.], false);
-        assert_eq!(b.cosmetics([0; 25]), [5; 25]);
+        // Propagated levels alone cannot paint every limb on recovery.
+        assert_eq!(b.cosmetics([0; 25]), [0; 25]);
         assert!(b.rows()[0][3] > 0.);
         b.observe_bail([300., 0., 0., 0.], true);
         assert_eq!(b.cosmetics([0; 25]), [0; 25]);
