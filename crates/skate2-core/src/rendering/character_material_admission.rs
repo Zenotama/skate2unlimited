@@ -129,7 +129,12 @@ fn print_plane(component: &str, points: &[[f32; 3]]) -> Option<PrintPlane> {
     Some(PrintPlane {
         texture, kind,
         center: [mid(u), mid(v), mid(depth), 1.],
-        scale: [width.recip(), 2. / width, 0., 0.],
+        scale: if component == "Hat" {
+            [width.recip(), 2. / width, 0., 0.]
+        } else {
+            // Each wheel and hanger shares the same folded bind-space bounds.
+            [size.recip(), height.recip(), (high[depth] - low[depth]).max(0.001).recip(), 0.]
+        },
     })
 }
 
@@ -139,7 +144,11 @@ fn gallery_projection_keeps_opposite_wheels_aligned() {
     let wheel = print_plane("SkateWheel", &pair).unwrap();
     assert!((wheel.center[0] - 0.2).abs() < 1e-6);
     assert!((wheel.center[2] - 0.09).abs() < 1e-6);
-    assert_eq!(wheel.scale[1], wheel.scale[0] * 2.);
+    assert!((wheel.scale[1] * 0.04 - 1.).abs() < 1e-5);
+    assert!((wheel.scale[2] * 0.02 - 1.).abs() < 1e-5);
+    let truck = print_plane("SkateTruck", &pair).unwrap();
+    assert!((truck.scale[0] * 0.18 - 1.).abs() < 1e-5);
+    assert!((truck.scale[1] * 0.04 - 1.).abs() < 1e-5);
     assert!(print_plane("Hat", &[]).is_none());
     assert!(print_plane("SkateTruck", &[[0.; 3]]).is_none());
     assert!(print_plane("Pants", &pair).is_none());

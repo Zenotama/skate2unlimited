@@ -961,15 +961,32 @@ fn board_unworn(rgb:vec3<f32>,uv:vec2<f32>,source:vec3<f32>,bind:vec3<f32>,art:t
         let tint=stamp.custom[idx];
         let light=clamp(dot(rgb,vec3<f32>(.2126,.7152,.0722))/.53,.12,1.38);
         let rim=mix(rgb,tint.rgb*light,tint.a);
-        if stamp.custom[12].z>0. && abs(mesh.x)>=stamp.custom[7].z {
-            let face=vec2<f32>(abs(mesh.z),mesh.y);
+        if stamp.custom[12].z>0. {
             let mirror=select(-1.,1.,bind.x*bind.z>0.);
-            return gallery_print(rim,face,mirror,art,art_sampler);
+            let p=(vec3<f32>(abs(mesh.z),mesh.y,abs(mesh.x))-stamp.custom[7].xyz)*stamp.custom[8].xyz;
+            // Full circular sidewalls. Two repeats around the running surface
+            // meet at the rounded shoulder without squeezing the side design.
+            let side=clamp(p.xy*vec2<f32>(mirror,-1.)+.5,vec2<f32>(.001),vec2<f32>(.999));
+            // Put the artwork centre at the crown and contact patch. A
+            // transparent canvas margin then falls on the front/rear arcs.
+            let tread=vec2<f32>(fract(atan2(p.y,p.x*mirror+.00001)/3.14159265),clamp(.5+p.z,.001,.999));
+            let roll=smoothstep(.38,.48,length(p.xy))*(1.-smoothstep(.32,.48,abs(p.z)));
+            let ink=mix(textureSampleLevel(art,art_sampler,side,0.),textureSampleLevel(art,art_sampler,tread,0.),roll);
+            return mix(rim,ink.rgb*ink.rgb*clamp(light,.65,1.13),ink.a);
         }
         return rim;
     }
-    if stamp.custom[12].w==8. && mesh.y<=stamp.custom[7].z {
-        return gallery_print(rgb,vec2<f32>(mesh.x,abs(mesh.z)),1.,art,art_sampler);
+    if stamp.custom[12].w==8. {
+        let local=vec3<f32>(mesh.x,abs(mesh.z),mesh.y);
+        let p=clamp((local-stamp.custom[7].xyz)*stamp.custom[8].xyz+.5,vec3<f32>(.001),vec3<f32>(.999));
+        // Project on all three axes, weighting the projection facing each
+        // triangle. Hanger sides, ends and baseplates retain readable ink.
+        let n=abs(cross(dpdx(local),dpdy(local)));
+        let w=pow(n/max(max(n.x,n.y),max(n.z,1e-15)),vec3<f32>(4.));
+        let ink=(textureSampleLevel(art,art_sampler,p.yz,0.)*w.x+
+            textureSampleLevel(art,art_sampler,p.xz,0.)*w.y+
+            textureSampleLevel(art,art_sampler,p.xy,0.)*w.z)/max(dot(w,vec3<f32>(1.)),.00001);
+        return mix(rgb,ink.rgb*ink.rgb,ink.a);
     }
     if stamp.custom[12].w==9. && mesh.z>=stamp.custom[7].z {
         // Keep the lower edge above the brim of a fitted cap.
