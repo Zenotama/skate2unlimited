@@ -64,7 +64,9 @@ pub mod category {
     pub const S3_PHOTO: i32 = 46;
     pub const S3_GAPS: i32 = 47;
     pub const S3_LOCATIONS: i32 = 48;
-    pub const MAX: i32 = 49;
+    pub const S3_LOTS: i32 = 49;
+    pub const S3_STAGES: i32 = 50;
+    pub const MAX: i32 = 51;
 }
 use category as cat;
 
@@ -204,6 +206,8 @@ pub const CATEGORY_HAL: [&str; CATEGORIES] = [
     "#Photo",
     "#Own the Lot - Gaps",
     "#Locations",
+    "#Own the Lot",
+    "#Lot Challenges",
 ];
 
 /// `GetCategoryHAL` of the root, and the title the screen's constructor gives the Stuff panel.
@@ -542,8 +546,16 @@ impl StuffMenu {
         self.populate_skate3_districts();
         for category in crate::skate3::solo::CATEGORIES { self.clear(category); }
         if let Some(data) = crate::skate3::linked() {
+            let wins = crate::skate3::lots::completed();
+            for (lot, stages) in data.playable_lots() {
+                if stages.iter().all(|event| world.activities.find(event.key).is_some()) {
+                    let done = stages.iter().filter(|event| wins.contains(&event.key)).count();
+                    let tally = if done == stages.len() { "Owned".to_owned() } else { format!("{done}/{}", stages.len()) };
+                    self.push(cat::S3_LOTS, format!("{}  {tally}", lot.title), stages[0].key);
+                }
+            }
             for event in &data.solo {
-                if world.activities.find(event.key).is_some() {
+                if event.category != cat::S3_STAGES && world.activities.find(event.key).is_some() {
                     self.push(event.category, event.title.clone(), event.key);
                 }
             }
@@ -853,7 +865,7 @@ impl StuffMenu {
         match (self.game_tab, category) {
             (Some(1), cat::ROOT) => &[cat::SKATE1_SPOTS, cat::SKATE1],
             (Some(2), cat::DOWNLOADED) => &[cat::DLC_SPAWN_POINTS, cat::DLC_CAREER],
-            (Some(3), cat::ROOT) => &[cat::S3_SPOTS, cat::S3_FILM, cat::S3_PHOTO, cat::S3_GAPS, cat::S3_LOCATIONS],
+            (Some(3), cat::ROOT) => &[cat::S3_SPOTS, cat::S3_FILM, cat::S3_PHOTO, cat::S3_LOTS, cat::S3_GAPS, cat::S3_LOCATIONS],
             _ => sub_categories(category),
         }
     }
@@ -886,8 +898,14 @@ impl StuffMenu {
 
     /// `GetCategoryHAL` (`0x8261cb48`).
     pub fn category_hal(&mut self, world: &World, category: i32) -> MenuText {
+        if category == cat::S3_STAGES
+            && let Some(first) = self.items(category).first()
+            && let Some(lot) = self.items(cat::S3_LOTS).iter().find(|item| item.key == first.key)
+        {
+            return MenuText::Copied(lot.hal_id.clone());
+        }
         let label = match (self.game_tab, category) {
-            (Some(3), cat::S3_LOCATIONS | cat::S3_SPOTS | cat::S3_FILM | cat::S3_PHOTO | cat::S3_GAPS) =>
+            (Some(3), cat::S3_LOCATIONS | cat::S3_SPOTS | cat::S3_FILM | cat::S3_PHOTO | cat::S3_GAPS | cat::S3_LOTS) =>
                 Some(CATEGORY_HAL[category as usize].trim_start_matches('#')),
             (Some(1), cat::SKATE1) => Some("Locations"),
             (Some(1), cat::SKATE1_SPOTS) => Some("Own the Spot"),
@@ -1048,6 +1066,20 @@ impl StuffMenu {
             let Some(key) = self.items(level).get(index).map(|item| item.key) else {
                 return Selection::None;
             };
+            if level == cat::S3_LOTS {
+                if let Some(data) = crate::skate3::linked()
+                    && let Some((_, stages)) = data.playable_lots().find(|(_, stages)| stages[0].key == key)
+                {
+                    let wins = crate::skate3::lots::completed();
+                    self.clear(cat::S3_STAGES);
+                    for stage in stages {
+                        let label = if wins.contains(&stage.key) { format!("{}  [Owned]", stage.title) } else { stage.title.clone() };
+                        self.push(cat::S3_STAGES, label, stage.key);
+                    }
+                    self.history.push(cat::S3_STAGES);
+                }
+                return Selection::None;
+            }
             return match level {
                 cat::LANDMARKS
                 | cat::PLAZAS
@@ -1874,7 +1906,7 @@ mod tests {
         assert_eq!(menu.tab_categories(cat::LOCATIONS), &[19, 20, 21, 22, 23]);
         assert_eq!(menu.tab_categories(cat::DOWNLOADED), &[cat::DLC_SPAWN_POINTS, cat::DLC_CAREER]);
         menu.game_tab = Some(3);
-        assert_eq!(menu.tab_categories(cat::ROOT), &[cat::S3_SPOTS, cat::S3_FILM, cat::S3_PHOTO, cat::S3_GAPS, cat::S3_LOCATIONS]);
+        assert_eq!(menu.tab_categories(cat::ROOT), &[cat::S3_SPOTS, cat::S3_FILM, cat::S3_PHOTO, cat::S3_LOTS, cat::S3_GAPS, cat::S3_LOCATIONS]);
         assert_eq!(menu.tab_categories(cat::S3_LOCATIONS), &SKATE3_DISTRICTS);
     }
 

@@ -13,11 +13,18 @@ const SCORING: u64 = 0x232a_8bed_9679_d405;
 const O: u64 = class::CHALLENGE_OBJECTIVE;
 const G: u64 = class::CHALLENGE_GLOBAL_DATA;
 const L: u64 = class::CHALLENGE_LOCAL_DATA;
-pub(crate) const CATEGORIES: [i32; 4] = [cat::S3_SPOTS, cat::S3_FILM, cat::S3_PHOTO, cat::S3_GAPS];
+pub(crate) const CATEGORIES: [i32; 6] = [
+    cat::S3_SPOTS,
+    cat::S3_FILM,
+    cat::S3_PHOTO,
+    cat::S3_LOTS,
+    cat::S3_GAPS,
+    cat::S3_STAGES,
+];
 
 pub(crate) struct Event {
     pub key: u64,
-    source: u64,
+    pub(super) source: u64,
     pub title: String,
     pub category: i32,
     pub stream: &'static str,
@@ -31,6 +38,26 @@ impl Skate3Data {
     }
 
     pub(crate) fn graft_solo(&self, db: &mut AttribDb) {
+        // The Quarry and industrial trick lists use TU3's eight-entry
+        // tre-flip group, which is absent in Skate 2's challenge bank.
+        use crate::challenge::tricks::{TRICK_GROUP_CLASS, TRICKS};
+        let group = hash64("3flips");
+        if !db.has_collection(TRICK_GROUP_CLASS, group) {
+            let mut values = Synthesis::default();
+            if let Some(i) = self
+                .db
+                .copy_value(TRICK_GROUP_CLASS, group, TRICKS, &mut values)
+            {
+                let node = db.synthesize(values)[i];
+                db.graft(
+                    TRICK_GROUP_CLASS,
+                    group,
+                    hash64("late_flips"),
+                    &[],
+                    &[(TRICKS, node)],
+                );
+            }
+        }
         let mut counts = [0; CATEGORIES.len()];
         for event in &self.solo {
             if self.graft_event(db, event).is_some() {
@@ -43,13 +70,14 @@ impl Skate3Data {
             }
         }
         eprintln!(
-            "Skate 3 solo challenges: {} spots, {} films, {} photos, {} lot gaps",
-            counts[0], counts[1], counts[2], counts[3]
+            "Skate 3 solo challenges: {} spots, {} films, {} photos, {} lot gaps, {} more lot stages",
+            counts[0], counts[1], counts[2], counts[4], counts[5]
         );
     }
 }
 
 pub(super) fn catalog(
+    lots: &[lots::Lot],
     db: &mut AttribDb,
     mounts: &MountSet,
     text: &dyn Fn(&str) -> Option<String>,
@@ -73,6 +101,7 @@ pub(super) fn catalog(
             Some(7) => cat::S3_FILM,
             Some(38) => cat::S3_PHOTO,
             Some(42) if name.contains("_gap_") => cat::S3_GAPS,
+            Some(42) if lots.iter().any(|lot| lot.stages.contains(&source)) => cat::S3_STAGES,
             _ => continue,
         };
         let Some(title) = string(db, G, global, TITLE)
@@ -179,7 +208,8 @@ impl Skate3Data {
         let (_, tg) = refer(db, CHALLENGES, template, GLOBAL_DATA)?;
         let (_, tl) = refer(db, CHALLENGES, template, LOCAL_DATA)?;
         let (_, to) = refer(db, CHALLENGES, template, OBJECTIVES)?;
-        let (group, own) = if event.category == cat::S3_GAPS {
+        let stage = matches!(event.category, cat::S3_GAPS | cat::S3_STAGES);
+        let (group, own) = if stage {
             (G, g)
         } else {
             refer(src, G, g, OWN)?
@@ -263,13 +293,48 @@ impl Skate3Data {
             let mut fields = vec![(CHALLENGE_NAME, v.text_value(&format!("{name}_{index}")))];
             let def = src.attribute(O, source, obj::OBJECTIVE_DEFINITION)?;
             let at = def.data(0)?;
-            let code = script(src.text_at(at)?, &mut volumes)?;
+            let mut code = script(src.text_at(at)?, &mut volumes)?;
+            let mut caption = None;
+            if stage {
+                caption = lots::adapt(src, l, &mut code, &mut v, &mut fields)?;
+                for field in [
+                    obj::DISPLAY_IN_HUD,
+                    obj::FRACTION_DENOMINATOR,
+                    obj::VISUAL_INDICATOR_MODE,
+                ] {
+                    if !fields.iter().any(|&(f, _)| f == field)
+                        && let Some(i) = src.copy_value(O, source, field, &mut v)
+                    {
+                        fields.push((field, i));
+                    }
+                }
+                // A tag summary owns the stage once its actual quota is met.
+                if index == 0
+                    && objectives.len() > 1
+                    && src
+                        .attribute(O, source, obj::FRACTION_DENOMINATOR)
+                        .and_then(|a| a.i16(0))
+                        .unwrap_or(0)
+                        > 1
+                {
+                    fields.push((obj::MASTER_OBJECTIVE, v.word([1, 0, 0, 0])));
+                }
+            }
             let mut texts = vec![(0, code)];
             for offset in [12, 16] {
-                if let Some(label) = src.text_at(at.offset_by(offset)).filter(|s| !s.is_empty()) {
+                if let Some(ref replacement) = caption {
+                    texts.push((offset, format!("#{replacement}")));
+                } else if let Some(label) =
+                    src.text_at(at.offset_by(offset)).filter(|s| !s.is_empty())
+                {
                     let label = self
                         .text(label)
                         .map_or_else(|| label.to_owned(), |s| format!("#{s}"));
+                    let label = if stage {
+                        lots::caption(&label, &texts[0].1, source_name)
+                    } else {
+                        label
+                    };
                     texts.push((offset, label));
                 }
             }
@@ -282,7 +347,9 @@ impl Skate3Data {
                 obj::VISUAL_INDICATORS,
                 obj::FAILURES,
             ] {
-                if let Some(i) = src.copy_value(O, source, field, &mut v) {
+                if !fields.iter().any(|&(f, _)| f == field)
+                    && let Some(i) = src.copy_value(O, source, field, &mut v)
+                {
                     fields.push((field, i));
                 }
             }

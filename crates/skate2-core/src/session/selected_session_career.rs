@@ -579,6 +579,9 @@ impl EndOptionsView {
     fn new(mut options: EndChallengeOptions, world: &crate::challenge::system::World) -> Self {
         use results::{option, screen};
         let mut leaderboard = world.results.current().clone();
+        if options.win && let Some(title) = crate::skate3::lots::result_title(options.challenge) {
+            leaderboard.main_title = title;
+        }
         if crate::gap_to_meat::in_career(world, options.challenge)
             && leaderboard.num_players == 1
             && options.screen == screen::RESULTS_SMALL

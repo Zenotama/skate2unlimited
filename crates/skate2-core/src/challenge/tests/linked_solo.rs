@@ -12,6 +12,14 @@ use std::path::Path;
 #[test]
 #[ignore = "requires mounted Skate 2, Skate 3 and optionally SKATE3_SOLO_PACKS"]
 fn linked_solo_challenges() {
+    // Only exercise WinChallenge and disk persistence when explicitly
+    // pointed at a fresh scratch save root for this run.
+    let results = std::env::var_os("SKATE3_TEST_LOT_RESULTS").is_some();
+    if results {
+        let root =
+            std::env::var_os("SKATE2_SAVE_ROOT").expect("set a fresh scratch SKATE2_SAVE_ROOT");
+        assert!(Path::new(&root).read_dir().unwrap().next().is_none());
+    }
     let packs: Vec<_> = std::env::var_os("SKATE3_SOLO_PACKS")
         .into_iter()
         .flat_map(|paths| std::env::split_paths(&paths).collect::<Vec<_>>())
@@ -31,7 +39,34 @@ fn linked_solo_challenges() {
     let _link = RestoreLink(crate::skate3::linked());
     crate::skate3::set_linked(Some(Arc::clone(&data)));
     data.graft_solo(&mut db);
-    let mut totals = [0; 4];
+    use crate::challenge::tricks::{TRICK_GROUP_CLASS, TRICKS};
+    assert_eq!(
+        db.attribute(TRICK_GROUP_CLASS, hash64("3flips"), TRICKS)
+            .unwrap()
+            .len(),
+        8
+    );
+    let mut totals = [0; 6];
+    let mut lots = Vec::new();
+    for (lot, stages) in data.playable_lots() {
+        let missing: Vec<_> = stages
+            .iter()
+            .filter(|stage| {
+                db.attribute(class::CHALLENGES, stage.key, hash64("Title"))
+                    .is_none()
+            })
+            .map(|e| &e.title)
+            .collect();
+        eprintln!("lot {} {} missing {missing:?}", lot.title, stages.len());
+        if missing.is_empty() {
+            lots.push(stages);
+        }
+    }
+    eprintln!(
+        "{} available lots {} stages",
+        lots.len(),
+        lots.iter().map(Vec::len).sum::<usize>()
+    );
     let mut scripts = 0;
     let mut scored = Vec::new();
     let db = Arc::new(db);
@@ -110,7 +145,7 @@ fn linked_solo_challenges() {
         let world = system.world_mut();
         let mut map = ChallengeMap::open(world);
         map.switch_game(world, 3);
-        assert_eq!(map.view(world).rows.len(), 5);
+        assert_eq!(map.view(world).rows.len(), 6);
         let down = MapInput {
             down: true,
             ..Default::default()
@@ -119,10 +154,26 @@ fn linked_solo_challenges() {
             select: true,
             ..Default::default()
         };
-        for _ in 0..index {
+        let lot = lots
+            .iter()
+            .position(|stages| stages.iter().any(|e| e.key == event.key));
+        for _ in 0..if lot.is_some() { 3 } else { index } {
             map.update(world, down);
         }
         map.update(world, select);
+        if let Some(lot) = lot {
+            assert_eq!(map.view(world).rows.len(), lots.len());
+            for _ in 0..lot {
+                map.update(world, down);
+            }
+            map.update(world, select);
+            assert_eq!(
+                map.view(world).district_challenges.unwrap(),
+                lots[lot].iter().map(|e| e.key).collect::<Vec<_>>()
+            );
+        } else {
+            assert_ne!(index, 5, "orphan {title}");
+        }
         let keys = map.view(world).district_challenges.unwrap();
         let row = keys.iter().position(|&k| k == event.key).unwrap();
         for _ in 0..row {
@@ -163,8 +214,107 @@ fn linked_solo_challenges() {
             "{title}"
         );
         assert!(!main_objectives(&system).is_empty(), "{title}");
+        use super::super::objectives::Status;
+        if lot.is_some() {
+            system.world_mut().player = riding();
+            assert!(run_to_evaluation(&mut system, 600, &mut outputs), "{title}");
+            let started = main_objectives(&system);
+            assert!(started.len() >= list.len(), "{title}: {started:?}");
+            if title == "#Rainbow Grind Tag" {
+                let (c, o) = list.ref_spec(0).unwrap();
+                assert_eq!(
+                    db.attribute(c, o, field::FRACTION_DENOMINATOR)
+                        .unwrap()
+                        .i16(0),
+                    Some(6)
+                );
+                assert_eq!(
+                    db.attribute(c, o, field::MASTER_OBJECTIVE).unwrap().bool(0),
+                    Some(true)
+                );
+            }
+            for tick in 0..2 {
+                system.post(local_message("cMsgSequenceBegin", Vec::new()));
+                frame_speaking(&mut system, &mut outputs);
+                if title == "#Where is Stairbank?" && tick == 0 {
+                    // Below the source threshold.
+                    landed(&mut system, &mut outputs, 249.0);
+                    assert_ne!(main_objectives(&system)[0].0, Status::Complete);
+                } else {
+                    landed(&mut system, &mut outputs, 250.0);
+                }
+            }
+            if title == "#Step Up to Step Down" {
+                // Off-target sequences above must not contribute. Two
+                // in-volume landings of 3250 should own the 6500 goal.
+                for expected in [Status::Active, Status::Complete] {
+                    system.post(local_message("cMsgSequenceBegin", Vec::new()));
+                    frame_speaking(&mut system, &mut outputs);
+                    system.post(Event::TriggerCollision {
+                        enter: true,
+                        volume: 3202084649599900811,
+                        player: 0,
+                    });
+                    frame_speaking(&mut system, &mut outputs);
+                    landed(&mut system, &mut outputs, 3250.0);
+                    eprintln!(
+                        "Black Box {:?} {:?}",
+                        main_objectives(&system),
+                        errors(&outputs)
+                    );
+                    assert_eq!(main_objectives(&system)[0].0, expected);
+                }
+            }
+            if title == "#Where is Stairbank?" {
+                let states = main_objectives(&system);
+                eprintln!("Quarry before {started:?} after {states:?}");
+                assert_eq!(states[0].0, Status::Complete);
+            }
+            if results {
+                // This part isolates end-of-stage routing from skating.
+                // Complete any remaining goals via the test-only harness.
+                for _ in 0..=list.len() {
+                    if system.diagnostic_complete_active_objectives().is_empty() {
+                        break;
+                    }
+                    frame_replaying(&mut system, &mut outputs);
+                }
+                for _ in 0..900 {
+                    frame_replaying(&mut system, &mut outputs);
+                    if outputs
+                        .iter()
+                        .any(|o| matches!(o,Output::OpenEndChallengeOptions(opts) if opts.win))
+                    {
+                        break;
+                    }
+                }
+                assert!(
+                    outputs
+                        .iter()
+                        .any(|o| matches!(o,Output::OpenEndChallengeOptions(opts) if opts.win)),
+                    "{title} state {:?} errors {:?}",
+                    system.main_challenge_state(),
+                    errors(&outputs)
+                );
+                system.post(Event::Challenge(super::super::system::Message::new(
+                    "cMsgHUDContinue",
+                    Vec::new(),
+                )));
+                for _ in 0..60 {
+                    frame_replaying(&mut system, &mut outputs);
+                }
+                assert!(
+                    crate::skate3::lots::completed().contains(&event.key),
+                    "{title}"
+                );
+                assert!(
+                    system.world.activities.main.is_none(),
+                    "{title} {:?}",
+                    system.main_challenge_state()
+                );
+            }
+        }
         if index == 0 {
-            use super::super::{objectives::Status, system::Field};
             // Supply the actual boundary and spot triggers from the graft before
             // reporting a landed sequence. This exercises TU3 -> Lua ID matching.
             system.world_mut().player = riding();
@@ -195,21 +345,7 @@ fn linked_solo_challenges() {
                 });
                 frame_speaking(&mut system, &mut outputs);
             }
-            system.post(local_message(
-                "cMsgSequenceComplete",
-                vec![
-                    ("SequenceScore", Field::Number(5000.0)),
-                    ("StartVisualGameTick", Field::Number(0.0)),
-                    ("StartTick", Field::Number(0.0)),
-                    ("TotalTrickCount", Field::Number(1.0)),
-                    ("StoredTrickCount", Field::Number(1.0)),
-                    ("Wipedout", Field::Bool(false)),
-                    ("UsedSessionMarker", Field::Bool(false)),
-                    ("StartSimGameTick", Field::Number(0.0)),
-                ],
-            ));
-            frame_speaking(&mut system, &mut outputs);
-
+            landed(&mut system, &mut outputs, 5000.0);
             let states = main_objectives(&system);
             eprintln!("score {title} {states:?}");
             if states.first() == Some(&(Status::Complete, 5000)) {
@@ -224,9 +360,60 @@ fn linked_solo_challenges() {
     }
     eprintln!("{totals:?} {scripts} scripts");
     assert_eq!(scored.len(), totals[0]);
-    assert!(totals.iter().all(|&n| n > 0));
+    assert!(
+        totals
+            .iter()
+            .enumerate()
+            .all(|(index, &n)| index == 3 || n > 0)
+    );
+    let stage_count = lots.iter().map(Vec::len).sum::<usize>();
+    assert!(lots.len() >= 10);
+    if results {
+        let wins = crate::skate3::lots::completed();
+        assert_eq!(wins.len(), stage_count);
+        for stages in &lots {
+            let key = stages[0].key;
+            assert!(
+                crate::skate3::lots::result_title(key)
+                    .unwrap()
+                    .starts_with("#Lot owned")
+            );
+        }
+    }
+    if packs.is_empty() {
+        assert_eq!((lots.len(), stage_count), (10, 85));
+    }
+    if [
+        "San Van Party Pack",
+        "Danny Way's Hawaiian Dream",
+        "Maloof Money Cup 2010 NYC",
+        "Black Box Distribution Skate Park",
+    ]
+    .iter()
+    .all(|title| packs.iter().any(|pack| pack.title == *title))
+    {
+        assert!(lots.len() >= 16 && stage_count >= 124);
+    }
     assert!(totals[0] >= 16);
     if packs.is_empty() {
         assert_eq!(totals[0], 16);
     }
+}
+
+fn landed(system: &mut ChallengeSystem, outputs: &mut Vec<Output>, score: f32) {
+    use super::super::system::Field;
+    system.post(local_message(
+        "cMsgSequenceComplete",
+        vec![
+            ("SequenceScore", Field::Number(score)),
+            ("StartVisualGameTick", Field::Number(0.0)),
+            ("StartTick", Field::Number(0.0)),
+            ("TotalTrickCount", Field::Number(1.0)),
+            ("StoredTrickCount", Field::Number(1.0)),
+            ("Wipedout", Field::Bool(false)),
+            ("UsedSessionMarker", Field::Bool(false)),
+            ("StartSimGameTick", Field::Number(0.0)),
+        ],
+    ));
+    frame_speaking(system, outputs);
 }

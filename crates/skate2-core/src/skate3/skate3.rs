@@ -45,6 +45,7 @@ use std::{
 #[path = "skate3_dlc.rs"]
 pub mod dlc;
 pub(crate) mod solo;
+pub(crate) mod lots;
 #[path = "skate3_beta_wardrobe.rs"]
 mod beta_wardrobe;
 #[path = "skate3_marquees.rs"]
@@ -514,6 +515,7 @@ pub struct Skate3Data {
     /// The online games at the districts.
     pub online: Vec<OnlineSpot>,
     pub(crate) solo: Vec<solo::Event>,
+    pub(crate) lots: Vec<lots::Lot>,
     /// The global locators' transforms by `GetHashValue32(name)`.
     locators: HashMap<u32, [f32; 16]>,
     /// Skate 3's clothing database.
@@ -1026,7 +1028,8 @@ impl Skate3Data {
                 }
             }
         });
-        let solo = solo::catalog(&mut db, &mounts, &text, &locators, &districts_of, &districts);
+        let lots = lots::catalog(&db, &text);
+        let solo = solo::catalog(&lots, &mut db, &mounts, &text, &locators, &districts_of, &districts);
         for (pack_contents, streams) in contents.iter_mut().zip(&pack_streams) {
             pack_contents.online = online.iter().filter(|spot| streams.contains(&spot.stream)).count();
         }
@@ -1095,6 +1098,7 @@ impl Skate3Data {
             districts,
             online,
             solo,
+            lots,
             locators,
             clothing,
             female_morph_vault: std::sync::OnceLock::new(),

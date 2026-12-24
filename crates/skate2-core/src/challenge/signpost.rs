@@ -1142,6 +1142,7 @@ pub(crate) fn win_challenge(world: &mut World, challenge: u64) {
     if world.replaying_challenge {
         return;
     }
+    crate::skate3::lots::record_win(challenge);
     let inserted = !world.signpost.results.contains_key(&challenge);
     world.signpost.results.entry(challenge).or_insert(0);
     if SignPost::challenge_key(&world.db, challenge).is_some() {

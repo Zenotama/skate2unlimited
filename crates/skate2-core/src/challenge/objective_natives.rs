@@ -819,7 +819,23 @@ fn objective_status(_: &mut Lua<World>, world: &mut World, call: &NativeCall) ->
     Ok(vec![int(state as i32)])
 }
 
-pub(crate) const LINKED_QUERIES: [(&str, &str, NativeFn<World>); 4] = [
+fn began_trick(_: &mut Lua<World>, world: &mut World, call: &NativeCall) -> R {
+    let key = hash64(&get_string(call, 0).unwrap_or_default());
+    boolean(objective_frame(world).is_some_and(|f| f.tricks_begun.into_iter().flatten().any(|k| k == key)))
+}
+
+fn fail_all(_: &mut Lua<World>, world: &mut World, _: &NativeCall) -> R {
+    if let Some(c) = world.objective_closure && let Some(gi) = world.objectives.group_index(c.group) {
+        for i in 0..world.objectives.groups[gi].objectives.len() {
+            objectives::set_status(world, c.group, i, objectives::Status::Failed);
+        }
+    }
+    Ok(Vec::new())
+}
+
+pub(crate) const LINKED_QUERIES: [(&str, &str, NativeFn<World>); 6] = [
+    ("Tricks", "BeganTrick", began_trick),
+    ("Reset", "FailAllObjectives", fail_all),
     ("Flow", "GetObjectiveStatus", objective_status),
     ("ObjectiveAir", "GetCurrentDegreesOfSpin", current_spin),
     ("ObjectiveAir", "AirCompleted", air_completed),

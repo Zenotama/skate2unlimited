@@ -334,7 +334,7 @@ browser starts on the current game and skips unavailable games.
 | --- | --- |
 | Skate 1 | Own the Spot and Locations |
 | Skate 2 | The regular Stuff categories, including nested location types, Property, Hall of Meat and local Skate 2 DLC when available |
-| Skate 3 | Own the Spot, Film, Photo, Own the Lot - Gaps, and Locations grouped by district and installed park |
+| Skate 3 | Own the Spot, Film, Photo, Own the Lot, Gaps, and Locations grouped by district and installed park |
 | All | Combined map with a circular cursor |
 
 The game tabs share Studio's picker, full-resolution overhead preview,
@@ -512,10 +512,10 @@ is unverified.
 
 This is an offline adaptation. Skate 2 supplies the spot and film
 state machines, including the host attempt and results UI. Film and
-Photo use the Own objectives. Gaps are standalone attempts. The
-full lot chains, original photo production flow, cutscenes, career
-progression and scripts requiring missing services are outside this
-adapter. Original Kill thresholds are imported for spots.
+Photo use the Own objectives. Gaps can also run as standalone attempts. See the Own the
+Lot section below for playlist support. Original photo production,
+cutscenes, career progression and scripts requiring missing services
+are outside this adapter. Original Kill thresholds are imported for spots.
 
 The ignored `linked_solo_challenges` test takes SKATE2_GAME_ROOT,
 SKATE3_DATA and optionally a platform path list in SKATE3_SOLO_PACKS.
@@ -543,3 +543,97 @@ selections passed 209 and 114 tests respectively (overlap possible).
 Six additional original-data career checks and 15 settings, navigation,
 transit and Party Play checks passed. These runs do not establish
 end-to-end human completion of every goal.
+
+### Own the Lot in Career
+
+Open the New Map, switch to Skate 3, then choose Own the Lot. Pick a
+lot and a stage. Successful stages count once, in any order. Return
+to the lot list for the next stage. The separate gap shortcuts still
+work and share progress with their parent if the bank lists them.
+Linked progress is saved per save root in `skate3-lots.txt`, separate
+from Skate 2 progression. The file contains one stable linked challenge
+key per win. Unmounting a pack leaves its completion history intact.
+
+| Mounted source | Lots | Stages |
+| --- | ---: | ---: |
+| University, Downtown, Industrial | 10 | 85 |
+| Black Box | 1 | 8 |
+| San Van Party Pack | 1 | 8 |
+| Danny Way's Hawaiian Dream | 2 | 11 |
+| Maloof Money Cup 2010 NYC | 2 | 12 |
+| Total tested | 16 | 124 |
+
+After Dark and Skate.Create contributed no playable lots. The older
+Maloof record `otl_mmcp_01` lacks a mounted district here, and
+`otl_dwgh_01` lacks a matching map locator. Only fully resolved
+playlists appear. Isolated gap shortcuts and orphaned or unused
+survival records don't determine membership.
+
+[Lot import](../../crates/skate2-core/src/skate3/lots.rs) reads the
+ordered RefSpec array 0xabe749c80e8adbce from the type 52 global
+record. Each child uses its own local Vault, locator, timer, boundary,
+indicators, mission hulls and objective scripts. The parent references
+the TU3 freeskate graph 0xf17b6509256ee58b. The child graphs include
+freeskate_ol_accumulation (0x7ebfd3a1198e2c1a) and freeskate_ol_gap_tag
+(0x3225ba51764ba0e4). The former's run_challenge handler distinguishes
+completed sequence score and grind distance. Its setup reads
+FreeskateRequiredPoints. The linked adapter uses the local type
+0xa74fec89c254dc43 and target 0xe2210cb6d497fefb, runs the source gate
+on landed sequences, and displays percent so 40,000-point targets
+fit the host's signed 16-bit fraction field. Tag summary objectives
+use their fractional count, including Chan Center's six of twelve.
+Hidden individual goals still evaluate. TU3's 3flips group supplies
+its eight trick references from the linked DB.
+
+The Skate 2 prototype mission inventory and May and retail strings
+show Free Skate Activities. No equivalent lot parent was identified.
+This is a PC solo adaptation using the offline Skate 2 challenge
+graph for starts, retries, and results. It does not port team play,
+Skate 3 career rewards, cinematics or the original automatic lobby
+flow. Four unavailable trick goals use explicitly relabeled host
+alternatives. Super Ultra Megapark uses a tweaked grab with three
+seconds of air, Quarry uses a late flip over the original gap, Maloof
+NY uses a slide and Dream Track uses a late flip. Stock physics and
+the disabled Plus option are unchanged.
+
+### Own the Lot verification
+
+Release SHA-256
+`1FD418D235818B3A16C708698F4DF68679DEC62FBBAD69729C256BC624EE98A1`.
+
+* 209 focused tests and 15 integration checks passed. The external
+  `linked_solo_challenges` test opened 146 events and compiled 473
+  predicates with just the disc, and 207 events and 696 predicates
+  with the linked packs. These totals include the other solo categories.
+* With `SKATE3_TEST_LOT_RESULTS=1` and an empty scratch
+  `SKATE2_SAVE_ROOT`, all 85 disc stages and all 124 stages in the
+  combined run reached win results, accepted Continue, exited the
+  activity and recorded one key each. This checks routing with a
+  completion helper. Separately, simulated sequence scores tested
+  Quarry at 249 and 250 and Black Box at 3,250 and 6,500.
+* In the silent native build, controller inputs navigated the map and
+  started Quarry's Where is Stairbank? A short attempt scored 81 and
+  stayed active. Alternating flip directions with spins and landing
+  into manuals reached 267, won, and saved 1/8. The source script
+  checks sequence points without a dedicated stair volume. The
+  successful input started with a push at gameplay frame 620,
+  then seven 96-frame cycles from 648 with 22 frames of crouch,
+  five of diagonal flick and half-stick manuals from frame 40
+  through the end of each cycle except the last.
+
+* With San Van Party Pack mounted, Marraffa's Tricky Triangles
+  failed to award a win on an approach that crossed only the second
+  volume. Steering right (0.71 for 30 frames starting at 736)
+  crossed both 0x2c701706003d143a and 0x2c701706003d143c in order.
+  The HUD showed Challenge Complete and Marraffa's Skatepark 1/8.
+  Use 13-frame pushes every 38 frames from 630 and 8-frame pushes
+  every 42 from 670. From frame 748, crouch for 26 and flick up
+  for five every 136 frames. Release push before the results screen.
+  A repeat ending the pushes by gameplay frame 1023 accepted
+  Continue and wrote the win to disk.
+* Maloof Manual Madness registered the first volume. Attempts bailed
+  at the raised pad or bounced back without reaching the second
+  volume. This covered failure and retry UI, with no skating win
+  confirmed there. Black Box Park could list its stages but showed
+  "Map unavailable" in the preview. No playthrough of every stage
+  or whole-lot controller clear is claimed.
