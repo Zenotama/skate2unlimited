@@ -335,6 +335,19 @@ fn linked_solo_challenges() {
                 player: 0,
             });
             frame_speaking(&mut system, &mut outputs);
+            eprintln!(
+                "spot triggers {title} {} {}",
+                read(&boundary.value_bytes(0).unwrap()),
+                read(&volumes.value_bytes(0).unwrap())
+            );
+            let start = event
+                .spot_start
+                .unwrap_or_else(|| panic!("missing start for {title}"));
+            assert!(start.iter().all(|v| v.is_finite()));
+            assert!(start[8].hypot(start[10]) > 0.5);
+            for _ in 0..240 {
+                recorded_frame(&mut system, &mut outputs);
+            }
             system.post(local_message("cMsgSequenceBegin", Vec::new()));
             frame_speaking(&mut system, &mut outputs);
             for i in 0..volumes.len() {
@@ -345,10 +358,58 @@ fn linked_solo_challenges() {
                 });
                 frame_speaking(&mut system, &mut outputs);
             }
-            landed(&mut system, &mut outputs, 5000.0);
+            for _ in 0..90 {
+                recorded_frame(&mut system, &mut outputs);
+            }
+            let score = |key| {
+                db.attribute(class::CHALLENGES, event.key, hash64(key))
+                    .unwrap()
+                    .i32(0)
+                    .unwrap()
+            };
+            let target = score("PointRequirement");
+            let kill = score("KilledItScore");
+            let points = if scored.len() % 2 == 0 {
+                kill + 1
+            } else {
+                target + 1
+            };
+            landed(&mut system, &mut outputs, points as f32);
             let states = main_objectives(&system);
             eprintln!("score {title} {states:?}");
-            if states.first() == Some(&(Status::Complete, 5000)) {
+            for _ in 0..360 {
+                system.world_mut().tick += 1;
+                frame_replaying(&mut system, &mut outputs);
+                system.store_replay_frame();
+            }
+            let popups: Vec<_> = outputs
+                .iter()
+                .filter_map(|o| match o {
+                    Output::SpotCelebration { killed } => Some(*killed),
+                    _ => None,
+                })
+                .collect();
+            let replays = outputs
+                .iter()
+                .filter(|o| matches!(o, Output::RunReplayNis { .. }))
+                .count();
+            if crate::hud_theme::current().index(crate::hud_theme::Setting::SpotReplay) == 0 {
+                assert_eq!(popups, [points >= kill], "{title} {replays} replays");
+                assert_eq!(replays, 0);
+            } else {
+                assert!(popups.is_empty());
+                assert_eq!(replays, 1, "{title}");
+            }
+            assert!(
+                outputs.iter().any(|o| matches!(o, Output::AutoSave)),
+                "{title}"
+            );
+            assert_eq!(
+                system.main_challenge_state().as_deref(),
+                Some("challenge_running"),
+                "{title}"
+            );
+            if states.first() == Some(&(Status::Complete, points as u32)) {
                 scored.push(event.key);
             }
         }

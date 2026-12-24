@@ -384,6 +384,10 @@ impl PresentationRestorer {
         self.recorded_camera.replay_matrix()
     }
 
+    pub(crate) fn replay_lens(&self) -> Option<(f32, f32)> {
+        self.recorded_camera.replay_lens()
+    }
+
     /// The moment the last restore showed, in ticks since the run's first frame: the
     /// frame before the restored one plus the fraction toward it.
     pub fn shown_moment(&self) -> Option<f64> {

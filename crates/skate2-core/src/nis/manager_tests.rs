@@ -113,6 +113,36 @@ fn frame(nis: &mut NisSystem) -> Vec<NisEvent> {
 }
 
 #[test]
+fn linked_spot_replay_tracks_the_run_and_releases_the_camera() {
+    let mut nis = NisSystem::new(directory("spot", scene_type::SPOT_OUTRO, 2.0), Arc::new(FixedTracks), None, "English");
+    nis.use_recorded_spot_camera();
+    nis.run_replay_nis("spot", 100, 220, 0, false, true, PlaybackOverrides::default(), 1);
+    let mut seen = 0;
+    for _ in 0..600 {
+        nis.set_stream_focus_loaded(true);
+        let mut recorded = [0.0; 16];
+        let eye = [15.0 + seen as f32, 156.0, -727.0];
+        recorded[12..15].copy_from_slice(&eye);
+        nis.set_replay_camera(Some(recorded));
+        nis.set_replay_lens(Some((58.0, 0.08)));
+        frame(&mut nis);
+        if !nis.is_in_nis() {
+            break;
+        }
+        if let Some(camera) = nis.view().camera {
+            assert_eq!(camera.matrix, Some(recorded));
+            assert_eq!((camera.fov, camera.near_plane), (58.0, 0.08));
+            assert_eq!(nis.camera_position(), Some(eye));
+            assert_eq!(nis.stream_focus(), Some(FrozenFocus::At(eye)));
+            seen += 1;
+        }
+    }
+    assert!(seen > 1);
+    assert!(!nis.is_in_nis());
+    assert!(!nis.sim.recorded_spot_camera);
+}
+
+#[test]
 fn basic_nis_fades_plays_its_take_and_notifies_at_full_white() {
     let mut nis = NisSystem::new(directory("tutorial", scene_type::TUTORIAL_INTRO, 2.0), Arc::new(FixedTracks), None, "English");
     nis.run_basic_nis("tutorial", 0, false, true);

@@ -425,6 +425,7 @@ pub(super) fn update_replay_view(
     let elapsed = crate::simulation_sim_rate::UPDATE_TIME;
     restorer.restore_recorded(previous.as_ref().map(|f| &f.visual), &next.visual, frame, fraction, camera, forward, elapsed).map_err(error)?;
     career.nis.set_replay_camera(restorer.replay_matrix());
+    career.nis.set_replay_lens(restorer.replay_lens());
     // The recording can cross Party Play turns: the frame's own local player, the skater
     // `SkaterPresentation::GetLocalIndex` (0x827d0090) finds flagged local in the restored data.
     let local = next.visual.skaters.get(next.local_skater).map(|skater| skater.palette_identity());

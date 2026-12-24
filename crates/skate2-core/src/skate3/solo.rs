@@ -30,6 +30,8 @@ pub(crate) struct Event {
     pub stream: &'static str,
     pub render: u64,
     pub position: [f32; 2],
+    /// The run-up is distinct from the pin used to locate the spot on the map.
+    pub spot_start: Option<[f32; 16]>,
 }
 
 impl Skate3Data {
@@ -90,7 +92,7 @@ pub(super) fn catalog(
         let Some((_, global)) = refer(db, CHALLENGES, source, GLOBAL_DATA) else {
             continue;
         };
-        let Some(name) = string(db, CHALLENGES, source, CHALLENGE_NAME) else {
+        let Some(name) = string(db, CHALLENGES, source, CHALLENGE_NAME).map(str::to_owned) else {
             continue;
         };
         let category = match db
@@ -124,7 +126,18 @@ pub(super) fn catalog(
         if db.load_more(mounts, &path).is_err() {
             continue;
         }
+        let spot_start = if category == cat::S3_SPOTS {
+            refer(db, CHALLENGES, source, LOCAL_DATA)
+                .and_then(|(_, local)| string(db, L, local, START_LOCATION))
+                .and_then(|start| {
+                    local_spawn(mounts, &name, start)
+                        .or_else(|| locators.get(&hash_value32(start)).copied())
+                })
+        } else {
+            None
+        };
         events.push(Event {
+            spot_start,
             source,
             key,
             title,
@@ -138,6 +151,68 @@ pub(super) fn catalog(
     events.dedup_by_key(|e| e.key);
     events.sort_by_key(|e| e.title.to_lowercase());
     events
+}
+
+// The map teleports before the challenge streams its Sim hull. Read the
+// matching location now, with the same first-player slot as GetSpawnLocation.
+// Unavailable data leaves the normal challenge locator as the fallback.
+fn local_spawn(
+    mounts: &skate2_formats::mount::MountSet,
+    mission: &str,
+    locator: &str,
+) -> Option<[f32; 16]> {
+    use skate2_formats::{
+        pegasus::{LOCATION_DESC_DATA_TYPE_ID, LocationDescData},
+        rw4::Arena,
+        stream::{CollectionMap, CollectionPayload, decode_arena},
+    };
+    let dir = format!(r"data\content\missions\{mission}");
+    let map = CollectionMap::parse(
+        &mounts
+            .read_path(&format!(r"{dir}\{mission}_sim.xsm"))
+            .ok()?,
+    )
+    .ok()?;
+    for row in map.collections {
+        let bytes = mounts
+            .read_path(&format!(r"{dir}\{}.xsf", row.filename))
+            .ok()?;
+        let start = row.payload_offset as usize;
+        let payload = bytes.get(start..start + row.payload_size as usize)?;
+        for asset in CollectionPayload::parse(payload, row.asset_count)
+            .ok()?
+            .assets
+        {
+            let Ok(decoded) = decode_arena(payload.get(asset.data_range)?) else {
+                continue;
+            };
+            let resources = decoded.resources;
+            let Ok(arena) = Arena::parse(&resources) else {
+                continue;
+            };
+            for entry in arena
+                .dictionary
+                .iter()
+                .filter(|e| e.type_id == LOCATION_DESC_DATA_TYPE_ID)
+            {
+                let data = LocationDescData::parse(arena.object_bytes(&resources, entry)?).ok()?;
+                for desc in &data.locations {
+                    if desc
+                        .name
+                        .as_deref()
+                        .is_some_and(|name| name.eq_ignore_ascii_case(locator))
+                    {
+                        return Some(
+                            data.sub_locations_for(desc)
+                                .and_then(|s| s.first())
+                                .map_or(desc.transform, |s| s.transform),
+                        );
+                    }
+                }
+            }
+        }
+    }
+    None
 }
 
 fn refer(db: &AttribDb, class: u64, key: u64, field: u64) -> Option<(u64, u64)> {

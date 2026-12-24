@@ -64,6 +64,7 @@ pub enum Setting {
     KilledStyle,
     NewMap,
     Transit,
+    SpotReplay,
     // Derived from the persisted fields above. Keep this sentinel last.
     Preset,
 }
@@ -116,6 +117,7 @@ impl Setting {
             Self::BarStyle => "Session Bar Style",
             Self::NewMap => "New Map",
             Self::Transit => "City Transit",
+            Self::SpotReplay => "Owned / Killed Replay",
             Self::OwnedStyle => "Owned Banner",
             Self::KilledStyle => "Killed Banner",
             Self::BarLayout => "Session Layout",
@@ -149,7 +151,7 @@ impl Setting {
             Self::IdleDelay => &[("30","30 seconds"),("60","1 minute"),("120","2 minutes"),("10","10 seconds")],
             Self::PhoneZoom => &[("off","Off"),("on","On")],
             Self::MenuSounds => &[("original","Skate 2"),("skate1","Skate 1"),("skate3","Skate 3"),("silent","Silent")],
-            Self::MuteReda => &[("off","Off"),("on","On")],
+            Self::MuteReda | Self::SpotReplay => &[("off","Off"),("on","On")],
             Self::Preset => &[("custom","Custom"),("skate1","Skate 1"),("skate2","Skate 2"),("skate3","Skate 3"),("studio","Studio"),("broadcast","Broadcast"),("sideline","Sideline")],
             Self::BarLayout => &[("default","By style"),("single","Single Bar")],
             Self::PanelPalette => &[("studio","Studio"),("skate1","Skate 1"),("skate2","Skate 2"),("skate3","Skate 3")],
@@ -225,6 +227,7 @@ impl Setting {
             Self::MotionSpeed => "skate2-menu-speed.txt",
             Self::NewMap => "skate2-menu-atlas.txt",
             Self::Transit => "skate2-menu-transit.txt",
+            Self::SpotReplay => "skate2-spot-replay.txt",
             Self::RoundFade => "skate2-menu-round.txt",
             Self::RowStyle => "skate2-menu-dividers.txt",
             Self::MenuSounds => "skate2-menu-sounds.txt",
@@ -374,7 +377,7 @@ fn preferences() -> &'static RwLock<Preferences> {
         let root = save_root();
         let settings = [Setting::ScreenEdges, Setting::RevertPop, Setting::Studio, Setting::Menus, Setting::Backdrop, Setting::Palette, Setting::Type, Setting::Symbols, Setting::Anchor, Setting::Opacity, Setting::Scale, Setting::MapIcons, Setting::MinimapStyle, Setting::SongOrder, Setting::Sidekick, Setting::ClockFormat, Setting::CompassStyle,
             Setting::Location, Setting::Case, Setting::AutoCenter, Setting::LookOnly, Setting::IdleView, Setting::IdleDelay, Setting::PhoneZoom,
-            Setting::TrickPosition, Setting::GoalPosition, Setting::PulsePosition, Setting::BailScorePosition, Setting::RadarPosition, Setting::PhonePosition, Setting::BarPosition, Setting::HelperPosition, Setting::EventsPosition, Setting::ClockPosition, Setting::WindowsMusic, Setting::Windows, Setting::WindowWidth, Setting::HudScale, Setting::TrickStyle, Setting::Animation, Setting::MotionSpeed, Setting::RoundFade, Setting::RowStyle, Setting::TimerPosition, Setting::MenuSounds, Setting::MuteReda, Setting::TrickAccent, Setting::ChallengeStyle, Setting::TimerStyle, Setting::PhoneStyle, Setting::MeatStyle, Setting::BarStyle, Setting::ClockStyle, Setting::EventsStyle, Setting::HelperStyle, Setting::PanelPalette, Setting::BarLayout, Setting::OwnedStyle, Setting::KilledStyle, Setting::NewMap, Setting::Transit];
+            Setting::TrickPosition, Setting::GoalPosition, Setting::PulsePosition, Setting::BailScorePosition, Setting::RadarPosition, Setting::PhonePosition, Setting::BarPosition, Setting::HelperPosition, Setting::EventsPosition, Setting::ClockPosition, Setting::WindowsMusic, Setting::Windows, Setting::WindowWidth, Setting::HudScale, Setting::TrickStyle, Setting::Animation, Setting::MotionSpeed, Setting::RoundFade, Setting::RowStyle, Setting::TimerPosition, Setting::MenuSounds, Setting::MuteReda, Setting::TrickAccent, Setting::ChallengeStyle, Setting::TimerStyle, Setting::PhoneStyle, Setting::MeatStyle, Setting::BarStyle, Setting::ClockStyle, Setting::EventsStyle, Setting::HelperStyle, Setting::PanelPalette, Setting::BarLayout, Setting::OwnedStyle, Setting::KilledStyle, Setting::NewMap, Setting::Transit, Setting::SpotReplay];
         RwLock::new(Preferences(settings.map(|setting| {
             std::fs::read_to_string(root.join(setting.file())).ok()
                 .and_then(|saved| {
@@ -429,6 +432,19 @@ pub(crate) fn adjust(setting: Setting, forward: bool) -> io::Result<()> {
         save(setting,(at + if forward {1} else {len-1})%len)?;
     }
     Ok(())
+}
+
+#[test]
+fn replay_preference_is_independent_of_menu_style() {
+    let mut prefs = Preferences::default();
+    assert_eq!(prefs.label(Setting::SpotReplay), "Off");
+    for menu in 0..Setting::Menus.choices().len() {
+        prefs.0[Setting::Menus as usize] = menu;
+        for replay in 0..2 {
+            prefs.0[Setting::SpotReplay as usize] = replay;
+            assert_eq!(prefs.effective().index(Setting::SpotReplay), replay);
+        }
+    }
 }
 
 #[test]

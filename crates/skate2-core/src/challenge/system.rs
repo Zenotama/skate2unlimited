@@ -401,6 +401,8 @@ pub enum Output {
     /// `cMsgEnterRealTime` on the presentation thread's port: `Presentation::EnterRealTime`
     /// (`0x827f1130`) gives the restore a real-time clock again, ending a replay's scrub.
     EnterRealTime,
+    /// Unlimited: play the result movie while the rider stays in real time.
+    SpotCelebration { killed: bool },
     /// `NISManager::RunReplayNIS` (`0x828a3c70`) from `cHighlightGroup::PlayHighlight` or a
     /// presentation group's Replay event: the scene played over the replay recorder's frames
     /// `start` to `end`.

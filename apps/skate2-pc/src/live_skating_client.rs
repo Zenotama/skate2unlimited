@@ -1735,6 +1735,33 @@ impl LiveSkatingClient {
                 if std::env::var("SKATE2_DIAGNOSTIC_FREE_SKATE_HERE").is_ok_and(|ticks| ticks.split(';').any(|at| at.trim().parse::<u64>().ok()==Some(tick))) {
                     eprintln!("diagnostic: free skate here at {tick}: {}", self.session.diagnostic_free_skate_here());
                 }
+                // Scratch atlas runs: tick,boundary,spot,score. Feed only collision
+                // and trick messages. The mission owns the award and replay policy.
+                if let Ok(spec) = std::env::var("SKATE2_DIAGNOSTIC_SPOT_SEQUENCE")
+                    && std::env::var_os("SKATE2_SAVE_ROOT").is_some()
+                    && let Ok(args) = spec.split(',').map(str::parse::<u64>).collect::<Result<Vec<_>, _>>()
+                    && let [at, boundary, spot, score] = args[..]
+                    && let Some(age @ (0 | 3 | 6 | 96)) = tick.checked_sub(at)
+                {
+                    use skate2_core::challenge::{Event, system::{Field, Message}};
+                    let player = ("PlayerID", Field::Number(0.0));
+                    let event = match age {
+                        0 | 6 => Event::TriggerCollision { enter: true, volume: if age == 0 { boundary } else { spot }, player: 0 },
+                        3 => Event::Challenge(Message::new("cMsgSequenceBegin", vec![player])),
+                        _ => Event::Challenge(Message::new("cMsgSequenceComplete", vec![
+                            player, ("SequenceScore", Field::Number(score as f32)),
+                            ("StartVisualGameTick", Field::Number(0.0)),
+                            ("StartTick", Field::Number(0.0)),
+                            ("StartSimGameTick", Field::Number(0.0)),
+                            ("TotalTrickCount", Field::Number(1.0)),
+                            ("StoredTrickCount", Field::Number(1.0)),
+                            ("Wipedout", Field::Bool(false)),
+                            ("UsedSessionMarker", Field::Bool(false)),
+                        ])),
+                    };
+                    eprintln!("diagnostic: spot sequence {age} {:?}", self.session.career_main_challenge());
+                    self.session.diagnostic_post_challenge_event(event);
+                }
                 // SKATE2_DIAGNOSTIC_SKATE3_SPOT=name[;name...] at SKATE2_DIAGNOSTIC_SKATE3_SPOT_TICK=
                 // tick[;tick...]: the challenge map's travel to a linked Skate 3 teleport.
                 if let (Ok(ticks), Ok(names))=(std::env::var("SKATE2_DIAGNOSTIC_SKATE3_SPOT_TICK"), std::env::var("SKATE2_DIAGNOSTIC_SKATE3_SPOT"))

@@ -405,7 +405,7 @@ fn theme_rows(prefs: crate::hud_theme::Preferences, in_game: bool) -> &'static [
         std::array::from_fn(|mask| {
             let mut rows = Vec::new();
             if mask & 1 != 0 { rows.extend([Row::Hud, Row::MiniMap]); }
-            rows.extend([Theme::Menus, Theme::Scale, Theme::RoundFade, Theme::NewMap, Theme::Transit].map(Row::Theme));
+            rows.extend([Theme::Menus, Theme::Scale, Theme::RoundFade, Theme::NewMap, Theme::Transit, Theme::SpotReplay].map(Row::Theme));
             if mask & 2 != 0 {
                 rows.extend([Theme::Preset, Theme::Windows].map(Row::Theme));
                 if mask & 16 != 0 { rows.push(Row::Theme(Theme::WindowWidth)); }

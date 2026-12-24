@@ -846,7 +846,7 @@ impl Skate3Data {
         for relative in [DATABASE_ARCHIVE, BOOT_ARCHIVE] {
             mounts.push(open(&archive(root, relative))?);
         }
-        for optional in [CLOTHING_ARCHIVE, LOAD_ARCHIVE, THUMBNAIL_ARCHIVE, "data\\content\\marquee.big"] {
+        for optional in [CLOTHING_ARCHIVE, LOAD_ARCHIVE, MISSIONS_ARCHIVE, THUMBNAIL_ARCHIVE, "data\\content\\marquee.big"] {
             let path = archive(root, optional);
             if skate2_formats::host_path::is_file(&skate2_formats::host_path::on_disk(&path)) {
                 mounts.push(open(&path)?);

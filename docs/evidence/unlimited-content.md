@@ -527,6 +527,57 @@ spot completion using injected source boundary and volume IDs with
 a simulated 5,000-point sequence. This checks objective processing
 independently of the streamed geometry or an actual player's line.
 
+#### Spot run-ups and replay policy
+
+High confidence for the mounted locator data. The Skate 3 catalog keeps
+GlobalData.Location for the district and pin. For Own the Spot it also
+resolves LocalData.StartLocation in the mission's Sim collection map and
+payload. The matching location descriptor supplies its first sublocation
+when present, otherwise its own transform. A global start name resolves
+against the district locators. Missing start data falls back to the
+existing challenge teleport. Map travel and the retry marker use that
+same position and facing. On the tested disc and packs, 22 of 24 spots
+had mission-local starts. Two Industrial spots named global locators.
+For example, ots_univ_03 starts near (15.61, 156.41, -727.65) and has
+its pin near (33, -622) in the horizontal plane.
+
+Unlimited adds **Owned / Killed Replay** in Theme Settings, off by
+default across menu packages. Solo highlights use the alternate
+definition at +0x50 for Killed It and +0x10 for Owned in
+AddHighlightUsingDefinition (0x82cd7828). PlayHighlightReel
+(0x82cd7ef8) can now send the result to the HUD and take the existing
+empty-reel completion path without entering replay. This also covers a
+missing recording. The HUD uses the existing award movies and styles.
+Its PC timing follows the banner preview at 60 ticks per second, with
+Owned exiting at 180 and closing at 226 and Killed It closing at 240.
+Party Play, online play and other challenge types keep their own paths.
+
+With replay on, the main map keeps its original ICE shot. In additional
+worlds the shot follows the recorded camera, field of view, near clip
+and stream focus and skips the donor breadcrumb teleport. The linked mission's donor scene
+still provides the timeline. Both Aletown Alley and Arbor Ledge requested
+the Skate 2 Art Structure takes in the original challenge trace.
+
+For regression checks run `linked_solo_challenges` twice in separate
+processes with scratch save roots. Leave `skate2-spot-replay.txt` absent
+for the first and write `on` for the second. The test alternates just
+over the Own and Kill requirements, checks the selected presentation,
+autosave and return to the running state. For a live diagnostic run with
+a scratch save, `SKATE2_DIAGNOSTIC_SPOT_SEQUENCE` accepts the demo tick,
+boundary ID, spot volume ID and score separated by commas. The test log
+prints those trigger IDs. This checks the mission response to injected
+events. Controller-only wins require separate verification.
+
+Release check for `6CE39AF61573B289096670D240D384296D2DABC06B4FCBCF63F1414E07E0F2D2`.
+With the linked packs, 24 spots passed both policy branches with
+simulated scores. In silent live runs, Aletown Alley entered near
+(-123.64, 458.84) and showed Killed It above continuous skating.
+Bump Riser entered near (253.02, -145.54) and showed Owned over
+the recorded approach with the full rider and board in view.
+Both traces returned to challenge_running and requested AutoSave.
+The opt-in shot was checked with the Skate 3 package and the default
+popup with Studio. Other maps were not individually capture-tested.
+
 #### Solo release checks
 
 Release executable SHA-256

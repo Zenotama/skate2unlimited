@@ -524,6 +524,8 @@ pub struct HighlightGroup {
     pub id: u32,
     pub activity: usize,
     pub highlights: Vec<Highlight>,
+    /// Solo spot result, retained even if the recorder cannot pin the run.
+    spot_killed: Option<bool>,
     pub playback: PlaybackState,
     /// `CurrentlyPlayingList`: indices into `highlights`.
     pub playing: Vec<usize>,
@@ -680,6 +682,14 @@ fn add_highlight_using_definition(_: &mut Lua<World>, world: &mut World, call: &
     let Some(group) = highlight_group(world, call.arg(0)) else { return Ok(vec![int(-1)]) };
     let Some(definition) = super::attrib_lua::attrib_location(&world.pointers, call.arg(1)) else { return Ok(vec![int(-1)]) };
     let alternate = get_bool(call, 2);
+    // Unlimited: only the solo Own the Spot script uses its alternate take
+    // for Killed It. Party Play uses the same challenge type for Spot Battle.
+    if world.online.is_none() && world.game_mode != GM_PARTY_PLAY
+        && let Some(i) = world.highlight_groups.iter().position(|g| g.id == group)
+        && super::signup::is_own_the_spot(world, world.highlight_groups[i].activity)
+    {
+        world.highlight_groups[i].spot_killed = Some(alternate);
+    }
     let end = get_int(call, 3);
     let start = get_int_or(call, 4, end);
     let release_old = super::binding::get_bool_or(call, 5, false);
@@ -824,9 +834,15 @@ fn play_highlight_reel(_: &mut Lua<World>, world: &mut World, call: &NativeCall)
     let g = &mut world.highlight_groups[gi];
     g.use_hom_effect = use_hom_effect;
     let count = g.highlights.len();
-    if count == 0 {
+    let popup = g.spot_killed.take().filter(|_| {
+        count == 0 || crate::hud_theme::current().index(crate::hud_theme::Setting::SpotReplay) == 0
+    });
+    if count == 0 || popup.is_some() {
         g.restore_streamer_on_complete = false;
         g.focus_restore = [0.0; 3];
+        if let Some(killed) = popup {
+            world.output(Output::SpotCelebration { killed });
+        }
         world.send(Event::Challenge(Message::new("cMsgHighlightReelComplete", Vec::new())));
         return none();
     }

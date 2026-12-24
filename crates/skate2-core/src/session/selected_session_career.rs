@@ -1823,6 +1823,11 @@ impl CareerSession {
     /// `Location` spawn point for the local player (`GetSpawnLocation(name, GetLocalPlayerID())`).
     pub(super) fn challenge_teleport_transform(&self, challenge: u64) -> Option<[f32; 16]> {
         let world = self.system.world();
+        if let Some(start) = crate::skate3::linked()
+            .and_then(|data| data.solo_event(challenge).and_then(|event| event.spot_start))
+        {
+            return Some(start);
+        }
         let location = crate::challenge::stuff_menu::challenge_location(world, challenge)?;
         let locations = self.locations.lock().ok()?;
         //8256de1c: Simulation::GetLocalPlayerID, including while spectating AI.
@@ -3288,6 +3293,7 @@ impl<T, C> SelectedLiveSession<T, C> {
     }
 
     pub(super) fn apply_career_outputs(&mut self) -> Result<(), SelectedLiveError> {
+        let away = self.loaded_additional_world().is_some_and(|name| !name.eq_ignore_ascii_case("BAM"));
         self.sync_locations()?;
         self.apply_stat_updates()?;
         let settings = self.inner.player.as_ref().map(|player| Arc::clone(&player.selected.owners.services.settings));
@@ -3531,7 +3537,20 @@ impl<T, C> SelectedLiveSession<T, C> {
                 // cChallengePauseManager::PauseSimulation (0x825b12f8) pushes
                 // kPAUSE_STATE_CHALLENGE and UnpauseSimulation (0x825b12a0) pulls it.
                 Output::ChallengePause { pause } => career.challenge_paused = pause,
+                Output::SpotCelebration { killed } => {
+                    use nis::fe_overlays::{LIVE_SPOT_BANNER as ID, SPOT_KILLED, SPOT_OWNED, ScreenCommand};
+                    career.hud.nis_screens.extend([
+                        ScreenCommand::Create { id: ID, template: if killed { SPOT_KILLED } else { SPOT_OWNED } },
+                        ScreenCommand::SetState { id: ID, state: if killed { 4 } else { 0 } },
+                    ]);
+                }
                 Output::RunReplayNis { scene, start, end, hold_camera, skip_enabled, location, stream_position, special_flags, .. } => {
+                    let world = career.system.world();
+                    if away && !party && online_local.is_none()
+                        && world.activities.main.is_some_and(|a| crate::challenge::signup::is_own_the_spot(world, a))
+                    {
+                        career.nis.use_recorded_spot_camera();
+                    }
                     let overrides = nis::manager::PlaybackOverrides { location, stream_position, player_indexes: Vec::new() };
                     career.nis.run_replay_nis(&scene, start, end, 0, hold_camera, skip_enabled, overrides, special_flags);
                 }

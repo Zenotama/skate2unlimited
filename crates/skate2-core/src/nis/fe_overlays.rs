@@ -28,6 +28,8 @@ pub const SPOT_FOUND: i32 = 48;
 pub const SPOT_OWNED: i32 = 49;
 /// `eSk8FEScreenState_SpotKilled`.
 pub const SPOT_KILLED: i32 = 0x32;
+/// Unlimited: dedicated HUD slot outside the IDs allocated by cinematic scenes.
+pub const LIVE_SPOT_BANNER: i32 = -49;
 /// `eSk8FEScreenState_Pro_Bio_Info` (template entry 0x82fdb5b8).
 pub const PRO_BIO_INFO: i32 = 38;
 /// `eSk8FEScreenState_PhotoTreatment` (template entry 0x82fdb728).

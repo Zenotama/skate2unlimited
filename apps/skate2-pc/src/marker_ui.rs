@@ -102,7 +102,7 @@ use screen_manager::{Dimmer, Screen, ScreenManager};
 use skate2_core::challenge::system::MissionTitle;
 use skate2_core::nis::fe_overlays::{
     FIXED_PHOTO_TREATMENT, GVR_GOOFY, GVR_REGULAR, NON_FIXED_PHOTO_TREATMENT, PHOTO_TREATMENT, PRO_BIO_INFO, SAN_VAN_TV,
-    SPOT_FOUND, SPOT_KILLED, SPOT_OWNED, ScreenCommand, TUTORIAL_GESTURE_OLLIE,
+    LIVE_SPOT_BANNER, SPOT_FOUND, SPOT_KILLED, SPOT_OWNED, ScreenCommand, TUTORIAL_GESTURE_OLLIE,
 };
 use skate2_core::ui::{
     apt_playback::MovieClock,
@@ -324,6 +324,7 @@ pub(crate) struct MarkerUi {
     /// screen manager's layer draws them in that (depth) order.
     pub(crate) party_results: bool,
     nis_screens: std::collections::BTreeMap<i32, NisScreen>,
+    live_spot_ticks: u32,
     minimap_direction: skate2_core::ui::minimap::Direction,
     minimap_frame: skate2_core::ui::minimap::Frame,
     minimap_icons: Vec<skate2_core::ui::minimap::Icon>,
@@ -1225,6 +1226,7 @@ impl MarkerUi {
             chyron,
             party_results: false,
             nis_screens: std::collections::BTreeMap::new(),
+            live_spot_ticks: 0,
             minimap_direction: Default::default(),
             minimap_frame: Default::default(),
             minimap_icons: Vec::new(),
@@ -1345,7 +1347,7 @@ impl MarkerUi {
             if *BANNERS.get_or_init(|| std::env::var_os("SKATE2_DIAGNOSTIC_BANNERS").is_some()) {
                 use std::sync::atomic::{AtomicU32, Ordering};
                 static FRAME: AtomicU32 = AtomicU32::new(0);
-                let id = -49;
+                let id = LIVE_SPOT_BANNER;
                 let tick = FRAME.fetch_add(1, Ordering::Relaxed);
                 let mut send = |cmd| self.apply_nis_screen(cmd, &career.mission_title, &career.pro_info);
                 match tick {
@@ -1355,8 +1357,6 @@ impl MarkerUi {
                         send(ScreenCommand::SetState { id, state: if killed { 4 } else { 0 } })?;
                     }
                     310 | 339 | 389 | 590 | 619 | 668 => crate::render_window::request_diagnostic_capture(),
-                    420 => send(ScreenCommand::SetState { id, state: 1 })?,
-                    466 | 760 => send(ScreenCommand::Destroy { id })?,
                     _ => {}
                 }
             }
@@ -2317,6 +2317,22 @@ impl MarkerUi {
             for screen in self.nis_screens.values_mut() {
                 screen.tick(&self.assets)?;
             }
+            // Live awards have no ICE timeline to cue the exit or close the
+            // movie. Use the movie clock so pause and frame rate stay in sync.
+            if let Some(screen) = self.nis_screens.get_mut(&LIVE_SPOT_BANNER) {
+                self.live_spot_ticks += 1;
+                let lifetime = if let NisScreen::SpotOwned(m) = screen {
+                    if self.live_spot_ticks == 180 {
+                        m.set_state(&self.assets, 1)?;
+                    }
+                    226
+                } else {
+                    240
+                };
+                if self.live_spot_ticks >= lifetime {
+                    self.nis_screens.remove(&LIVE_SPOT_BANNER);
+                }
+            }
             self.pause.tick(&self.assets)?;
             if self.pause.take_outro_complete() {
                 self.screens.destroy();
@@ -3169,6 +3185,9 @@ impl MarkerUi {
                         NisScreen::Unported
                     }
                 };
+                if id == LIVE_SPOT_BANNER {
+                    self.live_spot_ticks = 0;
+                }
                 self.nis_screens.insert(id, screen);
             }
             ScreenCommand::SetState { id, state } => {

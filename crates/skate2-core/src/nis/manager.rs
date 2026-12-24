@@ -868,6 +868,7 @@ impl FeSubtitle {
 #[derive(Debug)]
 struct Simulation {
     in_nis: bool,
+    recorded_spot_camera: bool,
     in_playback: bool,
     scene_name: String,
     exit_transition: i32,
@@ -927,6 +928,7 @@ struct Presentation {
     game_camera: Option<[f32; 16]>,
     /// The recorded game camera a replay-controlled scene's restore left.
     replay_camera: Option<[f32; 16]>,
+    replay_lens: Option<(f32, f32)>,
     /// This frame's take built a camera.
     camera_built: bool,
     /// Why the camera's collision could not be resolved, once it failed.
@@ -1107,6 +1109,7 @@ impl NisSystem {
             language: language.to_owned(),
             sim: Simulation {
                 in_nis: false,
+                recorded_spot_camera: false,
                 in_playback: false,
                 scene_name: String::new(),
                 exit_transition: 0,
@@ -1148,6 +1151,7 @@ impl NisSystem {
                 local_hips_forward: None,
                 game_camera: None,
                 replay_camera: None,
+                replay_lens: None,
                 camera_built: false,
                 camera_constraint_error: None,
                 local_radius: None,
@@ -1302,6 +1306,9 @@ impl NisSystem {
     /// `Scene::Init` moved it; none once the game's controller is back.
     #[must_use]
     pub fn stream_focus(&self) -> Option<FrozenFocus> {
+        if self.sim.recorded_spot_camera {
+            return self.replay_matrix().map(|m| FrozenFocus::At([m[12], m[13], m[14]]));
+        }
         self.pres.frozen_focus.or(self.pres.scene_focus.map(FrozenFocus::At))
     }
 
@@ -1335,6 +1342,11 @@ impl NisSystem {
     /// replay's camera frames beside the scene's camera); none outside a replay.
     pub fn set_replay_camera(&mut self, matrix: Option<[f32; 16]>) {
         self.pres.replay_camera = matrix;
+        self.pres.replay_lens = None;
+    }
+
+    pub(crate) fn set_replay_lens(&mut self, lens: Option<(f32, f32)>) {
+        self.pres.replay_lens = lens;
     }
 
     /// `CameraPresentation::GetReplayMatrix` (`0x826cf400`): its current frame
@@ -1425,7 +1437,7 @@ impl NisSystem {
     #[must_use]
     pub fn view(&self) -> NisView {
         NisView {
-            camera: self.pres.ice_camera_active.then_some(self.pres.ice),
+            camera: self.active_camera(),
             frozen_focus: self.stream_focus(),
             ice_postfx: self.pres.ice_postfx_active.then_some(self.pres.ice_postfx),
             bloom_to_white: self.pres.transitions.bloom_to_white,
@@ -1580,10 +1592,32 @@ impl NisSystem {
         self.to_presentation.push_back(ToPresentation::EnterReplay { scene: scene.to_owned(), start, end, hold_camera, overrides, special_flags });
     }
 
-    /// The ICE camera's position while it is active.
+    /// Unlimited: the donor spot's ICE take and breadcrumb belong to San Van.
+    /// Keep its timeline but follow the camera recorded with the actual run.
+    pub(crate) fn use_recorded_spot_camera(&mut self) {
+        if !self.sim.in_nis {
+            self.ignore_teleport_to_breadcrumb_on_next_nis();
+            self.sim.recorded_spot_camera = true;
+        }
+    }
+
+    fn active_camera(&self) -> Option<NisCamera> {
+        if !self.pres.ice_camera_active {
+            return None;
+        }
+        if self.sim.recorded_spot_camera {
+            // Until the first recorded frame is restored, use the ordinary
+            // gameplay projection. The donor take has a different lens.
+            let (fov, near_plane) = self.pres.replay_lens?;
+            return Some(NisCamera { matrix: self.pres.replay_camera, fov, near_plane });
+        }
+        Some(self.pres.ice)
+    }
+
+    /// The active shot's world position.
     #[must_use]
     pub fn camera_position(&self) -> Option<[f32; 3]> {
-        self.pres.ice_camera_active.then_some(self.pres.ice.matrix).flatten().map(|m| [m[12], m[13], m[14]])
+        self.active_camera().and_then(|camera| camera.matrix).map(|m| [m[12], m[13], m[14]])
     }
 
     /// The running replay-controlled scene's frames and elapsed time, which its
@@ -1816,6 +1850,7 @@ impl NisSystem {
     /// `EndNIS` (`0x828a3200`).
     fn end_nis(&mut self) {
         self.sim.in_nis = false;
+        self.sim.recorded_spot_camera = false;
         self.sim.in_playback = false;
         // FrontEndManager::PopNIS (0x82640cb8): the state below (in game)
         // shows the HUD again on its UpdateOnEnter.

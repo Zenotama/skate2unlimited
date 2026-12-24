@@ -206,6 +206,13 @@ impl CameraRestore {
         }
     }
 
+    /// Field of view and near clip for a replay shown through its recorded camera.
+    pub(crate) fn replay_lens(&self) -> Option<(f32, f32)> {
+        let lens = self.lens?;
+        let fov = lens.override_fov.unwrap_or(self.current_frame()?.field_of_view);
+        Some((fov * crate::ui::options::field_of_view_scale(), lens.near_plane))
+    }
+
     /// `RenderMan::UpdateCamera` 0x82848978 over the restored frame: `GetMatrix`,
     /// `GetNearPlane` (the near clip cvar), `GetFarPlane` and `GetFOVY` (the rendering
     /// FOV override, else the frame's).
