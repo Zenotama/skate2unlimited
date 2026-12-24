@@ -22,6 +22,7 @@ struct Parameters {
 @group(0) @binding(4) var clamp_sampler: sampler;
 @group(0) @binding(5) var repeat_sampler: sampler;
 
+@group(0) @binding(9) var earth_map:texture_2d<f32>;
 @group(0) @binding(8) var glare:texture_2d<f32>;
 @group(0) @binding(7) var<uniform> adapted:vec4<f32>;
 @group(0) @binding(6) var scene_depth: texture_depth_2d;
@@ -212,11 +213,98 @@ fn travel_source(uv:vec2<f32>,step:vec2<f32>)->vec4<f32>{
     let scale=mapped/max(.00001,peak);
     return vec4<f32>(col*(scale*scale), 1. - parameters.fade.w * energy);
 }
+// Rotate NASA's equirectangular Blue Marble under an independently
+// lit atmosphere. Sample weather in three dimensions to avoid a date seam.
+fn orbit_random(p:vec3<f32>)->f32{
+    var q=fract(p*vec3(.1031,.11369,.13787));
+    q+=vec3(dot(q,q.yzx+19.19));
+    return fract((q.x+q.y)*q.z);
+}
+fn orbit_field(p:vec3<f32>)->f32{
+    let i=floor(p);
+    let d=fract(p);
+    let t=d*d*(3.-2.*d);
+    let a=mix(orbit_random(i),orbit_random(i+vec3(1.,0.,0.)),t.x);
+    let b=mix(orbit_random(i+vec3(0.,1.,0.)),orbit_random(i+vec3(1.,1.,0.)),t.x);
+    let c=mix(orbit_random(i+vec3(0.,0.,1.)),orbit_random(i+vec3(1.,0.,1.)),t.x);
+    let e=mix(orbit_random(i+vec3(0.,1.,1.)),orbit_random(i+vec3(1.)),t.x);
+    return mix(mix(a,b,t.y),mix(c,e,t.y),t.z);
+}
+fn orbit_weather(normal:vec3<f32>,time:f32)->f32{
+    var p=normal*vec3(9.,15.,9.)+vec3(time*.32,1.17,4.);
+    let twist=orbit_field(p*.49)+.3*orbit_field(p*1.2);
+    p+=vec3(cos(twist*5.),sin(twist*4.),twist)*1.3;
+    var total=0.;
+    var weight=.45;
+    for(var i=0;i<7;i++){
+        total+=weight*orbit_field(p);
+        p=p.yzx*2.13+vec3(.21,.71,1.23);
+        weight*=.56;
+    }
+    return smoothstep(.48,.70,total);
+}
+fn orbit_view(uv:vec2<f32>,t:f32)->vec3<f32>{
+    let dimensions=vec2<f32>(textureDimensions(scene));
+    let scale=min(dimensions.x,dimensions.y);
+    let phase=2.*min(t,1.-t);
+    let zoom=smoothstep(.22,.78,phase);
+    let radius=.405*exp2(7.6*(1.-zoom));
+    let screen=(uv-.5)*dimensions/scale;
+    let pos=screen*vec2(1.,-1.)/radius;
+    let r=length(pos);
+    let star_pos=(screen+vec2(t*.012,0.))*615.;
+    let cell=floor(star_pos);
+    let seed=orbit_random(vec3(cell,5.));
+    let stars=smoothstep(.997,1.,seed)*exp(-24.*dot(fract(star_pos)-.5,fract(star_pos)-.5));
+    let space=vec3(.00035,.00065,.0016)+vec3(.57,.72,.87)*stars;
+    let light=normalize(vec3(-.73,.47,.68));
+    let eye=vec3(pos,sqrt(max(0.,1.-r*r)));
+    let light_amount=dot(eye,light);
+    let day=smoothstep(-.15,.26,light_amount);
+    let blue=vec3(.074,.38,.93);
+    let rim=blue*exp(-62.*abs(r-1.))*(.05+.94*day);
+    if r>1.0015{return space+rim;}
+    let spin=smoothstep(.283,.717,t);
+    let latitude=mix(.625,.19,zoom);
+    let s=sin(latitude);
+    let c=cos(latitude);
+    let axis=vec3(eye.x,eye.y*c+eye.z*s,eye.z*c-eye.y*s);
+    let longitude=-2.135+6.30*spin;
+    let normal=vec3(axis.x*cos(longitude)+axis.z*sin(longitude),axis.y,axis.z*cos(longitude)-axis.x*sin(longitude));
+    let coords=vec2(atan2(normal.x,normal.z)*.159154943+.5,.5-asin(clamp(normal.y,-1.,1.))*.318309886);
+    let albedo=textureSampleLevel(earth_map,repeat_sampler,coords,0.).rgb;
+    let ocean=smoothstep(.002,.045,albedo.b-max(albedo.r,albedo.g));
+    let waves=orbit_weather(normal,t);
+    let coast=mix(albedo,albedo*vec3(.39,.54,.83),ocean);
+    let glint=pow(max(0.,dot(eye,normalize(light+vec3(0.,0.,1.)))),98.)*ocean;
+    let atmosphere=pow(1.-eye.z,3.);
+    let ground=coast*(.016+1.12*max(light_amount,0.))+glint*vec3(.68,.65,.60);
+    let clouds=vec3(.91,.95,1.)*(.015+.86*day)*(.4+.6*max(light_amount,0.));
+    let surface=mix(ground,clouds,waves*.9)+day*(.012+.52*atmosphere)*blue;
+    return mix(surface,space,smoothstep(.9985,1.0015,r))+rim;
+}
 fn scene_colour(uv:vec2<f32>,step:vec2<f32>)->vec4<f32>{
     let source=travel_source(uv,step);
     let cover=parameters.travel.z;
     if cover<=0. {return source;}
     let mode=parameters.travel.x;
+    if mode==9. {
+        let dims=textureDimensions(scene_depth);
+        let pixel=clamp(vec2<i32>(uv*vec2<f32>(dims)),vec2(0),vec2<i32>(dims)-1);
+        var depth=textureLoad(scene_depth,pixel,0);
+        for(var i=1u;i<1u /*depth_count*/;i++){
+            depth=min(depth,textureLoad(scene_depth,pixel,i32(i)));
+        }
+        if depth<=-parameters.travel.y {return source;}
+        let clock=parameters.travel.w;
+        let ray=vec2((uv.x-.5)*f32(dims.x)/f32(dims.y),uv.y-.37);
+        let horizon=mix(vec3(.035,.185,.51),vec3(.63,.81,.98),smoothstep(-.42,.14,ray.y));
+        let plane=vec3(ray.x,.5,1.)/(.34+max(.0,ray.y));
+        let mist=orbit_weather(.52*plane+vec3(0.,0.,clock*.22),clock);
+        let sky=mix(horizon,vec3(.91,.96,1.),mist*.94*smoothstep(-.12,.15,ray.y));
+        return mix(source,vec4(sky,0.),cover);
+    }
+    if mode==8. {return mix(source,vec4(orbit_view(uv,parameters.travel.w),0.),cover);}
     if mode>6.5 {return mix(source,vec4(1.,1.,1.,1.),cover);}
     if mode>4.5 {return mix(source,vec4(1.,1.,1.,1.),cover*.65);}
     if mode>3.5 {return source;}

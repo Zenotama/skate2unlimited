@@ -19,6 +19,7 @@ const VERTEX_STRIDE: u64 = 36;
 
 pub(crate) struct Pipelines {
     pipeline: wgpu::RenderPipeline,
+    solid: wgpu::RenderPipeline,
     camera_layout: wgpu::BindGroupLayout,
     texture_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
@@ -32,6 +33,7 @@ pub(crate) struct Textures {
 }
 
 struct List {
+    solid: bool,
     vertices: wgpu::Buffer,
     count: u32,
     texture: Arc<wgpu::BindGroup>,
@@ -106,7 +108,7 @@ impl Pipelines {
             dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
             operation: wgpu::BlendOperation::Add,
         };
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let create = |solid:bool| device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             cache: None,
             label: Some("lionREC default"),
             layout: Some(&layout),
@@ -137,7 +139,7 @@ impl Pipelines {
             },
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: DEPTH_FORMAT,
-                depth_write_enabled: Some(false),
+                depth_write_enabled: Some(solid),
                 depth_compare: Some(wgpu::CompareFunction::LessEqual),
                 stencil: Default::default(),
                 bias: Default::default(),
@@ -145,7 +147,7 @@ impl Pipelines {
             multisample: multisample(samples),
             multiview_mask: None,
         });
-        Self { pipeline, camera_layout, texture_layout, sampler, eye }
+        Self { pipeline:create(false), solid:create(true), camera_layout, texture_layout, sampler, eye }
     }
 
     pub(super) fn set_eye(&self, queue: &wgpu::Queue, eye: Option<&super::stereoscopy::Eye>) {
@@ -159,7 +161,10 @@ impl Pipelines {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &frame.camera, &[]);
         pass.set_bind_group(2, &self.eye.binding, &[]);
+        // The last list may contain solid travel props. Keep ordinary smoke,
+        // steam and the dust transition on the original read-only depth path.
         for list in &frame.lists {
+            if list.solid { pass.set_pipeline(&self.solid); }
             pass.set_bind_group(1, list.texture.as_ref(), &[]);
             pass.set_vertex_buffer(0, list.vertices.slice(..));
             pass.draw(0..list.count, 0..1);
@@ -195,12 +200,14 @@ impl GpuRenderer {
         quads: &[Vec<ParticleVertex>; EFFECT_TYPES],
         textures: &[Option<u64>; EFFECT_TYPES],
         dust: &[ParticleVertex],
+        solid: bool,
         bound: &Textures,
         camera: &CameraRelativeClip,
     ) -> Option<Frame> {
         let mut lists = Vec::new();
         for (vertices, texture) in quads.iter().map(Vec::as_slice).zip(textures.iter().copied())
             .chain([(dust,Some(u64::MAX))]) {
+            let solid = solid && texture == Some(u64::MAX);
             let Some(texture) = texture.and_then(|id| bound.bindings.get(&id)) else { continue };
             if vertices.is_empty() {
                 continue;
@@ -225,7 +232,7 @@ impl GpuRenderer {
                 contents: &bytes,
                 usage: wgpu::BufferUsages::VERTEX,
             });
-            lists.push(List { vertices, count, texture: Arc::clone(texture) });
+            lists.push(List { solid, vertices, count, texture: Arc::clone(texture) });
         }
         if lists.is_empty() {
             return None;

@@ -95,6 +95,7 @@ pub(super) struct FinalPass {
     /// `scene` as the main target's copy reads it.
     main_source: super::main_target::MainTargetSource,
     noise_texture: wgpu::TextureView,
+    earth: Option<wgpu::TextureView>,
     vignette: GpuTexture,
     overlay: GpuTexture,
     clamp: wgpu::Sampler,
@@ -169,7 +170,7 @@ impl FinalPass {
             },
             count: None,
         }];
-        for binding in [1, 2, 3, 8] {
+        for binding in [1, 2, 3, 8, 9] {
             entries.push(wgpu::BindGroupLayoutEntry {
                 binding,
                 visibility: wgpu::ShaderStages::FRAGMENT,
@@ -300,7 +301,7 @@ impl FinalPass {
             device,
             &layout,
             &uniform,
-            [&scene, &noise_texture, &vignette.view],
+            [&scene, &noise_texture, &vignette.view, &noise_texture],
             [&clamp, &repeat], depth, &adaptation.state, &adaptation.glow,
         );
         Ok(Self {
@@ -319,6 +320,7 @@ impl FinalPass {
             scene,
             main_source,
             noise_texture,
+            earth: None,
             vignette: vignette.clone(),
             overlay: overlay.clone(),
             clamp,
@@ -352,7 +354,7 @@ impl FinalPass {
             device,
             &self.layout,
             &self.uniform,
-            [&self.scene, &self.noise_texture, &self.vignette.view],
+            [&self.scene, &self.noise_texture, &self.vignette.view, self.earth.as_ref().unwrap_or(&self.noise_texture)],
             [&self.clamp, &self.repeat], depth, &self.adaptation.state, &self.adaptation.glow,
         );
     }
@@ -446,6 +448,7 @@ impl FinalPass {
     )]
     pub(super) fn record(
         &mut self,
+        device: &wgpu::Device,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::TextureView,
@@ -468,6 +471,31 @@ impl FinalPass {
         } else {
             (boundary, travel)
         };
+        // Decode the satellite mosaic only for the orbital view. Non-orbit
+        // sessions bind the existing placeholder and use no extra texture RAM.
+        if travel[0] == 8. && self.earth.is_none() {
+            let jpeg = include_bytes!("../../assets/blue-marble-200408.jpg");
+            let map = image::load_from_memory_with_format(jpeg, image::ImageFormat::Jpeg)?;
+            let limit = device.limits().max_texture_dimension_2d.min(8192);
+            let pixels = if limit < map.width() {
+                map.resize_exact(limit, limit/2, image::imageops::FilterType::Triangle).into_rgba8()
+            } else { map.into_rgba8() };
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("NASA Blue Marble August 2004"),
+                size: wgpu::Extent3d {width:pixels.width(), height:pixels.height(), depth_or_array_layers:1},
+                dimension:wgpu::TextureDimension::D2,
+                format:wgpu::TextureFormat::Rgba8UnormSrgb,
+                usage:wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                mip_level_count:1, sample_count:1, view_formats:&[],
+            });
+            queue.write_texture(texture.as_image_copy(), pixels.as_raw(),
+                wgpu::TexelCopyBufferLayout {offset:0,bytes_per_row:Some(pixels.width()*4),rows_per_image:None},texture.size());
+            let globe = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            self.binding = binding(device,&self.layout,&self.uniform,
+                [&self.scene,&self.noise_texture,&self.vignette.view,&globe],
+                [&self.clamp,&self.repeat],&self.weather_depth,&self.adaptation.state,&self.adaptation.glow);
+            self.earth=Some(globe);
+        }
         let noise = self.noise.frame(boundary, white_noise, paused)?;
         let uv_transform = if parameters.widescreen {
             [1.0, 1.0, 0.0, 0.0]
@@ -572,7 +600,7 @@ fn binding(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
     uniform: &wgpu::Buffer,
-    textures: [&wgpu::TextureView; 3],
+    textures: [&wgpu::TextureView; 4],
     samplers: [&wgpu::Sampler; 2],
     depth: &wgpu::TextureView,
     exposure: &wgpu::Buffer,
@@ -610,6 +638,7 @@ fn binding(
                 binding: 6,
                 resource: wgpu::BindingResource::TextureView(depth),
             },
+            wgpu::BindGroupEntry {binding:9, resource:wgpu::BindingResource::TextureView(textures[3])},
             wgpu::BindGroupEntry {binding:8, resource:wgpu::BindingResource::TextureView(glow)},
             wgpu::BindGroupEntry {binding:7, resource:exposure.as_entire_binding()},
         ],

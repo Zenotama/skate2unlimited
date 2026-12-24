@@ -147,6 +147,7 @@ pub(super) struct CharacterBinding {
     pub(super) chain_swing: [f32;2],
     pub(super) injuries: Option<Box<crate::live_injuries::Rows>>,
     pub(super) dust: [f32;2],
+    pub(super) travel_pose: [[f32;3];3],
     pub(super) deck_break: skate2_core::deck_break::Pose,
 }
 
@@ -392,6 +393,7 @@ impl GpuRenderer {
             chain_swing: [0.;2],
             injuries: None,
             dust: [0.;2],
+            travel_pose: [[0.;3];3],
             deck_break: Default::default(),
         });
         if !matches!(family,CharacterShaderFamily::LivingWorld|CharacterShaderFamily::LivingWorldStamp) { eprintln!(
@@ -413,6 +415,28 @@ impl GpuRenderer {
             .ok_or(CharacterGpuError::NotCharacterObject)?;
         let data = row_bytes(character.palette_count, character.family, pose)?;
         let pose_bytes = pose.rows.len() * 16;
+        let mut data = data;
+        let [shift, pivot, bank] = character.travel_pose;
+        if shift != [0.;3] || bank != [0.;3] {
+            // Bank around the published hips, using the same rigid transform
+            // for every attachment. All skinned columns are world-space.
+            let angle = bank[0].hypot(bank[2]);
+            let [x,_,z] = if angle>0. {bank.map(|d| d/angle)} else {[0.;3]};
+            let (sin,cos) = angle.sin_cos();
+            for (src,dst) in pose.rows.chunks_exact(3).zip(data[..pose_bytes].chunks_exact_mut(48)) {
+                for lane in 0..4 {
+                    let [a,b,c] = std::array::from_fn(|i| src[i][lane] - if lane==3 {pivot[i]} else {0.});
+                    let along = (x*a + z*c)*(1.-cos);
+                    let rotated = [a*cos-z*b*sin+x*along, b*cos+(z*a-x*c)*sin, c*cos+x*b*sin+z*along];
+                    for i in 0..3 {
+                        let mut value=rotated[i];
+                        if lane==3 {value+=pivot[i]-pose.camera_origin[i]+shift[i];}
+                        let at=16*i+4*lane;
+                        dst[at..at+4].copy_from_slice(&value.to_ne_bytes());
+                    }
+                }
+            }
+        }
         self.character_uploads.write(&character.rows, 0, &data[..pose_bytes]);
         self.character_uploads.write(
             &character.rows,

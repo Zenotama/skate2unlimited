@@ -4021,6 +4021,7 @@ impl LiveSkatingClient {
                     }
                 }
                 if frames.split(',').any(|n| n.parse().ok() == Some(tick)) {
+                    eprintln!("Map probe {tick} gameplay completions {}", self.completed_frames);
                     let snapshot = self.session.map_menu_snapshot();
                     if let Some(atlas) = &snapshot.atlas {
                         let (rows, selected) = if atlas.tab == 0 {
@@ -5608,7 +5609,7 @@ impl RenderWindowClient for LiveSkatingWindow {
         // A completed simulation tick can queue a draw while the other city's
         // stream or the skater's teleport is still pending. Keep the last
         // displayed frame until the session has published both together.
-        let hold = self.view.step_flight(|eye| client.session.travel_ceiling(eye), client.session.flight_target(), client.session.time_travel_in_progress(), dt, scene);
+        let hold = self.view.step_flight(|eye| client.session.travel_ceiling(eye), |a,b| client.session.travel_lane_blocked(a,b), client.session.flight_target(), client.session.time_travel_in_progress(), dt, scene);
         client.session.hold_flight_departure(hold);
         let flying = scene.travel[0] > 0.;
         let time_travel = client.session.time_travel_in_progress() && !flying;

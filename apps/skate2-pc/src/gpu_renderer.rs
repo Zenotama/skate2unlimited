@@ -1988,7 +1988,7 @@ impl GpuRenderer {
                 if projection[0] > 0. { parameters.brightness /= final_pass::UNGRADED_LIFT; }
                 projection
             } else { [0.;4] };
-            self.final_pass.as_mut().expect("initialized final pass").record(&self.queue,&mut encoder,view,&parameters,scene.out_of_boundary_amount,0.0,false,projection,sun_screen,if scene.travel[0] > 0. {
+            self.final_pass.as_mut().expect("initialized final pass").record(&self.device,&self.queue,&mut encoder,view,&parameters,scene.out_of_boundary_amount,0.0,false,projection,sun_screen,if scene.travel[0] > 0. {
                 scene.travel
             } else if scene.round_cover[0] > 0. {
                 scene.round_cover
@@ -3535,8 +3535,8 @@ impl GpuObject {
         }
     }
 
-    pub(crate) fn set_travel_dust(&mut self, phase:f32, hips:f32) {
-        if let Some(c)=&mut self.character { c.dust=[phase,hips]; }
+    pub(crate) fn set_travel_pose(&mut self, phase:f32, hips:f32, pose:[[f32;3];3]) {
+        if let Some(c)=&mut self.character { c.dust=[phase,hips]; c.travel_pose=pose; }
     }
 
     pub(crate) fn set_deck_break(&mut self, mut pose:skate2_core::deck_break::Pose, eye:[f32;3]) {

@@ -321,6 +321,10 @@ Release SHA-256 `2F04C146A1EF8ED99E2F26C490725C1AFE083847E9643324A631A3CAFD3D3D2
 
 ## Regional map and city transit
 
+> Historical release notes. The All tab, ferries and regional transit
+> menu are retired. See [current linked city behaviour](#linked-city-navigation-and-presentation-unlimited)
+> for the active challenge list, city tabs and Skate 1 subway.
+
 **Theme Settings → New Map** adds game tabs to the Studio Challenge Map.
 It defaults to Off, which keeps each package's existing map. When enabled,
 all four packages use the saved Studio presentation for this screen.
@@ -688,3 +692,163 @@ Release SHA-256
   confirmed there. Black Box Park could list its stages but showed
   "Map unavailable" in the preview. No playthrough of every stage
   or whole-lot controller clear is claimed.
+
+## Linked city navigation and presentation (Unlimited)
+
+* The live career imports only the Skate 3 Own the Spot category. The
+  conversion fixtures for film, photo, lot gaps and multi-stage lots remain
+  available to the corpus test. This change does not erase completion keys.
+  New Map cycles the installed game tabs. Only the original San Vanelona
+  station triggers and their phone shortcut open a transit selector.
+* Challenge Markers selects the world ribbon pack independently of menu,
+  HUD and map icon styles. Stock uses the two Skate 2 VI resources. For
+  Skate 3 the player-supplied miscload and miscboot archives provide the
+  additional spline definitions and 64-pixel ribbons. The purple variation
+  substitutes the purple foreground and background pair for the default
+  orange path. Other explicit event colours retain their director IDs.
+  Skate 1's visual treatments use a different format. Its brushstroke
+  and ribbon alpha are adapted onto Skate 2 strips. This does not import
+  the Skate 1 treatment controller. Missing donor files fall back to stock.
+  Off skips drawing the VI pass without removing triggers or radar icons.
+* The radar supplements MapIconManager with linked spot locations and
+  save status in the active stream. Use local skater frames for moving AI
+  markers and station exits for Skate 1 travel pins. A pro marker indicates
+  an existing non-human skater. It does not spawn a pro or assign an identity.
+  At linked map flight arrival, probe the board centre and truck positions
+  against resident terrain before dispatching the marker. The 0.15 m
+  allowance follows AdjustSpawnPosition (0x825f1b98). The axle span and
+  bounded probe are PC heuristics, not a terrain mesh repair.
+* Local Hours under remastered lighting varies ambient arrival limits by
+  city, hour and weather. These profiles are PC designs. Standard retains
+  the existing cycle. Both respect the original painted groups, sliders,
+  forced spawns and challenge reservations.
+* Studio Move Objects reads SignUpHUD's five flags. The RB title and
+  directional rows share the phone HUD drawing path. Idle look uses the
+  unfiltered stick and existing inversion settings, suppresses the physics
+  stick while active and exits on movement or a jump. Scene ownership,
+  wipeout and teleport resets still take precedence.
+* Six new grip masks follow the existing IDs. Wear uses the existing
+  contact-driven wear value, ply colour, grip and rail islands, with
+  procedural scrape patches and wheel-contact arcs. The CAS material still
+  applies the original damage atlas. Wheelbite is a visual approximation.
+* A recovery stain records at most three strong direct contacts per bail.
+  The high bit of a non-head replay injury byte denotes a cosmetic stain,
+  with six bits of impact variation and one for intensity. Decode before
+  passing the level to the mesh. The shader receives variation in the
+  fractional part of the otherwise integer region code. The physics and
+  challenge damage levels remain separate. Existing replay bytes retain
+  their meaning. Older builds cannot interpret the new cosmetic encoding.
+
+
+### Linked settings and pedestrians
+
+* Camera Settings contains Skate 1 Follow Camera and Camera Effects.
+  Display contains Skate 1 Adaptive Exposure, with Brightness still last.
+  Audio contains Skate 1 Positional Ambience. Map Settings retains both
+  densities, the rosters and Gate Access. The original keys are unchanged.
+* In the Skate 1 city pack, pedestriansDB.abin has zero joint translation
+  for the neutral pedestrian_rig_tpose. The walking clips carry deltas.
+  Restore the local rest for each joint from pedestrian_binds.json by
+  multiplying the parent's inverse bind by the joint's absolute bind.
+  Apply the animated offset there, accumulate down the hierarchy, and
+  multiply the absolute result by the inverse bind once for skinning.
+  Retain stock world movement, speech, gesture layers and the host remap.
+  Two upper-body recipes share leg joints with the other loaded models.
+  Missing rig data disables the imported controller.
+* To check the installed asset, set SKATE1_CITY_PACK to the linked city
+  archive and run the ignored linked_pedestrian_clips_retain_skeleton_height
+  test. The current pack covers 21 bind tables and 15 clips. This verifies
+  joint heights through 16,044 model-frame pairs.
+
+### Tattoo surfaces
+
+* Rostral includes the upper sternum. Project that portion and the exposed
+  torso in the same bind coordinates used by surface_vertex. Use the actual
+  rebound mesh material and diffuse texture for the live editor patches.
+  A tattoo can overscan the region up to the saved scale limit of 500.
+  Stock limbs keep the second UV channel. Unmapped fragments skip the
+  atlas and cell sampling is inset by the pixel footprint.
+* Prefer a matching full-size profile slot over the sharing thumbnail.
+  A different player's shared logo still uses its embedded poster. The
+  existing local GIF worker repaints both layers in aligned texture
+  patches after placement. During adjustment the editor uses a still
+  preview, then restores animation on exit. A hidden or unsupported
+  surface no longer requests a character rebuild every stick tick.
+
+### Live menus and travel
+
+* Unpaused Menus in Unlimited Settings defaults to Off. An offline
+  StartHub uses the same simulation continuation and input focus split
+  as the network-resumed front end. Only the hub's FRONTEND pause is
+  omitted. Changing the preference under Options reconciles that state on
+  the same frame. A browsing map consumes controller input before the
+  parent menu. Physics, traffic and challenge timers continue. Loading,
+  career results, replay, editing and online sync retain their own gates.
+* Underground and Taxi are new presentation sequences under Travel
+  Camera for both destination and time travel. Both wait under cover
+  for the existing stream handoff. The player's rendered palette moves
+  independently of their simulation position. The tunnel and taxi use
+  depth-tested geometry in the particle pass. The door and wheels animate
+  around the passenger pickup, with a fixed camera during the drive.
+  Boarding is a staged translation and dip, without a full-body skeletal
+  clip. Neither prop changes collision. The taxi path is camera-relative
+  and does not navigate obstacles. A steep incline, wall or low ceiling
+  can obscure or intersect these effects.
+* SKATE2_DIAGNOSTIC_TRAVEL_SHOTS requests frames across each new
+  sequence. SKATE2_DIAGNOSTIC_ATLAS logs simulation completions at
+  sampled menu ticks for paused and live comparisons.
+* Taxi tests three swept bumper-height lines along each proposed lane
+  on both sides of the rider against resident terrain. Rank the near
+  passenger area above the longer exit path, then lock the view.
+  Non-transparent scene props write depth separately from smoke and dust.
+* Skater Flight uses the same native streaming gate without a screen
+  cover. Its camera rotates the arm with the projection and follows the
+  hips on a world-space arc. The published bind rows for body, clothing
+  and board bank together around that point. Clouds and slipstream lines
+  continue moving while the flight waits at altitude. Use the normal
+  on-foot teleport command on arrival. The arc and lean are presentation
+  effects and do not generate an airborne trick, score or bail.
+
+* Orbit pitches up from the native view into an overhead shot, then
+  renders a lit sphere behind the climb. The shared streaming barrier
+  holds the globe at mid-rotation. Returning to the game reverses the
+  scale change with the destination's actual camera. The rotation is
+  cinematic. City coordinates in Skate do not encode geographic longitude.
+  The sky, atmospheric rim, glint and cloud field are procedural.
+
+### Satellite texture credit
+
+Earth imagery courtesy of **NASA Earth Observatory**. The embedded
+`apps/skate2-pc/assets/blue-marble-200408.jpg` is the August 2004
+[Blue Marble Next Generation with Topography](https://science.nasa.gov/earth/earth-observatory/blue-marble-next-generation/base-topography/)
+by Reto Stöckli.
+[Source JPEG](https://assets.science.nasa.gov/content/dam/science/esd/eo/images/bmng/bmng-topography/august/world.topo.200408.3x21600x10800.jpg)
+SHA-256 `b60fc9d1d87337a3ee1ef48bad5c85b076ed4f7ed0045a7f33505784d3af6fd9`.
+The 21600 × 10800 image was resampled with Lanczos to an 8192 × 4096
+4:4:4 JPEG for the GPU. The final pass uploads it on first Orbit use,
+respecting the device texture limit. No external texture pack is needed.
+
+### Validation and remaining limits
+
+* Silent Windows release probes used scratch progress, the original
+  Skate 2 data and linked game data. Select Skate 3 in New Map, then
+  Locations, University District and The Carvatron. Captures for Orbit,
+  Skater Flight and Underground showed both ends of the trip. The first
+  flight probe revealed that the renderer culled the airborne skater at the
+  simulation position. Translating the bounds with the pose kept the
+  subject visible through takeoff, cruise and landing in the repeat run.
+  The final taxi probe picked a new heading at the curved wall on departure
+  and returned to the native camera in DIST_University. On cramped maps
+  there is no guarantee of an unobstructed lane.
+* During the Taxi test, map ticks 1150 to 1540 advanced gameplay from
+  434 to 824 completions. With Unpaused Menus off the corresponding
+  samples held at 344. These are local map and StartHub checks. Results
+  during a running challenge and multiplayer were not exercised.
+* Separate probes entered Aletown Alley and Bump Riser, observed
+  spawn clearance and injected score events for Killed and Owned. These
+  were not full skating wins. The prop probe at Matrix Plaza showed
+  Move Objects with a separate RB header and three directional prompts.
+  A live Face drag reached TattooAdjust with 1,154,691 Rostral samples
+  on a 2048-square texture, without rebuilding on the repeated inputs.
+  Check other body types, large sleeve seams, GIF playback, persistent
+  bail stains and deck wear visually in extended play.

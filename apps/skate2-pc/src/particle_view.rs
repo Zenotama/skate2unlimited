@@ -75,6 +75,8 @@ impl ParticleView {
         local: Option<[f32; 3]>,
         waypoints: &[Arc<EmitterWaypointData>],
         dust: Option<([f32;3],f32)>,
+        mut grains: Vec<skate2_core::world_particles::ParticleVertex>,
+        airborne: bool,
     ) -> Option<Frame> {
         if self.loaded.is_none() {
             let loaded = self.load(renderer, mounts);
@@ -104,8 +106,8 @@ impl ParticleView {
                 );
             }
         }
-        let grains=dust.map_or_else(Vec::new,|(hips,phase)|travel_grains(&camera,hips,phase));
-        renderer.particle_frame(&quads, &self.texture_ids, &grains, &self.textures, relative)
+        if let Some((hips,phase))=dust { grains=travel_grains(&camera,hips,phase); }
+        renderer.particle_frame(&quads, &self.texture_ids, &grains, !airborne && dust.is_none(), &self.textures, relative)
     }
 }
 

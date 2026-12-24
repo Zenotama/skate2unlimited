@@ -129,7 +129,7 @@ impl LiveSkatingView {
     pub(crate) fn take_screen_events(&mut self) -> crate::marker_ui::ScreenEvents {
         self.marker_ui.as_mut().map_or_else(Default::default, crate::marker_ui::MarkerUi::take_screen_events)
     }
-    pub(crate) fn step_flight(&mut self, blocked: impl Fn([f32; 3]) -> bool, target: Option<[f32; 3]>, time_travel: bool, dt: f32, scene: &mut GpuScene) -> bool {
+    pub(crate) fn step_flight(&mut self, blocked: impl Fn([f32; 3]) -> bool, lane: impl Fn([f32;3],[f32;3])->bool, target: Option<[f32; 3]>, time_travel: bool, dt: f32, scene: &mut GpuScene) -> bool {
         scene.travel = [0.; 4];
         if !self.draws_between_ticks() || self.retained.as_ref().is_some_and(|r| r.in_replay) {
             self.flight = None;
@@ -149,7 +149,7 @@ impl LiveSkatingView {
                 return false;
             }
             // A covered loading shot keeps the view inside a tunnel or garage.
-            let style = if blocked(frame.camera.position) { Style::Dust } else { style };
+            let style = if matches!(style, Style::Full | Style::Quick) && blocked(frame.camera.position) { Style::Dust } else { style };
             self.flight = Some(travel_camera::Flight::new(frame.camera, frame.local.hips_position, goal, style, prefs.cover()));
             eprintln!("Map flight departing {:?} for {goal:?} style={style:?} time_travel={time_travel}", frame.local.hips_position);
         }
@@ -160,6 +160,9 @@ impl LiveSkatingView {
             }
             let rising = flight.holding();
             if flight.advance(dt, target) {
+                if (flight.holding() || flight.arriving()) && let Some(frame) = &self.retained {
+                    flight.pick_lane(frame.camera, frame.local.hips_position, &lane);
+                }
                 scene.travel = flight.effect();
                 if rising && !flight.holding() { eprintln!("Map flight covered"); }
                 return flight.holding();
@@ -690,7 +693,7 @@ impl LiveSkatingView {
         let relative = CameraRelativeClip::new(&clip, position);
         let delta = menu.animation_delta();
         scene.particles =
-            self.particles.frame(renderer, &self.mounts, particle_camera, &relative, delta, None, menu.emitter_waypoints(), None);
+            self.particles.frame(renderer, &self.mounts, particle_camera, &relative, delta, None, menu.emitter_waypoints(), None, Vec::new(), false);
         if let Some((_,postfx)) = scene.postfx.as_mut() {
             // MainMenuOnlineOptions holds the exposure from OnEnter to OnLeave, which the Skate.Reel
             // pages and FE states 68 and 69 run.
@@ -1146,7 +1149,12 @@ impl LiveSkatingView {
             }
         }
         let view = self.sidekick.inspection_view(local.palette, view).unwrap_or(view);
-        let view = self.flight.as_ref().map_or(view, |flight| flight.camera(view));
+        let view = self.flight.as_mut().map_or(view, |flight| {
+            flight.land(local.hips_position);
+            flight.camera(view)
+        });
+        let (travel_shift, travel_geometry) = self.flight.as_ref().map_or_else(Default::default, |flight|
+            flight.props(view, local.hips_position, local.palette.deck_world()));
         scene.stereo_planes=Some(view.planes);
         // PC port addition, Skate During Turn Wait: the local skater's own camera for the corner,
         // while the frame shows another player's.
@@ -1175,6 +1183,13 @@ impl LiveSkatingView {
         let clip_from_world = window_clip_from_world(view.clip_from_world, renderer.dimensions());
         // The map rebases the same matrix at the same `g_vViewPos`.
         let camera = CameraRelativeClip::new(&clip_from_world, view.position);
+        if scene.travel[0]==9. {
+            // Depth of a plane behind the player, independent of the lens.
+            let m=camera.clip_from_camera;
+            let f=[m[3],m[7],m[11]];
+            let d=f.iter().map(|x|x*x).sum::<f32>().sqrt().max(0.0001);
+            scene.travel[1]=-((m[2]*f[0]+m[6]*f[1]+m[10]*f[2])*8./d+m[14])/(8.*d+m[15]);
+        }
         self.map.set_world_shader_state(retained.traffic_light_status, [view.right, view.up, view.forward]);
         self.map.set_external_view(
             clip_from_world,
@@ -1337,7 +1352,8 @@ impl LiveSkatingView {
                         let rows=local.palette.mesh_rows(index,mesh).map_err(|e|format!("chain palette {e:?}"))?;
                         object.set_chain_swing(self.chain.advance(retained.simulation_tick,rows.rows));
                     }
-                    object.set_travel_dust(dust,local.hips_position[1]-camera.camera[1]);
+                    object.set_travel_pose(dust,local.hips_position[1]-camera.camera[1],
+                        [travel_shift,local.hips_position,self.flight.as_ref().map_or([0.;3],travel_camera::Flight::bank)]);
                     object.set_injuries(wounds);
                     object.set_deck_break(if matches!(name.as_str(),"SkateBoard"|"SkateTruck"|"SkateWheel") {
                         retained.deck_break
@@ -1346,7 +1362,15 @@ impl LiveSkatingView {
                         renderer, binding, object, local.palette, &materials, &camera, local.ghost,
                         self.map.environment(), self.map.frame_environment(), self.lighting.coefficients,
                     )?;
-                    renderer.set_character_shadow_bounds(object, local.hips_position, local.bounds)?;
+                    // Move the culling box with the presentation pose. The
+                    // simulation AABB can be a city away at the apex.
+                    let mut bounds=local.bounds;
+                    let mut position=local.hips_position;
+                    for i in 0..3 {
+                        position[i]+=travel_shift[i];
+                        for corner in &mut bounds {corner[i]+=travel_shift[i];}
+                    }
+                    renderer.set_character_shadow_bounds(object, position, bounds)?;
                 }
             }
         }
@@ -1366,7 +1390,7 @@ impl LiveSkatingView {
         let nis = retained.nis.as_ref();
         let drawn = |kind: u32, model: u64, players_recipe: bool| nis.is_none_or(|nis| nis.draws(kind, model, players_recipe));
         let owner = phone_owner.filter(|(kind, recipe, _)| drawn(*kind, 0, *recipe));
-        let phone = sidekick.as_ref().filter(|_| owner.is_some() && dust < 0.18);
+        let phone = sidekick.as_ref().filter(|_| owner.is_some() && dust < 0.18 && travel_shift == [0.;3]);
         let ghost = owner.map_or(local.ghost, |(_, _, ghost)| ghost);
         if let Some(samples) = self.sidekick.draw(renderer, &mut scene.held_phone, &camera, ghost, phone)?
             && let Some(audio) = &self.audio
@@ -1374,7 +1398,8 @@ impl LiveSkatingView {
             audio.play_gameplay_one_shot(samples);
         }
         for object in &mut scene.objects[..self.bindings.len()] {
-            object.hidden = !drawn(local.entity_type, 0, local.players_recipe);
+            object.hidden = self.flight.as_ref().is_some_and(travel_camera::Flight::concealed)
+                || !drawn(local.entity_type, 0, local.players_recipe);
         }
         let mut at = self.bindings.len();
         for (objects, skater) in self.party.iter().zip(&party) {
@@ -1390,7 +1415,7 @@ impl LiveSkatingView {
             .filter(|skater| !skater.lobby_ghost && drawn(skater.entity_type, 0, skater.players_recipe))
             .filter_map(|skater| crate::gpu_renderer::deck_ao::deck_box(&skater.palette.deck_world()?, &clip_from_world, camera_rows))
             .collect();
-        if dust < 0.18 && !local.lobby_ghost && drawn(local.entity_type, 0, local.players_recipe) {
+        if travel_shift == [0.;3] && dust < 0.18 && !local.lobby_ghost && drawn(local.entity_type, 0, local.players_recipe) {
             use crate::gpu_renderer::deck_ao::{deck_box, piece_matrix};
             if broken {
                 deck_boxes.extend((0..2).filter_map(|i| {
@@ -1495,6 +1520,8 @@ impl LiveSkatingView {
             Some([hips[0], hips[1] + 1.0, hips[2]]),
             self.map.emitter_waypoints(),
             (dust>0.).then_some((hips,dust)),
+            travel_geometry,
+            self.flight.as_ref().is_some_and(travel_camera::Flight::airborne),
         );
         scene.visual_indicators = match retained.visual_indicators.as_ref() {
             Some(indicators) => self.visual_indicators.frame(

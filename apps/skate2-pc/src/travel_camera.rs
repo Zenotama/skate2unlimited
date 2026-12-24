@@ -1,6 +1,10 @@
 //! Presentation-only travel. Keep the simulation's teleport and stream gates intact.
 use super::CameraView;
 use skate2_core::ui::travel_style::Style;
+#[path = "travel_props.rs"]
+mod props;
+#[path = "travel_sky.rs"]
+mod sky;
 type Point = [f32; 3];
 const RISE: f32 = 0.85;
 const PAN: f32 = 1.32;
@@ -64,6 +68,12 @@ fn pitch(mut v: CameraView, eye: Point, amount: f32) -> CameraView {
 
 pub(super) struct Flight {
     start: CameraView,
+    arrival: Option<CameraView>,
+    anchor: Option<Point>,
+    subject: Point,
+    air_time: f32,
+    lane: Option<(f32, f32)>,
+    turn: f32,
     origin: Point,
     goal: Point,
     time: f32,
@@ -80,6 +90,12 @@ impl Flight {
     ) -> Self {
         Self {
             start,
+            arrival: None,
+            anchor: None,
+            subject: origin,
+            air_time: 0.,
+            lane: None,
+            turn: 0.,
             origin,
             goal,
             time: 0.,
@@ -88,15 +104,38 @@ impl Flight {
         }
     }
     pub(super) fn advance(&mut self, dt: f32, target: Option<Point>) -> bool {
-        self.time += dt.clamp(0., 0.065) * if self.style == Style::Quick { 2.5 } else { 1. };
+        let previous = self.time;
+        self.air_time += dt.clamp(0., 0.065);
+        self.time += dt.clamp(0., 0.065)
+            * match self.style {
+                Style::Quick => 2.5,
+                Style::Cab => 0.4,
+                Style::Launch => 0.49,
+                Style::Orbit => 0.35,
+                Style::Tunnel => 0.69,
+                _ => 1.,
+            };
         if let Some(goal) = target {
             self.goal = goal;
             self.time = self.time.min(MIDDLE);
         }
+        if previous < MIDDLE && self.time >= MIDDLE {
+            self.lane = None;
+            self.turn = 0.;
+        }
+        if (self.staged() || self.style == Style::Orbit)
+            && std::env::var_os("SKATE2_DIAGNOSTIC_TRAVEL_SHOTS").is_some()
+            && (previous * 8. / MIDDLE).floor() != (self.time * 8. / MIDDLE).floor()
+        {
+            eprintln!("Travel scene {:?} at {:.3}", self.style, self.time);
+            crate::render_window::request_diagnostic_capture();
+        }
         self.time < END
     }
     pub(super) fn cover_arrival(&mut self) {
-        self.style = Style::Dust;
+        if !self.staged() && self.style != Style::Orbit {
+            self.style = Style::Dust;
+        }
     }
     pub(super) fn arriving(&self) -> bool {
         self.time > MIDDLE
@@ -112,25 +151,68 @@ impl Flight {
         (self.time.min(END - self.time) / 1.24).clamp(0., 1.)
     }
     pub(super) fn effect(&self) -> [f32; 4] {
+        if self.style == Style::Orbit {
+            return [
+                8.,
+                0.,
+                smooth((self.time.min(END - self.time) / MIDDLE - 0.21) / 0.22),
+                self.time / END,
+            ];
+        }
+        if self.style == Style::Launch {
+            return [
+                9.,
+                0.,
+                smooth((self.time.min(END - self.time) / MIDDLE - 0.19) / 0.35),
+                self.air_time,
+            ];
+        }
         let r = (self.time - MIDDLE).abs();
         [
             1. + self.cover as f32,
-            if self.style == Style::Dust || self.cover == 3 {
+            if self.staged() || self.style == Style::Dust || self.cover == 3 {
                 0.
             } else {
                 smooth((0.81 - r) / 0.65)
             },
-            smooth((0.41 - r) / 0.31),
+            if self.staged() {
+                smooth((0.23 - r) / 0.16)
+            } else {
+                smooth((0.41 - r) / 0.31)
+            },
             self.time,
         ]
     }
-    pub(super) fn camera(&self, live: CameraView) -> CameraView {
+    pub(super) fn camera(&mut self, live: CameraView) -> CameraView {
         let t = self.time;
         if t >= END {
             return live;
         }
         if t <= 0. {
             return self.start;
+        }
+        if self.style == Style::Launch {
+            return self.chase(live);
+        }
+        if self.style == Style::Orbit {
+            let (base, subject) = if self.holding() {
+                (self.start, self.origin)
+            } else {
+                (live, self.subject)
+            };
+            let h = t.min(END - t) / MIDDLE;
+            let rise = smooth(h / 0.55);
+            let mut eye = lerp(base.position, subject, smooth(h / 0.31));
+            eye[1] += 210. * rise * rise;
+            return pitch(base, eye, smooth(h / 0.34));
+        }
+        if self.staged() {
+            let shot = if self.holding() {
+                self.start
+            } else {
+                *self.arrival.get_or_insert(live)
+            };
+            return self.shot(shot, live);
         }
         let v = if self.holding() { self.start } else { live };
         if self.style == Style::Dust {
@@ -160,6 +242,19 @@ fn holds_covered_until_publish_and_returns_exact_live_camera() {
         ],
     };
     let goal = [500., 40., 300.];
+    let mut orbit = Flight::new(view, [0.; 3], goal, Style::Orbit, 0);
+    orbit.cover_arrival();
+    assert_eq!(orbit.effect()[2], 0.);
+    for _ in 0..150 {
+        assert!(orbit.advance(0.05, Some(goal)));
+    }
+    assert_eq!(orbit.effect(), [8., 0., 1., 0.5]);
+    orbit.advance(0.05, None);
+    assert!(orbit.arriving());
+    assert_eq!(orbit.effect()[2], 1.);
+    orbit.time = END;
+    assert_eq!(orbit.effect()[2], 0.);
+    assert_eq!(orbit.camera(view).position, view.position);
     let mut quick = Flight::new(view, [0.; 3], goal, Style::Quick, 0);
     for _ in 0..20 {
         assert!(quick.advance(0.05, Some(goal)));
@@ -212,4 +307,104 @@ fn dust_holds_camera_and_reverses() {
         dust.advance(0.05, None);
     }
     assert_eq!(dust.dust(), 0.);
+}
+
+#[test]
+fn local_scenes_hold_a_fixed_shot_and_uncover_at_the_new_skater() {
+    let view = CameraView {
+        position: [0., 2., -3.],
+        right: [1., 0., 0.],
+        up: [0., 1., 0.],
+        forward: [0., 0., 1.],
+        planes: [0.1, 2000.],
+        update_counter: 0,
+        clip_from_world: [
+            1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 1., 0., 0., -0.1, 0.,
+        ],
+    };
+    let dest = [420., 3., 112.];
+    for style in [Style::Tunnel, Style::Cab] {
+        let mut scene = Flight::new(view, [0.; 3], dest, style, 0);
+        scene.pick_lane(view, [0.; 3], &|pt, end| pt[0] < 0. || end[1] < -1.);
+        if style == Style::Cab {
+            assert_eq!(scene.lane.unwrap().0, 1.);
+        }
+        scene.time = MIDDLE * 0.3;
+        let shot = scene.camera(view);
+        let (shift, mesh) = scene.props(shot, [0.; 3], None);
+        assert!(shift[1] < 0. && !mesh.is_empty() && mesh.len() % 4 == 0);
+        assert!(
+            mesh.iter()
+                .all(|v| v.position.iter().all(|f| f.is_finite()))
+        );
+        scene.time = MIDDLE * 0.75;
+        assert!(scene.concealed());
+        assert_eq!(shot.position, scene.camera(view).position);
+        for _ in 0..90 {
+            assert!(scene.advance(0.05, Some(dest)));
+        }
+        assert_eq!(scene.effect()[2], 1.);
+        scene.advance(0.05, None);
+        scene.land(dest);
+        scene.pick_lane(view, dest, &|pt, end| {
+            pt[0] < dest[0] || end[1] < dest[1] - 1.
+        });
+        scene.time = MIDDLE * 1.7;
+        let end = scene.camera(view);
+        assert!(!scene.concealed());
+        assert!((end.position[0] - dest[0] - shot.position[0]).abs() < 0.001);
+        assert!((scene.props(end, dest, None).0[1] - shift[1]).abs() < 0.001);
+        scene.time = END;
+        assert_eq!(scene.camera(view).position, view.position);
+        assert_eq!(scene.props(view, dest, None).0, [0.; 3]);
+    }
+}
+
+#[test]
+fn launch_tracks_subject_across_world_swap_without_cover() {
+    let start = CameraView {
+        position: [0., 0., -3.],
+        right: [1., 0., 0.],
+        up: [0., 1., 0.],
+        forward: [0., 0., 1.],
+        planes: [0.1, 2000.],
+        update_counter: 0,
+        clip_from_world: [
+            1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 1., 0., 0., 2.9, 3.,
+        ],
+    };
+    let goal = [350., 71., -700.];
+    let mut end = start;
+    end.position = [350., 71., -703.];
+    end.clip_from_world[12..].copy_from_slice(&[-350., -71., 702.9, 703.]);
+    let mut flight = Flight::new(start, [0.; 3], goal, Style::Launch, 2);
+    for n in 0..=64 {
+        flight.time = END * n as f32 / 64.;
+        let (v, hips) = if n <= 32 {
+            (start, [0.; 3])
+        } else {
+            (end, goal)
+        };
+        flight.land(hips);
+        let camera = flight.camera(v);
+        let (shift, _) = flight.props(camera, hips, None);
+        let pt: Point = std::array::from_fn(|i| hips[i] + shift[i]);
+        let m = camera.clip_from_world;
+        let project = |i: usize| m[i] * pt[0] + m[i + 4] * pt[1] + m[i + 8] * pt[2] + m[i + 12];
+        assert!(
+            project(3) > 2. && project(0).abs() < 0.01 && project(1).abs() < 0.02,
+            "{n} {:?} {:?}",
+            pt,
+            camera
+        );
+        assert!(!flight.concealed());
+        assert_eq!(flight.effect()[0], 9.);
+        if n == 32 {
+            assert!(pt[1] > 120. && flight.bank()[0].abs() > 0.5);
+        }
+        if n == 64 {
+            assert_eq!(shift, [0.; 3]);
+            assert_eq!(camera.position, end.position);
+        }
+    }
 }
