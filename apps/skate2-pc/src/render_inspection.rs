@@ -711,6 +711,8 @@ impl RenderWindowClient for Inspection {
             objects: Vec::new(),
             held_phone: None,
             hair_piece: None,
+            hair_signature: 0,
+            hem: Default::default(),
             hair_style: Default::default(),
             dynamic_objects: Vec::new(),
             tick_due: None,

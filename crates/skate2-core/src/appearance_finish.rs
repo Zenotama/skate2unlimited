@@ -20,6 +20,7 @@ pub(crate) enum Finish {
     Zipper, LeftSleeve, RightSleeve, EyeShadow, Moustache, Goatee, Sideburns, ChainLayer, ShirtFit,
     WheelArt, TruckArt, HatArt,
     RowHair, RowBeard, RowLength, RowSocial, RowUp, RowDown, RowLeft, RowRight, RowHat,
+    RowWear0, RowWear1, RowWear2, RowWear3, RowWear4, RowWear5, RowWear6, RowWear7, RowWear8, RowWear9, RowWear10, RowWear11, RowWear12, RowWear13, RowWear14, RowWear15, RowWear16, RowWear17, RowWear18, RowWear19,
 }
 
 pub(crate) const FACE: [Finish; 4] = [Finish::Freckles, Finish::Scar, Finish::Eyeliner, Finish::FacePaint];
@@ -96,6 +97,7 @@ impl Finish {
             Self::Goatee | Self::Moustache | Self::Sideburns => [0.15,0.10,0.08],
             Self::Stubble => [0.15,0.10,0.08],
             Self::DeckShape | Self::GripArt | Self::GripStyle | Self::WheelArt | Self::TruckArt | Self::HatArt | Self::RowHair | Self::RowBeard | Self::RowLength | Self::RowSocial | Self::RowUp | Self::RowDown | Self::RowLeft | Self::RowRight | Self::RowHat => [0.0; 3],
+            Self::RowWear0 | Self::RowWear1 | Self::RowWear2 | Self::RowWear3 | Self::RowWear4 | Self::RowWear5 | Self::RowWear6 | Self::RowWear7 | Self::RowWear8 | Self::RowWear9 | Self::RowWear10 | Self::RowWear11 | Self::RowWear12 | Self::RowWear13 | Self::RowWear14 | Self::RowWear15 | Self::RowWear16 | Self::RowWear17 | Self::RowWear18 | Self::RowWear19 => [0.; 3],
         }
     }
 
@@ -152,6 +154,16 @@ impl Finish {
         custom.colour_capacity = custom.colour_capacity.max(custom.colours.len() as u32);
     }
 
+    pub(crate) fn material(self,colours:&[Colour],male:bool)->[u8;4] {
+        let Some(c)=colours.iter().find(|v|v.key==self.key(male)) else {return [0;4]};
+        c.highlight_rgb_bits[1].to_le_bytes()
+    }
+    pub(crate) fn write_material(self,custom:&mut CharacterCustomizations,indices:[u8;4]){
+        let key=self.key(custom.is_male);
+        if let Some(c)=custom.colours.iter_mut().find(|v|v.key==key) {
+            c.highlight_rgb_bits[1]=u32::from_le_bytes(indices);
+        }
+    }
     pub(crate) fn shader(self, colours: &[Colour], male: bool) -> [f32; 4] {
         let (rgb, step) = self.read(colours, male);
         let [r, g, b] = rgb.map(|v| v * v);
@@ -160,7 +172,7 @@ impl Finish {
 }
 
 pub(crate) fn is_marker(colour: &Colour) -> bool {
-    [true, false].into_iter().any(|male| (Finish::RowHat.key(false)..=Finish::Zipper.key(true)).contains(&colour.key) || colour.key == Finish::DeckWear.key(male) || colour.key == Finish::UndershirtTint.key(male) || (Finish::Stubble.key(male)..=Finish::SecondIris.key(male)).contains(&colour.key) || (Finish::Bolts.key(male)..=Finish::Iris.key(male)).contains(&colour.key))
+    [true, false].into_iter().any(|male| (Finish::RowWear19.key(false)..=Finish::Zipper.key(true)).contains(&colour.key) || colour.key == Finish::DeckWear.key(male) || colour.key == Finish::UndershirtTint.key(male) || (Finish::Stubble.key(male)..=Finish::SecondIris.key(male)).contains(&colour.key) || (Finish::Bolts.key(male)..=Finish::Iris.key(male)).contains(&colour.key))
 }
 
 pub(crate) fn outer_fit(c: &Colour) -> bool {
@@ -176,10 +188,11 @@ pub(crate) fn board_marker(c: &Colour) -> bool {
 pub(crate) fn face_marker(c: &Colour) -> bool {
     use Finish::*;
     [Iris, Freckles, Scar, Eyeliner, FacePaint, SecondIris, Brows, Blush, LipTint, Stubble,
-        EyeShadow, Moustache, Goatee, Sideburns, RowHair, RowBeard, RowLength, RowSocial, RowUp, RowDown, RowLeft, RowRight, RowHat]
+        EyeShadow, Moustache, Goatee, Sideburns, RowHair, RowBeard, RowLength, RowSocial, RowUp, RowDown, RowLeft, RowRight, RowHat,
+        RowWear2, RowWear3, RowWear4, RowWear5, RowWear6, RowWear7, RowWear8, RowWear9, RowWear10, RowWear11, RowWear12, RowWear13, RowWear14, RowWear15, RowWear16, RowWear17, RowWear18]
         .into_iter().any(|f| [true, false].into_iter().any(|male| c.key == f.key(male)))
 }
 
 pub(crate) fn clothing_marker(c: &Colour) -> bool {
-    [true,false].into_iter().any(|male| outer_fit(c) || c.key == Finish::HatArt.key(male) || c.key == Finish::ShirtFit.key(male) || c.key == Finish::ChainLayer.key(male) || c.key == Finish::UndershirtTint.key(male))
+    [true,false].into_iter().any(|male| outer_fit(c) || c.key == Finish::RowWear19.key(male) || c.key == Finish::RowWear0.key(male) || c.key == Finish::RowWear1.key(male) || c.key == Finish::HatArt.key(male) || c.key == Finish::ShirtFit.key(male) || c.key == Finish::ChainLayer.key(male) || c.key == Finish::UndershirtTint.key(male))
 }

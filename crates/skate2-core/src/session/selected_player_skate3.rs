@@ -120,7 +120,7 @@ impl SelectedPlayerTick {
 
         let preferences = if let Some(preferences) = self.gesture_preferences {
             preferences
-        } else if crate::skate3::is_linked() {
+        } else if crate::skate3::is_linked() || crate::stilwater::pack().is_some() {
             let path = crate::edit_skater_profile::EditSkaterProfileStore::default_path()
                 .map_err(|error| error.to_string())?;
             let store = crate::edit_skater_profile::EditSkaterProfileStore::open(path)

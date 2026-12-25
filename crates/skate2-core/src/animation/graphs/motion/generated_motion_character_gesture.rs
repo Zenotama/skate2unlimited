@@ -201,7 +201,7 @@ impl ActorConstruction {
         }
 
         #[cfg(feature = "skate3-runtime")]
-        if animation.pc_gesture_preferences.selected==skate2_formats::skater_profile::GestureSet::Skate3 {
+        if animation.pc_gesture_preferences.selected!=skate2_formats::skater_profile::GestureSet::Skate2 {
             return Ok(());
         }
         // Up, Down, Left, Right is the real SkaterGestureSet member order.

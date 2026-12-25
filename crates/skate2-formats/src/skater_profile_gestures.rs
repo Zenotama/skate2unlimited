@@ -11,6 +11,7 @@ pub enum GestureSet {
     #[default]
     Skate2,
     Skate3,
+    SaintsRow2,
 }
 
 impl GestureSet {
@@ -19,6 +20,7 @@ impl GestureSet {
         match self {
             Self::Skate2 => "Skate 2",
             Self::Skate3 => "Skate 3",
+            Self::SaintsRow2 => "SR2",
         }
     }
 
@@ -26,7 +28,7 @@ impl GestureSet {
     pub const fn toggle(self) -> Self {
         match self {
             Self::Skate2 => Self::Skate3,
-            Self::Skate3 => Self::Skate2,
+            Self::Skate3 | Self::SaintsRow2 => Self::Skate2,
         }
     }
 }
@@ -71,6 +73,7 @@ impl SkaterProfile {
         let selected = match set.as_slice() {
             [0] => GestureSet::Skate2,
             [1] => GestureSet::Skate3,
+            [2] => GestureSet::SaintsRow2,
             _ => return Err(ProfileError("invalid gesture set selection")),
         };
         if slots.len() != 16 {
@@ -100,7 +103,7 @@ impl SkaterProfile {
             LEAF,
             1,
             &[
-                vec![u8::from(settings.selected == GestureSet::Skate3)],
+                vec![settings.selected as u8],
                 settings
                     .skate3
                     .iter()
@@ -159,7 +162,7 @@ mod tests {
             selected: GestureSet::Skate3,
             skate3: [36, 17, 5, 29],
         };
-        for selected in [GestureSet::Skate3, GestureSet::Skate2, GestureSet::Skate3] {
+        for selected in [GestureSet::Skate3, GestureSet::SaintsRow2, GestureSet::Skate2, GestureSet::Skate3] {
             expected.selected = selected;
             profile.set_gesture_settings(expected).unwrap();
             profile.set_display_settings(Default::default()).unwrap();

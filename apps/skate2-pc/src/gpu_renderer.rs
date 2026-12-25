@@ -223,6 +223,8 @@ pub struct GpuScene {
     /// The local skater's phone, outside the ordered skater and pedestrian bindings.
     pub(crate) held_phone: Option<GpuObject>,
     pub(crate) hair_piece: Option<GpuObject>,
+    pub(crate) hair_signature: u64,
+    pub(crate) hem: crate::live_skating_view::sidekick::stilwater::Hem,
     pub(crate) hair_style: skate2_core::stilwater::Style,
     /// This frame's DMOs in entity-map order; drawn only with a map, whose
     /// globals they read.

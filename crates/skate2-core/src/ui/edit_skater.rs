@@ -59,13 +59,16 @@ pub enum EditSkaterMenu {
     Belts = 46,
     Buckles = 47,
     Outfits = 48,
+    RowMaterials = 49,
+    PiercingSources = 50,
+    BeltSources = 51,
 }
 
 /// The menus, `EditSkaterMenu` values `0..MENU_COUNT`.
-const MENU_COUNT: usize = EditSkaterMenu::Outfits as usize + 1;
+const MENU_COUNT: usize = EditSkaterMenu::BeltSources as usize + 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
+#[repr(u16)]
 pub enum EditSkaterOption {
     BackAlleyPete = 0,
     SlappysMerch = 1,
@@ -314,7 +317,10 @@ pub enum EditSkaterOption {
     Sideburns = 252,
     ChainLayer = 253,
     ShirtFit = 254,
-    Stilwater = 153,
+    SaintsRow1 = 153,
+    SaintsRow2 = 256,
+    RowWear0, RowWear1, RowWear2, RowWear3, RowWear4, RowWear5, RowWear6, RowWear7, RowWear8, RowWear9, RowWear10, RowWear11, RowWear12, RowWear13, RowWear14, RowWear15, RowWear16, RowWear17, RowWear18, RowWear19,
+    RowPrimary, RowSecondary, RowTrim, RowMetal,
     HairLength = 255,
     FrontLeftWheel = 208,
     FrontRightWheel = 209,
@@ -396,7 +402,7 @@ impl EditSkaterOption {
             },
             Self::GestureSet => OptionDefinition {
                 title: "#Gesture Set",
-                description: "#The gestures these rows set: Skate 2 physics plays the Skate 2 set, Skate 3 physics the Skate 3 set.",
+                description: "#Choose the gesture set and assign each direction below.",
                 submenu: None,
                 kind: "selector",
             },
@@ -960,7 +966,32 @@ impl EditSkaterOption {
             Self::RearRightWheel => OptionDefinition {title:"#Rear Right Wheel",description:"#Pick a wheel color or restore the original finish.",submenu:None,kind:"selector"},
             Self::WheelArt => OptionDefinition {title:"#Wheel Artwork",description:"#Wrap a gallery graphic around the wheel faces and tread.",submenu:None,kind:"selector"},
             Self::TruckArt => OptionDefinition {title:"#Truck Artwork",description:"#Wrap a gallery graphic around both trucks and baseplates.",submenu:None,kind:"selector"},
-            Self::Stilwater => OptionDefinition {title:"#Stilwater",description:"#Use local Saints Row styles. Off restores your regular selection.",submenu:None,kind:"selector"},
+            Self::SaintsRow1 => OptionDefinition {title:"#Saints Row 1",description:"0",submenu:Some(M::Hair),kind:"option"},
+            Self::SaintsRow2 => OptionDefinition {title:"#Saints Row 2",description:"0",submenu:Some(M::Hair),kind:"option"},
+            Self::RowWear0 => OptionDefinition {title:"#Pimp Hat",description:"#Browse with left and right. Press A for Materials.",submenu:None,kind:"selector"},
+            Self::RowWear1 => OptionDefinition {title:"#Pimp Coat",description:"#Browse with left and right. Press A for Materials.",submenu:None,kind:"selector"},
+            Self::RowWear2 => OptionDefinition {title:"#Lobe L",description:"0",submenu:None,kind:"selector"},
+            Self::RowWear3 => OptionDefinition {title:"#Lobe R",description:"0",submenu:None,kind:"selector"},
+            Self::RowWear4 => OptionDefinition {title:"#Mid Ear L",description:"0",submenu:None,kind:"selector"},
+            Self::RowWear5 => OptionDefinition {title:"#Mid Ear R",description:"0",submenu:None,kind:"selector"},
+            Self::RowWear6 => OptionDefinition {title:"#Top Ear L",description:"0",submenu:None,kind:"selector"},
+            Self::RowWear7 => OptionDefinition {title:"#Top Ear R",description:"0",submenu:None,kind:"selector"},
+            Self::RowWear8 => OptionDefinition {title:"#Brow L",description:"0",submenu:None,kind:"selector"},
+            Self::RowWear9 => OptionDefinition {title:"#Brow R",description:"0",submenu:None,kind:"selector"},
+            Self::RowWear10 => OptionDefinition {title:"#Nostril L",description:"0",submenu:None,kind:"selector"},
+            Self::RowWear11 => OptionDefinition {title:"#Septum",description:"0",submenu:None,kind:"selector"},
+            Self::RowWear12 => OptionDefinition {title:"#Nostril R",description:"0",submenu:None,kind:"selector"},
+            Self::RowWear13 => OptionDefinition {title:"#Lower Lip L",description:"0",submenu:None,kind:"selector"},
+            Self::RowWear14 => OptionDefinition {title:"#Lower Lip R",description:"0",submenu:None,kind:"selector"},
+            Self::RowWear15 => OptionDefinition {title:"#Upper Lip L",description:"0",submenu:None,kind:"selector"},
+            Self::RowWear16 => OptionDefinition {title:"#Upper Lip R",description:"0",submenu:None,kind:"selector"},
+            Self::RowWear17 => OptionDefinition {title:"#Labret",description:"0",submenu:None,kind:"selector"},
+            Self::RowWear18 => OptionDefinition {title:"#Bridge",description:"0",submenu:None,kind:"selector"},
+            Self::RowWear19 => OptionDefinition {title:"#Belt",description:"#Choose a belt and press A to customize.",submenu:None,kind:"selector"},
+            Self::RowPrimary => OptionDefinition {title:"#Primary",description:"0",submenu:None,kind:"selector"},
+            Self::RowSecondary => OptionDefinition {title:"#Secondary",description:"0",submenu:None,kind:"selector"},
+            Self::RowTrim => OptionDefinition {title:"#Accent",description:"0",submenu:None,kind:"selector"},
+            Self::RowMetal => OptionDefinition {title:"#Metal Finish",description:"0",submenu:None,kind:"selector"},
             Self::HairLength => OptionDefinition {title:"#Hair Length",description:"#Adjust the length of the imported hair.",submenu:None,kind:"selector"},
             Self::HatArt => OptionDefinition {title:"#Hat Artwork",description:"#Print a gallery graphic on the front of the hat.",submenu:None,kind:"selector"},
             Self::GripArt => OptionDefinition {title:"#Grip Artwork",description:"#Print a custom graphic or cut its silhouette through the tape.",submenu:None,kind:"selector"},
@@ -1419,6 +1450,15 @@ impl EditSkaterOption {
     }
 }
 
+impl EditSkaterOption {
+    pub(crate) fn material_channel(self)->Option<usize> {
+        (self as usize).checked_sub(Self::RowPrimary as usize).filter(|&v|v<4)
+    }
+    pub(crate) fn row_wear(self) -> Option<usize> {
+        (self as usize).checked_sub(Self::RowWear0 as usize).filter(|&i| i < crate::stilwater::WEAR.len())
+    }
+}
+
 impl EditSkaterMenu {
     pub const fn is_tattoo_menu(self) -> bool {
         matches!(self, Self::Tattoos | Self::TattooSources | Self::TattooThumbnails | Self::TattooAdjust)
@@ -1458,6 +1498,9 @@ impl EditSkaterMenu {
             Self::EarStretch => "#Stretched Ear",
             Self::Underwear => "#Underwear",
             Self::Belts => "#Belts",
+            Self::PiercingSources => "ID_CAC_PIERCINGS_TITLE",
+            Self::BeltSources => "#Belts",
+            Self::RowMaterials => "#Materials",
             Self::Outfits => "#Skater Slots",
             Self::Buckles => "#Belt Buckles",
             Self::Eyes => "ID_CAC_EYES_TITLE",
@@ -1487,7 +1530,7 @@ impl EditSkaterMenu {
             Self::PartThumbnails => "thumbs",
             Self::TattooThumbnails => "thumbs",
             Self::GraphicThumbnails => "thumbs",
-            Self::EditSkaterMain | Self::Outfits => "morph",
+            Self::EditSkaterMain | Self::Outfits | Self::RowMaterials => "morph",
             Self::EditSkaterStyle => "morph",
             Self::Gestures => "style",
             Self::BackAlleyPete => "list",
@@ -1511,7 +1554,7 @@ impl EditSkaterMenu {
             Self::MerchandisePools => "list",
             Self::Skate3Physics | Self::Board => "morph",
             Self::CustomGraphics | Self::GraphicSlot | Self::LogoSources | Self::LogoLocation | Self::GraphicAdjust => "list",
-            Self::HairPools => "list",
+            Self::PiercingSources | Self::BeltSources | Self::HairPools => "list",
         }
     }
     pub const fn banner(self) -> &'static str {
@@ -1525,7 +1568,7 @@ impl EditSkaterMenu {
             Self::PartThumbnails => "slappys",
             Self::TattooThumbnails => "petes",
             Self::GraphicThumbnails => "slappys",
-            Self::EditSkaterMain | Self::Outfits => "none",
+            Self::EditSkaterMain | Self::Outfits | Self::RowMaterials => "none",
             Self::EditSkaterStyle => "none",
             Self::BackAlleyPete => "petes",
             Self::Skin => "petes",
@@ -1546,7 +1589,8 @@ impl EditSkaterMenu {
             Self::MerchandisePools => "slappys",
             Self::Skate3Physics | Self::Board | Self::Gestures => "none",
             Self::CustomGraphics | Self::GraphicSlot | Self::LogoSources | Self::LogoLocation | Self::GraphicAdjust => "slappys",
-            Self::HairPools => "petes",
+            Self::BeltSources => "slappys",
+            Self::PiercingSources | Self::HairPools => "petes",
         }
     }
     pub const fn initial_options(self) -> &'static [EditSkaterOption] {
@@ -1609,6 +1653,7 @@ impl EditSkaterMenu {
                 O::BackAlleyPete, O::Clothes, O::Board,
                 O::EditSkaterStyle, O::CustomGraphics, O::SlappysMerch, O::Studio, O::Outfits,
             ],
+            Self::RowMaterials => &[],
             Self::Outfits => &[O::OutfitSlot, O::OutfitSave, O::OutfitLoad, O::RestoreDefaults],
             Self::CustomGraphics => &[O::Graphic1, O::Graphic2, O::Graphic3, O::Graphic4,O::Graphic5,O::Graphic6,O::Graphic7,O::Graphic8],
             Self::GraphicSlot | Self::GraphicAdjust => &[],
@@ -1668,6 +1713,8 @@ impl EditSkaterMenu {
             Self::MerchandisePools => &[O::Skate2Merchandise, O::Skate3Merchandise],
             Self::Board => &[O::Boards, O::Grips, O::Trucks, O::Wheels, O::DeckShape, O::DeckWear, O::EditTrucks, O::EditWheels, O::BoardLength, O::BoardWidth],
             Self::Skate3Physics => &[O::Skate3Posture, O::Skate3Style, O::Skate3Trucks, O::Skate3Wheels],
+            Self::PiercingSources => &[O::Skate2Hair, O::SaintsRow1, O::SaintsRow2],
+            Self::BeltSources => &[O::Skate2Hair, O::SaintsRow2],
             Self::HairPools => &[O::Skate2Hair, O::Skate3Hair],
         }
     }
@@ -1779,6 +1826,9 @@ pub struct EditSkaterController {
     pub skate3_hair: bool,
     /// PC port: the Hair Pools row last chosen: the hair style selector steps through Skate 3's.
     pub skate3_hair_pool: bool,
+    pub saints_pool: u8,
+    pub beard_pool: bool,
+    pub material_site: usize,
 }
 impl Default for EditSkaterController {
     fn default() -> Self {
@@ -1811,6 +1861,9 @@ impl Default for EditSkaterController {
             skate3_gestures: false,
             skate3_hair: false,
             skate3_hair_pool: false,
+            saints_pool: 0,
+            beard_pool: false,
+            material_site: 0,
         }
     }
 }
@@ -1823,7 +1876,9 @@ fn native_adjust(menu: EditSkaterMenu, option: EditSkaterOption) -> bool {
     matches!(
         option,
         O::EditTrucks
-            | O::GesturePreset | O::GestureSet | O::Stilwater | O::HairLength
+            | O::RowWear19 | O::RowPrimary | O::RowSecondary | O::RowTrim | O::RowMetal
+            | O::GesturePreset | O::GestureSet | O::HairLength
+            | O::RowWear0 | O::RowWear1 | O::RowWear2 | O::RowWear3 | O::RowWear4 | O::RowWear5 | O::RowWear6 | O::RowWear7 | O::RowWear8 | O::RowWear9 | O::RowWear10 | O::RowWear11 | O::RowWear12 | O::RowWear13 | O::RowWear14 | O::RowWear15 | O::RowWear16 | O::RowWear17 | O::RowWear18
             | O::IdleAnimation
             | O::FacialAnimation
             | O::Skate3Style
@@ -1931,13 +1986,31 @@ impl EditSkaterController {
     pub fn selected_option(&self) -> Option<EditSkaterOption> {
         self.options().get(self.selected()).copied()
     }
+    // Derive the catalogue from the current parent, so Back, Continue and
+    // returning from Materials cannot leak another shop's source selection.
+    pub(crate) fn row_source(&self) -> u8 {
+        use EditSkaterMenu as M;
+        use EditSkaterOption as O;
+        for &menu in self.stack.iter().rev().skip(1) {
+            if matches!(menu, M::MerchandisePools | M::BeltSources | M::PiercingSources) {
+                let i = menu as usize;
+                return match self.options[i].get(self.indices[i]) {
+                    Some(O::SaintsRow1) => 1,
+                    Some(O::SaintsRow2) => 2,
+                    _ => 0,
+                };
+            }
+        }
+        0
+    }
+
     pub fn push(&mut self, menu: EditSkaterMenu) -> EditSkaterAction {
         // SetScreenState(9) empties the menu stack before it lists the menu.
         if menu == EditSkaterMenu::EditSkaterMain {
             self.stack.clear();
         }
         self.stack.push(menu);
-        if matches!(menu, EditSkaterMenu::Outfits) {
+        if matches!(menu, EditSkaterMenu::Outfits | EditSkaterMenu::RowMaterials) {
             self.indices[menu as usize] = 0;
         }
         self.options[menu as usize] = menu.initial_options().to_vec();
@@ -2013,16 +2086,53 @@ impl EditSkaterController {
                 options.push(EditSkaterOption::Skate3Physics);
             }
         }
-        if matches!(menu, EditSkaterMenu::Hair | EditSkaterMenu::FacialHair | EditSkaterMenu::Gestures)
-            && crate::stilwater::pack().is_some() {
-            let rows=&mut self.options[menu as usize];
-            rows.retain(|r| !matches!(r, EditSkaterOption::Stilwater | EditSkaterOption::HairLength));
-            rows.insert(1.min(rows.len()),EditSkaterOption::Stilwater);
-            if menu==EditSkaterMenu::Hair {rows.insert(2,EditSkaterOption::HairLength);}
+        if let Some(pack) = crate::stilwater::pack() {
+            use EditSkaterOption as O;
+            use EditSkaterMenu as M;
+            let source = self.row_source();
+            let rows = &mut self.options[menu as usize];
+            if menu == M::HairPools {
+                if self.beard_pool || !self.skate3_hair { rows.retain(|r| *r != O::Skate3Hair); }
+                rows.extend([O::SaintsRow1, O::SaintsRow2]);
+                self.indices[menu as usize] = 0;
+            }
+            if menu == M::Hair && self.saints_pool != 0 {
+                rows.insert(1, O::HairLength);
+            }
+            if !pack.wear.is_empty() {
+                match menu {
+                    M::MerchandisePools => {
+                        rows.push(O::SaintsRow1);
+                        if pack.wear.len() > 19 { rows.push(O::SaintsRow2); }
+                    }
+                    M::Slappys if source == 1 => *rows = vec![O::RowWear0, O::RowWear1],
+                    M::Slappys if source == 2 => *rows = vec![O::Belts],
+                    M::Belts if source == 2 => *rows = vec![O::RowWear19],
+                    M::Piercings if source != 0 => *rows = vec![
+                        O::PiercingEars, O::PiercingEyebrows, O::PiercingNose, O::PiercingMouth,
+                    ],
+                    M::PiercingEars if source != 0 => *rows = vec![
+                        O::RowWear2, O::RowWear3, O::RowWear4, O::RowWear5, O::RowWear6, O::RowWear7,
+                    ],
+                    M::PiercingEyebrows if source != 0 => *rows = vec![O::RowWear8, O::RowWear9],
+                    M::PiercingNose if source != 0 => *rows = vec![
+                        O::RowWear10, O::RowWear11, O::RowWear12, O::RowWear18,
+                    ],
+                    M::PiercingMouth if source != 0 => *rows = vec![
+                        O::RowWear13, O::RowWear14, O::RowWear15, O::RowWear16, O::RowWear17,
+                    ],
+                    _ => {}
+                }
+                rows.retain(|o| o.row_wear().is_none_or(|i| {
+                    pack.wear.get(i).is_some_and(|items| items.iter().any(|m|
+                        crate::stilwater::wear_label(i, source, m).is_some()))
+                }));
+            }
         }
-        if menu == EditSkaterMenu::Gestures && self.skate3_gestures {
+        if menu == EditSkaterMenu::Gestures && (self.skate3_gestures || crate::stilwater::pack().is_some()) {
             self.options[menu as usize].insert(0, EditSkaterOption::GestureSet);
         }
+        self.indices[menu as usize] = self.indices[menu as usize].min(self.options[menu as usize].len().saturating_sub(1));
         if menu == EditSkaterMenu::EditSkaterMain && self.new_career {
             // SetScreenState82684eb0..826850cc: mSubState==1 rebuilds
             // menu9 with options33/34/35, omitting Pete's0 and Merchandise1.
@@ -2261,7 +2371,37 @@ impl EditSkaterController {
                         out.push(self.push(EditSkaterMenu::Skateboards));
                         return out;
                     }
+                    use EditSkaterMenu as M;
+                    use EditSkaterOption as O;
                     let submenu = match option {
+                        O::Piercings => {
+                            if self.stack.contains(&M::BackAlleyPete)
+                                && crate::stilwater::pack().is_some_and(|p| p.wear.len() >= 19) {
+                                Some(M::PiercingSources)
+                            } else { option.definition().submenu }
+                        }
+                        O::Belts if !self.stack.contains(&M::MerchandisePools)
+                            && crate::stilwater::pack().is_some_and(|p| p.wear.len() > 19) => {
+                            Some(M::BeltSources)
+                        }
+                        O::Skate2Hair | O::SaintsRow1 | O::SaintsRow2
+                            if matches!(menu, M::MerchandisePools | M::PiercingSources | M::BeltSources) => {
+                            let next = match menu {
+                                M::PiercingSources => M::Piercings,
+                                M::BeltSources => M::Belts,
+                                _ => {
+                                    self.skate3_pool = false;
+                                    self.skate1_pool = false;
+                                    self.skate2_beta_pool = false;
+                                    self.skate2_npc_pool = false;
+                                    self.skate3_beta_pool = false;
+                                    M::Slappys
+                                }
+                            };
+                            self.indices[next as usize] = 0;
+                            self.windows[next as usize] = 0;
+                            Some(next)
+                        }
                         EditSkaterOption::Clothes => {
                             self.skate3_pool = false;
                             self.skate1_pool = false;
@@ -2270,7 +2410,8 @@ impl EditSkaterController {
                             self.skate3_beta_pool = false;
                             option.definition().submenu
                         }
-                        EditSkaterOption::SlappysMerch if self.skate1_merchandise || self.skate3_merchandise || self.skate2_beta_merchandise || self.skate2_npc_merchandise => {
+                        EditSkaterOption::SlappysMerch if self.skate1_merchandise || self.skate3_merchandise || self.skate2_beta_merchandise || self.skate2_npc_merchandise
+                            || crate::stilwater::pack().is_some_and(|p| !p.wear.is_empty()) => {
                             Some(EditSkaterMenu::MerchandisePools)
                         }
                         EditSkaterOption::SlappysMerch => {
@@ -2300,14 +2441,26 @@ impl EditSkaterController {
                         }
                         // PC port: with Skate 3's emo hair joined, Hair asks which game's hair
                         // styles its selector steps through first.
-                        EditSkaterOption::Hair if self.skate3_hair => Some(EditSkaterMenu::HairPools),
-                        EditSkaterOption::Hair => {
+                        EditSkaterOption::Hair | EditSkaterOption::FacialHair => {
+                            self.beard_pool = option == EditSkaterOption::FacialHair;
                             self.skate3_hair_pool = false;
-                            option.definition().submenu
+                            self.saints_pool = 0;
+                            if crate::stilwater::pack().is_some() || (!self.beard_pool && self.skate3_hair) {
+                                Some(EditSkaterMenu::HairPools)
+                            } else { option.definition().submenu }
                         }
-                        EditSkaterOption::Skate2Hair | EditSkaterOption::Skate3Hair => {
+                        EditSkaterOption::Skate2Hair | EditSkaterOption::Skate3Hair |
+                        EditSkaterOption::SaintsRow1 | EditSkaterOption::SaintsRow2 => {
                             self.skate3_hair_pool = option == EditSkaterOption::Skate3Hair;
-                            option.definition().submenu
+                            self.saints_pool = match option {
+                                EditSkaterOption::SaintsRow1 => 1,
+                                EditSkaterOption::SaintsRow2 => 2,
+                                _ => 0
+                            };
+                            let next = if self.beard_pool { M::FacialHair } else { M::Hair };
+                            self.indices[next as usize] = 0;
+                            self.windows[next as usize] = 0;
+                            Some(next)
                         }
                         _ => option.definition().submenu,
                     };
@@ -2673,7 +2826,7 @@ impl EditSkaterOption {
     }
     pub fn camera_key(self) -> Option<u64> {
         match self {
-            Self::Hats => Some(0x256799DCA03F926D),
+            Self::Hats | Self::RowWear0 => Some(0x256799DCA03F926D),
             Self::TShirts | Self::ButtonShirts | Self::Hoodies | Self::Jackets | Self::Sweaters => {
                 Some(0x1CDBC33D837B77BF)
             }

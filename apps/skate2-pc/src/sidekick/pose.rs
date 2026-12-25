@@ -99,7 +99,7 @@ pub fn multiply(a: &Matrix, b: &Matrix) -> Matrix {
         vector(a, origin(b)) + origin(a),
     )
 }
-fn inverse(m: &Matrix) -> Matrix {
+pub(super) fn inverse(m: &Matrix) -> Matrix {
     let (x, y, z) = (lane(m, 0), lane(m, 1), lane(m, 2));
     let scale = x.dot(y.cross(z)).recip();
     let (a, b, c) = (y.cross(z) * scale, z.cross(x) * scale, x.cross(y) * scale);

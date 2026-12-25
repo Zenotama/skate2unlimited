@@ -897,10 +897,16 @@ fn skin_position(position: vec3<f32>, stored_weights: vec4<u32>,
     output.uv = vec4<f32>(uv, 0.0, 0.0);
     return output;
 }
+struct HairOutput {
+    @builtin(position) @invariant position: vec4<f32>,
+    @location(0) @interpolate(perspective, centroid) uv: vec4<f32>,
+    @location(1) world: vec3<f32>,
+}
 @vertex fn vs_hair(@location(0) position: vec3<f32>, @location(1) uv: vec2<f32>,
                   @location(2) weights: vec4<u32>, @location(3) indices: vec4<u32>,
-                  @location(4) alpha_uv: vec2<f32>) -> Output {
-    var output: Output;
+                  @location(4) alpha_uv: vec2<f32>) -> HairOutput {
+    var output: HairOutput;
+    output.world = skin_world(position, weights, indices).xyz;
     // The shipped defaulthair_defaultVS.vpo writes oPos with the same four
     // dp4 as every character program: `GetZBias(z, 0)` compiled away.
     output.position = skin_position(position, weights, indices);
@@ -926,10 +932,19 @@ fn skin_position(position: vec3<f32>, stored_weights: vec4<u32>,
 // defaulthair.fx defaultPS coverage around the diagnostic colour:
 // `vDiffuse.a = tex2D(i_alpha, In.UV.zw)` keeps the fetch's first lane and
 // `outcolor.a = vDiffuse.a * i_params[0].x` (the Object colour alpha).
-@fragment fn fs_hair(@location(0) @interpolate(perspective, centroid) uv: vec4<f32>) -> @location(0) vec4<f32> {
+@fragment fn fs_hair(@location(0) @interpolate(perspective, centroid) uv: vec4<f32>, @location(1) world: vec3<f32>) -> @location(0) vec4<f32> {
     let sampled = albedo_sample(diffuse, diffuse_sampler, uv.xy);
-    let coverage = textureSample(hair_alpha, hair_alpha_sampler, uv.zw).r;
-    return vec4<f32>(sampled.rgb, coverage * object.color.a);
+    // Only the fitted atlas tags its alpha coordinate. Other hair passes
+    // keep their stock material, including tiled negative UVs.
+    let fitted = uv.z < -14.0;
+    let coverage = textureSample(hair_alpha, hair_alpha_sampler, select(uv.zw, uv.xy, fitted)).r;
+    let n = cross(dpdx(world), dpdy(world));
+    let normal = n * inverseSqrt(max(dot(n,n),1e-24));
+    let light = abs(dot(normal,normalize(vec3<f32>(0.32,0.88,0.36))));
+    let metal = (uv.x > 0.97 && uv.y > 0.999) || (uv.x>=0.25 && uv.x<0.5 && uv.y>=0.5);
+    let sheen = select(0.028,0.48,metal) * pow(light,12.0);
+    let shaded = sampled.rgb*(0.56+0.58*light)+vec3<f32>(sheen);
+    return vec4<f32>(select(sampled.rgb,shaded,fitted), coverage * object.color.a);
 }
 ";
 
