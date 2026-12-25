@@ -144,54 +144,6 @@ pub(crate) fn default_parts(db: &CacPartDb, is_male: bool) -> [CacPartId; 26] {
     })
 }
 
-// Imported garments own the same slots as native hats and outer tops.
-// Their IDs stay in the extension, never in the retail inventory. The
-// assembler still needs a valid torso underneath an open coat.
-pub(crate) fn prepare_import(
-    record: &mut CacRecord,
-    db: &CacPartDb,
-    undo: &CacRecord,
-    site: usize,
-) -> RecordResult<()> {
-    match site {
-        0 => exchange_empty_part(record, 18),
-        1 => {
-            if part(db, &record.installed_parts, 23)
-                .is_some_and(|p| crate::hoodie::is_shirt(db, p) || truth(p.skinned)) {
-                return Ok(());
-            }
-            let custom = CharacterCustomizations::parse_prefix(record.customizations_bytes()?)?.0;
-            let shirt = crate::hoodie::lining_shirt(&custom)
-                .and_then(|id| db.find(23, id.model, id.material))
-                .filter(|p| crate::hoodie::is_shirt(db, p));
-            if let Some(shirt) = shirt {
-                wear_part(record, db, shirt)
-            } else {
-                remove_part(record, db, undo, 23)
-            }
-        }
-        _ => Ok(()),
-    }
-}
-
-fn clear_import(record: &mut CacRecord, slot: u8) -> RecordResult<()> {
-    use crate::appearance_finish::Finish;
-    let finish = match slot {
-        18 => Finish::RowWear0,
-        23 => Finish::RowWear1,
-        _ => return Ok(()),
-    };
-    if crate::stilwater::pack().is_none() {
-        return Ok(());
-    }
-    let mut custom = CharacterCustomizations::parse_prefix(record.customizations_bytes()?)?.0;
-    if finish.read(&custom.colours, custom.is_male).1 != 0 {
-        finish.write(&mut custom, [0.; 3], 0);
-        record.replace_customizations(&custom.encode()?)?;
-    }
-    Ok(())
-}
-
 /// SetInstalledPartID82b695d0 removes the requested part from owned inventory,
 /// moves the previous installed part into inventory, then installs the choice.
 pub(crate) fn wear_part(
@@ -251,10 +203,6 @@ pub(crate) fn wear_part(
         crate::pants_fit::reset_fit(&mut custom, next.model);
         record.replace_customizations(&custom.encode()?)?;
     }
-    // A tee is the inner layer of the open coat. Other tops replace it.
-    if slot == 18 || (slot == 23 && !crate::hoodie::is_shirt(db, choice)) {
-        clear_import(record, choice.slot)?;
-    }
     record.owned_parts[slot] = owned;
     record.installed_parts[slot] = next;
     record.rebuild_unused_owned_slots(invalid)?;
@@ -288,7 +236,6 @@ pub(crate) fn remove_part(record: &mut CacRecord, db: &CacPartDb,
             .or_else(|| part(db, &undo.installed_parts, 23))
     } else { None };
     exchange_empty_part(record, slot)?;
-    clear_import(record, slot)?;
     if let Some(replacement) = replacement {
         wear_part(record, db, replacement)?;
         let mut custom = CharacterCustomizations::parse_prefix(record.customizations_bytes()?)?.0;
@@ -802,18 +749,9 @@ pub(crate) fn assemble_parts(
     );
     let mut custom = CharacterCustomizations::parse_prefix(record.customizations_bytes()?)?.0;
     // Hair requirement: none=0, hat=1, full=2.
-    let imported_hat = crate::stilwater::pack().is_some_and(|pack| {
-        let hat = crate::appearance_finish::Finish::RowWear0.read(&custom.colours, custom.is_male).1;
-        hat != 0 && pack.wear.first().is_some_and(|items| usize::from(hat) <= items.len())
-    });
-    let required = if imported_hat {
-        ids[18] = invalid;
-        index(db, "hat")
-    } else {
-        part(db, &ids, 18)
-            .map(|p| p.attributes[HAIR_REQUIRED])
-            .unwrap_or_else(|| index(db, "full"))
-    };
+    let required = part(db, &ids, 18)
+        .map(|p| p.attributes[HAIR_REQUIRED])
+        .unwrap_or_else(|| index(db, "full"));
     let old_hair = part(db, &ids, 2);
     ids[2] = invalid;
     if required != index(db, "none") {
@@ -1003,7 +941,7 @@ pub(crate) fn assemble_parts(
             }
         }
     }
-    if !imported_hat && crate::hoodie::is_hoodie(db, outer) && part(db, &record.installed_parts, 18).is_some() {
+    if crate::hoodie::is_hoodie(db, outer) && part(db, &record.installed_parts, 18).is_some() {
         ids[18] = record.installed_parts[18];
         apply_colour(&mut custom, 0, ids[18]);
     }
@@ -1012,7 +950,7 @@ pub(crate) fn assemble_parts(
         let hood_up = model.contains("hood_up") || model.contains("hoodup");
         let fitted_hat_hair = fitted_lining && part(db, &ids, 2)
             .is_some_and(|hair| hair.attributes[HAIR_TYPE] == index(db, "hat"));
-        if hood_up || (fitted_hat_hair && !imported_hat) {
+        if hood_up || fitted_hat_hair {
             ids[2] = invalid;
         }
     }

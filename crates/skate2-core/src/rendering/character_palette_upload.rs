@@ -618,8 +618,6 @@ impl CharacterPalette {
         }
         // Tick palettes and presentation restores use separate ranges below this bit.
         // A renderer switching to or from the overlay must upload even on the same tick.
-        // Rigid head accessories also need the final passenger / gesture pose.
-        result.skater_pose = Some(Arc::from(pose));
         result.generation |= 1 << 63;
         Ok(result)
     }

@@ -25,7 +25,7 @@ use std::{
 #[path="trick_guide_room.rs"]
 mod trick_guide_room;
 #[path = "sidekick.rs"]
-pub(crate) mod sidekick;
+mod sidekick;
 #[path = "travel_camera.rs"]
 mod travel_camera;
 #[path="studio_camera.rs"]
@@ -51,7 +51,6 @@ pub(crate) struct LiveSkatingView {
     audio: Option<crate::game_audio::GameAudio>,
     snapped:bool,
     sidekick: sidekick::Sidekick,
-    social: sidekick::stilwater::Social,
     replay_watermarks:Option<[crate::gpu_renderer::GpuTexture;2]>,
     /// `m_pTex_DeckAO`, which `SetTexturePointers` 0x82828728 leaves null when absent.
     chain: ChainMotion,
@@ -395,7 +394,6 @@ impl LiveSkatingView {
             audio: None,
             snapped:false,
             sidekick: sidekick::Sidekick::default(),
-            social: Default::default(),
             replay_watermarks:None,
             chain: ChainMotion::default(),
             deck_occlusion: None,
@@ -514,7 +512,6 @@ impl LiveSkatingView {
             view.particles = None;
             view.crowd = Default::default();
             view.held_phone = None;
-            view.hair_piece = None;
         }
         self.viewer = None;
         self.frontend_ai.clear();
@@ -1265,13 +1262,12 @@ impl LiveSkatingView {
         }
         self.lighting.update_tick(self.map.light_probe_at(local.hips_position), retained.simulation_tick);
         let launch = self.flight.as_ref().filter(|f| f.airborne());
-        let style = local.materials.lock().map_err(|_| "skater materials lock poisoned")?.stilwater();
         let loose = if let Some(flight) = launch {
             sidekick::loose_pose(local.palette, flight.loose_motion())?
         } else if let Some(motion)=self.flight.as_ref().and_then(travel_camera::Flight::boarding) {
             sidekick::board_taxi(local.palette, motion)?
         } else {
-            self.social.update(retained.simulation_tick,style,local.palette)?
+            None
         };
         if let Some(palette) = &loose {
             local.palette = palette;
@@ -1432,18 +1428,9 @@ impl LiveSkatingView {
         {
             audio.play_gameplay_one_shot(samples);
         }
-        let style=sidekick::stilwater::draw(renderer,scene,&camera,local.palette,style,local.ghost)?;
-        if let Some(hair)=&mut scene.hair_piece {
-            hair.hidden=self.flight.as_ref().is_some_and(travel_camera::Flight::concealed)
-                || !drawn(local.entity_type, 0, local.players_recipe);
-            let bank=self.flight.as_ref().map_or([0.;3],travel_camera::Flight::bank);
-            hair.set_travel_pose(dust,local.hips_position[1]-camera.camera[1],[travel_shift,local.hips_position,bank]);
-        }
         let stow_board = self.flight.as_ref().and_then(travel_camera::Flight::boarding).is_some();
         for (binding, object) in self.bindings.iter().zip(&mut scene.objects) {
-            let component=local.palette.skinning().parts[binding.part_mesh().0].component_index;
-            object.hidden = sidekick::stilwater::replaces(style,&local.palette.scene().components[component].name)
-                || self.flight.as_ref().is_some_and(travel_camera::Flight::concealed)
+            object.hidden = self.flight.as_ref().is_some_and(travel_camera::Flight::concealed)
                 || (stow_board && {
                     let part = &local.palette.skinning().parts[binding.part_mesh().0];
                     matches!(local.palette.scene().components[part.component_index].name.as_str(),

@@ -3691,8 +3691,6 @@ impl<T, C> SelectedLiveSession<T, C> {
             (if focused { input.raw_controller() } else { Some(crate::input_pad::XboxPadSample { buttons: 0, left_trigger: 0, right_trigger: 0, left_x: 0, left_y: 0, right_x: 0, right_y: 0 }) }, focused)
         };
         #[cfg(feature = "skate3-runtime")]
-        crate::stilwater::sample(raw_controller.map_or(0, |pad| pad.buttons as u16));
-        #[cfg(feature = "skate3-runtime")]
         let allow_skate3_start = self.main_menu.is_none() && !self.main_menu_pending
             && self.replay_editor.is_none();
         let input = self.inner.bound_input.as_mut().expect("ready input");

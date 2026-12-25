@@ -217,17 +217,7 @@ impl EditSkaterProfileStore {
     }
 
     pub fn load_gesture_settings(&self) -> Result<skate2_formats::skater_profile::PcGestureSettings, EditSkaterProfileError> {
-        use skate2_formats::skater_profile::GestureSet;
-        let Some(profile)=self.profile.as_ref() else {return Ok(Default::default())};
-        let mut settings=profile.gesture_settings()?;
-        // Also accept profiles written by the previous independent toggle.
-        let active=crate::stilwater::pack().is_some() && profile.cac_record()?.and_then(|record| {
-            let custom=skate2_formats::recipe::CharacterCustomizations::parse_prefix(record.customizations_bytes().ok()?).ok()?.0;
-            crate::stilwater::style(&custom.colours,custom.is_male).social
-        }).is_some();
-        if active {settings.selected=GestureSet::SaintsRow2;}
-        else if settings.selected==GestureSet::SaintsRow2 {settings.selected=GestureSet::Skate2;}
-        Ok(settings)
+        self.profile.as_ref().map_or(Ok(Default::default()), SkaterProfile::gesture_settings).map_err(Into::into)
     }
     pub fn load_skate3_style(&self) -> Result<skate2_formats::skater_profile::PcSkate3Style, EditSkaterProfileError> {
         self.profile.as_ref().map_or(Ok(Default::default()), SkaterProfile::skate3_style).map_err(Into::into)

@@ -776,9 +776,6 @@ impl CharacterMaterialAdmission {
                     finish[5][..3].copy_from_slice(&sideburns[..3]);
                     finish[13][0]=sideburns[3];
                     finish[7]=Finish::Stubble.shader(custom_colours,male);
-                    if Finish::RowBeard.read(custom_colours,male).1!=0 && crate::stilwater::pack().is_some() {
-                        finish[7]=[0.;4]; finish[8]=[0.;4]; finish[14]=[0.;4]; finish[13][0]=0.;
-                    }
                     finish[6]=Finish::Blush.shader(custom_colours,male);
                     finish[9]=Finish::LipTint.shader(custom_colours,male);
                     for ear in GaugeEar::BOTH {
@@ -1070,13 +1067,6 @@ impl CharacterMaterialAdmission {
                 *center = anchors[ear.placement().anchor_index(false)];
             }
         }
-    }
-
-    pub fn stilwater(&self) -> crate::stilwater::Style {
-        let Some(custom) = self.scene.customizations.as_ref() else { return Default::default() };
-        let mut style=crate::stilwater::style(self.colours.as_deref().unwrap_or(&custom.colours),custom.is_male);
-        style.hat |= style.wear[0]!=0 || self.scene.components.iter().any(|p|p.name=="Hat" && !p.models.is_empty());
-        style
     }
 
     pub(crate) fn set_colours(&mut self, colours: Vec<skate2_formats::recipe::customizations::Colour>) {

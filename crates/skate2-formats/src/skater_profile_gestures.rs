@@ -11,7 +11,6 @@ pub enum GestureSet {
     #[default]
     Skate2,
     Skate3,
-    SaintsRow2,
 }
 
 impl GestureSet {
@@ -20,7 +19,6 @@ impl GestureSet {
         match self {
             Self::Skate2 => "Skate 2",
             Self::Skate3 => "Skate 3",
-            Self::SaintsRow2 => "SR2",
         }
     }
 
@@ -28,7 +26,7 @@ impl GestureSet {
     pub const fn toggle(self) -> Self {
         match self {
             Self::Skate2 => Self::Skate3,
-            Self::Skate3 | Self::SaintsRow2 => Self::Skate2,
+            Self::Skate3 => Self::Skate2,
         }
     }
 }
@@ -71,9 +69,10 @@ impl SkaterProfile {
             return Err(ProfileError("invalid PC gesture settings tuples"));
         };
         let selected = match set.as_slice() {
-            [0] => GestureSet::Skate2,
+            // Set 2 was an optional import. Its slots were stored separately,
+            // so the original player gestures are still available.
+            [0] | [2] => GestureSet::Skate2,
             [1] => GestureSet::Skate3,
-            [2] => GestureSet::SaintsRow2,
             _ => return Err(ProfileError("invalid gesture set selection")),
         };
         if slots.len() != 16 {
@@ -103,7 +102,7 @@ impl SkaterProfile {
             LEAF,
             1,
             &[
-                vec![settings.selected as u8],
+                vec![u8::from(settings.selected == GestureSet::Skate3)],
                 settings
                     .skate3
                     .iter()
@@ -162,7 +161,7 @@ mod tests {
             selected: GestureSet::Skate3,
             skate3: [36, 17, 5, 29],
         };
-        for selected in [GestureSet::Skate3, GestureSet::SaintsRow2, GestureSet::Skate2, GestureSet::Skate3] {
+        for selected in [GestureSet::Skate3, GestureSet::Skate2, GestureSet::Skate3] {
             expected.selected = selected;
             profile.set_gesture_settings(expected).unwrap();
             profile.set_display_settings(Default::default()).unwrap();
@@ -171,6 +170,25 @@ mod tests {
             assert_eq!(profile.cac_record().unwrap(), cac);
             assert_eq!(profile.leaf("FUTURE", "opaque").unwrap(), unknown);
         }
+    }
+
+    #[test]
+    fn retired_set_uses_native_gestures_and_preserves_alternate_slots() {
+        let mut profile = SkaterProfile::new_empty();
+        let slots = [36_u32, 17, 5, 29];
+        let data = slots.into_iter().flat_map(u32::to_be_bytes).collect();
+        profile
+            .set_leaf(SAVABLE, &["CAC"], LEAF, 1, &[vec![2], data])
+            .unwrap();
+        let bytes = profile.encode().unwrap();
+        let mut loaded = SkaterProfile::parse(&bytes).unwrap();
+        let mut settings = loaded.gesture_settings().unwrap();
+        assert_eq!(settings.selected, GestureSet::Skate2);
+        assert_eq!(settings.skate3, slots);
+        assert_eq!(loaded.encode().unwrap(), bytes);
+        settings.selected = GestureSet::Skate3;
+        loaded.set_gesture_settings(settings).unwrap();
+        assert_eq!(loaded.gesture_settings().unwrap(), settings);
     }
 
     #[test]

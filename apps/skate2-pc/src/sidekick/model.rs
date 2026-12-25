@@ -28,18 +28,10 @@ impl Material {
         let (x, y) = match self {
             // The two flattened donor sprites have different rotations and
             // transparent gutters. Follow their key rows and bezel edges.
-            Self::SkateBody => {
-                return [
-                    (26. + 970. * u - 21. * v) / 1024.,
-                    (988. - 72. * u - 282. * v) / 1024.,
-                ];
-            }
-            Self::SkateBezel => {
-                return [
-                    (555. + 449. * u - 19. * v) / 1024.,
-                    (367. - 36. * u - 322. * v) / 1024.,
-                ];
-            }
+            Self::SkateBody => return [(26. + 970.*u - 21.*v)/1024.,
+                (988. - 72.*u - 282.*v)/1024.],
+            Self::SkateBezel => return [(555. + 449.*u - 19.*v)/1024.,
+                (367. - 36.*u - 322.*v)/1024.],
             Self::Display => (8.5 + 159. * u, 119.5 - 79. * v),
             Self::Keys => (8.5 + 159. * u, 215.5 - 79. * v),
             _ => (16. + 32. * self as u8 as f32, 16.),
@@ -71,11 +63,11 @@ impl Mesh {
         index
     }
 
-    fn vertex_from_edge(&mut self, index: u32, uv: [f32; 2]) -> u32 {
+    fn vertex_from_edge(&mut self,index:u32,uv:[f32;2])->u32{
         self.positions.push(self.positions[index as usize]);
         self.uv.push(uv);
-        self.joints.push([self.joint, 0, 0, 0]);
-        (self.positions.len() - 1) as u32
+        self.joints.push([self.joint,0,0,0]);
+        (self.positions.len()-1) as u32
     }
 
     /// Rounded corners and bevels are geometry. Each ring faces the same way.
@@ -119,18 +111,14 @@ impl Mesh {
                     let tex = if j == 3 { face } else { edge };
                     // Map the entire inset face to its atlas rectangle. Keep
                     // the bevel separate so it cannot sample adjacent tiles.
-                    let uv = tex.uv(
-                        (px - x) / (w - 2. * inset) + 0.5,
-                        (py - y) / (h - 2. * inset) + 0.5,
-                        self.donor,
-                    );
+                    let uv=tex.uv((px-x)/(w-2.*inset)+0.5,(py-y)/(h-2.*inset)+0.5,self.donor);
                     rings[j][corner * 5 + step] = self.vertex([px, py, z], uv);
                 }
             }
         }
-        let face_ring = rings[3];
-        for (i, &v) in face_ring.iter().enumerate() {
-            rings[3][i] = self.vertex_from_edge(v, edge.uv(0.5, 0.5, self.donor));
+        let face_ring=rings[3];
+        for (i,&v) in face_ring.iter().enumerate(){
+            rings[3][i]=self.vertex_from_edge(v,edge.uv(0.5,0.5,self.donor));
         }
         for j in 0..3 {
             for i in 0..points {
@@ -144,7 +132,7 @@ impl Mesh {
                 self.indices.extend([a, b, c, a, c, d]);
             }
         }
-        rings[3] = face_ring;
+        rings[3]=face_ring;
         for ring in [0, 3] {
             for i in 1..points - 1 {
                 let [a, b, c] = [rings[ring][0], rings[ring][i], rings[ring][i + 1]];
@@ -279,162 +267,4 @@ pub fn geometry(donor: bool) -> NativeMeshGeometry {
         0., 0.032, 0.069, 0.033, 0.0008, 0.0115, 0.0124, 0.0003, Black, Display,
     );
     mesh.finish()
-}
-
-pub(crate) fn hair(
-    style: skate2_core::stilwater::Style,
-    pack: &skate2_core::stilwater::Pack,
-    uv: &[[f32; 2]],
-    palette: &super::CharacterPalette,
-) -> NativeMeshGeometry {
-    use super::stilwater::fit;
-    let face = fit::Face::new(palette);
-    let mut mesh = Mesh::default();
-    let mut weights = Vec::new();
-    let amount = if pack.has_hair(1, style.hair) {
-        (((i32::from(style.length) + 4) % 9) - 4) as f32 * 0.1
-    } else {
-        0.
-    };
-    let styles = if style.hat { &pack.hat } else { &pack.hair };
-    let waist = (style.wear[19] != 0).then(|| fit::Waist::new(palette));
-    let mut slots = vec![(style.hair, styles), (style.beard, &pack.beard)];
-    slots.extend(style.wear.into_iter().zip(&pack.wear));
-    for (piece, (slot, items)) in slots.into_iter().enumerate() {
-        let Some(source) = items.get(usize::from(slot).wrapping_sub(1)) else {
-            continue;
-        };
-        let offset = mesh.positions.len() as u32;
-        let mut center = [0f32; 3];
-        let anchor = if (4..21).contains(&piece) {
-            let mut lo = [f32::INFINITY; 3];
-            let mut hi = [f32::NEG_INFINITY; 3];
-            for p in &source.vertices {
-                for i in 0..3 {
-                    lo[i] = lo[i].min(p[i]);
-                    hi[i] = hi[i].max(p[i]);
-                }
-            }
-            center = std::array::from_fn(|i| (hi[i] + lo[i]) * 0.5);
-            let site = piece - 2;
-            let span = hi[1] - lo[1];
-            if (site < 8 || site == 11) && span > 0.010 {
-                center[1] = hi[1] - 0.003;
-            }
-            if matches!(site, 10 | 12..=17) && span > 0.010 {
-                center[1] += match site {
-                    15 | 16 => -0.0025,
-                    10 | 12 => 0.003,
-                    _ => 0.0025,
-                };
-                center[2] -= if matches!(site, 15 | 16) {
-                    0.004
-                } else {
-                    0.0018
-                };
-            }
-            Some(face.site(piece - 2))
-        } else {
-            None
-        };
-        for &[x, y, z, a, b, c] in &source.vertices {
-            let vertex = match piece {
-                0 => face.hair(
-                    slot,
-                    style.hat,
-                    [x + amount * a, y + amount * b, z + amount * c],
-                ),
-                1 => face.beard(slot, [x, y, z]),
-                2 => fit::hat([x, y, z], &face),
-                3 => fit::coat([x, y, z], palette),
-                21 => waist.as_ref().unwrap().place([x, y, z]),
-                _ => {
-                    let mut v = anchor.expect("piercing anchor");
-                    let scale = if matches!(piece, 12 | 14 | 15..=19) {
-                        0.88
-                    } else {
-                        1.
-                    };
-                    v.p[0] -= (x - center[0]) * scale;
-                    v.p[1] += (y - center[1]) * scale;
-                    v.p[2] += (z - center[2]) * scale;
-                    v
-                }
-            };
-            let t = if piece < 2 {
-                uv[mesh.positions.len()]
-            } else if piece < 4 {
-                let tile = if piece == 2 {
-                    [0, 1, 5][(c as usize).min(2)]
-                } else {
-                    2 + c as usize
-                };
-                [
-                    0.5 + (tile % 2) as f32 * 0.25 + (a * 255. + 0.5) / 1024.,
-                    (tile / 2) as f32 * 0.25 + (b * 255. + 0.5) / 1024.,
-                ]
-            } else if piece == 21 {
-                [
-                    (if c > 0.5 { 256.5 } else { 0.5 } + a * 255.) / 1024.,
-                    (512.5 + b * 255.) / 1024.,
-                ]
-            } else {
-                [(998.5 + piece as f32) / 1024., 1023.5 / 1024.]
-            };
-            mesh.vertex(vertex.p, t);
-            *mesh.joints.last_mut().unwrap() = vertex.bones;
-            weights.push(vertex.weights);
-        }
-        mesh.indices
-            .extend(source.indices.iter().map(|i| offset + i));
-    }
-    let mut geo = mesh.finish();
-    for a in &mut geo.attributes {
-        if a.semantic == VertexSemantic::BlendWeight(0) {
-            a.values = NativeVertexAttributeValues::UnsignedByte4(std::mem::take(&mut weights));
-        }
-    }
-    // UV1 carries an octahedral normal, offset to mark the fitted shader.
-    let mut normals = vec![[0f32; 3]; geo.positions.len()];
-    for tri in geo.indices.chunks_exact(3) {
-        let [a, b, c] = std::array::from_fn(|j| geo.positions[tri[j] as usize]);
-        let u: [f32; 3] = std::array::from_fn(|i| b[i] - a[i]);
-        let v: [f32; 3] = std::array::from_fn(|i| c[i] - a[i]);
-        let n = [
-            u[1] * v[2] - u[2] * v[1],
-            u[2] * v[0] - u[0] * v[2],
-            u[0] * v[1] - u[1] * v[0],
-        ];
-        for &j in tri {
-            let t = &mut normals[j as usize];
-            let sign = if t[0] * n[0] + t[1] * n[1] + t[2] * n[2] < 0. {
-                -1.
-            } else {
-                1.
-            };
-            for i in 0..3 {
-                t[i] += sign * n[i];
-            }
-        }
-    }
-    let coords = normals
-        .into_iter()
-        .map(|[x, y, z]| {
-            let k = (x.abs() + y.abs() + z.abs()).max(1e-15);
-            if z < 0. {
-                [
-                    -16. + (1. - y.abs() / k) * x.signum(),
-                    (1. - x.abs() / k) * y.signum(),
-                ]
-            } else {
-                [x / k - 16., y / k]
-            }
-        })
-        .collect();
-    geo.attributes.push(NativeVertexAttribute {
-        semantic: VertexSemantic::TextureCoordinate(1),
-        original_format: VERTEX_FORMAT_FLOAT2,
-        values: NativeVertexAttributeValues::Float2(coords),
-    });
-    geo
 }

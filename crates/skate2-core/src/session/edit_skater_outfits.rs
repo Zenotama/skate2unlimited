@@ -28,7 +28,7 @@ pub(super) fn save(path: &Path, record: &CacRecord, extra: Extra) -> RecordResul
     {
         bytes.extend(v.to_le_bytes());
     }
-    bytes.push(extra.gestures.selected as u8);
+    bytes.push(u8::from(extra.gestures.selected == GestureSet::Skate3));
     // Use the native validated record codec without retaining another skater's
     // inventory, inactive outfits, or stale cached recipe.
     let mut active = record.clone();
@@ -93,7 +93,6 @@ pub(super) fn load(
     let selected = match set[0] {
         0 => GestureSet::Skate2,
         1 => GestureSet::Skate3,
-        2 => GestureSet::SaintsRow2,
         _ => return Err("invalid gesture set".into()),
     };
     let gestures = PcGestureSettings {
