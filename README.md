@@ -10,7 +10,7 @@ Skate 2 Unlimited is based on the [Skate 2 Rust Port](https://github.com/skate67
 
 ## What's Different
 
-Online play is disabled until Unlimited has its own server. Open **Skate.Reel** from the main menu to browse local replays and photos.
+Unlimited starts offline with **Skate.Reel** for local replays and photos. [Experimental multiplayer](docs/online/unlimited.md) supports private testing with matching Unlimited builds. Official Rust Port and S3CE servers require separate release authorization.
 
 Hold **LB** in gameplay to pull out a T-Mobile Sidekick 3 and release it to put the phone away. The skater glances down and uses both free hands, or the free hand when carrying the deck. Unlimited includes a handset model with built-in artwork and swivel sounds. Install the optional local `custom/Sidekick Skate 1.big` companion beside the executable to use Skate 1's handset textures and swivel sounds.
 

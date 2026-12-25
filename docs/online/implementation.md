@@ -64,8 +64,10 @@ the netcode and the Lobby Browser are the port's own.
 | Session: sign-in, games, frames, remote skaters | `crates/skate2-core/src/session/selected_session_online.rs`, `online/remote_skater.rs` |
 | Session: challenge rounds, results | `crates/skate2-core/src/session/online/online_challenge.rs` |
 | Session: Online options screens, Lobby Browser, in-game hub, lobby board | `crates/skate2-core/src/session/online/{online_menu,lobby_browser,online_hub,lobby_hud}.rs` |
-| Session: freeskate activities, spectating | `crates/skate2-core/src/session/online/{activity,spectate}.rs`, `crates/skate2-core/src/online/activities.rs` |
+| Session: freeskate activities, challenge proposals, spectating | `crates/skate2-core/src/session/online/{activity,challenge_proposal,spectate}.rs`, `crates/skate2-core/src/online/activities.rs` |
+| Session: free skates over a whole map | `crates/skate2-core/src/session/online/whole_maps.rs` |
 | Server statistics | `crates/skate2-net/src/stats.rs`, `crates/skate2-net/data/challenge_names.json` |
+| Moderation: ban lists, panel, hardware IDs | `crates/skate2-net/src/{moderation,panel,hardware}.rs` |
 | Front-end controllers | `crates/skate2-core/src/ui/{skate_reel,online_match,lobby_browser,online_hub}.rs` |
 | Movies | `apps/skate2-pc/src/marker_ui/{online_eventlog,online_match,lobby_browser,online_hub,online_results,spectator,activity_overlay,activity_signup}_movie.rs`, `results_list.rs` (`OnlineList`) |
 
@@ -114,7 +116,10 @@ game's state:
   hello within 10 seconds of the handshake drops the connection (`leave::KICKED_BEFORE_SIGN_IN`,
   `KICKED_FOR_NICKNAME`), and so does any message, reliable or not, that does not decode. The game
   shows "Nickname not permitted." for `KICKED_FOR_NICKNAME`, and its nickname prompt takes only
-  those characters.
+  those characters. From protocol 20 the `Hello` also carries the machine's hardware IDs (below),
+  which the server requires; it meets a sign-in without valid ones, or from a hardware-banned
+  machine, with silence (below), so its game's EA Nation sign-in fails as against a server that is
+  down, with no word of a ban or of the check.
 - **Word list** (`crates/skate2-net/src/words.rs`): `badwords.txt`, private to the server's host
   (git ignores it, no release zip carries it and an update never replaces it), beside the
   server's executable or, when only that one exists, in its working directory. One word or
@@ -125,7 +130,34 @@ game's state:
   dropped, spaces too; each run of one letter cut to one. A text holding an entry anywhere is
   caught; an entry that reads as fewer than two letters is ignored. Without the file nothing is
   filtered.
-- **Bans** (PC port addition, `crates/skate2-net/src/moderation.rs`): three lists of IP addresses,
+- **Hardware IDs** (PC port addition, protocol 20, `crates/skate2-net/src/hardware.rs`): the game
+  reads its machine's IDs once, on the connection's own thread, and signs in with at most 16 of
+  them. On Windows: `MachineGuid` (`HKLM\SOFTWARE\Microsoft\Cryptography`), and from the SMBIOS
+  table Windows keeps in the registry (`HKLM\SYSTEM\CurrentControlSet\Services\mssmbios\Data`,
+  `SMBiosData`, readable without administrator rights) the system UUID, the system serial number
+  and the first baseboard's serial number. On Linux: `/etc/machine-id` (else
+  `/var/lib/dbus/machine-id`), `product_uuid`, `product_serial` and `board_serial` in
+  `/sys/class/dmi/id` where the player may read them (most systems keep them for root), and each
+  fixed ATA or NVMe disk's `/dev/disk/by-id` name (its model and serial number; partitions,
+  removable disks and virtual machines' disks left out). On macOS: `IOPlatformUUID` and
+  `IOPlatformSerialNumber`, as `/usr/sbin/ioreg` prints them. Values that firmware and virtual
+  machines give many machines alike are passed over: serial numbers such as "To be filled by
+  O.E.M.", "Default string", "System Serial Number", "0123456789" or one character repeated, or
+  with fewer than 4 letters and digits or 3 different ones; UUIDs of one byte repeated, the
+  counting pattern `03000200-0400-0500-0006-000700080009` (every byte below 16) or fewer than 4
+  different bytes; machine ids of fewer than 16 hexadecimal digits or one digit repeated. Not
+  read: MAC addresses, the processor and graphics card, volume serial numbers and removable
+  drives. Each ID leaves the machine only as HMAC-SHA-256 under the key `skate2-pc hardware id
+  v1`, over its kind (a byte: 1 machine id, 2 system UUID, 3 system serial, 4 baseboard serial, 5
+  disk) and its value (NULs dropped, white space trimmed and each run one space, letters in
+  uppercase; a UUID in its text form, the first three fields little-endian from SMBIOS 2.6, as
+  Linux's `product_uuid` reads), and it travels inside the session's encryption. The server
+  stores and compares only these digests; the panel shows how many a player sent, never them.
+  A sign-in needs at least one, each of a kind above, none twice and each a digest's bytes
+  (`hardware::flaw`: at least 16 of the 32 different); without that the connection is forgotten
+  as a banned machine's is, and the console says why. The server cannot tell a digest a changed
+  game made up from a machine's own.
+- **Bans** (PC port addition, `crates/skate2-net/src/moderation.rs`): four lists of IP addresses,
   each a JSON object of `"address": "name"` pairs (the nickname the address was banned under).
   `chat-shadowbans.json`: a member's chat line from one of its addresses comes back to that member
   as any line does and reaches no one else. `matchmaking-shadowbans.json`: matchmaking and the
@@ -136,34 +168,64 @@ game's state:
   out of it at once: the server closes its connection as a lost one, so the game shows its usual
   disconnected notice and the other members see the player leave (of a game of none but
   shadowbanned players, the first member stays). Nothing names the ban to the player.
+  `custom-items-shadowbans.json`: the custom items (textures, meshes and pictures) a Skate 3
+  Community Edition player from one of its addresses wears reach no one else
+  ([ce-items.md](ce-items.md)); the others see the player in the game's own clothes, at once when
+  shadowbanned during a game, and nothing tells the player.
   `ip-bans.json`: the server reads no datagram from one of its addresses and answers none; a ban
   closes the address's connections without a word to them, and their games' other members see
-  them lose their connection. The server looks at the three
+  them lose their connection. The server looks at the four
   files every second and reads one again when it changed, so a hand edit applies without a
   restart; a file that no longer reads as such a list leaves the bans in force, and a deleted one
   lifts its bans. A ban holds an address, not a nickname, so it covers every player behind that
   address (a household's router, a mobile network's shared address).
+  `hwid-bans.json` (hardware bans): a JSON object of bans, each under an id of its own (16
+  hexadecimal digits from the system's random source), `{"name": ..., "address": ..., "hardware":
+  [<64 hexadecimal digits>, ...]}`, the address being the one its machine's game last came from.
+  A sign-in carrying any one of a ban's hardware IDs, under any nickname and from any address,
+  is forgotten without a word, and the IDs it carried that the ban lacked join it (at most 64 a
+  ban), so a ban outlives a new system install or one changed part. The handshake has been
+  answered by then (the IDs travel inside its encryption), but nothing after it is: what the
+  game still sends finds no connection, and it times out (`Disconnect::TimedOut`) and shows the
+  notice of a server that never answered, as an IP-banned player does. A player signed in on the
+  machine when it is banned, from the panel or by a hand edit, is closed the same way, and the
+  other members of its game see it leave as a lost connection. The file is read again when it
+  changes, as the lists above are. Hardware IDs are read by the game itself, so a
+  changed game that makes new ones up is held only by an IP ban, and a disk moved to another
+  machine takes its ban there.
 - **Moderation panel** (PC port addition, `crates/skate2-net/src/panel.rs`): with
   `"moderation_panel_port": <port>` in `server-config.json` and a key in `moderation-key.txt`
   (16 to 256 letters, digits, `-`, `_`, `.` or `~`, on one line), the server serves
-  `http://<server>:<port>/moderationpanel?key=<key>` at its own address. The page lists the
-  signed-in players (name, game, time online, version, chat and matchmaking shadowbans), each
-  with a box to tick, with Chat Shadowban, Matchmaking Shadowban and IP Ban beside them, and under
-  them the bans in force, a row each, with Lift Ban and the same three bans, which then ban the
-  ticked bans' players (a player ticked twice under one name is banned once); an action adds to
-  or removes from the lists above and shows its outcome once. The page shows no
-  IP address, not even in its source: a box sends a reference drawn from the address with a
-  secret the panel makes at each start, which the panel maps back for an hour after the page last
-  listed it (a form from an older page is asked to be refreshed). The ban lists' files and the
-  server's console still name the addresses.
-  Without the key, every request is answered as one for a page that does not exist; an address
-  that sends 10 wrong keys within 15 minutes is answered so for the rest of those 15 minutes,
-  whatever key it sends. The key is compared by its SHA-256 hash, in time that does not depend on
-  where two keys differ, and is never logged. The page runs no script, loads nothing else, and
+  `http://<server>:<port>/moderationpanel` at its own address. The page lists the
+  signed-in players (name, client (Skate 3 for a Skate 3 Community Edition game, whose connect
+  asks for the custom items extension, else Skate 2), game, time online, version, how many
+  hardware IDs its game sent, chat, matchmaking and custom items shadowbans), each with a box to
+  tick, with Chat Shadowban, Matchmaking Shadowban, Custom Items Shadowban, IP Ban and HWID Ban
+  beside them, and under them the bans in force, a row each, with Lift Ban and the same five bans, which then ban the ticked bans' players (a hardware ban's
+  player at the address its machine's game last came from; a player ticked twice under one name
+  is banned once); an action adds to or removes from the lists above and shows its outcome once.
+  HWID Ban bans the machine of each player shown under that name at that address: the hardware
+  IDs of its connection, and of its sign-ins the server remembers (the last 1024, for a day, since
+  it started), so a player who has gone can still be banned; a player on two machines has both
+  banned. The page shows no IP address and no hardware ID, not even in its source: a box sends
+  a reference drawn from the address (or the hardware ban's id) with a secret the panel makes at
+  each start, which the panel maps back for an hour after the page last listed it (a form from
+  an older page is asked to be refreshed). The ban lists' files and the server's console still
+  name the addresses.
+  A browser not signed in gets a form that asks for the key, which shows as dots as it is typed;
+  the right key leaves a cookie and opens the page, and the browser is not asked again until the
+  key changes (or for 400 days, the longest a browser keeps a cookie). The key stands in no
+  address and on no page, so someone watching the screen never sees it: the cookie holds a hash
+  drawn from the key, not the key, and a key put in the address opens nothing and is taken out of
+  the address bar. An address that sends 10 wrong keys or cookies within 15 minutes is turned
+  away for the rest of those 15 minutes, whatever key it sends. Keys are compared by their
+  SHA-256 hashes, in time that does not depend on where two keys differ, and are never logged.
+  The cookie is read by no script and sent by no other site's form (`HttpOnly`, `SameSite=Lax`,
+  the panel's path only). The page runs no script, loads nothing else, and
   is never cached or framed or followed by a referrer. Requests are served on threads of their
   own (8 at once, each with 10 seconds to arrive, 8 KiB of headers and a 16 KiB form at most),
   which ask the server's loop for what they show and do. The panel speaks plain HTTP, so the key
-  crosses the network unencrypted. Without the setting or a valid key the panel is off, and the
+  and the cookie cross the network unencrypted. Without the setting or a valid key the panel is off, and the
   server's console says why.
 - **Statistics** (PC port addition, `crates/skate2-net/src/stats.rs`): with the panel's port set,
   `GET /serverstats` on it answers anyone, with no key, a JSON object: `players_online`, how many
@@ -174,7 +236,7 @@ game's state:
   runs or shows its results) and `players`, its members' nicknames in join order. It names no
   address, no private game and no game with a matchmaking-shadowbanned member, and is made at
   most once a second.
-- **The server's files**: `server-config.json`, `moderation-key.txt` and the three ban lists sit
+- **The server's files**: `server-config.json`, `moderation-key.txt` and the four ban lists sit
   together in the folder of `server-config.json` (beside the server's executable or, when only it
   holds one, the working directory). Like `badwords.txt`, git ignores them, no release zip
   carries them and an update never replaces them.
@@ -254,7 +316,11 @@ game's state:
   `docs/evidence/spot-battle-infinite-rounds-2026-11-22.md`. A 1-Up's Round Lock
   (`option::ROUND_LOCK`, the setting a round's number or 0) starts every round at one of the
   1-Up's round starts; it goes when the game's challenge changes. See
-  `docs/evidence/one-up-round-lock-2026-11-23.md`.
+  `docs/evidence/one-up-round-lock-2026-11-23.md`. Custom Physics (`option::CUSTOM_PHYSICS`,
+  0 or 1) is the game's, set in any phase and kept when the challenge changes: the host lets
+  each player skate with its own physics settings (a Skate 3 Community Edition player's
+  Realistic Mod). Every member hears its state as it joins, off too, so a client offers it only
+  on a server that has it; a Skate 2 game ignores it.
 - **End Challenge** (PC port addition; every challenge type since protocol 18): the host ends
   the challenge in play with `GameRequest(END_CHALLENGE)`, from its load until every participant
   has completed it, once per challenge. A Spot Battle in play gets `ChallengeEnded` to every
@@ -293,6 +359,16 @@ game's state:
   activity then runs as a challenge's round does. While a proposal is open the host cannot change
   the location, and while an activity runs the game is in neither matchmaking nor the Lobby
   Browser's list.
+- **Challenge proposals** (PC port addition, after Skate 3's Online Challenge Map): a member
+  proposes a challenge or location (`ChallengeProposal(PROPOSE)`), the game's members at that
+  moment vote (`ACCEPT`, `DECLINE`) for 15 seconds, and once more than half of them have
+  accepted the game changes as by its host's change (`GameChange`). One proposal is open at a
+  time, a challenge's or an activity's, in lobby skate only; the host allows or disables them
+  (`option::PROPOSALS`, on in a new game) and ends an open one by its own change, by starting
+  the challenge or by disabling them (`OVERRIDDEN`). Anything else is refused to its proposer
+  with the reason (`REFUSED`). The messages go only to games that said they take them
+  (`READY`), so the protocol version is unchanged. See
+  [challenge-proposals.md](challenge-proposals.md).
 - **Relays**: each player's replay frames (re-encoded for each receiver against the frames that
   receiver acknowledged), challenge facts, recipes (appearance). From a challenge's load until the
   game is back in lobby skate, its participants receive nothing of the members in lobby skate (who
@@ -408,7 +484,9 @@ and eight-player games):
   the game's own files, and every look leaving or entering a console (recipe messages, replay
   files) has its stamp paths emptied and user-generated stamps dropped
   (`replay_editor_archive/characters.rs`). Colours and morphs that are no number read as neutral
-  ones; a recipe may name only the game's own asset namespaces and is at most 128 KB.
+  ones; a recipe may name only the game's own asset namespaces and is at most 128 KB, and its
+  schema's and parts' names, which are folders of the paths its parts load from, may not lead out
+  of the game's folders (`..`).
 - **No addresses.** Players only ever talk to the server; no message carries an IP or port, a
   frame's `peerId` words go out zeroed, and player ids, sessions and seeds come from the
   system's random source, so no one can work out another player's id from their own. Only the
@@ -424,8 +502,16 @@ and eight-player games):
   0x825735d0 opens as `eSk8FEPopup_Online_Error_DLC_Required`). Any other message the game
   cannot follow leaves the game with the disconnect notice rather than ending the session
   (`online_unplayable`).
-- **Server limits.** Eight connections an IP; replay frames past 90 a second (bursts of 60) are
-  dropped unrelayed; reliable messages past 240 a second (bursts of 600) drop the connection
+- **No one speaks for another player.** A participant's facts carry notes of the round: which
+  players left it, and that its host ended it. The server lets through only those that are so: a
+  player it has itself taken out of the challenge, by the number the challenge's `GameReset` gave
+  them, and an end the host asked it for. A game notes either only after the server told it, so
+  nothing it notes itself is taken out.
+- **Server limits.** Eight connections an IP; replay frames past 90 ticks a second (bursts of 240;
+  the game sends 60) are dropped before they are decoded; a pose has at most 256 bones and an
+  audio list at most 512 values (Skate 2's skater has 148 bones and its audio record 123 floats);
+  facts past 32 KB a second (bursts of 128 KB; the game sends under 1 KB) and
+  reliable messages past 240 a second (bursts of 600) drop the connection
   (`leave::KICKED_FOR_FLOOD`); matchmaking requests and lobby joins past 1 a second (bursts of
   4) find nothing; lobby lists past 1 a second (bursts of 5) go unanswered;
   a member's recipe is relayed once a game, and its replay frames only once the server holds it
@@ -476,6 +562,22 @@ found by its `challenges.Name`:
   tests and resets, which reach no `Dmo::Body`
   (`crates/skate2-core/src/session/online/online_dmos.rs`). The hull is held through every
   round (a round's challenge system loads it too, flags 7) and goes when the game is left.
+- **Whole-map free skates** (PC port addition, after Skate 3 Community Edition's: "All of New
+  San Van", one a linked Skate 2 downloadable content world, "All of University", "All of
+  Downtown" and "All of Industrial" with linked Skate 3 data): the area is the map, so nothing
+  holds the focus, which follows the skater, no boundary loads and the game has no hulls or
+  objects of its own. The players start at one free skate location of the map (Waterfront, the
+  content world's own, University Central, Downtown Central, Industrial Docks), in their slots.
+  They lead their Map Pool's locations; Public Freeskate, which looks for the location the
+  skater stands in, leaves them out. No data holds them: their key is
+  `StringHash64("skate3-native/whole_<world stream>")`, Community Edition's own
+  (`catalog::shared_place_key`), so its players and this game's meet in them, and a server needs
+  nothing for them (`crates/skate2-core/src/session/online/whole_maps.rs`,
+  `skate3::WHOLE_DISTRICTS`).
+- **Free skates keyed as Community Edition's**: Skate 3's `freeskate_downtown_west` (Downtown
+  NorthWest), whose name San Vanelona's Downtown West has too, and the free skates at Skate 3
+  downloadable content maps stand at `StringHash64("skate3-native/<name>")`. Under the name's own
+  hash the two Downtown places were one game on two maps.
 - **Leaving** the game clears both (`BackToSP` 0x8273da50): career and free skate stream around
   the skater again.
 - Not ported: the rest of the original's network-game rules key on `sGameInfo.isNetworkGame`,
@@ -692,24 +794,28 @@ console, and the next facts of a player pacing the round carry it (`FactsNotes`,
 [facts.md](facts.md)), so every console counts the same votes at the same tick, `StopVoting` averages the connected voters and the scripts agree on the players' choice.
 
 **Lobby chat** (PC port addition; `crates/skate2-core/src/online/chat.rs`). In the game's world,
-T opens the cheat code prompt's popup as "Lobby Chat": up to 200 printable ASCII characters,
+T opens the cheat code prompt's popup as "Lobby Chat": up to 200 characters, printable ASCII or
+one of the accented letters both Skate 2's and Skate 3's fonts draw (`protocol::CHAT_LETTERS`:
+ä, ö, ü, ß, é, ñ, ç and the like; not å, which neither game's chat font has), sent as UTF-8.
 Enter sends, Esc cancels. Every member's top-left event log shows the line as `[name]: line` in
-its own font, broken at spaces into lines of at most 50 characters. The server is what keeps it
-to the lobby:
+its own font, broken at spaces into lines of at most 50 characters, and the game's console
+window prints it whole, from a thread of its own: a console with text selected holds whoever
+writes to it. The server is what keeps it to the lobby:
 
 - A line goes to the game the server itself put the sender in (`game_of` of the connection),
   never one the message names, so no player can reach another game's chat.
 - The server enables a member's chat (`ChatEnabled`) only once it holds the member's recipe and
   a replay frame, the moment the others can see its skater; the game opens the prompt only after
   that. Earlier lines are dropped.
-- A line the prompt cannot make (empty, over 200 characters, an edge space, anything but
-  printable ASCII) drops the connection (`leave::KICKED_FOR_CHAT`); past 5 lines in 10 seconds a
-  member's lines are dropped, and so is a line holding a word of the server's list (the sender
-  stays connected and sees nothing). The server relays a line to every member, the sender too,
+- A line the prompt cannot make (empty, over 200 characters, an edge space, any other
+  character) drops the connection (`leave::KICKED_FOR_CHAT`); past 5 lines in 10 seconds a
+  member's lines are dropped, and so is a line holding a word of the server's list, an accented letter read as the plain one (the
+  sender stays connected and sees nothing). The server relays a line to every member, the sender too,
   and logs it; the name shown is the server's, never the sender's.
 - Settings' Online Settings page (PC port addition, in the front end and in game) has Show Lobby
   Chat, saved as `show_lobby_chat` in `online-config.json` and on by default. Off, T opens no
-  prompt and members' lines stay out of the event log; the change applies as the row turns.
+  prompt and members' lines stay out of the event log and the console window; the change applies
+  as the row turns.
 - `SKATE2_DIAGNOSTIC_ONLINE_CHAT=<line>` sends a line once the chat is enabled.
 
 ## What follows the original
@@ -793,8 +899,8 @@ to the lobby:
   challenge game Challenge Options with the challenge type's settings: a Spot Battle's Infinite
   Rounds, and a 1-Up's Round Lock, whose popup lists Off and each of the 1-Up's rounds), End
   Challenge at the top of the host's menu while any challenge plays, from its load until every
-  participant has completed it, with its own confirmation, and the game's lobby code at the
-  bottom of the host's menu (PC port additions);
+  participant has completed it, with its own confirmation, and Copy Code at the bottom of the
+  host's menu, which puts the game's lobby code on the system's clipboard (PC port additions);
   Start Challenge only in a challenge lobby with another player, outside a challenge and a
   change. The original closes Host Options while a game is on and offers Kick Player only with
   no challenge on; the port keeps both open to the host while a challenge runs (PC port
@@ -843,6 +949,12 @@ to the lobby:
   activity's own board (a place by score, time or distance) with its status lines; finishing it
   saves it in SKATER.P (`online` savable, `completed_fsa`). A remote skater's head, feet and hips
   count for the local skater's "air over skater" goals as a local roster skater's do.
+- **Challenge proposals** (PC port addition): a client's hub has Propose Challenge where the
+  host has Host Options, with Match Setup and Freeskate Setup, the host's two screens, whose A
+  reads Propose. A proposal takes the activity overlay titled "Challenge Proposed!" and the
+  sign-up screen, whose A accepts and whose B declines; votes read as central messages, the end
+  as event log lines, and a proposal that cannot be made as a notice. Host Options has Disable
+  or Allow Challenge Proposals. See [challenge-proposals.md](challenge-proposals.md).
 
 ## Not implemented, or different
 
@@ -859,6 +971,20 @@ to the lobby:
   with maps is linked). A pool without games of the screen's types is left out. A console whose
   data lacks the game's challenge (no Skate 3 data, or not that pack) leaves the game with the DLC
   Required notice, as the original does for a game at downloadable content it lacks.
+- **Skate 3's games** (PC port addition): Skate 3's S.K.A.T.E. (type 4), Spot Battles (53), Hall of
+  Meat (31, and its battles, 33) and Death Races (19) run Skate 2's own scripts: a copy of one of
+  Skate 2's online challenges with the Skate 3 game's spot, volumes, locators and scoring
+  (`crate::skate3`, `ONLINE_GRAFTS`), under the Skate 3 game's own challenge key. A battle's turn
+  lasts as long as in Skate 3 (15 seconds for most, from the records its battles share); a type 31
+  spot keeps Skate 2's 35. A peer that builds the same games the same way can play them in the same
+  session.
+- **Skate 3's manual rule**: a game whose `SetManualAndWalkAsConnector` is off (fifteen Spot Battles,
+  Library Exit among them) ends a line that lands in a manual, for every player, except inside the
+  volumes its `ManualWalkConnectInSpotVolumes` lists; a game that sets nothing keeps manuals going.
+  `cSequenceConnectorManager` does the same in both games (Skate 2 0x825be5a0, Skate 3 0x8256c918,
+  `SetGlobalManualConnectorForChallenge` 0x8256c840, `AddSpotVolumes` 0x8256c738) and compares the
+  volumes' ids by all 64 bits (Skate 2 0x825b405c, Skate 3 0x8256cc20): Skate 3's spot volumes share
+  their low word.
 - **1-Up** (PC port addition): with a Skate 3 data folder linked, the custom match and the host's
   options list 1-Up (network type 4, challenge type 32) in the Map Pool's Skate 3 maps, a type the
   original's lists leave out (`unranked_custom_match`'s `m_1upIndex`, `ranked_custom`'s

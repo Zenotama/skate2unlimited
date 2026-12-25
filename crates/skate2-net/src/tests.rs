@@ -1,13 +1,16 @@
 //! The client and server cores talking over a simulated network.
 
+use crate::ce_items;
+use crate::codec::Writer;
 use crate::client::{ClientCore, ClientEvent, Disconnect};
 use crate::crypto::{Build, Handshake, Session};
 use crate::frames::{HEADER_WORDS, INTERVAL, NetFrame};
 use crate::protocol::{
-    ClientMessage, FactsNotes, GameAttributes, GameResult, LobbyInfo, MAX_PLAYERS, Phase, PlayNow, PlayNowMode, ServerMessage, challenge, leave, option,
-    play_now, proposal, refuse, request, reset,
+    ClientMessage, FactsNotes, GameAttributes, GameResult, LobbyInfo, MAX_PLAYERS, Phase, PlayNow, PlayNowMode, ServerMessage, challenge, challenge_proposal,
+    leave, option, play_now, proposal, refuse, request, reset,
 };
-use crate::moderation::BanList;
+use crate::hardware::{self, HardwareId};
+use crate::moderation::{BanList, HardwareBans};
 use crate::panel::{Action, Request};
 use crate::server::ServerCore;
 use crate::transport::{self, Endpoint, kind};
@@ -29,6 +32,8 @@ struct Net {
     elapsed: u64,
     /// The clients whose game has stopped: they say no `Busy`, while their connection goes on.
     frozen: Vec<usize>,
+    /// The clients that ask for tournaments at connect, as a Skate 3 Community Edition game does.
+    tournaments: Vec<usize>,
 }
 
 impl Net {
@@ -41,6 +46,7 @@ impl Net {
             now: Instant::now(),
             elapsed: 0,
             frozen: Vec::new(),
+            tournaments: Vec::new(),
         }
     }
 
@@ -53,8 +59,19 @@ impl Net {
         self.add_at(name, build, SocketAddr::from(([10, 0, 0, host], 4000)))
     }
 
+    /// Each client's game runs on a machine of its own.
     fn add_at(&mut self, name: &str, build: Build, addr: SocketAddr) -> usize {
-        let core = ClientCore::new(self.clients.len() as u64 + 100, name, "test", build, self.now);
+        let hardware = machine(&format!("TEST-MACHINE-{}", self.clients.len()));
+        self.add_client(name, build, addr, hardware)
+    }
+
+    /// A client whose game signs in with these hardware IDs.
+    fn add_machine(&mut self, name: &str, addr: SocketAddr, hardware: Vec<HardwareId>) -> usize {
+        self.add_client(name, Build::DEVELOPMENT, addr, hardware)
+    }
+
+    fn add_client(&mut self, name: &str, build: Build, addr: SocketAddr, hardware: Vec<HardwareId>) -> usize {
+        let core = ClientCore::new(self.clients.len() as u64 + 100, name, "test", hardware, build, self.now);
         self.clients.push((addr, core, Vec::new()));
         self.clients.len() - 1
     }
@@ -69,7 +86,12 @@ impl Net {
                     core.send(&ClientMessage::Busy);
                 }
                 core.update(self.now);
-                for datagram in core.take_outgoing() {
+                for mut datagram in core.take_outgoing() {
+                    if self.tournaments.contains(&index) && transport::read_header(&datagram).is_some_and(|(header, _)| header.kind == kind::CONNECT) {
+                        let mut extension = Writer::new();
+                        ce_items::write_extension(&mut extension, ce_items::FEATURE_TOURNAMENT);
+                        datagram.extend_from_slice(extension.as_slice());
+                    }
                     self.server.receive(*addr, &datagram, self.now);
                     self.wire.push(datagram);
                 }
@@ -410,6 +432,68 @@ fn the_host_s_infinite_rounds_reaches_every_member_and_later_joiners() {
     net.send(host, &infinite_rounds(false));
     net.run(100);
     assert!(options_heard(&net.messages(guest)).is_empty(), "the battle in play keeps the rounds it loaded with");
+}
+
+fn custom_physics(on: bool) -> ClientMessage {
+    ClientMessage::GameRequest { request: request::SET_CHALLENGE_OPTION, value: u64::from(option::CUSTOM_PHYSICS) | u64::from(on) << 8 }
+}
+
+fn custom_physics_heard(messages: &[ServerMessage]) -> Vec<u32> {
+    messages
+        .iter()
+        .filter_map(|message| match message {
+            ServerMessage::ChallengeOption { option: option::CUSTOM_PHYSICS, value } => Some(*value),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The host's Custom Physics is the game's: every member hears its state as it joins (off too: a
+/// client offers the option only on a server that says so), each change once, a later joiner
+/// hears it on, and the host changes it while a challenge plays too.
+#[test]
+fn the_host_s_custom_physics_reaches_every_member_in_any_phase() {
+    let mut net = Net::new();
+    let players = lobby_with_ids(&mut net, &["Host", "Guest"], challenge::OWN_THE_SPOT);
+    let (host, guest) = (players[0].0, players[1].0);
+    net.send(host, &custom_physics(true));
+    net.send(host, &custom_physics(true));
+    net.run(100);
+    assert_eq!(custom_physics_heard(&net.messages(host)), [1]);
+    assert_eq!(custom_physics_heard(&net.messages(guest)), [1]);
+    let late = net.add("Late");
+    net.run(100);
+    net.send(late, &ClientMessage::PlayNow(PlayNow { challenge_type: challenge::OWN_THE_SPOT, ..match play(PlayNowMode::Custom, false, None) {
+        ClientMessage::PlayNow(request) => request,
+        _ => unreachable!("a search"),
+    } }));
+    net.run(100);
+    let heard = net.messages(late);
+    let joined = heard.iter().position(|message| matches!(message, ServerMessage::GameJoined { .. })).expect("the joiner joins in lobby skate");
+    assert_eq!(custom_physics_heard(&heard[joined..]), [1], "after the game it joined");
+    net.messages(host);
+    net.messages(guest);
+    challenge(&mut net, &[host, guest, late]);
+    net.send(host, &custom_physics(false));
+    net.run(100);
+    assert_eq!(custom_physics_heard(&net.messages(guest)), [0], "while the battle plays");
+}
+
+/// A joiner hears Custom Physics off too.
+#[test]
+fn a_joiner_hears_custom_physics_off_too() {
+    let mut net = Net::new();
+    lobby_with_ids(&mut net, &["Host"], challenge::OWN_THE_SPOT);
+    let late = net.add("Late");
+    net.run(100);
+    net.send(late, &ClientMessage::PlayNow(PlayNow { challenge_type: challenge::OWN_THE_SPOT, ..match play(PlayNowMode::Custom, false, None) {
+        ClientMessage::PlayNow(request) => request,
+        _ => unreachable!("a search"),
+    } }));
+    net.run(100);
+    let heard = net.messages(late);
+    let joined = heard.iter().position(|message| matches!(message, ServerMessage::GameJoined { .. })).expect("the joiner joins in lobby skate");
+    assert_eq!(custom_physics_heard(&heard[joined..]), [0]);
 }
 
 fn round_lock(round: u32) -> ClientMessage {
@@ -1263,7 +1347,7 @@ impl Raw {
 #[test]
 fn nothing_comes_before_the_hello() {
     let mut net = Net::new();
-    let hello = ClientMessage::Hello { nickname: "Polite".into(), game_version: "test".into() };
+    let hello = ClientMessage::Hello { nickname: "Polite".into(), game_version: "test".into(), hardware: machine("POLITE-PC-1") };
     let mut polite = Raw::connect(&mut net, 1);
     let (messages, closed) = polite.send(&mut net, &hello, true);
     assert_eq!(closed, None);
@@ -1285,7 +1369,7 @@ fn nothing_comes_before_the_hello() {
 fn a_message_that_does_not_decode_drops_the_connection() {
     let mut net = Net::new();
     let mut player = Raw::connect(&mut net, 1);
-    let (messages, _) = player.send(&mut net, &ClientMessage::Hello { nickname: "Fuzzer".into(), game_version: "test".into() }, true);
+    let (messages, _) = player.send(&mut net, &ClientMessage::Hello { nickname: "Fuzzer".into(), game_version: "test".into(), hardware: machine("FUZZER-PC-1") }, true);
     assert!(messages.iter().any(|message| matches!(message, ServerMessage::Welcome { .. })));
     assert_eq!(player.send_bytes(&mut net, vec![15, 1], false).1, Some(leave::LOST_CONNECTION), "a ping cut short");
     assert_eq!(net.server.players(), 0);
@@ -1371,7 +1455,7 @@ fn a_packet_capture_reads_no_message() {
 
 #[test]
 fn an_unreachable_server_times_out() {
-    let mut core = ClientCore::new(1, "Alone", "test", Build::DEVELOPMENT, Instant::now());
+    let mut core = ClientCore::new(1, "Alone", "test", machine("ALONE-PC-1"), Build::DEVELOPMENT, Instant::now());
     let start = Instant::now();
     core.update(start);
     assert_eq!(core.take_outgoing().len(), 1);
@@ -1422,7 +1506,7 @@ fn chat_reaches_only_the_lobby_and_only_once_the_player_is_in() {
 
 #[test]
 fn a_chat_line_the_prompt_cannot_make_drops_the_connection() {
-    for line in ["".to_owned(), " padded".to_owned(), "two\nlines".to_owned()] {
+    for line in ["".to_owned(), " padded".to_owned(), "two\nlines".to_owned(), "\u{44f}".to_owned()] {
         let mut net = Net::new();
         let clients = lobby(&mut net, &["Host", "Guest"]);
         let (host, guest) = (clients[0], clients[1]);
@@ -1445,6 +1529,7 @@ fn a_chat_line_holding_a_listed_word_is_not_relayed() {
     let (host, guest) = (clients[0], clients[1]);
     enter(&mut net, guest);
     net.send(guest, &ClientMessage::Chat("lol n 1 g g g g 4".into()));
+    net.send(guest, &ClientMessage::Chat("n\u{ef}gg\u{e4}".into()));
     net.send(guest, &ClientMessage::Chat("gg".into()));
     net.run(300);
     assert_eq!(chats(&net.messages(host)), ["gg"]);
@@ -1819,6 +1904,111 @@ fn reliable_messages_far_faster_than_the_game_sends_drop_the_connection() {
 }
 
 #[test]
+fn replay_frames_past_the_game_s_ticks_are_dropped_however_many_a_run_holds() {
+    let mut net = Net::new();
+    let players = lobby_with_ids(&mut net, &["Host", "Fast"], challenge::SKATE);
+    let (host, fast) = (players[0].0, players[1]);
+    enter(&mut net, host);
+    enter(&mut net, fast.0);
+    net.events(host);
+    let mut heard = 0;
+    let mut sent = 0;
+    for _ in 0..20 {
+        for _ in 0..5 {
+            let run: Vec<NetFrame> = (sent..sent + 8).map(|tick| frame(1000 + tick)).collect();
+            net.clients[fast.0].1.send_frames(&run);
+            sent += 8;
+        }
+        net.run(50);
+        heard += net.events(host).iter().filter(|event| matches!(event, ClientEvent::Frame { user_id, .. } if *user_id == fast.1)).count();
+    }
+    assert_eq!(sent, 800);
+    assert!((60..=340).contains(&heard), "{heard} ticks of a second's 800 were relayed");
+    assert_eq!(net.server.players(), 2, "frames past the limit are only lost");
+}
+
+/// The ticks whose facts a player heard from another.
+fn facts_heard(events: Vec<ClientEvent>, from: u64) -> Vec<(u32, FactsNotes)> {
+    events
+        .into_iter()
+        .filter_map(|event| match event {
+            ClientEvent::Facts { user_id, tick, notes, .. } if user_id == from => Some((tick, notes)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn facts_far_larger_than_the_game_s_drop_the_connection() {
+    let mut net = Net::new();
+    let players = lobby_with_ids(&mut net, &["Host", "Guest", "Flooder"], challenge::SKATE);
+    let clients: Vec<usize> = players.iter().map(|&(client, _)| client).collect();
+    challenge(&mut net, &clients);
+    for tick in 0..200 {
+        net.send(clients[2], &ClientMessage::Facts { tick, stint: 1, notes: FactsNotes::default(), data: vec![7; 16 * 1024] });
+    }
+    net.run(3000);
+    assert!(net.events(clients[2]).contains(&ClientEvent::Disconnected(Disconnect::Closed(leave::KICKED_FOR_FLOOD))));
+    let heard = facts_heard(net.events(clients[1]), players[2].1).len();
+    assert!(heard <= 8, "the others took {heard} of them");
+    assert_eq!(net.server.players(), 2, "and are still in the game");
+}
+
+#[test]
+fn a_round_s_facts_and_a_long_stall_s_backlog_all_arrive() {
+    let mut net = Net::new();
+    let players = lobby_with_ids(&mut net, &["Host", "Guest"], challenge::SKATE);
+    let clients: Vec<usize> = players.iter().map(|&(client, _)| client).collect();
+    challenge(&mut net, &clients);
+    net.events(clients[1]);
+    // A bail's saved pose in each second of play, four times what the game's ticks take.
+    let mut tick = 0;
+    let mut play = |net: &mut Net, ticks: u32| {
+        for _ in 0..ticks {
+            let size = if tick % 60 == 0 { 1300 } else { 40 };
+            net.send(clients[0], &ClientMessage::Facts { tick, stint: 1, notes: FactsNotes::default(), data: vec![7; size] });
+            tick += 1;
+        }
+    };
+    let mut heard = Vec::new();
+    for _ in 0..100 {
+        play(&mut net, 6);
+        net.run(100);
+        heard.extend(facts_heard(net.events(clients[1]), players[0].1));
+    }
+    play(&mut net, 480);
+    net.run(3000);
+    heard.extend(facts_heard(net.events(clients[1]), players[0].1));
+    assert_eq!(heard.iter().map(|(tick, _)| *tick).collect::<Vec<_>>(), (0..1080).collect::<Vec<_>>());
+    assert_eq!(net.server.players(), 2);
+}
+
+#[test]
+fn a_player_s_notes_name_only_who_left_and_an_end_the_host_gave() {
+    let end = ClientMessage::GameRequest { request: request::END_CHALLENGE, value: 0 };
+    let mut net = Net::new();
+    let players = lobby_with_ids(&mut net, &["Host", "Guest", "Third"], challenge::OWN_THE_SPOT);
+    let clients: Vec<usize> = players.iter().map(|&(client, _)| client).collect();
+    let (host, guest, third) = (clients[0], clients[1], clients[2]);
+    challenge(&mut net, &clients);
+    let noted = |net: &mut Net, tick: u32| {
+        let notes = FactsNotes { left: vec![0, 1, 2, 7], ended: true, ..FactsNotes::default() };
+        net.send(guest, &ClientMessage::Facts { tick, stint: 1, notes, data: vec![1] });
+        net.run(100);
+        let heard = facts_heard(net.events(host), players[1].1);
+        assert_eq!(heard.len(), 1, "the facts themselves arrive");
+        (heard[0].1.left.clone(), heard[0].1.ended)
+    };
+    assert_eq!(noted(&mut net, 1), (vec![], false), "everyone plays and the battle goes on");
+    net.send(third, &ClientMessage::LeaveChallenge);
+    net.run(100);
+    assert_eq!(noted(&mut net, 2), (vec![2], false), "the third player left, by the number the challenge gave them");
+    net.send(host, &end);
+    net.run(100);
+    assert_eq!(noted(&mut net, 3), (vec![2], true));
+}
+
+#[test]
 fn replay_frames_reach_no_one_before_the_recipe() {
     let mut net = Net::new();
     let clients = lobby(&mut net, &["Host", "Guest"]);
@@ -1873,14 +2063,14 @@ fn frames_past_the_game_s_rate_are_not_relayed() {
     let clients = lobby(&mut net, &["Host", "Guest"]);
     enter(&mut net, clients[0]);
     net.events(clients[1]);
-    for tick in 1..=300 {
+    for tick in 1..=600 {
         net.clients[clients[0]].1.send_frames(&[frame(tick)]);
     }
     net.run(1000);
     let heard = frames_heard(&mut net, clients[1]);
-    assert!((50..=160).contains(&heard), "{heard} of 300 frames sent at once relayed");
+    assert!((200..=340).contains(&heard), "{heard} of 600 frames sent at once relayed");
     // At the game's own pace every frame goes through.
-    for tick in 301..=360 {
+    for tick in 601..=660 {
         net.clients[clients[0]].1.send_frames(&[frame(tick)]);
         net.run(15);
     }
@@ -2085,7 +2275,7 @@ fn the_lobby_browser_asks_only_after_the_hello() {
     let mut joiner = Raw::connect(&mut net, 2);
     assert_eq!(joiner.send(&mut net, &ClientMessage::JoinLobby { game: 1 }, true).1, Some(leave::KICKED_BEFORE_SIGN_IN));
     let mut player = Raw::connect(&mut net, 3);
-    player.send(&mut net, &ClientMessage::Hello { nickname: "Browser".into(), game_version: "test".into() }, true);
+    player.send(&mut net, &ClientMessage::Hello { nickname: "Browser".into(), game_version: "test".into(), hardware: machine("BROWSER-PC-1") }, true);
     let (messages, closed) = player.send(&mut net, &ClientMessage::ListLobbies, true);
     assert_eq!((listing(&messages), closed), (Some(Vec::new()), None));
     assert_eq!(player.send(&mut net, &ClientMessage::ListLobbies, false), (Vec::new(), None), "the game asks on the reliable channel");
@@ -2375,7 +2565,7 @@ fn an_ip_ban_closes_the_address_s_connections_without_a_word_and_a_lift_lets_it_
     assert_eq!(view.players.iter().map(|player| player.name.as_str()).collect::<Vec<_>>(), ["Host"]);
     assert_eq!(view.ip_bans, [(troll_address, "Troll".to_owned())]);
     assert_eq!(
-        ask(&mut net, Action::Lift { chat: vec![troll_address], matchmaking: Vec::new(), ip: vec![troll_address] }),
+        ask(&mut net, Action::Lift { chat: vec![troll_address], matchmaking: Vec::new(), items: Vec::new(), ip: vec![troll_address], hardware: Vec::new() }),
         "A ticked chat shadowban was not in force. The IP ban on Troll is lifted."
     );
     let back = net.add_at("Back", Build::DEVELOPMENT, SocketAddr::from(([10, 0, 0, 2], 4001)));
@@ -2483,7 +2673,7 @@ fn a_matchmaking_shadowban_takes_its_player_out_of_a_shared_game_at_once() {
         "a player alone is left where it is"
     );
     assert_eq!(
-        ask(&mut net, Action::Lift { chat: Vec::new(), matchmaking: vec![troll_address], ip: Vec::new() }),
+        ask(&mut net, Action::Lift { chat: Vec::new(), matchmaking: vec![troll_address], items: Vec::new(), ip: Vec::new(), hardware: Vec::new() }),
         "The matchmaking shadowban on Troll is lifted."
     );
     assert_eq!(public_games(&mut net).len(), 2, "listed again");
@@ -2503,6 +2693,135 @@ fn a_matchmaking_shadowban_written_by_hand_applies_within_a_second() {
     net.run(1_100);
     assert!(net.events(troll).contains(&ClientEvent::Disconnected(Disconnect::Closed(leave::LOST_CONNECTION))));
     assert!(net.messages(host).iter().any(|message| matches!(message, ServerMessage::PlayerLeave { .. })));
+    std::fs::remove_file(&path).unwrap();
+}
+
+/// A machine's hardware IDs, as `hardware::local` reads them: a machine id and a baseboard serial
+/// number.
+fn machine(serial: &str) -> Vec<HardwareId> {
+    vec![HardwareId::of(hardware::kind::MACHINE_ID, &format!("{serial}-0123456789abcdef")), HardwareId::of(hardware::kind::BOARD_SERIAL, serial)]
+}
+
+/// Whether the server met the client's sign-in with silence, as it meets a hardware-banned
+/// machine: nothing after the handshake, so the game times out as against a server that is down.
+fn ignored(net: &mut Net, client: usize) -> bool {
+    let bytes = |net: &Net| net.received_bytes.get(&net.clients[client].0).copied();
+    net.run(500);
+    let handshake = bytes(net);
+    let signed = signed_in(&net.events(client)).is_some();
+    net.run(10_500);
+    !signed && bytes(net) == handshake && net.events(client) == [ClientEvent::Disconnected(Disconnect::TimedOut)]
+}
+
+/// A game signs in only with hardware IDs a game could have read: without any, or with ones that
+/// cannot be, the server meets it with the silence a banned machine gets. A sign-in with no room
+/// for them (an older game's) does not decode.
+#[test]
+fn a_sign_in_without_valid_hardware_ids_is_refused_in_silence() {
+    let mut net = Net::new();
+    let good = machine("GOOD-PF2ABC12");
+    let flawed = [
+        ("none", Vec::new()),
+        ("a kind before the first", vec![HardwareId { kind: 0, ..good[0] }]),
+        ("a kind after the last", vec![good[0], HardwareId { kind: hardware::kind::DISK + 1, ..good[1] }]),
+        ("zeroes", vec![HardwareId { digest: [0; hardware::DIGEST_BYTES], ..good[0] }]),
+        ("one real and one filled in", vec![good[0], HardwareId { digest: [0xab; hardware::DIGEST_BYTES], ..good[1] }]),
+        ("one twice", vec![good[0], good[0]]),
+    ];
+    for (index, (what, hardware)) in flawed.into_iter().enumerate() {
+        let host = u8::try_from(index + 1).expect("few clients");
+        let client = net.add_machine("Flawed", SocketAddr::from(([10, 0, 1, host], 4000)), hardware);
+        assert!(ignored(&mut net, client), "{what}");
+    }
+    let mut older = Raw::connect(&mut net, 1);
+    assert_eq!(older.send_bytes(&mut net, vec![0, 3, b'R', b'o', b'b', 2, b'v', b'1'], true).1, Some(leave::LOST_CONNECTION));
+    assert_eq!(net.server.players(), 0);
+    let client = net.add_machine("Good", SocketAddr::from(([10, 0, 1, 100], 4000)), good);
+    net.run(500);
+    assert!(signed_in(&net.events(client)).is_some());
+}
+
+/// The panel's HWID Ban closes the player's connection at once, without a word, as an IP ban
+/// does; no game signs in from that machine again, under any name or from any address, and none
+/// is told why. A new system install (a new machine id) is caught by the IDs the machine keeps,
+/// and its new ID joins the ban. Another machine behind the same address signs in, and a lift
+/// lets the banned one back.
+#[test]
+fn a_hwid_ban_keeps_a_machine_from_signing_in_until_it_is_lifted() {
+    let mut net = Net::new();
+    let ask = |net: &mut Net, action: Action| {
+        let (reply, answer) = std::sync::mpsc::channel();
+        net.server.moderate(Request::Act(action, reply), net.now);
+        answer.recv().expect("an outcome")
+    };
+    let view = |net: &mut Net| {
+        let (reply, answer) = std::sync::mpsc::channel();
+        net.server.moderate(Request::View(reply), net.now);
+        answer.recv().expect("a view")
+    };
+    let troll_address = IpAddr::from([10, 0, 0, 2]);
+    let host = net.add("Host");
+    let troll = net.add_machine("Troll", SocketAddr::new(troll_address, 4000), machine("TROLL-PF2ABC12"));
+    net.run(100);
+    net.send(host, &play(PlayNowMode::Custom, true, None));
+    net.run(100);
+    net.send(troll, &play(PlayNowMode::Custom, false, None));
+    net.run(100);
+    assert!(joined_game(&net.messages(troll)).is_some_and(|(_, players)| players == 2));
+    net.events(host);
+    let players = view(&mut net).players;
+    assert_eq!(players.iter().map(|player| (player.name.as_str(), player.hardware_ids)).collect::<Vec<_>>(), [("Host", 2), ("Troll", 2)]);
+    assert_eq!(
+        ask(&mut net, Action::HwidBan(vec![(troll_address, "Nobody".into())])),
+        "No sign-in of Nobody from that address is known (the server keeps a day's, since it started): use IP Ban."
+    );
+    assert_eq!(ask(&mut net, Action::HwidBan(vec![(troll_address, "Troll".into())])), "Troll is HWID-banned. 1 connection closed.");
+    let before = net.received_bytes.get(&net.clients[troll].0).copied();
+    net.run(1_000);
+    assert!(net.messages(host).iter().any(|message| matches!(message, ServerMessage::PlayerLeave { reason: leave::LOST_CONNECTION, .. })));
+    assert_eq!(net.received_bytes.get(&net.clients[troll].0).copied(), before, "nothing more reaches the banned machine");
+    net.run(10_000);
+    assert_eq!(net.events(troll), [ClientEvent::Disconnected(Disconnect::TimedOut)], "it is not told");
+    let back = net.add_machine("Back", SocketAddr::from(([10, 0, 0, 7], 4000)), machine("TROLL-PF2ABC12"));
+    assert!(ignored(&mut net, back), "not under another name from another address");
+    let reinstalled = vec![HardwareId::of(hardware::kind::MACHINE_ID, "fresh-install-0123456789abcdef"), machine("TROLL-PF2ABC12")[1]];
+    let fresh = net.add_machine("Fresh", SocketAddr::from(([10, 0, 0, 8], 4000)), reinstalled.clone());
+    assert!(ignored(&mut net, fresh), "nor after a new system install");
+    let new_board = net.add_machine("NewBoard", SocketAddr::from(([10, 0, 0, 9], 4000)), vec![reinstalled[0], HardwareId::of(hardware::kind::BOARD_SERIAL, "NEWBOARD-MBX1H5T9")]);
+    assert!(ignored(&mut net, new_board), "the new install's machine id joined the ban");
+    let other = net.add_machine("Other", SocketAddr::new(troll_address, 4001), machine("SOMEONE-W1N4A0"));
+    net.run(500);
+    assert!(signed_in(&net.events(other)).is_some(), "another machine behind the troll's address signs in");
+    let bans = view(&mut net).hardware_bans;
+    assert_eq!(bans.iter().map(|ban| (ban.name.as_str(), ban.address)).collect::<Vec<_>>(), [("Troll", Some(IpAddr::from([10, 0, 0, 9])))], "the address it last came from");
+    assert_eq!(ask(&mut net, Action::HwidBan(vec![(troll_address, "Troll".into())])), "Troll was HWID-banned already.", "its sign-in is remembered");
+    assert_eq!(view(&mut net).hardware_bans, bans, "and the ban keeps the address it last came from");
+    let lift = |ban: &str| Action::Lift { chat: Vec::new(), matchmaking: Vec::new(), items: Vec::new(), ip: Vec::new(), hardware: vec![ban.to_owned()] };
+    assert_eq!(ask(&mut net, lift(&bans[0].id)), "The HWID ban on Troll is lifted.");
+    assert_eq!(ask(&mut net, lift(&bans[0].id)), "A ticked HWID ban was not in force.");
+    let lifted = net.add_machine("Lifted", SocketAddr::from(([10, 0, 0, 7], 4001)), machine("TROLL-PF2ABC12"));
+    net.run(500);
+    assert!(signed_in(&net.events(lifted)).is_some(), "the machine signs in again");
+}
+
+/// A hardware ban written into its file by hand closes its machine's connection within a second,
+/// without a word.
+#[test]
+fn a_hwid_ban_written_by_hand_applies_within_a_second() {
+    let path = std::env::temp_dir().join(format!("skate2-net-hwid-bans-server-{}.json", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let mut net = Net::new();
+    net.server.set_hardware_bans(HardwareBans::from_file(path.clone()));
+    net.add("Host");
+    let troll_machine = machine("TROLL-PF2ABC12");
+    let troll = net.add_machine("Troll", SocketAddr::from(([10, 0, 0, 2], 4000)), troll_machine.clone());
+    net.run(100);
+    assert!(signed_in(&net.events(troll)).is_some());
+    std::fs::write(&path, format!("{{\"by-hand\": {{\"name\": \"Troll\", \"hardware\": [\"{}\"]}}}}", hardware::hex(&troll_machine[1].digest))).unwrap();
+    net.run(1_100);
+    assert_eq!(net.server.players(), 1);
+    net.run(11_000);
+    assert_eq!(net.events(troll), [ClientEvent::Disconnected(Disconnect::TimedOut)]);
     std::fs::remove_file(&path).unwrap();
 }
 
@@ -2706,4 +3025,525 @@ fn an_accepted_activity_waits_a_little_for_a_member_on_its_way_in() {
     assert!(proposals(&net.messages(late)).iter().any(|&(kind, ..)| kind == proposal::MISSED), "the joiner missed it");
 }
 
+/// A challenge the tests' games are not at.
+const PROPOSED: u64 = 0x5150;
+
+fn propose(challenge_key: u64) -> ClientMessage {
+    ClientMessage::ChallengeProposal { kind: challenge_proposal::PROPOSE, id: 0, challenge_type: challenge::SKATE, challenge_key }
+}
+
+/// `ACCEPT` or `DECLINE` of the proposal `id` names, or `READY`.
+fn vote(kind: u8, id: u32) -> ClientMessage {
+    ClientMessage::ChallengeProposal { kind, id, challenge_type: 0, challenge_key: 0 }
+}
+
+fn allow_proposals(on: bool) -> ClientMessage {
+    ClientMessage::GameRequest { request: request::SET_CHALLENGE_OPTION, value: u64::from(option::PROPOSALS) | u64::from(on) << 8 }
+}
+
+fn allowed_heard(messages: &[ServerMessage]) -> Vec<u32> {
+    messages
+        .iter()
+        .filter_map(|message| match message {
+            ServerMessage::ChallengeOption { option: option::PROPOSALS, value } => Some(*value),
+            _ => None,
+        })
+        .collect()
+}
+
+/// What a client heard of challenge proposals: each message's type, proposal, member and value.
+fn challenge_proposals(messages: &[ServerMessage]) -> Vec<(u8, u32, u64, u32)> {
+    messages
+        .iter()
+        .filter_map(|message| match *message {
+            ServerMessage::ChallengeProposal { kind, id, user_id, value, .. } => Some((kind, id, user_id, value)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The proposal a client heard broadcast.
+fn broadcast_id(messages: &[ServerMessage]) -> Option<u32> {
+    challenge_proposals(messages).into_iter().find(|&(kind, ..)| kind == challenge_proposal::BROADCAST).map(|(_, id, ..)| id)
+}
+
+/// Why the proposals a client made were refused.
+fn refusals(messages: &[ServerMessage]) -> Vec<u8> {
+    challenge_proposals(messages)
+        .into_iter()
+        .filter(|&(kind, ..)| kind == challenge_proposal::REFUSED)
+        .map(|(.., value)| u8::try_from(value).expect("a refusal's reason"))
+        .collect()
+}
+
+fn changes(messages: &[ServerMessage]) -> Vec<(u8, u64)> {
+    messages
+        .iter()
+        .filter_map(|message| match *message {
+            ServerMessage::GameChange { challenge_type, challenge_key, .. } => Some((challenge_type, challenge_key)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Signs every name in and puts them in one S.K.A.T.E. game, the first its host, each in the
+/// game's world. Every game but those of `old` (by index) says it takes challenge proposals.
+fn proposal_lobby(net: &mut Net, names: &[&str], old: &[usize]) -> Vec<(usize, u64)> {
+    let players = lobby_with_ids(net, names, challenge::SKATE);
+    for (index, &(client, _)) in players.iter().enumerate() {
+        enter(net, client);
+        if !old.contains(&index) {
+            net.send(client, &vote(challenge_proposal::READY, 0));
+        }
+    }
+    net.run(100);
+    for &(client, _) in &players {
+        net.events(client);
+    }
+    players
+}
+
+/// Whether the host allows proposals is the game's: every member hears it as it joins, on from
+/// the game's making, and each change once, in any phase.
+#[test]
+fn every_member_hears_whether_the_host_allows_proposals() {
+    let mut net = Net::new();
+    let host = net.add("Host");
+    net.run(100);
+    net.send(host, &play(PlayNowMode::Custom, true, None));
+    net.run(100);
+    let heard = net.messages(host);
+    let joined = heard.iter().position(|message| matches!(message, ServerMessage::GameJoined { .. })).expect("the host's game");
+    assert_eq!(allowed_heard(&heard[joined..]), [1], "on from the game's making");
+    let guest = net.add("Guest");
+    net.run(100);
+    net.send(guest, &play(PlayNowMode::Custom, false, None));
+    net.run(100);
+    assert_eq!(allowed_heard(&net.messages(guest)), [1]);
+    net.send(host, &allow_proposals(false));
+    net.send(host, &allow_proposals(false));
+    net.run(100);
+    assert_eq!(allowed_heard(&net.messages(host)), [0]);
+    assert_eq!(allowed_heard(&net.messages(guest)), [0]);
+    let late = net.add("Late");
+    net.run(100);
+    net.send(late, &play(PlayNowMode::Custom, false, None));
+    net.run(100);
+    assert_eq!(allowed_heard(&net.messages(late)), [0], "a later joiner hears it off");
+    challenge(&mut net, &[host, guest, late]);
+    net.send(host, &allow_proposals(true));
+    net.run(100);
+    assert_eq!(allowed_heard(&net.messages(guest)), [1], "while the challenge plays");
+}
+
+/// A challenge proposed in a game of three: every member hears it with its proposer and the time
+/// left, the proposer has accepted, and the first other member to accept makes it more than
+/// half: the game changes as by its host's change.
+#[test]
+fn a_proposal_more_than_half_of_the_members_accept_changes_the_game() {
+    let mut net = Net::new();
+    let players = proposal_lobby(&mut net, &["Host", "Guest", "Third"], &[]);
+    let (host, guest, third) = (players[0].0, players[1].0, players[2].0);
+    net.send(guest, &propose(PROPOSED));
+    net.run(100);
+    let mut id = None;
+    for &(client, _) in &players {
+        let heard = net.messages(client);
+        let (_, proposal, proposer, left) =
+            challenge_proposals(&heard).into_iter().find(|&(kind, ..)| kind == challenge_proposal::BROADCAST).expect("every member hears the proposal");
+        assert_eq!(proposer, players[1].1, "with its proposer");
+        assert!(left > 14_000 && left <= 15_000, "and the fifteen seconds to vote: {left}");
+        assert!(changes(&heard).is_empty(), "one of three is not more than half");
+        id = Some(proposal);
+    }
+    let id = id.expect("a proposal");
+    net.send(third, &vote(challenge_proposal::ACCEPT, id));
+    net.run(100);
+    for &(client, _) in &players {
+        let heard = net.messages(client);
+        assert!(challenge_proposals(&heard).contains(&(challenge_proposal::ACCEPT, id, players[2].1, 0)), "every member hears who accepted");
+        assert_eq!(changes(&heard), [(challenge::SKATE, PROPOSED)], "two of three: the game changes");
+    }
+    // The proposal is over: the host's accept is about nothing.
+    net.send(host, &vote(challenge_proposal::ACCEPT, id));
+    net.run(2_100);
+    let heard = net.messages(host);
+    assert!(challenge_proposals(&heard).is_empty());
+    assert!(heard.iter().any(|message| matches!(message, ServerMessage::GameAttributes(attributes) if attributes.challenge_key == PROPOSED)), "the game is at the proposed challenge");
+}
+
+/// In a game of two the other member has to accept: alone, the proposer is half. Unaccepted, the
+/// proposal ends when its fifteen seconds are up, and the next can then be made.
+#[test]
+fn in_a_game_of_two_the_other_member_has_to_accept() {
+    let mut net = Net::new();
+    let players = proposal_lobby(&mut net, &["Host", "Guest"], &[]);
+    let (host, guest) = (players[0].0, players[1].0);
+    net.send(guest, &propose(PROPOSED));
+    net.run(14_800);
+    let heard = net.messages(host);
+    let id = broadcast_id(&heard).expect("the host hears the proposal");
+    assert!(!challenge_proposals(&heard).iter().any(|&(kind, ..)| kind == challenge_proposal::TIMEOUT), "still open");
+    net.run(300);
+    for &(client, _) in &players {
+        let heard = net.messages(client);
+        assert!(challenge_proposals(&heard).contains(&(challenge_proposal::TIMEOUT, id, 0, 0)), "it ends unpassed");
+        assert!(changes(&heard).is_empty());
+    }
+    // An accept of the proposal that ended counts for nothing, nor for the next one.
+    net.send(host, &vote(challenge_proposal::ACCEPT, id));
+    net.send(host, &propose(PROPOSED));
+    net.run(100);
+    let next = broadcast_id(&net.messages(guest)).expect("the host's own proposal");
+    assert_ne!(next, id);
+    assert!(changes(&net.messages(host)).is_empty(), "the proposer alone is half of two");
+    net.send(guest, &vote(challenge_proposal::ACCEPT, next));
+    net.run(100);
+    assert_eq!(changes(&net.messages(host)), [(challenge::SKATE, PROPOSED)], "both accepted");
+}
+
+/// Of four members three have to accept. A member who declines is heard by every voter, a vote
+/// stands, and once too few are left to make it more than half the proposal ends at once.
+#[test]
+fn four_members_need_three_and_declines_end_a_proposal_early() {
+    let mut net = Net::new();
+    let players = proposal_lobby(&mut net, &["Host", "Guest", "Third", "Fourth"], &[]);
+    let clients: Vec<usize> = players.iter().map(|&(client, _)| client).collect();
+    net.send(clients[1], &propose(PROPOSED));
+    net.run(100);
+    let id = broadcast_id(&net.messages(clients[0])).expect("proposed");
+    net.send(clients[2], &vote(challenge_proposal::ACCEPT, id));
+    net.run(100);
+    assert!(changes(&net.messages(clients[0])).is_empty(), "two of four are not more than half");
+    net.send(clients[3], &vote(challenge_proposal::ACCEPT, id));
+    net.run(100);
+    assert_eq!(changes(&net.messages(clients[0])), [(challenge::SKATE, PROPOSED)], "three of four are");
+
+    let mut net = Net::new();
+    let players = proposal_lobby(&mut net, &["Host", "Guest", "Third", "Fourth"], &[]);
+    let clients: Vec<usize> = players.iter().map(|&(client, _)| client).collect();
+    net.send(clients[1], &propose(PROPOSED));
+    net.run(100);
+    let id = broadcast_id(&net.messages(clients[3])).expect("proposed");
+    net.send(clients[0], &vote(challenge_proposal::DECLINE, id));
+    net.run(100);
+    let heard = challenge_proposals(&net.messages(clients[3]));
+    assert_eq!(heard, [(challenge_proposal::DECLINE, id, players[0].1, 0)], "every voter hears who declined; two could still accept");
+    net.send(clients[0], &vote(challenge_proposal::ACCEPT, id));
+    net.send(clients[2], &vote(challenge_proposal::DECLINE, id));
+    net.run(100);
+    let heard = net.messages(clients[3]);
+    assert_eq!(
+        challenge_proposals(&heard),
+        [(challenge_proposal::DECLINE, id, players[2].1, 0), (challenge_proposal::TIMEOUT, id, 0, 0)],
+        "the host's decline stands, and the one voter left cannot make three"
+    );
+    assert!(changes(&heard).is_empty());
+}
+
+/// One challenge is proposed at a time: a second is refused, its proposer hearing so.
+#[test]
+fn one_challenge_is_proposed_at_a_time() {
+    use challenge_proposal::refusal;
+    let mut net = Net::new();
+    let players = proposal_lobby(&mut net, &["Host", "Guest", "Third"], &[]);
+    let (host, guest, third) = (players[0].0, players[1].0, players[2].0);
+    net.send(guest, &propose(0));
+    net.run(100);
+    assert_eq!(refusals(&net.messages(guest)), [refusal::INVALID], "a proposal of no challenge");
+    net.send(guest, &propose(PROPOSED));
+    net.send(third, &propose(0x77));
+    net.run(100);
+    assert_eq!(refusals(&net.messages(third)), [refusal::BUSY]);
+    assert_eq!(challenge_proposals(&net.messages(host)).len(), 1, "the first alone is proposed");
+}
+
+/// No challenge is proposed while the game is about to change, of where the game is, nor out of
+/// lobby skate.
+#[test]
+fn no_proposal_while_the_game_changes_or_plays() {
+    use challenge_proposal::refusal;
+    let mut net = Net::new();
+    let players = proposal_lobby(&mut net, &["Host", "Guest"], &[]);
+    let (host, guest) = (players[0].0, players[1].0);
+    net.send(host, &ClientMessage::RequestChange { challenge_type: challenge::SKATE, challenge_key: 0x99 });
+    net.send(guest, &propose(PROPOSED));
+    net.run(100);
+    assert_eq!(refusals(&net.messages(guest)), [refusal::MOVING]);
+    net.run(2_100);
+    net.send(guest, &propose(0x99));
+    net.run(100);
+    assert_eq!(refusals(&net.messages(guest)), [refusal::ALREADY_THERE]);
+    net.send(host, &ClientMessage::GameRequest { request: request::START_GAME, value: 0 });
+    net.run(100);
+    net.send(guest, &propose(PROPOSED));
+    net.run(100);
+    assert_eq!(refusals(&net.messages(guest)), [refusal::IN_CHALLENGE], "as the challenge loads");
+    for &(client, _) in &players {
+        net.send(client, &ClientMessage::ChallengeLoaded);
+    }
+    net.run(100);
+    net.send(guest, &propose(PROPOSED));
+    net.run(100);
+    assert_eq!(refusals(&net.messages(guest)), [refusal::IN_CHALLENGE], "and as it plays");
+}
+
+/// A member's next proposal waits twenty seconds from its last, so that another member gets a
+/// turn; another member's does not wait.
+#[test]
+fn a_member_s_next_proposal_waits_for_the_others() {
+    use challenge_proposal::refusal;
+    let mut net = Net::new();
+    let players = proposal_lobby(&mut net, &["Host", "Guest", "Third"], &[]);
+    let (host, guest, third) = (players[0].0, players[1].0, players[2].0);
+    net.send(guest, &propose(PROPOSED));
+    net.run(100);
+    let id = broadcast_id(&net.messages(guest)).expect("proposed");
+    net.send(host, &vote(challenge_proposal::DECLINE, id));
+    net.send(third, &vote(challenge_proposal::DECLINE, id));
+    net.run(100);
+    assert!(challenge_proposals(&net.messages(guest)).contains(&(challenge_proposal::TIMEOUT, id, 0, 0)), "declined by both");
+    net.send(guest, &propose(0x77));
+    net.run(100);
+    assert_eq!(refusals(&net.messages(guest)), [refusal::TOO_SOON]);
+    net.send(third, &propose(0x77));
+    net.run(100);
+    assert!(broadcast_id(&net.messages(guest)).is_some(), "another member's turn");
+    net.run(20_000);
+    net.messages(guest);
+    net.send(guest, &propose(0x88));
+    net.run(100);
+    assert!(broadcast_id(&net.messages(guest)).is_some(), "twenty seconds on");
+}
+
+/// A member whose skater is not yet in the game's world is a voter, but proposes nothing.
+#[test]
+fn a_member_on_its_way_in_votes_but_does_not_propose() {
+    use challenge_proposal::refusal;
+    let mut net = Net::new();
+    let players = lobby_with_ids(&mut net, &["Host", "Guest", "Third"], challenge::SKATE);
+    let (host, guest, third) = (players[0].0, players[1].0, players[2].0);
+    for client in [host, guest] {
+        enter(&mut net, client);
+    }
+    for &(client, _) in &players {
+        net.send(client, &vote(challenge_proposal::READY, 0));
+    }
+    net.run(100);
+    for &(client, _) in &players {
+        net.events(client);
+    }
+    net.send(third, &propose(PROPOSED));
+    net.run(100);
+    assert_eq!(refusals(&net.messages(third)), [refusal::INVALID]);
+    net.send(guest, &propose(PROPOSED));
+    net.run(100);
+    let id = broadcast_id(&net.messages(third)).expect("a member, so a voter");
+    net.send(third, &vote(challenge_proposal::ACCEPT, id));
+    net.run(100);
+    assert_eq!(changes(&net.messages(host)), [(challenge::SKATE, PROPOSED)]);
+}
+
+/// A game that never said it takes challenge proposals (an older build) is sent none of their
+/// messages, which it could not decode. It still counts among the voters: with one of two
+/// members such, no proposal could pass and none is taken; with one of three, the other two
+/// pass theirs, and the older game changes with them.
+#[test]
+fn a_game_that_takes_no_proposals_hears_none_and_still_counts() {
+    use challenge_proposal::refusal;
+    let mut net = Net::new();
+    let players = proposal_lobby(&mut net, &["Host", "Guest"], &[0]);
+    let (old, guest) = (players[0].0, players[1].0);
+    net.send(guest, &propose(PROPOSED));
+    net.run(100);
+    assert_eq!(refusals(&net.messages(guest)), [refusal::TOO_FEW_VOTERS], "the one who could accept is half");
+    assert!(challenge_proposals(&net.messages(old)).is_empty());
+
+    let mut net = Net::new();
+    let players = proposal_lobby(&mut net, &["Host", "Guest", "Third"], &[0]);
+    let (old, guest, third) = (players[0].0, players[1].0, players[2].0);
+    net.send(guest, &propose(PROPOSED));
+    net.run(100);
+    let id = broadcast_id(&net.messages(third)).expect("proposed to the games that take proposals");
+    net.send(third, &vote(challenge_proposal::ACCEPT, id));
+    net.run(100);
+    let heard = net.messages(old);
+    assert!(challenge_proposals(&heard).is_empty(), "nothing an older game cannot decode");
+    assert_eq!(changes(&heard), [(challenge::SKATE, PROPOSED)], "it changes with the game");
+}
+
+/// The host's own change of challenge, its start of the challenge and its turning proposals off
+/// each end the open proposal as overridden.
+#[test]
+fn the_host_overrides_a_proposal() {
+    use challenge_proposal::refusal;
+    let overridden = |heard: &[ServerMessage], id: u32| challenge_proposals(heard).contains(&(challenge_proposal::OVERRIDDEN, id, 0, 0));
+    let mut net = Net::new();
+    let players = proposal_lobby(&mut net, &["Host", "Guest", "Third"], &[]);
+    let (host, guest, third) = (players[0].0, players[1].0, players[2].0);
+    net.send(guest, &propose(PROPOSED));
+    net.run(100);
+    let id = broadcast_id(&net.messages(third)).expect("proposed");
+    net.send(host, &ClientMessage::RequestChange { challenge_type: challenge::SKATE, challenge_key: 0x99 });
+    net.run(100);
+    let heard = net.messages(third);
+    assert!(overridden(&heard, id));
+    assert_eq!(changes(&heard), [(challenge::SKATE, 0x99)], "the host's challenge, not the proposed one");
+    net.send(third, &vote(challenge_proposal::ACCEPT, id));
+    net.run(2_100);
+    assert!(changes(&net.messages(third)).is_empty(), "an accept after it changes nothing");
+
+    let mut net = Net::new();
+    let players = proposal_lobby(&mut net, &["Host", "Guest", "Third"], &[]);
+    let (host, guest, third) = (players[0].0, players[1].0, players[2].0);
+    net.send(guest, &propose(PROPOSED));
+    net.run(100);
+    let id = broadcast_id(&net.messages(third)).expect("proposed");
+    net.send(host, &ClientMessage::GameRequest { request: request::START_GAME, value: 0 });
+    net.run(100);
+    let heard = net.messages(third);
+    assert!(overridden(&heard, id));
+    let ended = heard.iter().position(|message| matches!(message, ServerMessage::ChallengeProposal { .. })).expect("overridden");
+    let load = heard.iter().position(|message| matches!(message, ServerMessage::GameReset { kind: reset::LOAD_CHALLENGE, .. })).expect("the challenge loads");
+    assert!(ended < load, "before the challenge loads");
+
+    let mut net = Net::new();
+    let players = proposal_lobby(&mut net, &["Host", "Guest", "Third"], &[]);
+    let (host, guest, third) = (players[0].0, players[1].0, players[2].0);
+    net.send(guest, &propose(PROPOSED));
+    net.run(100);
+    let id = broadcast_id(&net.messages(third)).expect("proposed");
+    net.send(host, &allow_proposals(false));
+    net.run(100);
+    let heard = net.messages(third);
+    assert!(overridden(&heard, id));
+    assert_eq!(allowed_heard(&heard), [0]);
+    net.send(third, &propose(0x88));
+    net.run(100);
+    assert_eq!(refusals(&net.messages(third)), [refusal::DISABLED]);
+}
+
+/// The voters who leave the game no longer count: two of four accepting are two of three once
+/// another has left, and the game changes. A proposal whose proposer leaves ends.
+#[test]
+fn the_voters_who_leave_no_longer_count() {
+    let mut net = Net::new();
+    let players = proposal_lobby(&mut net, &["Host", "Guest", "Third", "Fourth"], &[]);
+    let clients: Vec<usize> = players.iter().map(|&(client, _)| client).collect();
+    net.send(clients[1], &propose(PROPOSED));
+    net.run(100);
+    let id = broadcast_id(&net.messages(clients[0])).expect("proposed");
+    net.send(clients[2], &vote(challenge_proposal::ACCEPT, id));
+    net.run(100);
+    assert!(changes(&net.messages(clients[0])).is_empty(), "two of four");
+    net.send(clients[3], &ClientMessage::LeaveGame);
+    net.run(100);
+    assert_eq!(changes(&net.messages(clients[0])), [(challenge::SKATE, PROPOSED)], "two of the three still there");
+
+    let mut net = Net::new();
+    let players = proposal_lobby(&mut net, &["Host", "Guest", "Third"], &[]);
+    let (guest, third) = (players[1].0, players[2].0);
+    net.send(guest, &propose(PROPOSED));
+    net.run(100);
+    let id = broadcast_id(&net.messages(third)).expect("proposed");
+    net.send(guest, &ClientMessage::LeaveGame);
+    net.run(100);
+    let heard = net.messages(third);
+    assert!(challenge_proposals(&heard).contains(&(challenge_proposal::TIMEOUT, id, 0, 0)), "it ends with its proposer gone");
+    assert!(changes(&heard).is_empty());
+}
+
+/// A game without the proposed challenge cannot accept it, and where no more than half of the
+/// members have it, it is not proposed at all; nor does a game propose a challenge it lacks.
+#[test]
+fn a_game_without_the_challenge_cannot_accept_it() {
+    use challenge_proposal::refusal;
+    let mut net = Net::new();
+    let players = proposal_lobby(&mut net, &["Host", "Guest", "Third"], &[]);
+    let (host, guest) = (players[0].0, players[1].0);
+    net.send(host, &ClientMessage::Content(vec![0xabc]));
+    net.run(100);
+    net.send(guest, &propose(PROPOSED));
+    net.run(100);
+    let id = broadcast_id(&net.messages(host)).expect("two of three could accept it");
+    net.send(host, &vote(challenge_proposal::ACCEPT, id));
+    net.run(100);
+    let heard = net.messages(guest);
+    assert!(challenge_proposals(&heard).iter().all(|&(kind, ..)| kind == challenge_proposal::BROADCAST), "the accept of a game without it counts for nothing");
+    assert!(changes(&heard).is_empty());
+
+    let mut net = Net::new();
+    let players = proposal_lobby(&mut net, &["Host", "Guest", "Third"], &[]);
+    let (host, guest, third) = (players[0].0, players[1].0, players[2].0);
+    net.send(host, &ClientMessage::Content(vec![0xabc]));
+    net.send(third, &ClientMessage::Content(vec![0xabc]));
+    net.run(100);
+    net.send(guest, &propose(PROPOSED));
+    net.run(100);
+    assert_eq!(refusals(&net.messages(guest)), [refusal::TOO_FEW_VOTERS]);
+    net.send(host, &propose(PROPOSED));
+    net.run(100);
+    assert_eq!(refusals(&net.messages(host)), [refusal::INVALID]);
+}
+
+/// Only the members at the proposal vote on it. A member who joins during the vote hears nothing
+/// of it, and its accept counts for nothing. A voter whose game says only then that it takes
+/// proposals hears the open one with the time left, and votes.
+#[test]
+fn only_the_members_at_the_proposal_vote_on_it() {
+    let mut net = Net::new();
+    let players = proposal_lobby(&mut net, &["Host", "Guest", "Third"], &[2]);
+    let (host, guest, third) = (players[0].0, players[1].0, players[2].0);
+    net.send(guest, &propose(PROPOSED));
+    net.run(100);
+    let id = broadcast_id(&net.messages(host)).expect("proposed");
+    assert!(challenge_proposals(&net.messages(third)).is_empty(), "its game has not said it takes proposals");
+    let late = net.add("Late");
+    net.run(100);
+    net.send(late, &play(PlayNowMode::Custom, false, None));
+    net.run(100);
+    net.send(late, &vote(challenge_proposal::READY, 0));
+    net.send(late, &vote(challenge_proposal::ACCEPT, id));
+    net.run(100);
+    assert!(challenge_proposals(&net.messages(late)).is_empty(), "the joiner is no voter");
+    assert!(changes(&net.messages(host)).is_empty(), "nor does its accept count");
+    net.send(third, &vote(challenge_proposal::READY, 0));
+    net.run(100);
+    let heard = challenge_proposals(&net.messages(third));
+    let &(_, _, proposer, left) = heard.iter().find(|&&(kind, proposal, ..)| kind == challenge_proposal::BROADCAST && proposal == id).expect("the open proposal");
+    assert_eq!(proposer, players[1].1);
+    assert!(left < 15_000, "with the time left: {left}");
+    net.send(third, &vote(challenge_proposal::ACCEPT, id));
+    net.run(100);
+    assert_eq!(changes(&net.messages(host)), [(challenge::SKATE, PROPOSED)], "two of the three voters");
+}
+
+/// A proposed challenge and a proposed freeskate activity are never open together.
+#[test]
+fn a_challenge_and_an_activity_are_not_proposed_together() {
+    use challenge_proposal::refusal;
+    let location = |challenge_key| ClientMessage::ChallengeProposal { kind: challenge_proposal::PROPOSE, id: 0, challenge_type: challenge::ONLINE_FREE_SKATE, challenge_key };
+    let mut net = Net::new();
+    let clients = free_skate_lobby(&mut net, &["Host", "Guest"]);
+    let (host, guest) = (clients[0], clients[1]);
+    for &client in &clients {
+        net.send(client, &vote(challenge_proposal::READY, 0));
+    }
+    net.send(guest, &location(0x99));
+    net.run(100);
+    assert!(broadcast_id(&net.messages(host)).is_some(), "a location is proposed as a challenge is");
+    net.send(host, &ClientMessage::GameProposal { kind: proposal::PROPOSE, activity: ACTIVITY });
+    net.run(100);
+    assert_eq!(proposals(&net.messages(host)), vec![(proposal::TIMEOUT, ACTIVITY, 0)], "no activity during the vote");
+    net.run(15_000);
+    net.messages(host);
+    net.send(host, &ClientMessage::GameProposal { kind: proposal::PROPOSE, activity: ACTIVITY });
+    net.run(100);
+    assert!(proposals(&net.messages(guest)).iter().any(|&(kind, ..)| kind == proposal::BROADCAST));
+    net.send(host, &location(0x99));
+    net.run(100);
+    assert_eq!(refusals(&net.messages(host)), [refusal::BUSY], "no challenge while an activity is proposed");
+}
+
 mod items;
+mod tournament;

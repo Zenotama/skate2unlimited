@@ -2,16 +2,18 @@
 //! speak the transport themselves: a Skate 3 Community Edition client (which asks for the
 //! extension at connect) and a plain one (a Skate 2 game).
 
-use super::play;
+use super::{machine, play};
 use crate::ce_items::tests::{Item, Texture};
 use crate::ce_items::{self, CHUNK, FEATURE_ITEMS, Grant, Hash, ItemClientMessage, ItemRef, ItemServerMessage, MAX_PENDING_REQUESTS};
 use crate::codec::Writer;
 use crate::crypto::{Build, Handshake, KEY_BYTES, PROOF_BYTES, Session};
+use crate::moderation::BanList;
+use crate::panel::{Action, Request};
 use crate::protocol::{ClientMessage, PlayNowMode, ServerMessage, leave};
 use crate::server::{self, ServerCore};
 use crate::transport::{self, Endpoint, kind};
 use sha2::{Digest, Sha256};
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::time::{Duration, Instant};
 
 struct Peer {
@@ -114,7 +116,7 @@ impl World {
     fn game(&mut self, ce: &[bool]) -> Vec<usize> {
         let peers: Vec<usize> = ce.iter().map(|&ce| self.connect(ce)).collect();
         for &peer in &peers {
-            let hello = ClientMessage::Hello { nickname: format!("Peer{peer}"), game_version: "test".into() };
+            let hello = ClientMessage::Hello { nickname: format!("Peer{peer}"), game_version: "test".into(), hardware: machine(&format!("PEER-PC-{peer}")) };
             self.send(peer, &hello);
             self.run(100);
             self.peers[peer].signed = true;
@@ -216,7 +218,7 @@ fn a_connect_without_the_extension_gets_the_accept_it_always_did() {
     let old = transport::accept_datagram(peer.nonce, peer.connection, &peer.server_key, &Build::DEVELOPMENT.accept_proof(peer.nonce, peer.connection, &peer.key, &peer.server_key));
     assert_eq!(peer.accept, old);
     assert_eq!(peer.grant, None);
-    // Another magic, another version, a longer or shorter extension, or no item feature: none either.
+    // Another magic, another version, a longer or shorter extension, or a feature no server has: none either.
     let mut wrong = Writer::new();
     wrong.raw(b"S3CX");
     wrong.u8(1);
@@ -229,7 +231,7 @@ fn a_connect_without_the_extension_gets_the_accept_it_always_did() {
     ce_items::write_extension(&mut longer, 1);
     longer.u8(0);
     let mut other_feature = Writer::new();
-    ce_items::write_extension(&mut other_feature, 2);
+    ce_items::write_extension(&mut other_feature, 4);
     for extension in [wrong, version, longer, other_feature] {
         let index = world.connect_with(Some(extension.as_slice()));
         let peer = &world.peers[index];
@@ -267,7 +269,7 @@ fn a_server_with_the_cache_at_zero_grants_nothing() {
     assert_eq!(peer.accept, old);
     assert_eq!(peer.grant, None);
     // Without the grant its item messages do not decode.
-    world.send(ce, &ClientMessage::Hello { nickname: "Ce".into(), game_version: "test".into() });
+    world.send(ce, &ClientMessage::Hello { nickname: "Ce".into(), game_version: "test".into(), hardware: machine("CE-PC-1") });
     world.run(100);
     world.peers[ce].signed = true;
     world.item(ce, &ItemClientMessage::Manifest(Vec::new()));
@@ -333,7 +335,7 @@ fn manifests_reach_the_members_that_have_the_extension_and_no_other() {
     let late_ce = world.connect(true);
     let late_plain = world.connect(false);
     for late in [late_ce, late_plain] {
-        world.send(late, &ClientMessage::Hello { nickname: format!("Late{late}"), game_version: "test".into() });
+        world.send(late, &ClientMessage::Hello { nickname: format!("Late{late}"), game_version: "test".into(), hardware: machine(&format!("LATE-PC-{late}")) });
         world.run(100);
         world.peers[late].signed = true;
         world.send(late, &play(PlayNowMode::Custom, false, None));
@@ -343,6 +345,87 @@ fn manifests_reach_the_members_that_have_the_extension_and_no_other() {
     assert_eq!(world.peers[late_plain].item_tagged, 0);
     assert_eq!(world.peers[plain].item_tagged, 0);
     assert!(world.peers.iter().all(|peer| peer.closed.is_none()));
+}
+
+/// A custom items shadowban takes its player's custom items from the others at once: an empty
+/// manifest and the skater again, a later joiner hears of none and a request finds none. What the
+/// player puts on next stays home too, nothing tells it, and a lift shows what it wears by then.
+#[test]
+fn a_custom_items_shadowban_takes_the_players_items_from_the_others_until_it_is_lifted() {
+    let mut world = World::new();
+    let peers = world.game(&[true, true, false]);
+    let (troll, other, plain) = (peers[0], peers[1], peers[2]);
+    let address = world.peers[troll].addr.ip();
+    let user_id = world.peers[troll].user_id.unwrap();
+    let (first, second) = (item_bytes(1), item_bytes(2));
+    let manifest = |bytes: &[u8]| vec![reference(0xCE5C_0001, bytes)];
+    let ask = |world: &mut World, action: Action| {
+        let (reply, answer) = std::sync::mpsc::channel();
+        world.server.moderate(Request::Act(action, reply), world.now);
+        world.run(100);
+        answer.recv().expect("an outcome")
+    };
+    let recipes = |world: &mut World, peer: usize| -> Vec<Vec<u8>> {
+        let others = std::mem::take(&mut world.peers[peer].others);
+        others.into_iter().filter_map(|message| if let ServerMessage::Recipe { data, .. } = message { Some(data) } else { None }).collect()
+    };
+    world.send(troll, &ClientMessage::Recipe(vec![7; 20]));
+    world.item(troll, &ItemClientMessage::Manifest(manifest(&first)));
+    world.run(100);
+    assert_eq!(world.items(other), vec![ItemServerMessage::Manifest { user_id, items: manifest(&first) }]);
+    assert_eq!(recipes(&mut world, other), [vec![7; 20]]);
+    recipes(&mut world, plain);
+
+    assert_eq!(ask(&mut world, Action::ItemShadowban(vec![(address, "Troll".into())])), "Troll is custom-items-shadowbanned.");
+    assert_eq!(world.items(other), vec![ItemServerMessage::Manifest { user_id, items: Vec::new() }]);
+    assert_eq!(recipes(&mut world, other), [vec![7; 20]], "the skater again, for games to build without the items");
+    assert_eq!((world.peers[plain].item_tagged, recipes(&mut world, plain).len()), (0, 0), "a Skate 2 game never showed any");
+    world.item(other, &ItemClientMessage::Request { hash: sha(&first) });
+    world.run(100);
+    assert_eq!(world.items(other), vec![ItemServerMessage::Unavailable { hash: sha(&first) }]);
+    world.run(2_000);
+    world.item(troll, &ItemClientMessage::Manifest(manifest(&second)));
+    world.run(100);
+    assert_eq!(world.items(other), vec![ItemServerMessage::Manifest { user_id, items: Vec::new() }]);
+    let late = world.connect(true);
+    world.send(late, &ClientMessage::Hello { nickname: "Late".into(), game_version: "test".into(), hardware: machine("LATE-PC") });
+    world.run(100);
+    world.peers[late].signed = true;
+    world.send(late, &play(PlayNowMode::Custom, false, None));
+    world.run(200);
+    assert_eq!(world.items(late), vec![ItemServerMessage::Manifest { user_id, items: Vec::new() }]);
+    assert!(world.items(troll).is_empty() && recipes(&mut world, troll).is_empty(), "nothing tells the player");
+    assert_eq!(ask(&mut world, Action::ItemShadowban(vec![(address, "Troll".into())])), "Troll was custom-items-shadowbanned already.");
+    assert!(world.items(other).is_empty(), "nothing changed, nothing sent");
+
+    let lift = Action::Lift { chat: Vec::new(), matchmaking: Vec::new(), items: vec![address], ip: Vec::new(), hardware: Vec::new() };
+    assert_eq!(ask(&mut world, lift), "The custom items shadowban on Troll is lifted.");
+    for peer in [other, late] {
+        assert_eq!(world.items(peer), vec![ItemServerMessage::Manifest { user_id, items: manifest(&second) }]);
+    }
+    assert!(world.peers.iter().all(|peer| peer.closed.is_none()));
+}
+
+/// One written into its file by hand applies within a second, and goes with the file.
+#[test]
+fn a_custom_items_shadowban_written_by_hand_applies_within_a_second() {
+    let path = std::env::temp_dir().join(format!("skate2-net-custom-items-shadowbans-{}.json", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let mut world = World::new();
+    world.server.set_item_shadowbans(BanList::from_file(path.clone()));
+    let peers = world.game(&[true, true]);
+    let user_id = world.peers[peers[0]].user_id.unwrap();
+    let items = vec![reference(0xCE5C_0001, &item_bytes(1))];
+    world.item(peers[0], &ItemClientMessage::Manifest(items.clone()));
+    world.run(100);
+    world.items(peers[1]);
+    let address: IpAddr = world.peers[peers[0]].addr.ip();
+    std::fs::write(&path, format!("{{\"{address}\": \"Troll\"}}")).unwrap();
+    world.run(1_100);
+    assert_eq!(world.items(peers[1]), vec![ItemServerMessage::Manifest { user_id, items: Vec::new() }]);
+    std::fs::remove_file(&path).unwrap();
+    world.run(1_100);
+    assert_eq!(world.items(peers[1]), vec![ItemServerMessage::Manifest { user_id, items }]);
 }
 
 #[test]

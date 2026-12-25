@@ -1,6 +1,6 @@
 //! FENISManager82615470 / StateMainMenu82778340 / MainMenu82678c20.
 //! This frontend retains the running free-skate session. Unlimited opens local
-//! Skate.Reel footage from the row that normally opens Online Options.
+//! Skate.Reel footage from the Online row on offline launches.
 //! PC additions: the Exit to Desktop row, and the Downloadable Content screen listing the linked
 //! downloadable content in place of the Marketplace (`dlc_menu`).
 #[path = "menu_camera.rs"]
@@ -36,7 +36,7 @@ pub const MODS_ROW: usize = 5;
 pub const OPTIONS_ROW: usize = 6;
 pub const LABELS: [&str; 9] = [
     "ID_MAINMENU_CONTINUECAREER",
-    if skate2_net::ONLINE_PLAY_ENABLED { "ID_SCREEN_GAME_MODE_ONLINE" } else { "#Skate.Reel" },
+    "#Skate.Reel",
     "ID_SCREEN_GAME_MODE_FREESKATE",
     "ID_SCREEN_GAME_MODE_PARTY_PLAY",
     "ID_MAIN_MENU_DOWNLOADABLE_CONTENT",
@@ -51,6 +51,9 @@ pub const LABELS: [&str; 9] = [
 #[must_use]
 pub fn labels(new_profile: bool) -> [&'static str; LABELS.len()] {
     let mut labels = LABELS;
+    if skate2_net::online_play_enabled() {
+        labels[1] = "ID_SCREEN_GAME_MODE_ONLINE";
+    }
     if new_profile {
         labels[0] = "ID_MAINMENU_NEWCAREER";
     }
@@ -547,7 +550,7 @@ impl Controller {
                         Screen::ToFreeSkate => Screen::FreeSkate,
                         Screen::ToPartyPlay => Screen::PartyPlay,
                         Screen::ToOnline=>{
-                            if !skate2_net::ONLINE_PLAY_ENABLED {
+                            if !skate2_net::online_play_enabled() {
                                 self.skate_reel = Some(super::skate_reel::Controller::new_local(self.reel_folder != Some(1)));
                             }
                             if std::mem::take(&mut self.nickname_needed) {
@@ -726,7 +729,7 @@ impl Controller {
         if !focused || !self.intro_complete {
             return Selection::None;
         }
-        if crate::hud_theme::current().menu_game() == 3 && !skate2_net::ONLINE_PLAY_ENABLED {
+        if crate::hud_theme::current().menu_game() == 3 && !skate2_net::online_play_enabled() {
             if let Some(folder) = &mut self.reel_folder {
                 if input.cancel {
                     self.reel_folder = None;
@@ -780,12 +783,12 @@ impl Controller {
         match self.selected {
             0 => Selection::ContinueCareer,
             1 => {
-                if crate::hud_theme::current().menu_game() == 3 && !skate2_net::ONLINE_PLAY_ENABLED {
+                if crate::hud_theme::current().menu_game() == 3 && !skate2_net::online_play_enabled() {
                     self.reel_folder = Some(0);
                     return Selection::None;
                 }
                 self.run_nis(TO_ONLINE, Screen::ToOnline);
-                if skate2_net::ONLINE_PLAY_ENABLED {
+                if skate2_net::online_play_enabled() {
                     self.skate_reel = Some(super::skate_reel::Controller::new());
                     Selection::Online
                 } else {

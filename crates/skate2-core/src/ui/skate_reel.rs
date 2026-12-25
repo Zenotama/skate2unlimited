@@ -118,9 +118,9 @@ impl Controller {
             match self.page {
                 Page::Online=>return Action::Back,
                 Page::General=>{self.selected=self.online_selected;self.page(Page::Online);}
-                Page::Footage if !skate2_net::ONLINE_PLAY_ENABLED => return Action::Back,
+                Page::Footage if !skate2_net::online_play_enabled() => return Action::Back,
                 Page::Footage=>{self.selected=0;self.page(Page::General);}
-                Page::Photo(_) if !skate2_net::ONLINE_PLAY_ENABLED => self.page(Page::Footage),
+                Page::Photo(_) if !skate2_net::online_play_enabled() => self.page(Page::Footage),
                 // IsCurrentMyPhoto8268f470 returns false with no FESL user;
                 // the original offline B path still enters the rating panel.
                 Page::Photo(_)=>{self.rating=true;self.stars=5;},Page::Replay=>()

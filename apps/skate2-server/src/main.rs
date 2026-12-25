@@ -22,10 +22,6 @@ fn main() -> ExitCode {
     if std::env::args().any(|argument| argument == "--update") {
         return if skate2_update::update_from_command_line(update.as_ref(), "skate2-server") { ExitCode::SUCCESS } else { ExitCode::FAILURE };
     }
-    if !skate2_net::ONLINE_PLAY_ENABLED {
-        eprintln!("{}", skate2_net::ONLINE_PLAY_DISABLED);
-        return ExitCode::FAILURE;
-    }
     skate2_update::announce_newer_release(update, "skate2-server");
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let item_cache_mb = match skate2_net::server::parse_item_cache_mb(&arguments) {

@@ -24,6 +24,7 @@ chrono = { version = "=0.4.45", default-features = false, features = ["clock"] }
 sdl3 = { version = "=0.20.0", features = ["build-from-source-static"] }
 rfd = { version = "=0.17.2", default-features = false }
 log = "=0.4.34"
+arboard = { version = "=3.7.0", default-features = false }
 
 [target.'cfg(not(windows))'.dependencies]
 mimalloc = { version = "=0.1.52", default-features = false }
@@ -44,5 +45,6 @@ rustix = { version = "=1.1.4", features = ["net"] }
 # Linux's file dialogs go through the desktop portal; its message dialogs through zenity. SDL
 # reads only the pads, so it builds without X11's and Wayland's development files.
 [target.'cfg(target_os = "linux")'.dependencies]
+arboard = { version = "=3.7.0", default-features = false, features = ["wayland-data-control"] }
 rfd = { version = "=0.17.2", default-features = false, features = ["xdg-portal"] }
 sdl3 = { version = "=0.20.0", features = ["build-from-source-static", "build-from-source-unix-console"] }

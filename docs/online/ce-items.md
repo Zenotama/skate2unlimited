@@ -29,19 +29,19 @@ All integers little-endian; `varint` is LEB128 (`codec.rs`).
 | --- | --- |
 | 4 | `"S3CE"` |
 | 1 | extension version, 1 |
-| 4 | features asked, u32: bit 0 = items ([`FEATURE_ITEMS`]) |
+| 4 | features asked, u32: bit 0 = items ([`FEATURE_ITEMS`]), bit 1 = tournaments ([`FEATURE_TOURNAMENT`], [`tournaments.md`](tournaments.md)) |
 
 A server that predates this ignores bytes after the proof (it reads nonce, key, proof and stops), so a CE client connects to it as
 any client and simply gets no extension back. A connect without exactly these 9 trailing bytes, or with another magic or version,
 is a connect without the extension.
 
-**ACCEPT** (`transport::accept_datagram`) ends with the grant, only when the connect asked and the server has the feature on:
+**ACCEPT** (`transport::accept_datagram`) ends with the grant, only when the connect asked for a feature the server has on:
 
 | Bytes | Field |
 | --- | --- |
 | 4 | `"S3CE"` |
 | 1 | extension version, 1 |
-| 4 | features granted, u32 (bit 0 items) |
+| 4 | features granted, u32 (bit 0 items, bit 1 tournaments): those asked for that the server has on |
 | 4 | most bytes of one item ([`MAX_ITEM`], 8 MiB) |
 | 4 | most bytes of the items one player announces ([`MAX_MANIFEST_BYTES`], 32 MiB) |
 | 4 | the chunk size ([`CHUNK`], 16 KiB) |
@@ -90,6 +90,10 @@ Server to client:
     has not sent bad bytes, sends it `ItemUpload`, and records the upload (its size: the owner's manifest's). At most
     [`MAX_UPLOADS`] (64) uploads at once and [`MAX_UPLOAD_BYTES`] (64 MiB) of their sizes summed, at most 4 per owner; past
     these, `ItemUnavailable`.
+- **Custom items shadowban** (`custom-items-shadowbans.json`, or the moderation panel: [implementation.md](implementation.md)).
+  The manifest of a member at such an address is kept but goes to the others, joiners too, as an empty one, and a request for what it
+  lists is `ItemUnavailable`. When the shadowban comes or goes during a game, the others that have the extension get the member's
+  manifest as it now shows and then its `Recipe` again, so that their games build its skater anew. The member is told nothing.
 - **Upload chunks.** A chunk naming a hash for which this connection has no upload in progress (never asked, or one the server
   already ended: timed out, refused, or ended when the owner left its game) is ignored, because the client cannot know an upload
   ended while its chunks are in flight. A chunk of an upload in progress from this connection must come in order (`offset` = the

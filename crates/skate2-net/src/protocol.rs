@@ -7,6 +7,8 @@
 
 use crate::codec::{DecodeError, DecodeResult, Reader, Writer};
 use crate::frames::{EncodedRun, MAX_RUN};
+use crate::hardware::{self, HardwareId};
+use crate::tournament;
 use std::time::Duration;
 
 /// How long a participant of a challenge in play may send neither a replay frame nor `Busy`
@@ -23,6 +25,9 @@ pub const IDLE_INACTIVITY: Duration = Duration::from_secs(60);
 
 /// The most players a game holds: an unranked game's `MaxPlayerFilter` (`mMaxPlayers` 8).
 pub const MAX_PLAYERS: usize = 8;
+/// The most members a tournament's game holds (PC port addition, `crate::tournament`): its
+/// players, commentators and watchers. Every other game holds [`MAX_PLAYERS`], as every challenge.
+pub const MAX_MEMBERS: usize = 40;
 /// The most games one lobby browser listing carries.
 pub const MAX_LOBBIES: usize = 64;
 /// The longest nickname in bytes.
@@ -93,6 +98,21 @@ pub mod option {
     /// The highest round [`ROUND_LOCK`] takes. A game knows how many starts its 1-Up has, the
     /// server does not.
     pub const MAX_ROUND_LOCK: u32 = 32;
+    /// Any game (PC port addition): the host lets each player skate with its own physics
+    /// settings (a Skate 3 Community Edition player's Realistic Mod) instead of the stock ones.
+    /// Off (0) unless the host turns it on (1); the game's, not its challenge's, so the host sets
+    /// it in any phase and it stays when the challenge changes. Every member hears its state, off
+    /// too, as it joins: a client offers the option only on a server that says so. A game without
+    /// such settings, a Skate 2 game's, ignores it.
+    pub const CUSTOM_PHYSICS: u8 = 3;
+    /// Any game (PC port addition, as Skate 3's `allow_proposals` game attribute, which its
+    /// game server sets as the game is made and its host changes with `GameRequest` 0xC):
+    /// whether the host lets the game's members propose challenges
+    /// ([`super::challenge_proposal`]). On (1) unless the host turns it off (0); the game's, not
+    /// its challenge's, so the host sets it in any phase. Every member hears its state, on or
+    /// off, as it joins: only a game that has heard it sends
+    /// `ClientMessage::ChallengeProposal`, which an older server cannot decode.
+    pub const PROPOSALS: u8 = 4;
 }
 
 /// `GameReset`'s reset type.
@@ -115,6 +135,68 @@ pub mod proposal {
     pub const TIMEOUT: u8 = 3;
     /// The activity started without the member, who was still on its way into the game's world.
     pub const MISSED: u8 = 4;
+}
+
+/// A challenge proposed to an online game's members (PC port addition;
+/// `ClientMessage::ChallengeProposal`, `ServerMessage::ChallengeProposal`), as Skate 3's Online
+/// Challenge Map proposes one. The first five are its `Message_GameProposal::ProposalType`, and
+/// the rules its game server's: one proposal open at a time, its proposer accepting as it
+/// proposes, and the game changing once more than half of its players have accepted.
+pub mod challenge_proposal {
+    /// A member proposes the challenge.
+    pub const PROPOSE: u8 = 0;
+    /// A member accepts the proposal `id` names, and the server tells every voter who did.
+    pub const ACCEPT: u8 = 1;
+    /// The server proposes it to the members who vote on it, with its `id`, its proposer and
+    /// the milliseconds left to vote.
+    pub const BROADCAST: u8 = 2;
+    /// It ended unpassed: its time ran out, too few of its voters could still accept it, or its
+    /// proposer left the game.
+    pub const TIMEOUT: u8 = 3;
+    /// The host ended it: by its own change of challenge, by starting the challenge, or by
+    /// turning proposals off.
+    pub const OVERRIDDEN: u8 = 4;
+    /// PC port addition: a member declines the proposal `id` names, and the server tells every
+    /// voter who did.
+    pub const DECLINE: u8 = 5;
+    /// PC port addition: the server takes no proposal from the member now, to that member
+    /// alone, `value` saying why ([`refusal`]).
+    pub const REFUSED: u8 = 6;
+    /// PC port addition: the member's game takes challenge proposals, said in each game it
+    /// joins once the server has told it [`super::option::PROPOSALS`]. The server sends
+    /// `ServerMessage::ChallengeProposal`, which an older game cannot decode, to no other.
+    pub const READY: u8 = 7;
+
+    /// How long the members a challenge is proposed to have to vote on it, as Skate 3's game
+    /// server gives (its `proposaltimeout`, 15 seconds unless configured).
+    pub const TIME: std::time::Duration = std::time::Duration::from_secs(15);
+    /// How long after a member's proposal the server takes its next: one proposal is open at a
+    /// time, so a member proposing again as each of its proposals ends would leave no other
+    /// member a turn. A game counts it from its own proposal's `BROADCAST`, to say so without
+    /// asking.
+    pub const SPACING: std::time::Duration = std::time::Duration::from_secs(20);
+
+    /// Why the server refuses a proposal ([`REFUSED`]).
+    pub mod refusal {
+        /// Another proposal is open (Skate 3's `GameChangeBusy` 0).
+        pub const BUSY: u8 = 0;
+        /// The game is about to change challenge (Skate 3's `GameChangeBusy` 1).
+        pub const MOVING: u8 = 1;
+        /// The host has turned proposals off.
+        pub const DISABLED: u8 = 2;
+        /// The game is out of lobby skate: its challenge loads, plays or shows its results.
+        pub const IN_CHALLENGE: u8 = 3;
+        /// The game is at that challenge already.
+        pub const ALREADY_THERE: u8 = 4;
+        /// No more than half of the members who would vote could accept it: the games of the
+        /// others take no proposals, or lack the challenge.
+        pub const TOO_FEW_VOTERS: u8 = 5;
+        /// The member's last proposal is too recent.
+        pub const TOO_SOON: u8 = 6;
+        /// Not a proposal the game makes: from a member whose skater is not in the game's
+        /// world, in a ranked game, or of a challenge its own build lacks.
+        pub const INVALID: u8 = 7;
+    }
 }
 
 /// `Sk8::Net::TimerType` of `GameTimer`.
@@ -221,14 +303,26 @@ pub const MAX_CARRY: usize = 512;
 /// The longest chat line, in characters: where the game's chat prompt stops (PC port addition).
 pub const CHAT_CHARACTERS: usize = 200;
 
-/// Whether a chat line is one the game's chat prompt sends: 1 to 200 printable ASCII
-/// characters or spaces, none at either end (the game trims what was typed). The server drops a
-/// connection that sends any other.
+/// The most bytes a chat line takes: each of its letters past ASCII ([`CHAT_LETTERS`]) is two.
+const CHAT_BYTES: usize = CHAT_CHARACTERS * 2;
+
+/// The letters past ASCII a chat line may hold: those both Skate 2's and Skate 3's text fonts draw
+/// (neither Skate 2's `helvetica_presto` nor Skate 3's `futuraheavy` has an a with a ring).
+pub const CHAT_LETTERS: &str = "\u{c0}\u{c1}\u{c2}\u{c4}\u{c7}\u{c8}\u{c9}\u{ca}\u{cb}\u{cc}\u{cd}\u{ce}\u{cf}\u{d1}\u{d2}\u{d3}\u{d4}\u{d6}\u{d9}\u{da}\u{db}\u{dc}\u{df}\
+\u{e0}\u{e1}\u{e2}\u{e4}\u{e7}\u{e8}\u{e9}\u{ea}\u{eb}\u{ec}\u{ed}\u{ee}\u{ef}\u{f1}\u{f2}\u{f3}\u{f4}\u{f6}\u{f9}\u{fa}\u{fb}\u{fc}";
+
+/// Whether a chat line may hold the character: printable ASCII, a space or a [`CHAT_LETTERS`].
+#[must_use]
+pub fn chat_character(character: char) -> bool {
+    character.is_ascii_graphic() || character == ' ' || CHAT_LETTERS.contains(character)
+}
+
+/// Whether a chat line is one the game's chat prompt sends: 1 to 200 [`chat_character`]s, no
+/// space at either end (the game trims what was typed). The server drops a connection that sends
+/// any other.
 #[must_use]
 pub fn valid_chat(text: &str) -> bool {
-    (1..=CHAT_CHARACTERS).contains(&text.len())
-        && text.trim() == text
-        && text.bytes().all(|byte| byte.is_ascii_graphic() || byte == b' ')
+    (1..=CHAT_CHARACTERS).contains(&text.chars().count()) && text.trim() == text && text.chars().all(chat_character)
 }
 
 /// The game's attributes (`Sk8::Net::AttributeType`, `GameAttributes`), typed.
@@ -261,7 +355,7 @@ impl GameAttributes {
             max_players: r.u8()?,
             ranked: r.bool()?,
         };
-        if attributes.challenge_type >= challenge::COUNT || attributes.max_players == 0 || usize::from(attributes.max_players) > MAX_PLAYERS {
+        if attributes.challenge_type >= challenge::COUNT || attributes.max_players == 0 || usize::from(attributes.max_players) > MAX_MEMBERS {
             return Err(DecodeError("game attributes out of range"));
         }
         Ok(attributes)
@@ -312,7 +406,7 @@ impl PlayerInfo {
 
     fn read(r: &mut Reader<'_>) -> DecodeResult<Self> {
         let info = Self { user_id: r.u64()?, slot: r.u8()?, name: r.string(MAX_NAME)? };
-        if usize::from(info.slot) >= MAX_PLAYERS {
+        if usize::from(info.slot) >= MAX_MEMBERS {
             return Err(DecodeError("slot out of range"));
         }
         Ok(info)
@@ -431,7 +525,7 @@ impl LobbyInfo {
         let count = r.len(usize::from(players))?;
         let names = (0..count).map(|_| r.string(MAX_NAME)).collect::<DecodeResult<Vec<_>>>()?;
         let lobby = Self { game, challenge_type, challenge_key, players, max_players, phase, names };
-        if lobby.challenge_type >= challenge::COUNT || lobby.max_players == 0 || usize::from(lobby.max_players) > MAX_PLAYERS || lobby.players > lobby.max_players {
+        if lobby.challenge_type >= challenge::COUNT || lobby.max_players == 0 || usize::from(lobby.max_players) > MAX_MEMBERS || lobby.players > lobby.max_players {
             return Err(DecodeError("lobby out of range"));
         }
         Ok(lobby)
@@ -538,8 +632,9 @@ impl FactsNotes {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ClientMessage {
-    /// Sign-in: the player's nickname and build.
-    Hello { nickname: String, game_version: String },
+    /// Sign-in: the player's nickname and build, and its machine's hardware IDs (PC port addition,
+    /// `crate::hardware`), at most `hardware::MAX_IDS`.
+    Hello { nickname: String, game_version: String, hardware: Vec<HardwareId> },
     PlayNow(PlayNow),
     /// `StateOnlinePlayNow::CancelPlayNow` 0x82748f40.
     CancelPlayNow,
@@ -609,6 +704,15 @@ pub enum ClientMessage {
     /// The Online options' Join By Code (PC port addition): the game with that lobby code
     /// ([`lobby_code`]), private or not; else `PlayNowResult` says why.
     JoinByCode { code: u32 },
+    /// A challenge proposed to the game's members (PC port addition, [`challenge_proposal`]):
+    /// [`challenge_proposal::PROPOSE`] with the challenge, [`challenge_proposal::ACCEPT`] or
+    /// [`challenge_proposal::DECLINE`] with the proposal's `id`, or
+    /// [`challenge_proposal::READY`]. Sent only to a server that has told the game
+    /// [`option::PROPOSALS`].
+    ChallengeProposal { kind: u8, id: u32, challenge_type: u8, challenge_key: u64 },
+    /// What the host asks of the game's tournament (PC port addition), only on a connection
+    /// granted `ce_items::FEATURE_TOURNAMENT`.
+    Tournament(tournament::Command),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -686,6 +790,19 @@ pub enum ServerMessage {
     /// makes the game after `GameJoined`, and to each member the game is handed to after
     /// `HostChanged`.
     LobbyCode { code: u32 },
+    /// A challenge proposed to the game's members (PC port addition, [`challenge_proposal`]),
+    /// [`challenge_proposal::ACCEPT`] to [`challenge_proposal::REFUSED`], only to members whose
+    /// game said [`challenge_proposal::READY`]: the proposal's `id` and challenge, the member it
+    /// is about (the proposer of a broadcast, the member who accepted or declined) and `value`,
+    /// the milliseconds a broadcast leaves to vote or why a proposal was refused
+    /// ([`challenge_proposal::refusal`]).
+    ChallengeProposal { kind: u8, id: u32, challenge_type: u8, challenge_key: u64, user_id: u64, value: u32 },
+    /// The game's tournament as it stands (PC port addition), to every member at each change and
+    /// to one who joins. Every member of such a game has `ce_items::FEATURE_TOURNAMENT`.
+    Tournament(Box<tournament::State>),
+    /// The server did not do what the host asked of the tournament ([`tournament::refusal`]),
+    /// for [`tournament::refusal::MISSING`] with the member and the challenge it lacks.
+    TournamentRefused { reason: u8, user_id: u64, challenge_key: u64 },
 }
 
 /// A run: its first tick and length, the frames it is coded against as their distance back from
@@ -719,7 +836,7 @@ fn read_run(r: &mut Reader<'_>) -> DecodeResult<EncodedRun> {
 
 fn read_slot(r: &mut Reader<'_>) -> DecodeResult<u8> {
     let slot = r.u8()?;
-    if usize::from(slot) < MAX_PLAYERS { Ok(slot) } else { Err(DecodeError("slot out of range")) }
+    if usize::from(slot) < MAX_MEMBERS { Ok(slot) } else { Err(DecodeError("slot out of range")) }
 }
 
 impl ClientMessage {
@@ -727,10 +844,15 @@ impl ClientMessage {
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer::new();
         match self {
-            Self::Hello { nickname, game_version } => {
+            Self::Hello { nickname, game_version, hardware } => {
                 w.u8(0);
                 w.string(nickname);
                 w.string(game_version);
+                w.varint(hardware.len() as u64);
+                for id in hardware {
+                    w.u8(id.kind);
+                    w.raw(&id.digest);
+                }
             }
             Self::PlayNow(play) => {
                 w.u8(1);
@@ -844,6 +966,17 @@ impl ClientMessage {
                 w.u8(27);
                 w.u32(*code);
             }
+            Self::ChallengeProposal { kind, id, challenge_type, challenge_key } => {
+                w.u8(28);
+                w.u8(*kind);
+                w.u32(*id);
+                w.u8(*challenge_type);
+                w.u64(*challenge_key);
+            }
+            Self::Tournament(command) => {
+                w.u8(tournament::TAG);
+                command.write(&mut w);
+            }
         }
         w.into_vec()
     }
@@ -853,7 +986,19 @@ impl ClientMessage {
     pub fn decode(bytes: &[u8]) -> DecodeResult<Self> {
         let mut r = Reader::new(bytes);
         let message = match r.u8()? {
-            0 => Self::Hello { nickname: r.string(MAX_NAME)?, game_version: r.string(MAX_NAME)? },
+            0 => {
+                let nickname = r.string(MAX_NAME)?;
+                let game_version = r.string(MAX_NAME)?;
+                let count = r.len(hardware::MAX_IDS)?;
+                let hardware = (0..count)
+                    .map(|_| {
+                        let kind = r.u8()?;
+                        let digest = <[u8; hardware::DIGEST_BYTES]>::try_from(r.raw(hardware::DIGEST_BYTES)?).map_err(|_| DecodeError("hardware id"))?;
+                        Ok(HardwareId { kind, digest })
+                    })
+                    .collect::<DecodeResult<_>>()?;
+                Self::Hello { nickname, game_version, hardware }
+            }
             1 => {
                 let mode = match r.u8()? {
                     0 => PlayNowMode::Quick,
@@ -898,11 +1043,11 @@ impl ClientMessage {
             12 => Self::Facts { tick: r.varint_u32()?, stint: r.varint_u32()?, notes: FactsNotes::read(&mut r)?, data: r.bytes(MAX_FACTS)?.to_vec() },
             13 => return Ok(Self::Frames(read_run(&mut r)?)),
             14 => {
-                let count = r.len(MAX_PLAYERS)?;
+                let count = r.len(MAX_MEMBERS)?;
                 let mut acks = Vec::with_capacity(count);
                 for _ in 0..count {
                     let slot = r.u8()?;
-                    if usize::from(slot) >= MAX_PLAYERS {
+                    if usize::from(slot) >= MAX_MEMBERS {
                         return Err(DecodeError("slot out of range"));
                     }
                     acks.push((slot, r.varint_u32()?, r.u32()?));
@@ -912,7 +1057,7 @@ impl ClientMessage {
             15 => Self::Ping { time: r.u64()? },
             16 => Self::Vote { score: i32::try_from(r.signed()?).map_err(|_| DecodeError("vote"))? },
             17 => Self::Busy,
-            18 => Self::Chat(r.string(CHAT_CHARACTERS)?),
+            18 => Self::Chat(r.string(CHAT_BYTES)?),
             19 => Self::ListLobbies,
             20 => Self::JoinLobby { game: r.u32()? },
             21 => Self::LeaveChallenge,
@@ -935,6 +1080,19 @@ impl ClientMessage {
             25 => Self::Carry { session: r.u32()?, data: r.bytes(MAX_CARRY)?.to_vec() },
             26 => Self::EnterChallenge,
             27 => Self::JoinByCode { code: r.u32()? },
+            28 => {
+                let kind = r.u8()?;
+                if !matches!(kind, challenge_proposal::PROPOSE | challenge_proposal::ACCEPT | challenge_proposal::DECLINE | challenge_proposal::READY) {
+                    return Err(DecodeError("challenge proposal type"));
+                }
+                let id = r.u32()?;
+                let challenge_type = r.u8()?;
+                if challenge_type >= challenge::COUNT {
+                    return Err(DecodeError("challenge type"));
+                }
+                Self::ChallengeProposal { kind, id, challenge_type, challenge_key: r.u64()? }
+            }
+            tournament::TAG => Self::Tournament(tournament::Command::read(&mut r)?),
             _ => return Err(DecodeError("unknown client message")),
         };
         r.finish()?;
@@ -1111,6 +1269,25 @@ impl ServerMessage {
                 w.u8(32);
                 w.u32(*code);
             }
+            Self::ChallengeProposal { kind, id, challenge_type, challenge_key, user_id, value } => {
+                w.u8(33);
+                w.u8(*kind);
+                w.u32(*id);
+                w.u8(*challenge_type);
+                w.u64(*challenge_key);
+                w.u64(*user_id);
+                w.u32(*value);
+            }
+            Self::Tournament(state) => {
+                w.u8(tournament::TAG);
+                state.write(&mut w);
+            }
+            Self::TournamentRefused { reason, user_id, challenge_key } => {
+                w.u8(tournament::REFUSED_TAG);
+                w.u8(*reason);
+                w.u64(*user_id);
+                w.u64(*challenge_key);
+            }
         }
         w.into_vec()
     }
@@ -1127,11 +1304,11 @@ impl ServerMessage {
             3 => {
                 let game = r.u32()?;
                 let slot = r.u8()?;
-                if usize::from(slot) >= MAX_PLAYERS {
+                if usize::from(slot) >= MAX_MEMBERS {
                     return Err(DecodeError("slot out of range"));
                 }
                 let attributes = GameAttributes::read(&mut r)?;
-                let count = r.len(MAX_PLAYERS)?;
+                let count = r.len(MAX_MEMBERS)?;
                 let players = (0..count).map(|_| PlayerInfo::read(&mut r)).collect::<DecodeResult<Vec<_>>>()?;
                 let phase = Phase::from_code(r.u8()?)?;
                 let count = r.len(MAX_PLAYERS)?;
@@ -1186,7 +1363,7 @@ impl ServerMessage {
             20 => Self::Pong { time: r.u64()? },
             21 => Self::Vote { user_id: r.u64()?, score: i32::try_from(r.signed()?).map_err(|_| DecodeError("vote"))? },
             22 => Self::ChatEnabled,
-            23 => Self::Chat { user_id: r.u64()?, text: r.string(CHAT_CHARACTERS)? },
+            23 => Self::Chat { user_id: r.u64()?, text: r.string(CHAT_BYTES)? },
             24 => {
                 let count = r.len(MAX_LOBBIES)?;
                 Self::Lobbies((0..count).map(|_| LobbyInfo::read(&mut r)).collect::<DecodeResult<_>>()?)
@@ -1205,6 +1382,20 @@ impl ServerMessage {
             30 => Self::ChallengeJoining,
             31 => Self::ChallengeCarry(r.bytes(MAX_CARRY)?.to_vec()),
             32 => Self::LobbyCode { code: r.u32()? },
+            33 => {
+                let kind = r.u8()?;
+                if !(challenge_proposal::ACCEPT..=challenge_proposal::REFUSED).contains(&kind) {
+                    return Err(DecodeError("challenge proposal type"));
+                }
+                let id = r.u32()?;
+                let challenge_type = r.u8()?;
+                if challenge_type >= challenge::COUNT {
+                    return Err(DecodeError("challenge type"));
+                }
+                Self::ChallengeProposal { kind, id, challenge_type, challenge_key: r.u64()?, user_id: r.u64()?, value: r.u32()? }
+            }
+            tournament::TAG => Self::Tournament(Box::new(tournament::State::read(&mut r)?)),
+            tournament::REFUSED_TAG => Self::TournamentRefused { reason: r.u8()?, user_id: r.u64()?, challenge_key: r.u64()? },
             _ => return Err(DecodeError("unknown server message")),
         };
         r.finish()?;
@@ -1230,7 +1421,12 @@ mod tests {
     #[test]
     fn client_messages_round_trip() {
         let messages = vec![
-            ClientMessage::Hello { nickname: "Skater99".into(), game_version: "v1".into() },
+            ClientMessage::Hello { nickname: "Skater99".into(), game_version: "v1".into(), hardware: Vec::new() },
+            ClientMessage::Hello {
+                nickname: "Skater99".into(),
+                game_version: "v1".into(),
+                hardware: vec![HardwareId::of(hardware::kind::MACHINE_ID, "3f2a9c0e7b2d4a6f8e1d5c3b2a190807"), HardwareId::of(hardware::kind::BOARD_SERIAL, "MBX-1H5T9")],
+            },
             ClientMessage::PlayNow(PlayNow {
                 mode: PlayNowMode::Custom,
                 ranked: false,
@@ -1274,6 +1470,11 @@ mod tests {
             ClientMessage::Carry { session: 7, data: vec![1, 2, 3] },
             ClientMessage::EnterChallenge,
             ClientMessage::JoinByCode { code: 482_913 },
+            ClientMessage::GameRequest { request: request::SET_CHALLENGE_OPTION, value: u64::from(option::PROPOSALS) },
+            ClientMessage::ChallengeProposal { kind: challenge_proposal::READY, id: 0, challenge_type: 0, challenge_key: 0 },
+            ClientMessage::ChallengeProposal { kind: challenge_proposal::PROPOSE, id: 0, challenge_type: challenge::HALL_OF_MEAT, challenge_key: 0x433d_b94f_fbfa_c4a9 },
+            ClientMessage::ChallengeProposal { kind: challenge_proposal::ACCEPT, id: 7, challenge_type: 0, challenge_key: 0 },
+            ClientMessage::ChallengeProposal { kind: challenge_proposal::DECLINE, id: u32::MAX, challenge_type: 0, challenge_key: 0 },
         ];
         for message in messages {
             assert_eq!(ClientMessage::decode(&message.encode()).unwrap(), message);
@@ -1332,6 +1533,20 @@ mod tests {
             ServerMessage::ChallengeJoining,
             ServerMessage::ChallengeCarry(vec![9; 40]),
             ServerMessage::LobbyCode { code: lobby_code::LAST },
+            ServerMessage::ChallengeOption { option: option::PROPOSALS, value: 0 },
+            ServerMessage::ChallengeProposal { kind: challenge_proposal::BROADCAST, id: 3, challenge_type: challenge::ONLINE_FREE_SKATE, challenge_key: 0x34, user_id: 6, value: 10_000 },
+            ServerMessage::ChallengeProposal { kind: challenge_proposal::ACCEPT, id: 3, challenge_type: challenge::SKATE, challenge_key: 0x34, user_id: 9, value: 0 },
+            ServerMessage::ChallengeProposal { kind: challenge_proposal::DECLINE, id: 3, challenge_type: challenge::SKATE, challenge_key: 0x34, user_id: 9, value: 0 },
+            ServerMessage::ChallengeProposal { kind: challenge_proposal::TIMEOUT, id: 3, challenge_type: challenge::SKATE, challenge_key: 0x34, user_id: 0, value: 0 },
+            ServerMessage::ChallengeProposal { kind: challenge_proposal::OVERRIDDEN, id: 3, challenge_type: challenge::SKATE, challenge_key: 0x34, user_id: 0, value: 0 },
+            ServerMessage::ChallengeProposal {
+                kind: challenge_proposal::REFUSED,
+                id: 0,
+                challenge_type: challenge::ONE_UP,
+                challenge_key: 0x34,
+                user_id: 0,
+                value: u32::from(challenge_proposal::refusal::TOO_FEW_VOTERS),
+            },
         ];
         for message in messages {
             assert_eq!(ServerMessage::decode(&message.encode()).unwrap(), message);
@@ -1345,6 +1560,23 @@ mod tests {
         assert!(ClientMessage::decode(&client(proposal::MISSED)).is_err());
         let server = ServerMessage::GameProposal { kind: proposal::MISSED + 1, activity: 1, user_id: 1, timeout: 0 }.encode();
         assert!(ServerMessage::decode(&server).is_err());
+    }
+
+    #[test]
+    fn a_challenge_proposal_carries_only_the_types_its_side_sends() {
+        let client = |kind, challenge_type| ClientMessage::ChallengeProposal { kind, id: 1, challenge_type, challenge_key: 1 }.encode();
+        for kind in [challenge_proposal::BROADCAST, challenge_proposal::TIMEOUT, challenge_proposal::OVERRIDDEN, challenge_proposal::REFUSED, challenge_proposal::READY + 1] {
+            assert!(ClientMessage::decode(&client(kind, challenge::SKATE)).is_err(), "only the server sends {kind}");
+        }
+        assert!(ClientMessage::decode(&client(challenge_proposal::PROPOSE, challenge::COUNT)).is_err(), "a challenge type past the last");
+        let server = |kind, challenge_type| ServerMessage::ChallengeProposal { kind, id: 1, challenge_type, challenge_key: 1, user_id: 1, value: 0 }.encode();
+        for kind in [challenge_proposal::PROPOSE, challenge_proposal::READY] {
+            assert!(ServerMessage::decode(&server(kind, challenge::SKATE)).is_err(), "only a game sends {kind}");
+        }
+        assert!(ServerMessage::decode(&server(challenge_proposal::BROADCAST, challenge::COUNT)).is_err(), "a challenge type past the last");
+        let mut longer = server(challenge_proposal::BROADCAST, challenge::SKATE);
+        longer.push(0);
+        assert!(ServerMessage::decode(&longer).is_err(), "bytes past the message");
     }
 
     #[test]
@@ -1367,20 +1599,26 @@ mod tests {
         assert!(!valid_chat(""));
         assert!(!valid_chat(" hi"));
         assert!(!valid_chat("hi\nthere"));
-        assert!(!valid_chat("caf\u{e9}"));
-        assert!(ClientMessage::decode(&ClientMessage::Chat("x".repeat(CHAT_CHARACTERS + 1)).encode()).is_err());
+        assert!(valid_chat("hyv\u{e4}\u{e4} y\u{f6}t\u{e4}, caf\u{e9}"));
+        for outside in ["sm\u{e5}", "\u{44f}", "a\u{308}", "\u{1f600}", "\u{a0}hi", "hi\u{7f}", "\u{d7}"] {
+            assert!(!valid_chat(outside), "{outside:?}");
+        }
+        let longest = ClientMessage::Chat("\u{e4}".repeat(CHAT_CHARACTERS));
+        assert!(matches!(ClientMessage::decode(&longest.encode()), Ok(ClientMessage::Chat(text)) if valid_chat(&text)));
+        assert!(!valid_chat(&"\u{e4}".repeat(CHAT_CHARACTERS + 1)));
+        assert!(ClientMessage::decode(&ClientMessage::Chat("x".repeat(CHAT_BYTES + 1)).encode()).is_err());
     }
 
     #[test]
     fn garbage_is_rejected() {
         assert!(ClientMessage::decode(&[200]).is_err());
         assert!(ClientMessage::decode(&[13, 5, 0, 0, 0, 0, 0]).is_err(), "a run of no frames");
-        assert!(ServerMessage::decode(&[18, 8, 5, 1, 0, 0, 0, 0]).is_err(), "a slot past the last");
+        assert!(ServerMessage::decode(&[18, 40, 5, 1, 0, 0, 0, 0]).is_err(), "a slot past the last");
         let lobby = |players: u8, max_players: u8, names: usize| {
             let names = (0..names).map(|name| format!("P{name}")).collect();
             ServerMessage::Lobbies(vec![LobbyInfo { game: 1, challenge_type: challenge::JAM, challenge_key: 2, players, max_players, phase: Phase::LobbySkate, names }]).encode()
         };
-        assert!(ServerMessage::decode(&lobby(9, 9, 0)).is_err(), "a game past the most players");
+        assert!(ServerMessage::decode(&lobby(41, 41, 0)).is_err(), "a game past the most players");
         assert!(ServerMessage::decode(&lobby(5, 4, 0)).is_err(), "more players than the game holds");
         assert!(ServerMessage::decode(&lobby(2, 8, 3)).is_err(), "more names than players");
         assert!(ServerMessage::decode(&lobby(2, 8, 2)).is_ok());
@@ -1389,5 +1627,21 @@ mod tests {
         assert!(ServerMessage::decode(&long).is_err(), "a listing past the most lobbies");
         assert!(ServerMessage::decode(&[3, 1]).is_err());
         assert!(ClientMessage::decode(&[1, 0, 0, 99]).is_err());
+    }
+
+    #[test]
+    fn a_sign_in_carries_at_most_sixteen_hardware_ids_whole() {
+        let hello = |count: usize| ClientMessage::Hello {
+            nickname: "Rob".into(),
+            game_version: "v1".into(),
+            hardware: (0..count).map(|index| HardwareId::of(hardware::kind::DISK, &format!("ata-Disk_{index:08}"))).collect(),
+        };
+        assert!(ClientMessage::decode(&hello(hardware::MAX_IDS).encode()).is_ok());
+        assert!(ClientMessage::decode(&hello(hardware::MAX_IDS + 1).encode()).is_err(), "more IDs than a game sends");
+        let whole = hello(1).encode();
+        assert!(ClientMessage::decode(&whole[..whole.len() - 1]).is_err(), "a digest cut short");
+        let mut longer = whole;
+        longer.push(0);
+        assert!(ClientMessage::decode(&longer).is_err(), "bytes past the last ID");
     }
 }

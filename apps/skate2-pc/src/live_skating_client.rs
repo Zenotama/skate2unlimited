@@ -463,6 +463,7 @@ pub(crate) fn run(root: &std::path::Path) -> RenderResult<()> {
     }
     let presented_completion_counter = Arc::new(AtomicU64::new(0));
     let client = LiveSkatingClient {
+        clipboard: crate::clipboard::Clipboard::default(),
         tick_trace: TickTrace::from_environment(),
         frame_timings: ClientFrameTimings::default(),
         session,
@@ -561,6 +562,7 @@ pub(crate) fn run(root: &std::path::Path) -> RenderResult<()> {
 }
 
 struct LiveSkatingClient {
+    clipboard: crate::clipboard::Clipboard,
     tick_trace: Option<TickTrace>,
     frame_timings: ClientFrameTimings,
     session: Box<PcSession>,
@@ -4227,6 +4229,12 @@ impl LiveSkatingClient {
         }
         let (lobby_states, lobby_title) = self.session.take_online_lobby_hud();
         view.update_online_lobby_hud(&lobby_states, &lobby_title)?;
+        if let Some(code) = self.session.take_online_code_copy() {
+            match self.clipboard.copy(&skate2_core::ui::online_hub::lobby_code_text(code)) {
+                Ok(()) => self.session.online_code_copied(code),
+                Err(error) => eprintln!("the lobby code could not go on the clipboard: {error}"),
+            }
+        }
         let (hub_opened, hub_calls) = self.session.take_online_hub_calls();
         let hub = self.session.online_hub_snapshot();
         let hub_screen = self.session.online_hub_match_snapshot();

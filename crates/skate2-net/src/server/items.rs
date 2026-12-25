@@ -4,11 +4,11 @@
 //! address may be sent in an hour and the server may send in a day. A connection that was not
 //! granted the extension has no state here and is never sent an item message.
 
-use super::{Bucket, MESSAGE_RATE, Rate, RECIPE_SPACING, ServerCore};
+use super::{Bucket, MESSAGE_RATE, Member, Rate, RECIPE_SPACING, ServerCore};
 use crate::ce_items::{
-    self, CHUNK, Hash, ItemClientMessage, ItemRef, ItemServerMessage, MAX_PENDING_REQUESTS, MAX_UPLOAD_BYTES, MAX_UPLOADS, check_item,
+    CHUNK, Hash, ItemClientMessage, ItemRef, ItemServerMessage, MAX_PENDING_REQUESTS, MAX_UPLOAD_BYTES, MAX_UPLOADS, check_item,
 };
-use crate::protocol::leave;
+use crate::protocol::{ServerMessage, leave};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, VecDeque};
 use std::net::IpAddr;
@@ -253,8 +253,8 @@ fn hash_prefix(hash: &Hash) -> String {
     })
 }
 
-/// A chunk's length as a bucket's token count.
-fn tokens(length: usize) -> f32 {
+/// A length in bytes as a bucket's token count.
+pub(super) fn tokens(length: usize) -> f32 {
     f32::from(u16::try_from(length).unwrap_or(u16::MAX))
 }
 
@@ -327,6 +327,41 @@ impl ServerCore {
         }
     }
 
+    /// The custom-items-shadowbanned addresses.
+    pub(super) fn item_shadowbanned(&self) -> Vec<IpAddr> {
+        self.item_shadowbans.iter().map(|(address, _)| address).collect()
+    }
+
+    /// The items the others are told a member wears: its last manifest, or an empty one from a
+    /// custom-items-shadowbanned address, on which a game draws the player without any.
+    fn shown_items(&self, member: &Member) -> Option<Vec<ItemRef>> {
+        let items = member.items.as_ref()?;
+        let shadowbanned = self.address(member.connection).is_some_and(|address| self.item_shadowbans.contains(address));
+        Some(if shadowbanned { Vec::new() } else { items.clone() })
+    }
+
+    /// The custom items shadowbans were `before`: the others that have the extension hear what
+    /// each member whose address went in or out wears now, then get its skater again, which their
+    /// games build anew without its items, or with them.
+    pub(super) fn item_shadowbans_changed(&mut self, before: &[IpAddr]) {
+        let mut due = Vec::new();
+        for game in self.games.values() {
+            for member in &game.members {
+                let changed = self.address(member.connection).is_some_and(|address| before.contains(&address) != self.item_shadowbans.contains(address));
+                let Some(items) = self.shown_items(member).filter(|_| changed) else { continue };
+                for other in game.members.iter().filter(|other| other.user_id != member.user_id && self.item_capable(other.connection)) {
+                    due.push((other.connection, member.user_id, items.clone(), member.recipe.clone()));
+                }
+            }
+        }
+        for (id, user_id, items, recipe) in due {
+            self.send_item(id, &ItemServerMessage::Manifest { user_id, items });
+            if let Some(recipe) = recipe {
+                self.send(id, &ServerMessage::Recipe { user_id, data: recipe.to_vec() });
+            }
+        }
+    }
+
     /// A member's announced items replace its last and reach the game's other members that have
     /// the extension; a member sending them closer than [`RECIPE_SPACING`], or one that sent bad
     /// item bytes, is ignored.
@@ -340,9 +375,11 @@ impl ServerCore {
         if member.items_at.is_some_and(|at| now.saturating_duration_since(at) < RECIPE_SPACING) {
             return;
         }
-        member.items = Some(items.clone());
+        member.items = Some(items);
         member.items_at = Some(now);
         let others: Vec<u32> = game.members.iter().filter(|member| member.user_id != user_id).map(|member| member.connection).collect();
+        let shown = self.games.get(&game_id).and_then(|game| game.members.iter().find(|member| member.user_id == user_id)).and_then(|member| self.shown_items(member));
+        let Some(items) = shown else { return };
         let targets: Vec<u32> = others.into_iter().filter(|&target| self.item_capable(target)).collect();
         let message = ItemServerMessage::Manifest { user_id, items };
         for target in targets {
@@ -364,7 +401,7 @@ impl ServerCore {
                 game.members
                     .iter()
                     .filter(|member| member.user_id != user_id)
-                    .filter_map(|member| Some((member.connection, member.items.as_ref()?.iter().find(|item| item.hash == hash)?.size)))
+                    .filter_map(|member| Some((member.connection, self.shown_items(member)?.iter().find(|item| item.hash == hash)?.size)))
                     .collect()
             })
             .unwrap_or_default();
@@ -511,11 +548,13 @@ impl ServerCore {
         }
     }
 
-    /// The manifests the members of a game stored, for a member joining it.
-    pub(super) fn send_manifests(&mut self, id: u32, manifests: Vec<(u64, Vec<ItemRef>)>) {
+    /// The items the members of a game wear, for a member joining it.
+    pub(super) fn send_manifests(&mut self, id: u32, game: u32) {
         if !self.item_capable(id) {
             return;
         }
+        let Some(game) = self.games.get(&game) else { return };
+        let manifests: Vec<(u64, Vec<ItemRef>)> = game.members.iter().filter_map(|member| Some((member.user_id, self.shown_items(member)?))).collect();
         for (user_id, items) in manifests {
             self.send_item(id, &ItemServerMessage::Manifest { user_id, items });
         }
@@ -554,11 +593,6 @@ impl ServerCore {
                 }
             }
         }
-    }
-
-    /// The grant a connect that asked for `features` gets, if the server has them on.
-    pub(super) fn item_grant(&self, features: Option<u32>) -> Option<ce_items::Grant> {
-        features.filter(|features| features & ce_items::FEATURE_ITEMS != 0 && self.items_enabled()).map(|_| ce_items::Grant::server(ce_items::FEATURE_ITEMS))
     }
 
     /// Puts an item in the cache as an upload would (the tests').

@@ -5,6 +5,11 @@
 //! proposed: `Activity Proposed!`, the type's `dpoicons` icon, the proposer's name and the seconds
 //! left, with D-pad up while this console may open the sign-up to accept. What its
 //! `HUDComponents` calls answer comes from `skate2_core::online::activities::OverlayView`.
+//!
+//! PC port addition: a proposed challenge's overlay is the same with its own title
+//! (`OverlayView::title`), as Skate 3's `SetActivityTypeAndProposerName` titles it
+//! `ID_ONLINE_OVERLAY_CHALLENGE_PROPOSED` (TU3 0x8266a008), and one of the activities' icons
+//! (`CHALLENGE_ICON`): without one `mIcon` shows as a plain square.
 use super::{assets::Assets, clips::Clip, objective_movie::set_x, pause_movie::child};
 use crate::gpu_renderer::RenderResult;
 use skate2_core::online::activities::OverlayView;
@@ -19,20 +24,25 @@ const ICONS: [(&str, &str); 6] = [
     ("ID_CHALLENGE_TYPE_SURVIVAL", "hud_fa_survival"),
     ("ID_CHALLENGE_TYPE_GROUPTRICKLIST", "hud_fa_list"),
 ];
+/// PC port addition: a proposed challenge's icon, the activities' group on a board.
+const CHALLENGE_ICON: &str = "hud_fa_list";
 
 pub(super) struct ActivityOverlayMovie {
     pub root: Clip,
     /// What the overlay shows while it is up.
     shown: Option<OverlayView>,
-    /// The type and proposer `UpdateText` last set (`mIsActivityTypeAndGamerTagSet`).
-    text: Option<(&'static str, String)>,
+    /// The type, proposer and title `UpdateText` last set (`mIsActivityTypeAndGamerTagSet`).
+    text: Option<(&'static str, String, Option<&'static str>)>,
+    /// The title's fields as authored (`Activity Proposed!`), to show again after a proposed
+    /// challenge's title.
+    authored_title: [Option<Vec<u16>>; 2],
     /// The `dpoicons` icon `SetActivityIcon` names, for the owner to load.
     pub icon_request: Option<String>,
 }
 
 impl ActivityOverlayMovie {
     pub fn new(assets: &Assets) -> RenderResult<Self> {
-        let mut movie = Self { root: Clip::new(assets, ASSET, 0)?, shown: None, text: None, icon_request: None };
+        let mut movie = Self { root: Clip::new(assets, ASSET, 0)?, shown: None, text: None, authored_title: [None, None], icon_request: None };
         movie.calls()?;
         Ok(movie)
     }
@@ -71,13 +81,17 @@ impl ActivityOverlayMovie {
     /// The overlay as `FreeskateActivityOverlayHUD` shows it: `Show(true)` (`SetState(1)` with
     /// the D-pad while accepting, else 5) and the next `Update`'s `SetState(3)`, a time that
     /// changes `SetState(4)`, a mode that changes `Show(true)` again, and `Show(false)`
-    /// (`SetState(2)`) as it goes.
+    /// (`SetState(2)`) as it goes. PC port: a proposal that takes the place of another while the
+    /// overlay shows sets its own text.
     pub fn update(&mut self, assets: &Assets, view: Option<&OverlayView>) -> RenderResult<()> {
         let shown = self.shown.as_ref().map(|shown| (shown.accepting, shown.seconds));
+        let stale = |text: &Option<(&'static str, String, Option<&'static str>)>, view: &OverlayView| {
+            text.as_ref().is_none_or(|(kind, name, title)| *kind != view.type_title || *name != view.proposer || *title != view.title)
+        };
         match (view, shown) {
             (Some(view), None) => {
                 self.show(assets, view.accepting)?;
-                if self.text.as_ref().is_none_or(|(kind, name)| *kind != view.type_title || *name != view.proposer) {
+                if stale(&self.text, view) {
                     self.update_text(view)?;
                 }
                 self.update_timer(view)?;
@@ -85,6 +99,9 @@ impl ActivityOverlayMovie {
             (Some(view), Some((accepting, seconds))) => {
                 if view.accepting != accepting {
                     self.show(assets, view.accepting)?;
+                }
+                if stale(&self.text, view) {
+                    self.update_text(view)?;
                 }
                 if view.seconds != seconds {
                     self.update_timer(view)?;
@@ -113,12 +130,19 @@ impl ActivityOverlayMovie {
 
     /// `UpdateText`: `FreeskateActivityOverlay_GetData`'s type picks the icon `SetActivityIcon`
     /// loads (`LoadRX2Texture("fe\source\images\dpoicons\" + icon)`, none for an unknown type),
-    /// and its proposer is the name.
+    /// and its proposer is the name. PC port addition: a proposed challenge's icon, and its title
+    /// in place of the authored one, which an activity's proposal shows again.
     fn update_text(&mut self, view: &OverlayView) -> RenderResult<()> {
-        self.text = Some((view.type_title, view.proposer.clone()));
-        self.icon_request = Some(ICONS.iter().find(|(kind, _)| *kind == view.type_title).map_or("", |(_, icon)| icon).to_owned());
+        self.text = Some((view.type_title, view.proposer.clone(), view.title));
+        let icon = if view.title.is_some() { CHALLENGE_ICON } else { ICONS.iter().find(|(kind, _)| *kind == view.type_title).map_or("", |(_, icon)| icon) };
+        self.icon_request = Some(icon.to_owned());
         let name = self.root.named(&["mContent", "mcGamertag", "txtGamertag"])?;
         name.text = Some(view.proposer.encode_utf16().collect());
+        for (field, authored) in ["txtTitle", "txtGlow"].into_iter().zip(self.authored_title.iter_mut()) {
+            let field = self.root.named(&["mContent", "mTitle", field])?;
+            let authored = authored.get_or_insert_with(|| field.text.clone().unwrap_or_default());
+            field.text = Some(view.title.map_or_else(|| authored.clone(), |title| title.encode_utf16().collect()));
+        }
         Ok(())
     }
 

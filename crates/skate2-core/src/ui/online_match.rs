@@ -9,6 +9,10 @@
 //! host state (`SetHostState`, `m_bIsNormalMode` and `mIsNormalMode` off): the session's access
 //! shows in place of the type, and A asks the game to change its challenge
 //! (`Message_GameRequestChange`) instead of matchmaking.
+//!
+//! PC port addition (challenge proposals, after Skate 3's): the hub's Propose Challenge opens
+//! both in that host state for a member who is not the host, where A proposes the challenge to
+//! the game's members (`ClientMessage::ChallengeProposal`) and reads Propose.
 
 use super::pause_menu::PauseMenuInput;
 use crate::online::catalog::{self, OnlineChallenge};
@@ -19,9 +23,8 @@ pub const MATCH_TYPES: [&str; 2] = ["ID_CUSTOM_UNRANKED_MATCH_JOIN", "ID_CUSTOM_
 pub const FREESKATE_TYPES: [&str; 2] = ["ID_UNRANKEDFREESKATE_TYPE_JOIN", "ID_UNRANKEDFREESKATE_TYPE_CREATE"];
 /// `mDefaultImage`: the location image of "any location".
 pub const ANY_LOCATION_IMAGE: &str = "fe\\source\\images\\locations\\any_location";
-/// PC port: with Skate 3 data linked (`crate::skate3`), the first row picks the maps the screen
-/// lists (literal text, `#`): Skate 2's, Skate 3's districts', or the maps Skate 3's downloadable
-/// content adds. A pool without games of the screen's is left out.
+/// Map Pool offers Skate 2, linked Skate 3 districts and linked DLC.
+/// Omit each pool without games for this screen.
 pub const MAP_POOL_TITLE: &str = "#Map Pool";
 pub const SKATE2_POOL: &str = "#Skate 2";
 pub const SKATE3_POOL: &str = "#Skate 3";
@@ -67,7 +70,14 @@ pub struct Snapshot {
     /// `mMatch`'s text while matchmaking (`SetupMatchMaking`).
     pub matchmaking: Option<&'static str>,
     pub freeskate: bool,
+    /// The button help's A: `ID_COMMON_ACCEPT`, or `ID_ONLINE_SIGNUP_PROPOSE` where A proposes
+    /// the challenge (PC port addition).
+    pub accept: &'static str,
 }
+
+/// The button help's A as the screens' `InitializeScreen` sets it, and where A proposes.
+const ACCEPT: &str = "ID_COMMON_ACCEPT";
+const PROPOSE: &str = "ID_ONLINE_SIGNUP_PROPOSE";
 
 /// `unranked_custom_match.swf`'s state: Type, Event and Location.
 #[derive(Clone, Debug)]
@@ -83,6 +93,8 @@ pub struct CustomMatch {
     matchmaking: bool,
     /// `mHostOptionState`: the session's privacy.
     host: Option<bool>,
+    /// PC port addition: the host state proposes the challenge rather than changing to it.
+    proposing: bool,
     pub ready: bool,
     sounds: Vec<&'static str>,
     /// PC port: each Map Pool's name, types and their challenges (Skate 2's first), and the one
@@ -109,7 +121,21 @@ impl CustomMatch {
     #[must_use]
     pub fn new(types: Vec<(u8, Vec<OnlineChallenge>)>) -> Self {
         let (types, locations) = types.into_iter().unzip();
-        Self { types, locations, selector: 0, type_index: 0, challenge_index: 0, location_index: 0, matchmaking: false, host: None, ready: false, sounds: Vec::new(), pools: Vec::new(), pool: 0 }
+        Self {
+            types,
+            locations,
+            selector: 0,
+            type_index: 0,
+            challenge_index: 0,
+            location_index: 0,
+            matchmaking: false,
+            host: None,
+            proposing: false,
+            ready: false,
+            sounds: Vec::new(),
+            pools: Vec::new(),
+            pool: 0,
+        }
     }
 
     /// PC port: the Map Pool row over Skate 2's types and each pool of `more` (named; one without
@@ -161,6 +187,19 @@ impl CustomMatch {
     #[must_use]
     pub fn host(types: Vec<(u8, Vec<OnlineChallenge>)>, private: bool) -> Self {
         Self { selector: 1, type_index: 1, host: Some(private), ..Self::new(types) }
+    }
+
+    /// PC port addition: the host state as the hub's Propose Challenge opens it for a member who
+    /// is not the host. A proposes the chosen challenge.
+    #[must_use]
+    pub fn proposing(types: Vec<(u8, Vec<OnlineChallenge>)>, private: bool) -> Self {
+        Self { proposing: true, ..Self::host(types, private) }
+    }
+
+    /// Whether A proposes the chosen challenge ([`Self::proposing`]).
+    #[must_use]
+    pub const fn is_proposing(&self) -> bool {
+        self.proposing
     }
 
     pub fn take_sounds(&mut self) -> Vec<&'static str> {
@@ -279,6 +318,7 @@ impl CustomMatch {
             description: Some(catalog::challenge_description(challenge_type)),
             matchmaking: self.matchmaking.then_some(if self.create() { "ID_ONLINE_CREATING_SESSION" } else { "ID_RANKED_MATCHMAKING" }),
             freeskate: false,
+            accept: if self.proposing { PROPOSE } else { ACCEPT },
         }
     }
 }
@@ -293,6 +333,8 @@ pub struct FreeskateMatch {
     matchmaking: bool,
     /// `mHostOptionState`: the session's privacy.
     host: Option<bool>,
+    /// PC port addition: the host state proposes the location rather than changing to it.
+    proposing: bool,
     pub ready: bool,
     sounds: Vec<&'static str>,
     /// PC port: each Map Pool's name and locations (Skate 2's first), and the one shown; none
@@ -304,7 +346,7 @@ pub struct FreeskateMatch {
 impl FreeskateMatch {
     #[must_use]
     pub fn new(locations: Vec<OnlineChallenge>) -> Self {
-        Self { locations, selector: 0, type_index: 0, location_index: 0, matchmaking: false, host: None, ready: false, sounds: Vec::new(), pools: Vec::new(), pool: 0 }
+        Self { locations, selector: 0, type_index: 0, location_index: 0, matchmaking: false, host: None, proposing: false, ready: false, sounds: Vec::new(), pools: Vec::new(), pool: 0 }
     }
 
     /// PC port: the Map Pool row over Skate 2's locations and each pool of `more` (named; one
@@ -339,6 +381,19 @@ impl FreeskateMatch {
     #[must_use]
     pub fn host(locations: Vec<OnlineChallenge>, private: bool) -> Self {
         Self { selector: 1, host: Some(private), ..Self::new(locations) }
+    }
+
+    /// PC port addition: the host state as the hub's Propose Challenge opens it for a member who
+    /// is not the host. A proposes the chosen location.
+    #[must_use]
+    pub fn proposing(locations: Vec<OnlineChallenge>, private: bool) -> Self {
+        Self { proposing: true, ..Self::host(locations, private) }
+    }
+
+    /// Whether A proposes the chosen location ([`Self::proposing`]).
+    #[must_use]
+    pub const fn is_proposing(&self) -> bool {
+        self.proposing
     }
 
     pub fn take_sounds(&mut self) -> Vec<&'static str> {
@@ -420,6 +475,7 @@ impl FreeskateMatch {
             description: None,
             matchmaking: self.matchmaking.then_some(if self.type_index == 1 { "ID_ONLINE_CREATING_SESSION" } else { "ID_RANKED_MATCHMAKING" }),
             freeskate: true,
+            accept: if self.proposing { PROPOSE } else { ACCEPT },
         }
     }
 }
@@ -502,5 +558,28 @@ mod tests {
         let Action::Start(choice) = screen.update(press(|i| i.select = true)) else { panic!("start") };
         assert_eq!(choice.challenge_key, Some(2));
         assert_eq!(screen.snapshot().matchmaking, None);
+        assert_eq!(screen.snapshot().accept, "ID_COMMON_ACCEPT");
+    }
+
+    /// The screens a member who is not the host proposes from are the host's own, whose A reads
+    /// Propose and starts no matchmaking.
+    #[test]
+    fn the_proposing_state_is_the_host_s_and_its_a_reads_propose() {
+        let mut screen = CustomMatch::proposing(vec![(challenge::SKATE, vec![challenge(1), challenge(2)])], false);
+        screen.ready = true;
+        let snapshot = screen.snapshot();
+        assert_eq!((snapshot.title, snapshot.accept), ("ID_ONLINE_HUB_NEW_CHALLENGE", "ID_ONLINE_SIGNUP_PROPOSE"));
+        assert!(screen.is_proposing() && !CustomMatch::host(vec![(challenge::SKATE, vec![challenge(1)])], false).is_proposing());
+        assert_eq!(snapshot.selectors[0].subtitle, "ID_ONLINE_PUBLICSESSION");
+        let Action::Start(choice) = screen.update(press(|i| i.select = true)) else { panic!("start") };
+        assert_eq!((choice.challenge_type, choice.challenge_key), (challenge::SKATE, Some(1)));
+        assert_eq!(screen.snapshot().matchmaking, None);
+        let mut free = FreeskateMatch::proposing(vec![challenge(4), challenge(5)], true);
+        free.ready = true;
+        assert_eq!((free.snapshot().title, free.snapshot().accept), ("ID_ONLINE_HUB_CHANGE_LOCATION", "ID_ONLINE_SIGNUP_PROPOSE"));
+        free.update(press(|i| i.right = true));
+        let Action::Start(choice) = free.update(press(|i| i.select = true)) else { panic!("start") };
+        assert_eq!((choice.challenge_type, choice.challenge_key), (challenge::ONLINE_FREE_SKATE, Some(5)));
+        assert_eq!(FreeskateMatch::host(vec![challenge(4)], true).snapshot().accept, "ID_COMMON_ACCEPT");
     }
 }
