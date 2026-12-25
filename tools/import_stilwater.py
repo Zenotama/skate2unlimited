@@ -112,7 +112,7 @@ HAT = [(key, label) for key, (_, label) in zip([
 
 
 @lru_cache(maxsize=64)
-def layer(entry, data, old, beard):
+def layer(entry, data, old, beard, pattern=False):
     # Hair DSA stores opacity in blue. DOS stores opacity in green.
     w, h = entry.width, entry.height
     if entry.bitmap_format not in (400, 402):
@@ -136,11 +136,56 @@ def layer(entry, data, old, beard):
             else:
                 color = [(i*(4-selector)+j*(selector-1))//3 for i, j in zip(ca, cb)]
             light, green, blue = color
+            if pattern:
+                result.extend((light, green))
+                continue
             opacity = blue if old else green
             if old and b"dsa" not in entry.name.lower():
                 opacity = 255
+            if old and stride == 16 and b"feather" in entry.name.lower():
+                i = entry.data_offset + stride*((sy//4)*(w//4)+sx//4)
+                u, v = data[i:i+2]
+                code = int.from_bytes(data[i+2:i+8], "little") >> (3*((sy % 4)*4+sx % 4)) & 7
+                scale = 7 if u > v else 5
+                if code < 2:
+                    opacity = (u, v)[code]
+                elif code > scale + 1:
+                    opacity = (0, 255)[code-6]
+                else:
+                    opacity = ((scale+1-code)*u+(code-1)*v)//scale
+            if not old and b"_dos" not in entry.name.lower():
+                opacity = 255
+            # Preserve the thin outer cards while keeping dense roots opaque.
+            opacity = min(255, round(opacity*(1.15 if beard else 1.42)))
             result.extend((light, opacity))
     return result
+
+
+# Tile the native print at each seam before packing. Wrapping only the
+# endpoints of a triangle interpolates through unrelated texels.
+def split(poly, axis, edge, sign):
+    clipped=[]
+    for i, v in enumerate(poly):
+        prev=poly[i-1]
+        a,b=(prev[axis]-edge)*sign,(v[axis]-edge)*sign
+        if (a<0)!=(b<0):
+            clipped.append(tuple(x+(y-x)*a/(a-b) for x,y in zip(prev,v)))
+        if b>=0:
+            clipped.append(v)
+    return clipped
+
+
+def tiles_for(triangle, first):
+    def span(axis):
+        low = math.floor(min(a[axis] for a in triangle))
+        return range(low, max(low+1, math.ceil(max(a[axis] for a in triangle))))
+    for x in span(first):
+        for y in span(first+1):
+            poly = triangle
+            for axis, edge in ((first,x), (first+1,y)):
+                poly = split(split(poly,axis,edge,1),axis,edge+1,-1)
+            for k in range(2, len(poly)):
+                yield x, y, (poly[0], poly[k-1], poly[k])
 
 
 def model(name, s1, s2, beard, hat, pegs, textures, uv_data):
@@ -192,12 +237,36 @@ def model(name, s1, s2, beard, hat, pegs, textures, uv_data):
             y += .008 if old else .002
         vertices.append((x, y, z, *d))
 
-    uv = [(0, 0)] * len(vertices)
+    source, vertices, uv, unique = vertices, [], [], {}
+    def insert(vertex, tile, x, y):
+        key=(tile,x,y,vertex)
+        if key not in unique:
+            unique[key]=len(vertices)
+            vertices.append(vertex[:6])
+            uv.append((round(32768*tile+64+(vertex[6]-x)*32639), round(128+(vertex[7]-y)*65279)))
+        return unique[key]
+
+    # Cards often bridge both cheeks with a single long edge. Split these
+    # before projection so the interior follows the lip and brow curvature.
+    def emit(tri, tile, x, y, depth=0):
+        near = max(abs(v[1]) for v in tri) < .146
+        if depth < 8 and (beard or (near and not hat)):
+            lengths = [math.dist(tri[i][:3], tri[(i+1) % 3][:3]) for i in range(3)]
+            i = lengths.index(max(lengths))
+            if lengths[i] > (.008 if beard else .026):
+                a, b, c = tri[i], tri[(i+1) % 3], tri[(i+2) % 3]
+                mid = tuple((u+v)*.5 for u, v in zip(a, b))
+                emit((a, mid, c), tile, x, y, depth+1)
+                emit((mid, b, c), tile, x, y, depth+1)
+                return
+        faces.append(tuple(insert(v, tile, x, y) for v in tri))
+
     tiles = {}
     for block in part.blocks:
         mat = mesh.materials[block.material_index]
         candidates = [t.lower() for t in mat.texture_names]
-        entry = next((e for e in entries if e.name.decode().lower() in candidates
+        entry = next((e for e in sorted(entries, key=lambda e: b"_dos" not in e.name.lower())
+                      if e.name.decode().lower() in candidates
                       and e.width >= 64 and e.bitmap_format in (400, 402) and e.name.lower().endswith(b".tga")
                       and not e.name.lower().endswith(b"_p.tga")), None)
         if entry is None:
@@ -208,14 +277,14 @@ def model(name, s1, s2, beard, hat, pegs, textures, uv_data):
         assert tile < 2
         start = block.start_index
         for tri in core.strip_triangles(indices[start:start+block.index_count], block.base_vertex):
-            faces.append(tri)
+            verts = []
             for i in tri:
                 u, v = vb.uv_sets[0][i]
-                # The short-goat material centers its mirrored print on
-                # the U seam, while the model is centered on U = 0.5.
                 if name == "hbear_shortgoat":
                     u = abs(u-.5)
-                uv[i] = (round(32768*tile + 64 + (u % 1)*32639), round(128 + (v % 1)*65279))
+                verts.append((*source[i],u,v))
+            for x, y, triangle in tiles_for(verts, 6):
+                emit(triangle, tile, x, y)
     assert faces and min(map(min, faces)) >= 0 and max(map(max, faces)) < len(vertices), name
     uv_data.extend(struct.pack("<I", len(uv)))
     for coords in uv:
@@ -282,6 +351,124 @@ def bake(path, rig):
     return frames
 
 
+# The first two groups are garments. Subsequent groups are independent
+# placements in the same order as WEAR in skate2-core.
+BELTS = [("cmbel_"+key+"_m", label) for key, label in (
+    ("usquare01", "Square"), ("urect01", "Rectangle"), ("uoval01", "Oval"),
+    ("ucircle01", "Round"), ("urect06", "Rectangle VI"), ("wriveted01", "Riveted"),
+    ("ucircle02", "Round II"), ("usquare02", "Large Square"), ("umaero", "Maero"),
+    ("uoval02", "Oval II"), ("uoval03", "Oval III"), ("urect05", "Rectangle V"),
+    ("urect02", "Rectangle II"), ("urect03", "Rectangle III"))]
+
+
+def ornaments():
+    yield [("chat_pimphat", "Plume"), ("chat_pimphatb", "Classic")]
+    yield [("ccoat_pimpcoat_op", color) for color in ("Plum", "Ivory", "Ruby")]
+    for i, site in enumerate(("earll", "earlr", "earml", "earmr", "eartl", "eartr",
+                              "eyebl", "eyebr", "nosel", "nosem", "noser",
+                              "lipbl", "lipbr", "liptl", "liptr", "", "")):
+        items = [("p"+site+"_"+key, "SR1 "+label)
+                 for key, label in (("stud", "Stud"), ("hoop", "Hoop"), ("u", "Horseshoe"))] if site else []
+        side = site[-1:]
+        if i < 2:
+            items += [("cmpe"+side+"_u"+key, "SR2 "+label) for key, label in
+                      (("diamond01", "Diamond"), ("loops01", "Loops"), ("loops02", "Double"), ("loops03", "Triple"))]
+        elif i in (6, 7):
+            items += [("cmpb"+side+"_u"+key, "SR2 "+label) for key, label in
+                      (("balls02", "Balls"), ("diamond01", "Diamond"), ("multi01", "Multi"))]
+        elif i in (8, 10):
+            items += [("cmpno_u"+key+side+"01", "SR2 "+key.title()) for key in ("stud", "hoop")]
+        elif i == 9:
+            items += [("cmpno_uhoopm"+key, "SR2 "+label) for key,label in (("sm","Small"),("lg","Large"))]
+        elif 11 <= i <= 15:
+            items.append(("cmpmo_uhoop"+("lb","rb","lt","rt","mb")[i-11], "SR2 Hoop"))
+        elif i == 16:
+            items.append(("cmpno_ubridge01", "SR2 Bridge"))
+        yield items
+    yield BELTS
+
+
+def garment(key, s1, s2):
+    if key.startswith("cm"):
+        cpu, gpu = key+".cmesh_pc", key+".g_cmesh_pc"
+        a, b = s2(cpu), s2(gpu)
+        mesh = core.parse_mesh(cpu, a, gpu, b)
+        part = mesh.regular_parts[0]
+        geo = part.geometry
+        vb = core.decode_vertex_buffer(geo.vertex_buffers[0], a, b)
+        indices = struct.unpack_from(f"<{geo.index_count}H",
+                                     b if geo.index_storage == "gpu" else a, geo.index_offset)
+    else:
+        part = sr1_io.read_layout(core, key, s1(key+".cmesh_xbox2")).regular_parts[0]
+        vb = part.geometry.vertex_buffers[0].sr1_decoded
+        indices = part.geometry.sr1_indices
+    vertices, faces = [], []
+    for block in part.blocks:
+        start = block.start_index
+        mapping = {}
+        for tri in core.strip_triangles(indices[start:start+block.index_count], block.base_vertex):
+            material = min(block.material_index, 2)
+            if key.startswith("chat_pimp") and material == 0:
+                # A triangle must never interpolate across the crown and brim atlas tiles.
+                if max(math.hypot(vb.positions[k][0], vb.positions[k][2]-.022) for k in tri) >= .132:
+                    material = 2
+            points = [(*vb.positions[k], *vb.uv_sets[0][k]) for k in tri]
+            if not key.startswith(("cmbel_", "chat_", "ccoat_")):
+                points = [(*p[:3], 0., 0.) for p in points]
+            for x, y, triangle in tiles_for(points, 3):
+                ids = []
+                for px, py, pz, u, v in triangle:
+                    vertex = (px, py, pz, min(1., max(0., u-x)), min(1., max(0., v-y)), material)
+                    if vertex not in mapping:
+                        mapping[vertex] = len(vertices)
+                        vertices.append(vertex)
+                    ids.append(mapping[vertex])
+                if len(set(ids)) == 3:
+                    faces.append(tuple(ids))
+    assert 0 < len(vertices) <= 65000 and 0 < len(faces) <= 130000, key
+    return vertices, faces
+
+
+def add_clothing(data, surfaces, s1, s2, pegs, textures):
+    data.extend(b"FIT2")
+    for group in ornaments():
+        data.extend(struct.pack("<I", len(group)))
+        for key,label in group:
+            vertices,faces = garment(key, s1, s2)
+            data.extend(struct.pack("<48sII", label.encode(), len(vertices), len(faces)*3))
+            for vertex in vertices:
+                data.extend(struct.pack("<6f", *vertex))
+            for face in faces:
+                data.extend(struct.pack("<3I", *face))
+    for name, keys in (("chat_pimphat", ("chat_pimpmain_d", "chat_pimpfeather")),
+                       ("ccoat_pimpcoat_op", ("ccoat_pimpcoat_det", "ccoat_pimpfluff_d2", "ccoat_pimpcushion_p"))):
+        out = v8.convert_sr1_peg_v8(s1(name+".peg_xbox2"))
+        for key in keys:
+            entry = next(e for e in out.parsed_pc.entries if e.name.lower()==(key+".tga").encode())
+            surfaces.extend(layer(entry,out.g_peg_data,True,False))
+
+
+    shading = bytearray()
+    for key, _ in BELTS:
+        entries = peg.parse_pc_peg(pegs(key+".peg_pc")).entries
+        entry = next((e for e in entries if e.name.lower().endswith(b"_p.tga")
+                      or e.name.lower().startswith(b"pat_")), None)
+        surfaces.extend(layer(entry, textures(key+".g_peg_pc"), False, False, True)
+                        if entry else b"\xff\0"*(256*256))
+
+
+        cpu, gpu = key+".cmesh_pc", key+".g_cmesh_pc"
+        mesh = core.parse_mesh(cpu, s2(cpu), gpu, s2(gpu))
+        for slot in (0, 1):
+            mat = mesh.materials[min(slot, len(mesh.materials)-1)]
+            names = {n.lower().encode() for n in mat.texture_names if "_d" in n.lower()}
+            tex = next((e for e in entries if e.name.lower() in names), None)
+            if tex is None:
+                raise ValueError("missing belt diffuse for "+key)
+            shading.extend(layer(tex, textures(key+".g_peg_pc"), False, False)[::2])
+    surfaces.extend(shading)
+
+
 def build(args):
     s1 = archive(args.sr1, True)
     s2 = archive(args.sr2)
@@ -310,6 +497,7 @@ def build(args):
             for direction in frame:
                 data.extend(struct.pack("<3f", *direction))
         print(name, len(frames))
+    add_clothing(data, uv_data, s1, s2, pegs, textures)
     args.output.with_suffix(".tex").write_bytes(uv_data)
     args.output.write_bytes(data)
 
