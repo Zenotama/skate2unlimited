@@ -148,13 +148,15 @@ impl Flight {
         )
     }
 
-    pub(in super::super) fn boarding(&self) -> Option<(Point, f32, f32, bool)> {
+    pub(in super::super) fn boarding(&self) -> Option<(Point, f32, f32, bool, bool)> {
         let p = self.phase();
         if self.style != Style::Cab || self.lane.is_none() || !(0.07..0.55).contains(&p) {
             return None;
         }
-        let (r, _) = self.stop_axes();
-        Some((r, p, self.separation, self.arriving()))
+        let (r, f) = self.stop_axes();
+        let direction = if self.arriving() { -1. } else { 1. };
+        let right = dot(super::cross([0.,1.,0.],f),r)*direction < 0.;
+        Some((r, p, self.separation, self.arriving(), right))
     }
 
     // Probe the roof and kerb clearance once at each end. Prefer a side

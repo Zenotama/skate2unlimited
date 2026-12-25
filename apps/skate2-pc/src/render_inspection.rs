@@ -710,6 +710,8 @@ impl RenderWindowClient for Inspection {
             map: Some(map),
             objects: Vec::new(),
             held_phone: None,
+            hair_piece: None,
+            hair_style: Default::default(),
             dynamic_objects: Vec::new(),
             tick_due: None,
             unchanged: false,

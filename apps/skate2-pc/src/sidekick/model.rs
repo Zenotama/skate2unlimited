@@ -268,3 +268,27 @@ pub fn geometry(donor: bool) -> NativeMeshGeometry {
     );
     mesh.finish()
 }
+
+pub(crate) fn hair(style:skate2_core::stilwater::Style,pack:&skate2_core::stilwater::Pack,uv:&[[f32;2]])->NativeMeshGeometry {
+    let mut mesh=Mesh::default();
+    let amount=(((i32::from(style.length)+4)%9)-4) as f32*0.1;
+    let styles=if style.hat {&pack.hat} else {&pack.hair};
+    for (slot,items,k) in [(style.hair,styles,amount),(style.beard,&pack.beard,0.)] {
+        let Some(source)=items.get(usize::from(slot).wrapping_sub(1)) else { continue };
+        let offset=mesh.positions.len() as u32;
+        for &[x,y,z,dx,dy,dz] in &source.vertices {
+            mesh.vertex([x+k*dx,y+k*dy,z+k*dz],uv[mesh.positions.len()]);
+        }
+        for tri in source.indices.chunks_exact(3) {
+            let (a,b,c)=(offset+tri[0],offset+tri[1],offset+tri[2]);
+            mesh.indices.extend([a,b,c]);
+        }
+    }
+    let mut geo=mesh.finish();
+    geo.attributes.push(NativeVertexAttribute{
+        semantic:VertexSemantic::TextureCoordinate(1),
+        original_format:VERTEX_FORMAT_FLOAT2,
+        values:NativeVertexAttributeValues::Float2(uv.to_vec()),
+    });
+    geo
+}

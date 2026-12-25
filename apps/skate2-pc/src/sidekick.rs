@@ -17,6 +17,8 @@ use std::sync::{Arc, OnceLock};
 
 #[path = "sidekick/model.rs"]
 mod model;
+#[path="sidekick/stilwater.rs"]
+pub(crate) mod stilwater;
 #[path = "sidekick/pose.rs"]
 mod pose;
 
@@ -42,7 +44,7 @@ pub(super) fn loose_pose(
 
 
 pub(super) fn board_taxi(palette: &CharacterPalette,
-    motion: ([f32;3], f32, f32, bool),
+    motion: ([f32;3], f32, f32, bool, bool),
 ) -> RenderResult<Option<CharacterPalette>> {
     let Some(world)=palette.world_transform() else {
         return Ok(None);

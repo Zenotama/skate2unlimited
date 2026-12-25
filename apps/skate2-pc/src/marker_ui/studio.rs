@@ -355,6 +355,9 @@ pub(super) fn draw(
                     5 => "Browse by game",
                     _ => &row.title,
                 }
+            } else if v.menu == Menu::Gestures && k + start >= count.saturating_sub(4) {
+                // Native direction rows use controller sprites as their titles.
+                ["D-pad Up", "D-pad Right", "D-pad Left", "D-pad Down"][k + start - count.saturating_sub(4)]
             } else {
                 &row.title
             };
@@ -392,14 +395,15 @@ pub(super) fn draw(
                 let t = (row.value as f32 / divisor).clamp(0., 1.);
                 c.bar(257., y + 17., 131., t);
             } else if !row.subtitle.is_empty() {
-                c.text(
-                    &format!("< {} >", row.subtitle),
-                    251.,
-                    y + 12.,
-                    13.,
-                    142.,
-                    if active { DARK } else { accent },
-                );
+                // Reclaim unused label space before shrinking long item names.
+                let label = format!("< {} >", row.subtitle);
+                let width = c.measure(&label, 13.);
+                let left = (72. + c.measure(name, 15.)).min(251.);
+                let x = (392. - width).clamp(left, 251.);
+                let available = 393. - x;
+                let h = 13. * (available / width.max(1.)).min(1.);
+                c.text(&label, x, y + 12. + (13. - h) * 0.5, h, available + 1.,
+                    if active { DARK } else { accent });
             }
         }
         if count > if grid { 16 } else { lines } {

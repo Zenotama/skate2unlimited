@@ -6,7 +6,7 @@ pub(crate) fn board(
     skin: &mut [Matrix; BONES],
     bind: &[Matrix; BONES],
     world: &Matrix,
-    ([x, y, z], p, distance, exit): ([f32; 3], f32, f32, bool),
+    ([x, y, z], p, distance, exit, right): ([f32; 3], f32, f32, bool, bool),
 ) -> bool {
     let mut bones = std::array::from_fn(|i| multiply(&skin[i], &inverse(&bind[i])));
     let up = vector(&inverse(world), Vec3(0., 1., 0.)).unit();
@@ -93,5 +93,192 @@ pub(crate) fn board(
             }
         }
     }
+    let t = ((p - 0.21) / 0.34).clamp(0., 1.);
+    if let Some(dirs) = frame(
+        2 * usize::from(exit) + usize::from(right),
+        if exit { 1. - t } else { t },
+    ) {
+        retarget(
+            skin,
+            &mut bones,
+            dirs,
+            side,
+            up,
+            front,
+            smooth(t * 5.),
+            true,
+        );
+    }
     true
+}
+
+fn frame(id: usize, phase: f32) -> Option<[[f32; 3]; 9]> {
+    let clip = skate2_core::stilwater::pack()?.clips.get(id)?;
+    let t = phase.clamp(0., 1.) * (clip.len() - 1) as f32;
+    let a = t as usize;
+    let b = (a + 1).min(clip.len() - 1);
+    Some(std::array::from_fn(|i| {
+        std::array::from_fn(|j| clip[a][i][j] + (clip[b][i][j] - clip[a][i][j]) * t.fract())
+    }))
+}
+
+// The donor's pelvis heading is removed in the converter. Reconstruct directions
+// in the receiving frame so the live board and the taxi path keep their heading.
+fn retarget(
+    skin: &mut [Matrix; BONES],
+    bones: &mut [Matrix; BONES],
+    dirs: [[f32; 3]; 9],
+    side: Vec3,
+    up: Vec3,
+    front: Vec3,
+    w: f32,
+    legs: bool,
+) {
+    let axis = |[x, y, z]: [f32; 3]| side * x + up * y + front * z;
+    let at = origin(&bones[2]);
+    let lean = align(origin(&bones[7]) - at, axis(dirs[0]), at, at, w, front);
+    for i in (2..=16).chain(32..66).chain(68..76).chain(78..BONES) {
+        apply(skin, bones, i, &lean);
+    }
+    for n in 0..2 {
+        let arm = 10 + 4 * n;
+        let leg = 17 + 4 * n;
+        let fingers = 49 - 17 * n;
+        let twist = 70 + 3 * n;
+        let first = 1 + 4 * (1 - n);
+        for (k, joint) in [arm, arm + 1, leg, leg + 1]
+            .into_iter()
+            .enumerate()
+            .take(if legs { 4 } else { 2 })
+        {
+            let at = origin(&bones[joint]);
+            let source = origin(&bones[joint + 1]) - at;
+            let target = axis(dirs[first + k]);
+            if source.length() < 0.001 || target.length() < 0.01 {
+                continue;
+            }
+            let delta = align(source, target, at, at, w, front);
+            if k < 2 {
+                for i in (joint..=arm + 2)
+                    .chain(fingers..fingers + 17)
+                    .chain([68 + n])
+                    .chain(twist + k..twist + 3)
+                {
+                    apply(skin, bones, i, &delta);
+                }
+            } else {
+                for i in (joint..=leg + 3)
+                    .chain([66 + n])
+                    .chain((joint == leg).then_some(76 + n))
+                {
+                    apply(skin, bones, i, &delta);
+                }
+            }
+        }
+    }
+}
+
+pub(crate) fn social(
+    skin: &mut [Matrix; BONES],
+    bind: &[Matrix; BONES],
+    id: usize,
+    t: f32,
+) -> bool {
+    let Some(dirs) = frame(4 + id, t) else {
+        return false;
+    };
+    let mut bones = std::array::from_fn(|i| multiply(&skin[i], &inverse(&bind[i])));
+    let side = (origin(&bones[10]) - origin(&bones[14])).unit();
+    let front = (origin(&bones[5]) - origin(&bones[1])).cross(side).unit();
+    let up = side.cross(front).unit();
+    if !(front.length() > 0.9) {
+        return false;
+    }
+    retarget(
+        skin,
+        &mut bones,
+        dirs,
+        side,
+        up,
+        front,
+        smooth(t * 9.) * smooth((1. - t) * 7.),
+        false,
+    );
+    true
+}
+
+pub(crate) fn head(palette: &skate2_core::character::palette::CharacterPalette) -> Option<Matrix> {
+    let skin = palette.skater_pose()?;
+    let bind = &palette.skinning().hierarchy_inverse_bind_pose;
+    if bind.len() != BONES || skin.len() != BONES {
+        return None;
+    }
+    // The converted geometry uses Skate 2 model-space bind coordinates.
+    // The skin matrix already contains the inverse bind for the head.
+    let local = super::matrix(
+        Vec3(1., 0., 0.),
+        Vec3(0., 1., 0.),
+        Vec3(0., 0., 1.),
+        Vec3(0., 1.63, 0.),
+    );
+    Some(multiply(
+        &palette.world_transform()?,
+        &multiply(&skin[8], &local),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn local_clips_preserve_limb_lengths_and_gesture_footing() {
+        if std::env::var_os("SKATE2_STILWATER").is_none() {
+            return;
+        }
+        let translate = |x, y, z| {
+            super::super::matrix(
+                Vec3(1., 0., 0.),
+                Vec3(0., 1., 0.),
+                Vec3(0., 0., 1.),
+                Vec3(x, y, z),
+            )
+        };
+        let bind = [translate(0., 0., 0.); BONES];
+        let mut source = bind;
+        source[5] = translate(0., 0.42, 0.);
+        source[7] = translate(0., 0.58, 0.);
+        for n in 0..2 {
+            let sign = 2. * n as f32 - 1.;
+            for j in 0..3 {
+                source[10 + 4 * n + j] = translate(0.19 * sign, 0.42 - j as f32 * 0.27, 0.);
+                source[17 + 4 * n + j] = translate(0.09 * sign, -0.43 * j as f32, 0.);
+            }
+        }
+        for id in 0..12 {
+            let mut moved = false;
+            for step in 1..20 {
+                let t = step as f32 / 20.;
+                let mut skin = source;
+                if id < 4 {
+                    assert!(board(
+                        &mut skin,
+                        &bind,
+                        &bind[0],
+                        ([1., 0., 0.], 0.21 + t * 0.34, 2.2, id >= 2, id % 2 == 1)
+                    ));
+                } else {
+                    assert!(social(&mut skin, &bind, id - 4, t));
+                    assert_eq!(&skin[17..25], &source[17..25]);
+                }
+                assert!(skin.iter().flatten().all(|v| v.is_finite()));
+                moved |= skin[12] != source[12] || skin[16] != source[16];
+                for i in [10, 11, 14, 15, 17, 18, 21, 22] {
+                    let length = |m: &[Matrix; BONES]| (origin(&m[i + 1]) - origin(&m[i])).length();
+                    assert!((length(&skin) - length(&source)).abs() < 0.0001);
+                }
+            }
+            assert!(moved);
+        }
+    }
 }
