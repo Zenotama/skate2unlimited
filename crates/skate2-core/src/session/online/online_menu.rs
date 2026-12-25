@@ -102,18 +102,34 @@ impl MatchScreen {
 pub(super) fn notice_text(notice: &OnlineNotice) -> String {
     let with_reason = |text: &str, reason: &str| format!("{text}\n#Reason: {reason}");
     match notice {
-        OnlineNotice::SignInFailed => "ID_ONLINE_SIGNIN_FAILED_EA_SERVER".to_owned(),
+        OnlineNotice::SignInFailed { reason, local } => sign_in_failure(reason, *local).to_owned(),
         OnlineNotice::NoMatch => "ID_SIDEKICK_ONLINE_QUICK_MATCH_NO_MATCH".to_owned(),
         OnlineNotice::MatchFailed => "ID_ONLINE_MATCHMAKING_NOSERVER".to_owned(),
         OnlineNotice::Disconnected(reason) => with_reason("ID_ONLINE_GAME_LEFT", &reason.name()),
         // eSk8FEPopup_Online_Error_KickedInactivity.
         OnlineNotice::Kicked(reason @ (LossReason::ChallengeTimeout | LossReason::InactivityTimeout)) => with_reason("ID_ONLINE_KICKED_INACTIVITY", &reason.name()),
         OnlineNotice::Kicked(reason) => with_reason("ID_ONLINE_KICKED_BY_GAME_HOST", &reason.name()),
-        OnlineNotice::UpdateRequired => "#Your game doesn't match the server's version. Update the game to play online.".to_owned(),
-        OnlineNotice::NicknameNotPermitted => "#Nickname not permitted.".to_owned(),
         // ShowErrorDialog 0x825735d0: eSk8FEPopup_Online_Error_DLC_Required, ID_EANATION and OK.
         OnlineNotice::DlcRequired => with_reason("ID_DLC_REQUIRED", "Missing content"),
         OnlineNotice::CodeJoinFailed(result) => code_join_text(*result).to_owned(),
+    }
+}
+
+/// Show only known reasons. Socket errors can contain private addresses or host text.
+fn sign_in_failure(reason: &skate2_net::client::Disconnect, local: bool) -> &'static str {
+    use skate2_net::client::Disconnect;
+    use skate2_net::protocol::{leave, refuse};
+    match reason {
+        Disconnect::Unreachable if local => "#No local server answered. Start a server or set server in online-config.json.",
+        Disconnect::Unreachable => "#No reply from the server. Check the address in online-config.json.",
+        Disconnect::TimedOut => "#The server stopped responding during sign-in.",
+        Disconnect::Network(_) => "#Check the server address and network connection.",
+        Disconnect::Refused(refuse::FULL) => "#The server is full. Try again later.",
+        Disconnect::Refused(refuse::VERSION) => "#The server uses a different network protocol.",
+        Disconnect::Refused(refuse::BUILD) => "#The server does not accept this build of Unlimited.",
+        Disconnect::Refused(_) => "#The server declined sign-in.",
+        Disconnect::Closed(leave::KICKED_FOR_NICKNAME) => "#Nickname not permitted.",
+        Disconnect::Closed(_) => "#The connection closed during sign-in.",
     }
 }
 
@@ -132,6 +148,25 @@ fn code_join_text(result: u8) -> &'static str {
 #[cfg(test)]
 mod notice_tests {
     use super::{LossReason, OnlineNotice, notice_text};
+
+    #[test]
+    fn sign_in_diagnoses_the_active_target_and_preserves_rejection_reasons() {
+        use crate::ui::online_config::OnlineConfig;
+        use skate2_net::protocol::refuse;
+        let message = |server: &str, reason| {
+            let config = OnlineConfig { server: server.into(), ..OnlineConfig::default() };
+            notice_text(&OnlineNotice::SignInFailed { reason, local: config.is_loopback() })
+        };
+        for local in ["localhost", "LOCALHOST:32082", "127.0.0.1:32082"] {
+            assert!(message(local, Disconnect::Unreachable).contains("local server"));
+        }
+        let host = "play.example.invalid";
+        assert!(message(host, Disconnect::Unreachable).contains("No reply"));
+        assert!(message(host, Disconnect::Refused(refuse::BUILD)).contains("build"));
+        assert!(message(host, Disconnect::Refused(refuse::VERSION)).contains("protocol"));
+        assert!(message(host, Disconnect::Refused(refuse::FULL)).contains("full"));
+        assert!(!message(host, Disconnect::Network(host.into())).contains(host));
+    }
     use skate2_net::client::Disconnect;
     use skate2_net::protocol::leave;
 

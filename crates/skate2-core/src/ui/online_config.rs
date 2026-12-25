@@ -60,6 +60,12 @@ impl OnlineConfig {
         }
     }
 
+    /// Classify the target used by this connection without another DNS lookup.
+    pub(crate) fn is_loopback(&self) -> bool {
+        let host = self.server().split(':').next().unwrap_or_default();
+        host.eq_ignore_ascii_case("localhost") || host.parse::<std::net::Ipv4Addr>().is_ok_and(|ip| ip.is_loopback())
+    }
+
     /// `SKATE2_SAVE_ROOT` relocates it with the saves; otherwise it sits in the
     /// working directory the game runs from.
     pub fn path() -> io::Result<PathBuf> {

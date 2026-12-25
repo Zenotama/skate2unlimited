@@ -3,15 +3,15 @@
 //! lockstep pad input; the lobby, matchmaking and challenge flow follow `Sk8::Net`'s
 //! messages. See `docs/online/`.
 
-/// Unlimited's game client stays offline unless explicitly launched for multiplayer.
-/// The dedicated server is a separate, explicit command.
+/// Show Online on a normal launch. An explicit offline launch keeps the local
+/// Skate.Reel shortcut and disables all client sign-in paths.
 pub fn online_play_enabled() -> bool {
     static ENABLED: std::sync::LazyLock<bool> =
-        std::sync::LazyLock::new(|| std::env::var("SKATE2_UNLIMITED_ONLINE").as_deref() == Ok("1"));
+        std::sync::LazyLock::new(|| std::env::var_os("SKATE2_UNLIMITED_ONLINE").is_none_or(|value| value == "1"));
     *ENABLED
 }
 
-pub const ONLINE_PLAY_DISABLED: &str = "Launch with SKATE2_UNLIMITED_ONLINE=1 to enable online play.";
+pub const ONLINE_PLAY_DISABLED: &str = "Online play disabled for this launch.";
 
 pub mod ce_items;
 pub mod client;

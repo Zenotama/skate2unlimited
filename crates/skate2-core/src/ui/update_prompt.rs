@@ -1,7 +1,7 @@
 //! PC port addition: the game's update over the main menu. The app looks for a newer release at
 //! startup (`skate2-update`); once the main menu is idle a newer one is offered, Yes downloads it
 //! under a progress popup and the game then closes and starts again on it, No asks again only at
-//! the next start or after the server refuses this version (`OnlineNotice::UpdateRequired`).
+//! the next start. A multiplayer sign-in failure never triggers an update check.
 //! The first start after an update lists the release's changes ([`Changelog`]) before anything
 //! else is offered.
 

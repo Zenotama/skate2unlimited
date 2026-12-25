@@ -36,7 +36,7 @@ use remote_skater::RemoteSkater;
 use skate2_net::client::{Client, ClientEvent, Disconnect};
 use skate2_net::frames::{HEADER_WORDS, INTERVAL, MAX_RUN, NetFrame, PLAYING_INTERVAL};
 use skate2_net::protocol::{
-    ClientMessage, GameAttributes, Phase, PlayNow, PlayNowMode, PlayerInfo, ServerMessage, challenge, play_now, refuse, request, timer, valid_chat,
+    ClientMessage, GameAttributes, Phase, PlayNow, PlayNowMode, PlayerInfo, ServerMessage, challenge, play_now, request, timer, valid_chat,
 };
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -163,8 +163,8 @@ impl LossReason {
 /// What the front end hears of the connection and matchmaking.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OnlineNotice {
-    /// Sign-in failed (`ID_ONLINE_SIGNIN_FAILED_EA_SERVER`).
-    SignInFailed,
+    /// Keep transport failures separate from the game's update service.
+    SignInFailed { reason: Disconnect, local: bool },
     /// A quick match found nothing (`SER_PLAYNOW_NO_MATCH`).
     NoMatch,
     /// Matchmaking failed (`SER_PLAYNOW_NO_RB`, a full game).
@@ -174,12 +174,6 @@ pub enum OnlineNotice {
     /// The player was kicked (`SER_GAME_KICKED`): by the game host, or by the server for its
     /// game saying nothing (`eONLINE_ERROR_KICKED_FOR_INACTIVITY`).
     Kicked(LossReason),
-    /// The server is another build of the game (`refuse::BUILD`, `refuse::VERSION`): the game has
-    /// to update. The original had no such notice (Xbox LIVE updated the title).
-    UpdateRequired,
-    /// The server does not take the nickname (`leave::KICKED_FOR_NICKNAME`): one with a word of its
-    /// list. PC port addition, as the nickname is.
-    NicknameNotPermitted,
     /// Join By Code found no game to join (PC port addition): the server's `PlayNowResult`.
     CodeJoinFailed(u8),
     /// The game is at a challenge this build lacks, joined or moved to (`SER_GAME_DLC_REQUIRED`).
@@ -290,6 +284,7 @@ pub(super) struct Online {
     pub(super) sign_in: SignIn,
     pub(super) user_id: Option<u64>,
     nickname: String,
+    local_server: bool,
     pub(super) searching: Option<MatchRequest>,
     /// Join By Code's lobby code, while the server looks for its game (PC port addition).
     pub(super) code_join: Option<u32>,
@@ -478,6 +473,7 @@ impl<T, C> SelectedLiveSession<T, C> {
         }
         trace(format_args!("signing in to {} as {}", config.server(), config.nickname.trim()));
         self.online.nickname = config.nickname.trim().to_owned();
+        self.online.local_server = config.is_loopback();
         self.online.client = Some(Client::connect(config.server(), &self.online.nickname, crate::online::GAME_VERSION));
         self.online.loading_told = false;
         self.online.sign_in = SignIn::Connecting;
@@ -532,33 +528,19 @@ impl<T, C> SelectedLiveSession<T, C> {
                 }
                 ClientEvent::Disconnected(reason) => {
                     trace(format_args!("disconnected: {reason:?} (build {})", skate2_net::crypto::Build::current().id()));
-                    let update = matches!(reason, Disconnect::Refused(refuse::BUILD | refuse::VERSION));
-                    let nickname = reason == Disconnect::Closed(skate2_net::protocol::leave::KICKED_FOR_NICKNAME);
                     let loss = LossReason::of(&reason);
                     let had_game = self.online.game.is_some();
                     self.online.client = None;
                     self.online.searching = None;
                     self.online.code_join = None;
-                    self.online.sign_in = SignIn::Failed(reason);
+                    self.online.sign_in = SignIn::Failed(reason.clone());
                     self.online.user_id = None;
                     if had_game {
                         self.online_game_lost(OnlineNotice::Disconnected(loss))?;
                     } else {
-                        self.online.notices.push(if update {
-                            OnlineNotice::UpdateRequired
-                        } else if nickname {
-                            OnlineNotice::NicknameNotPermitted
-                        } else {
-                            OnlineNotice::SignInFailed
-                        });
-                    }
-                    // The server takes another version: look for it again and offer it again,
-                    // even if the player said No to it.
-                    if update {
-                        self.update_request = Some(crate::ui::update_prompt::UpdateRequest::Check);
-                        if let Some(menu) = self.main_menu.as_mut() {
-                            menu.update_declined = None;
-                        }
+                        // A host can reject even the latest Unlimited release. Never
+                        // reopen a declined update or trigger the updater from a server.
+                        self.online.notices.push(OnlineNotice::SignInFailed { reason, local: self.online.local_server });
                     }
                 }
                 ClientEvent::Frame { user_id, frame, run_end } => {

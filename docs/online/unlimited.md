@@ -1,6 +1,6 @@
 # Unlimited multiplayer
 
-Unlimited starts offline. To opt in for one session, open a PowerShell window in the game folder and run the commands below. The environment variable applies only to the launched process and its children.
+Open **Online** from the main menu. Selecting it starts sign-in when a nickname is available. Local footage is under **Online → Skate.Reel**. Launching the game alone does not start a multiplayer session.
 
 On sign-in, protocol 20 sends the nickname and stable, game-specific hardware ID digests to the chosen server for moderation. These can link repeated logins from the same machine. See [hardware identifiers](../../crates/skate2-net/src/hardware.rs). Use a trusted server. Check the existing server field in `online-config.json` first. With no override in a local development build the destination is loopback on UDP port 32082.
 
@@ -12,15 +12,29 @@ Start the dedicated server in one PowerShell window. This binds only to loopback
 .\skate2-pc.exe --server 127.0.0.1:32082 --item-cache-mb 0
 ```
 
-In a second PowerShell window in the same game folder, run the command below.
+Start the game normally, or run this in a second PowerShell window in the game folder.
 
 ```powershell
-cmd.exe /d /c 'set "SKATE2_UNLIMITED_ONLINE=1" && skate2-pc.exe'
+.\skate2-pc.exe
 ```
 
-Select **Online** in the main menu and enter a nickname if asked. Create a Freeskate lobby. Quit the game and stop the server with Ctrl+C when done. Start the game normally to restore the local Skate.Reel menu.
+Select **Online** in the main menu and enter a nickname if asked. Create a Freeskate lobby. Quit the game and stop the server with Ctrl+C when done.
 
 Use the same executable for server and client. Independent development builds can have different build identities, even when built from the same commit. To connect to another private host with the same build, set the server field to its host and port, preserving the rest of the file. The game reads this file from the game working directory or from `SKATE2_SAVE_ROOT` when set. The server uses the directory containing its server-config.json for moderation data. It checks beside the executable first and then the working directory. Keep the moderation panel private.
+
+## Troubleshooting
+
+- **No local server answered** means the game targeted this PC. A blank `server` field uses this build's default. For an external server, use the host and port its operator provides.
+- **No reply** means the server never answered the connection attempt. Verify the address and UDP connectivity.
+- **Different network protocol** means the server explicitly rejected the network version.
+- **Server does not accept this build** means the server refused the build during authentication. The server's response cannot trigger an Unlimited update. Contact its operator about supported builds.
+- **Server full** means sign-in can be tried again when a slot opens.
+
+For a single offline launch with a direct Skate.Reel shortcut, run the following in PowerShell. This keeps the override out of your saved settings.
+
+```powershell
+cmd.exe /d /c 'set "SKATE2_UNLIMITED_ONLINE=0" && skate2-pc.exe'
+```
 
 ## Interoperability baseline
 
