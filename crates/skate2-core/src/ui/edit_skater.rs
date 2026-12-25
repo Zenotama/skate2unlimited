@@ -314,6 +314,8 @@ pub enum EditSkaterOption {
     Sideburns = 252,
     ChainLayer = 253,
     ShirtFit = 254,
+    Stilwater = 153,
+    HairLength = 255,
     FrontLeftWheel = 208,
     FrontRightWheel = 209,
     RearLeftWheel = 210,
@@ -958,6 +960,8 @@ impl EditSkaterOption {
             Self::RearRightWheel => OptionDefinition {title:"#Rear Right Wheel",description:"#Pick a wheel color or restore the original finish.",submenu:None,kind:"selector"},
             Self::WheelArt => OptionDefinition {title:"#Wheel Artwork",description:"#Wrap a gallery graphic around the wheel faces and tread.",submenu:None,kind:"selector"},
             Self::TruckArt => OptionDefinition {title:"#Truck Artwork",description:"#Wrap a gallery graphic around both trucks and baseplates.",submenu:None,kind:"selector"},
+            Self::Stilwater => OptionDefinition {title:"#Stilwater",description:"#Use local Saints Row styles. Off restores your regular selection.",submenu:None,kind:"selector"},
+            Self::HairLength => OptionDefinition {title:"#Hair Length",description:"#Adjust the length of the imported hair.",submenu:None,kind:"selector"},
             Self::HatArt => OptionDefinition {title:"#Hat Artwork",description:"#Print a gallery graphic on the front of the hat.",submenu:None,kind:"selector"},
             Self::GripArt => OptionDefinition {title:"#Grip Artwork",description:"#Print a custom graphic or cut its silhouette through the tape.",submenu:None,kind:"selector"},
             Self::BoltHead => OptionDefinition {title:"#Bolt Heads",description:"#Select the finish on the mounting hardware.",submenu:None,kind:"selector"},
@@ -1819,7 +1823,7 @@ fn native_adjust(menu: EditSkaterMenu, option: EditSkaterOption) -> bool {
     matches!(
         option,
         O::EditTrucks
-            | O::GesturePreset | O::GestureSet
+            | O::GesturePreset | O::GestureSet | O::Stilwater | O::HairLength
             | O::IdleAnimation
             | O::FacialAnimation
             | O::Skate3Style
@@ -2008,6 +2012,13 @@ impl EditSkaterController {
             if self.skate3_gestures {
                 options.push(EditSkaterOption::Skate3Physics);
             }
+        }
+        if matches!(menu, EditSkaterMenu::Hair | EditSkaterMenu::FacialHair | EditSkaterMenu::Gestures)
+            && crate::stilwater::pack().is_some() {
+            let rows=&mut self.options[menu as usize];
+            rows.retain(|r| !matches!(r, EditSkaterOption::Stilwater | EditSkaterOption::HairLength));
+            rows.insert(1.min(rows.len()),EditSkaterOption::Stilwater);
+            if menu==EditSkaterMenu::Hair {rows.insert(2,EditSkaterOption::HairLength);}
         }
         if menu == EditSkaterMenu::Gestures && self.skate3_gestures {
             self.options[menu as usize].insert(0, EditSkaterOption::GestureSet);

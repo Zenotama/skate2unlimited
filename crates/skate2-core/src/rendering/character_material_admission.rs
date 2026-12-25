@@ -1069,6 +1069,13 @@ impl CharacterMaterialAdmission {
         }
     }
 
+    pub fn stilwater(&self) -> crate::stilwater::Style {
+        let Some(custom) = self.scene.customizations.as_ref() else { return Default::default() };
+        let mut style=crate::stilwater::style(self.colours.as_deref().unwrap_or(&custom.colours),custom.is_male);
+        style.hat |= self.scene.components.iter().any(|p|p.name=="Hat" && !p.models.is_empty());
+        style
+    }
+
     pub(crate) fn set_colours(&mut self, colours: Vec<skate2_formats::recipe::customizations::Colour>) {
         self.colours = Some(colours);
     }

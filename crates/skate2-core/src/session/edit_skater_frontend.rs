@@ -1505,6 +1505,16 @@ impl EditSkaterFrontend {
                 e.recipe_changed |= self.set_hair(next);
             }
             A::AdjustOption { option: O::HatHairs, .. } | A::ActivateOption(O::HatHairs) => {
+                if crate::stilwater::pack().is_some() {
+                    let mut custom=CharacterCustomizations::parse_prefix(self.record.customizations_bytes()?)?.0;
+                    let style=crate::stilwater::style(&custom.colours,custom.is_male);
+                    if style.hair!=0 {
+                        Finish::RowHat.write(&mut custom,[0.;3],u8::from(!style.hat));
+                        self.record.replace_customizations(&custom.encode()?)?;
+                        e.recipe_changed=true;
+                        return Ok(());
+                    }
+                }
                 self.hair_variant = match self.hair_variant {
                     HairVariant::Normal => HairVariant::Hat,
                     HairVariant::Hat => HairVariant::Normal,
@@ -2173,6 +2183,24 @@ impl EditSkaterFrontend {
         }
         if o == O::GaugeSize {
             return Ok(self.adjust_gauge(if forward { 0.05 } else { -0.05 }, false)?.0);
+        }
+        if let Some(pack) = crate::stilwater::pack()
+            && (matches!(o,O::Stilwater | O::HairLength) || gesture_slot(o).is_some()) {
+            let mut custom = CharacterCustomizations::parse_prefix(self.record.customizations_bytes()?)?.0;
+            let style = crate::stilwater::style(&custom.colours,custom.is_male);
+            let change = match (o,self.controller.menu()) {
+                (O::Stilwater,EditSkaterMenu::Hair) => Some((Finish::RowHair,cycle(style.hair as usize,pack.hair.len()+1,forward))),
+                (O::Stilwater,EditSkaterMenu::FacialHair) => Some((Finish::RowBeard,cycle(style.beard as usize,pack.beard.len()+1,forward))),
+                (O::Stilwater,EditSkaterMenu::Gestures) => Some((Finish::RowSocial,usize::from(style.social.is_none()))),
+                (O::HairLength,_) if style.hair!=0 => Some((Finish::RowLength,cycle(style.length as usize,9,forward))),
+                (O::HairLength,_) => return Ok(false),
+                _ => gesture_slot(o).zip(style.social).map(|(i,set)| (crate::stilwater::SLOTS[i],1+cycle(set[i],8,forward))),
+            };
+            if let Some((key,step))=change {
+                key.write(&mut custom,[0.;3],step as u8);
+                self.record.replace_customizations(&custom.encode()?)?;
+                return Ok(true);
+            }
         }
         if let Some(finish) = Finish::for_row(o).filter(|&finish| finish != Finish::Iris) {
             let mut custom = CharacterCustomizations::parse_prefix(self.record.customizations_bytes()?)?.0;
@@ -2895,6 +2923,26 @@ impl EditSkaterFrontend {
                         );
                     }
                 }
+                if let Some(pack) = crate::stilwater::pack()
+                    && (matches!(o, EditSkaterOption::Stilwater | EditSkaterOption::HairLength) || gesture_slot(o).is_some()) {
+                    let custom=CharacterCustomizations::parse_prefix(self.record.customizations_bytes()?)?.0;
+                    let style=crate::stilwater::style(&custom.colours, custom.is_male);
+                    let name=|items:&[crate::stilwater::Mesh],id:u8| items.get(usize::from(id).wrapping_sub(1))
+                        .map_or_else(||"#Off".to_string(),|mesh|format!("#{}",mesh.label));
+                    if o==EditSkaterOption::Stilwater {
+                        row.subtitle=match menu {
+                            EditSkaterMenu::Hair => name(&pack.hair,style.hair),
+                            EditSkaterMenu::FacialHair => name(&pack.beard,style.beard),
+                            _ => if style.social.is_some() {"#SR2 Gestures"} else {"#Off"}.into(),
+                        };
+                    } else if o==EditSkaterOption::HairLength {
+                        row.subtitle=if style.hair==0 {"#Off".into()} else {
+                            format!("#{}%",100+((i32::from(style.length)+4)%9-4)*10)
+                        };
+                    } else if let Some((i,set))=gesture_slot(o).zip(style.social) {
+                        row.subtitle=format!("#SR2 {}",crate::stilwater::SOCIAL[set[i]]);
+                    }
+                }
                 if self.board_grip_view() && o == EditSkaterOption::WearStylesFilter {
                     row.title = "#Grip Color".into();
                 }
@@ -2970,7 +3018,9 @@ impl EditSkaterFrontend {
                     }
                     // GetStringValue 0x826775f0.
                     EditSkaterOption::HatHairs => {
-                        let enabled = self.hair_variant == HairVariant::Hat;
+                        let custom=CharacterCustomizations::parse_prefix(self.record.customizations_bytes()?)?.0;
+                        let style=crate::stilwater::style(&custom.colours,custom.is_male);
+                        let enabled = if style.hair!=0 && crate::stilwater::pack().is_some() { style.hat } else { self.hair_variant == HairVariant::Hat };
                         row.subtitle = if enabled { "#On" } else { "#Off" }.into();
                         row.value = i32::from(enabled);
                     }

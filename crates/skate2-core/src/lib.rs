@@ -23,6 +23,7 @@ pub mod beta_skate_profile;
 pub mod cut_activities;
 pub mod custom_graphics;
 mod appearance_finish;
+pub mod stilwater;
 mod belts;
 mod pants_cuffs;
 mod shirt_yoke;
