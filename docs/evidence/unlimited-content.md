@@ -860,10 +860,10 @@ and player physics unchanged.
   retail disc with an identity root placed both axles at 0.312866 m high,
   with wheel centres at X ±0.846 and Z +1.778 / −1.417 m. This is high
   confidence evidence for the wheel footprint. Paint constants, route
-  scoring and passenger movement are presentation choices. The rig has
-  root, chassis and wheel bones only. Boarding still uses a translated
-  pose and a dip with a closed door. A fixed shot and local swept tests
-  choose between approach lanes. A tight spot may have no clear path,
+  scoring and timing are presentation choices. The rig has root, chassis
+  and wheel bones only. A [camera cut](unlimited-taxi-and-scenic.md)
+  implies boarding. The cab is already leaving when the destination
+  appears. A tight spot may have no clear path,
   and moving traffic is outside those tests. A missing recipe is logged
   without breaking the streaming gate.
 * **Underground** uses a world-space fracture mask in the environment

@@ -2,12 +2,17 @@
 use super::{CameraView, END, Flight, MIDDLE, Point, Style, dot, lerp, pitch, smooth};
 use skate2_core::world_particles::ParticleVertex;
 use std::f32::consts::TAU;
+// Normalized times within the pickup shot. The cut and visibility
+// change must agree even if a slow frame spans the entire stop.
+const STOP: f32 = 0.415;
+const CUT: f32 = 0.495;
+pub(super) const CAB_REVEAL: f32 = 0.82;
+
 // The stock taxi bind pose places the front axle along local +Z.
 #[derive(Clone, Copy, Debug)]
 pub(in super::super) struct CabPose {
     pub(in super::super) root: [f32; 16],
     pub(in super::super) distance: f32,
-    pub(in super::super) door: f32,
 }
 
 fn ground(point: Point, blocked: &impl Fn(Point, Point) -> bool) -> Option<f32> {
@@ -66,7 +71,7 @@ impl Flight {
     ) {
         if self.style != Style::Cab
             || self.lane.is_some()
-            || (self.arriving() && self.phase() > 0.82)
+            || (self.arriving() && self.phase() > CAB_REVEAL)
         {
             return;
         }
@@ -88,8 +93,7 @@ impl Flight {
         if len < 0.5 || dot(tangent, r).abs() > len * 0.28 {
             return;
         }
-        let dir = if self.arriving() { -1. } else { 1. };
-        let f = tangent.map(|x| x * dir / len);
+        let f = tangent.map(|x| x / len);
         let mut door = offset(at, r, -1.2);
         door[1] += 0.92;
         if blocked(center, door) {
@@ -121,7 +125,7 @@ impl Flight {
             return;
         }
         self.turn = turn;
-        self.lane = Some((side, -0.72));
+        self.lane = Some((side, 0.72));
         self.separation = separation;
         self.road = Some([at[1], 0., 0.]);
         if std::env::var_os("SKATE2_DIAGNOSTIC_TRAVEL_SHOTS").is_some() {
@@ -136,11 +140,8 @@ impl Flight {
             r[1] = 0.;
             let mut f = offset(route[33], route[31], -1.);
             f[1] = 0.;
-            let d = if self.arriving() { -1. } else { 1. };
-            return (
-                r.map(|x| x / self.separation),
-                f.map(|x| x * d / dot(f, f).sqrt()),
-            );
+            let len = dot(f, f).sqrt();
+            return (r.map(|x| x / self.separation), f.map(|x| x / len));
         }
         axes(
             super::sky::yaw(self.arrival.unwrap_or(self.start), self.turn),
@@ -148,17 +149,44 @@ impl Flight {
         )
     }
 
-    pub(in super::super) fn boarding(&self) -> Option<(Point, f32, f32, bool)> {
-        let p = self.phase();
-        if self.style != Style::Cab || self.lane.is_none() || !(0.07..0.55).contains(&p) {
-            return None;
+    fn driving_away(&self) -> bool {
+        self.style == Style::Cab && self.time >= CUT * MIDDLE && self.time <= MIDDLE
+    }
+
+    // Lock the reverse angle once, before streaming changes the street.
+    // Prefer the far kerb. If obstructed, try the near side and a high view.
+    pub(in super::super) fn frame_departure(&mut self, blocked: &impl Fn(Point, Point) -> bool) {
+        if !self.holding() || self.style != Style::Cab || self.departure.is_some() {
+            return;
         }
-        let (r, _) = self.stop_axes();
-        Some((r, p, self.separation, self.arriving()))
+        let Some([level, _, _]) = self.road else {
+            return;
+        };
+        let (r, f) = self.stop_axes();
+        let mut car = offset(self.origin, r, self.separation);
+        car[1] = level + 0.88;
+        let mut eye = offset(car, f, -5.2);
+        eye[1] += 1.25;
+        for (side, height) in [(3.8, 0.8), (-2.6, 0.65), (0., 2.8)] {
+            let mut candidate = offset(offset(car, f, -6.4), r, side);
+            candidate[1] += height;
+            if !blocked(car, candidate) && !blocked(candidate, offset(car, f, 3.)) {
+                eye = candidate;
+                break;
+            }
+        }
+        let aim = offset(offset(car, f, 2.2), eye, -1.);
+        let old = forwards(self.start);
+        let view = super::sky::yaw(self.start, aim[0].atan2(aim[2]) - old[0].atan2(old[2]));
+        let m = view.clip_from_world;
+        let elevation = m[7].atan2(m[3].hypot(m[11]));
+        let target = aim[1].atan2(aim[0].hypot(aim[2]));
+        let tilt = (elevation - target) / (elevation + TAU / 4.).max(0.01);
+        self.departure = Some(pitch(view, eye, tilt));
     }
 
     // Probe the roof and kerb clearance once at each end. Prefer a side
-    // view with a clear boarding area, then a longer unobstructed run.
+    // view with a clear stop, then a longer unobstructed run.
     pub(in super::super) fn pick_lane(
         &mut self,
         v: CameraView,
@@ -170,7 +198,7 @@ impl Flight {
         }
         // The spawn marker is initially above the pavement. Wait for the
         // body to settle before locking the shot and probing the road.
-        if self.arriving() && self.phase() > 0.82 {
+        if self.arriving() && self.phase() > CAB_REVEAL {
             return;
         }
         let mut best = u32::MAX;
@@ -183,8 +211,7 @@ impl Flight {
         let ground_y = ground(center, blocked).unwrap_or(center[1] - 0.92);
         let mut pivot = center;
         pivot[1] = ground_y + 0.46;
-        let direction = if self.arriving() { -1. } else { 1. };
-        // Prefer a short walk. In a bowl or beside a divider also try a
+        // Prefer a close stop. In a bowl or beside a divider also try a
         // pickup a little farther away, without moving the simulation.
         'shots: for separation in [2.08, 3.45, 4.8] {
             for step in [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6] {
@@ -205,7 +232,7 @@ impl Flight {
                     eye[1] += 1.17;
                     eye = offset(eye, shot.right, lane.0 * separation * 0.46);
                     let mut penalty = if blocked(center, eye) { 120 } else { 0 };
-                    let stop = offset(offset(pivot, r, separation), f, direction * 0.66);
+                    let stop = offset(offset(pivot, r, separation), f, 0.66);
                     if blocked(eye, stop) {
                         penalty += 80;
                     }
@@ -246,14 +273,14 @@ impl Flight {
                         (-0.846, -1.417),
                         (0.846, -1.417),
                     ]) {
-                        let mut at = offset(offset(stop, r, x), f, z * direction);
+                        let mut at = offset(offset(stop, r, x), f, z);
                         at[1] = center[1];
                         *h = ground(at, blocked).unwrap_or(ground_y);
                     }
                     let [a, b, c, d] = heights;
-                    let grade = (a + b - c - d) * direction / (2. * 3.195);
+                    let grade = (a + b - c - d) / (2. * 3.195);
                     let camber = (b + d - a - c) / (4. * 0.846);
-                    let level = (a + b + c + d) * 0.25 - grade * direction * 0.1805;
+                    let level = (a + b + c + d) * 0.25 - grade * 0.1805;
                     let uneven = (a + d - b - c).abs()
                         + (level - ground_y).abs()
                         + grade.abs()
@@ -286,18 +313,20 @@ impl Flight {
     }
     pub(in super::super) fn concealed(&self) -> bool {
         match self.style {
-            Style::Cab => self.phase() >= 0.55,
+            Style::Cab => self.driving_away(),
             Style::Tunnel => self.phase() >= 0.66,
             _ => false,
         }
     }
-    fn phase(&self) -> f32 {
+    pub(super) fn phase(&self) -> f32 {
         (self.time.min(END - self.time) / MIDDLE).clamp(0., 1.)
     }
     pub(in super::super) fn land(&mut self, hips: Point) {
         self.subject = hips;
         if self.arriving() && self.staged() {
-            if self.phase() > 0.80 && matches!(self.style, Style::Cab | Style::Tunnel) {
+            if (self.style == Style::Cab && self.lane.is_none())
+                || (self.style == Style::Tunnel && self.phase() > 0.80)
+            {
                 self.anchor = Some(hips);
             } else {
                 self.anchor.get_or_insert(hips);
@@ -308,6 +337,11 @@ impl Flight {
         self.anchor.unwrap_or(self.origin)
     }
     pub(super) fn shot(&self, shot: CameraView, live: CameraView) -> CameraView {
+        if self.driving_away()
+            && let Some(view) = self.departure
+        {
+            return view;
+        }
         let cab = self.style == Style::Cab;
         let p = smooth(self.phase() / 0.14);
         let v = if self.arriving() && p < 1. {
@@ -347,16 +381,6 @@ impl Flight {
         let mut shift = std::array::from_fn(|i| (center[i] - hips[i]) * smooth(p / 0.14));
         if self.style == Style::Tunnel {
             shift[1] -= 2.65 * ((p - 0.24) / 0.42).clamp(0., 1.).powi(2);
-        } else {
-            let walk = smooth((p - 0.11) / 0.21);
-            let seated = smooth((p - 0.36) / 0.18);
-            let (r, f) = self.stop_axes();
-            let away = if self.arriving() { 1. } else { -1. };
-            shift = offset(shift, r, (self.separation - 1.55) * walk + 1.14 * seated);
-            shift = offset(shift, f, away * 0.52 * walk * (1. - seated));
-            let rise = self.road.map_or(0., |road| road[0] + 0.92 - center[1]);
-            shift[1] += walk * (rise - 0.04) - 0.43 * seated
-                + 0.032 * (walk * (self.separation - 1.55) * 5.).sin().abs();
         }
         (shift, Vec::new())
     }
@@ -376,25 +400,31 @@ impl Flight {
             return None;
         }
         let p = self.phase();
-        let direction = if self.arriving() { -1. } else { 1. };
         self.lane?;
         let (r, f) = self.stop_axes();
-        let z = 30. * ((p - 0.625) / 0.375).max(0.).powi(2)
-            - 10. * (1. - (p / 0.17).min(1.)).powi(2)
-            + direction * 0.66;
+        // Keep both journeys moving with traffic. Brake into a short hold
+        // at pickup. The destination shot skips the stop entirely.
+        let z = 0.66
+            + if self.arriving() {
+                let t = (CAB_REVEAL - p).max(0.) / CAB_REVEAL;
+                4. * t + 20. * t * t
+            } else if p < STOP {
+                -10. * (1. - p / STOP).powi(2)
+            } else {
+                18. * ((p - CUT).max(0.) / (1. - CUT)).powi(2)
+            };
         let mut at = offset(offset(self.center(), r, self.separation), f, z);
         let [level, grade, camber] = self.road?;
-        at[1] = level + grade * (z - direction * 0.66);
+        at[1] = level + grade * (z - 0.66);
         let unit = |d: Point| d.map(|x| x / dot(d, d).sqrt());
         let (forward, normal) = if let Some(route) = &self.route {
-            let d = z * direction;
-            at = sample(route, d);
-            let delta = offset(sample(route, d + 0.65), sample(route, d - 0.65), -1.);
+            at = sample(route, z);
+            let delta = offset(sample(route, z + 0.65), sample(route, z - 0.65), -1.);
             let ahead = unit(delta);
             (ahead, unit(offset([0., 1., 0.], ahead, -ahead[1])))
         } else {
             (
-                unit([f[0] * direction, grade * direction, f[2] * direction]),
+                unit([f[0], grade, f[2]]),
                 unit(offset(offset([0., 1., 0.], f, -grade), r, -camber)),
             )
         };
@@ -404,11 +434,7 @@ impl Flight {
                 side[0], side[1], side[2], 0., normal[0], normal[1], normal[2], 0., forward[0],
                 forward[1], forward[2], 0., at[0], at[1], at[2], 1.,
             ],
-            distance: z * direction,
-            door: dot(side, r).signum()
-                * 1.13
-                * smooth((p - 0.264) / 0.1)
-                * smooth((0.62 - p) / 0.082),
+            distance: z,
         })
     }
 }

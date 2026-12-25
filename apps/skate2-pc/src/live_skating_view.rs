@@ -163,6 +163,7 @@ impl LiveSkatingView {
                 if (flight.holding() || flight.arriving()) && let Some(frame) = &self.retained {
                     flight.try_road(frame.camera, frame.local.hips_position, &road, &lane);
                     flight.pick_lane(frame.camera, frame.local.hips_position, &lane);
+                    flight.frame_departure(&lane);
                 }
                 scene.travel = flight.effect();
                 if rising && !flight.holding() { eprintln!("Map flight covered"); }
@@ -1152,6 +1153,11 @@ impl LiveSkatingView {
         let view = self.sidekick.inspection_view(local.palette, view).unwrap_or(view);
         let view = self.flight.as_mut().map_or(view, |flight| {
             flight.land(local.hips_position);
+            if flight.waiting_for_cab() {
+                // Keep ticking the session and streaming without presenting
+                // a half-loaded street or a taxi popping into the shot.
+                scene.unchanged = true;
+            }
             flight.camera(view)
         });
         let (travel_shift, travel_geometry) = self.flight.as_ref().map_or_else(Default::default, |flight|
@@ -1264,8 +1270,6 @@ impl LiveSkatingView {
         let launch = self.flight.as_ref().filter(|f| f.airborne());
         let loose = if let Some(flight) = launch {
             sidekick::loose_pose(local.palette, flight.loose_motion())?
-        } else if let Some(motion)=self.flight.as_ref().and_then(travel_camera::Flight::boarding) {
-            sidekick::board_taxi(local.palette, motion)?
         } else {
             None
         };
@@ -1428,14 +1432,8 @@ impl LiveSkatingView {
         {
             audio.play_gameplay_one_shot(samples);
         }
-        let stow_board = self.flight.as_ref().and_then(travel_camera::Flight::boarding).is_some();
-        for (binding, object) in self.bindings.iter().zip(&mut scene.objects) {
+        for object in &mut scene.objects[..self.bindings.len()] {
             object.hidden = self.flight.as_ref().is_some_and(travel_camera::Flight::concealed)
-                || (stow_board && {
-                    let part = &local.palette.skinning().parts[binding.part_mesh().0];
-                    matches!(local.palette.scene().components[part.component_index].name.as_str(),
-                        "SkateBoard" | "SkateTruck" | "SkateWheel")
-                })
                 || !drawn(local.entity_type, 0, local.players_recipe);
         }
         let mut at = self.bindings.len();
@@ -1534,7 +1532,7 @@ impl LiveSkatingView {
         if let Some(cab) = taxi {
             let m = cab.root;
             let probe = self.map.light_probe_at([m[12], m[13] + 0.8, m[14]]);
-            self.vehicles.draw_taxi(renderer, m, cab.distance, cab.door, probe, &mut scene_vehicles)?;
+            self.vehicles.draw_taxi(renderer, m, cab.distance, probe, &mut scene_vehicles)?;
         }
         scene.dynamic_objects.extend(scene_vehicles);
         drop(span);
