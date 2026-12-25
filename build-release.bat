@@ -11,13 +11,12 @@ set "CARGO_EXE=cargo"
 where cargo >nul 2>&1
 if errorlevel 1 set "CARGO_EXE=%USERPROFILE%\.cargo\bin\cargo.exe"
 
-rem release-secret.txt (tools\new_release_secret.py; keep it private) gives every build of one
-rem version the same secret, so this game and the Linux server of build-release.sh meet.
+rem Only Unlimited's own update key belongs in release-secret.txt.
 if exist "release-secret.txt" set /p SKATE2_RELEASE_SECRET=<"release-secret.txt"
-if defined SKATE2_RELEASE_SECRET (
-    echo Release build: its secret comes from the release key and the version in Cargo.toml.
+if defined SKATE2_ONLINE_KEY_FILE (
+    echo Multiplayer: separate online key file.
 ) else (
-    echo Development build: no release-secret.txt, so its secret is random.
+    echo Multiplayer: local build identity.
 )
 
 rem release-repository.txt names the GitHub repository (owner/name) whose releases a release

@@ -439,27 +439,12 @@ In place of ProtoTunnel's RC4, which in Skate 2 covered only each packet's pream
 the handshake (protocol 10; protocol 9 sent the replay frames in runs, 10 added the lobby list
 and eight-player games):
 
-- **A build talks only to builds of its release.** The build scripts (`apps/build_secret.rs`, for
-  `skate2-pc` and `skate2-server`) give the executable a 32-byte secret. A release build reads
-  the release key from `SKATE2_RELEASE_SECRET`: `build-release.bat` (the Windows game) and
-  `build-release.sh` (the Linux game and the Linux dedicated server, `skate2-server`) load it
-  from `release-secret.txt`, which `tools/new_release_secret.py` writes once and which stays
-  private and out of git. The secret is SHA-256 of the key and the workspace version
-  (`[workspace.package] version`), so the Windows game, the Linux game and the Linux server of
-  one version match, and raising the version for a release turns every older build away. A
-  Windows and a Linux player run the same challenge rules: these use arithmetic, which both
-  systems compute alike, and of the C library's functions only `pow` (Lua's `^` and
-  `math.pow`, rounded to single precision). Without a key a
-  build makes a random secret each time it is compiled (any change to the app, the crates or
-  the lockfile builds it again; a rebuild with nothing changed keeps it), and only its own
-  `skate2-pc --server` takes it. Any other build is refused before it signs in
-  (`refuse::BUILD`; an older protocol gets `refuse::VERSION`) and its player sees "Your game
-  doesn't match the server's version. Update the game to play online." on the Online screen,
-  where the original showed its sign-in failures; the original has no such string (Xbox LIVE
-  updated the title). The server prints the build's id (a hash that says nothing of the secret)
-  when it starts: the game and server of one release show the same id. A release build updates
-  itself from the project's GitHub releases, and this refusal offers the update again on the main
-  menu ([../release/auto-update.md](../release/auto-update.md)).
+- **Multiplayer authentication.** The game and dedicated server take a separate key file
+  through `SKATE2_ONLINE_KEY_FILE` and use the same multiplayer release target. Unconfigured
+  builds generate a local identity for use with the same executable's `--server` mode.
+  A mismatch is refused before sign-in (`refuse::BUILD`). A protocol mismatch has its own
+  reason (`refuse::VERSION`). Neither response initiates an update check. See
+  [building with independent credentials](unlimited.md#building-with-independent-credentials).
 - **Handshake.** `CONNECT` carries a nonce, the client's new X25519 key and an HMAC-SHA256 proof
   keyed by the build's secret; `ACCEPT` answers with the connection id, the server's new key and
   its own proof over both keys. The session keys come from HKDF-SHA256 over the exchange, salted

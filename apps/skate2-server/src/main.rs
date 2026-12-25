@@ -11,7 +11,7 @@
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
-    let build = skate2_net::crypto::Build::from_hex(env!("SKATE2_BUILD_SECRET")).unwrap_or(skate2_net::crypto::Build::DEVELOPMENT);
+    let build = skate2_net::crypto::Build::new(*include_bytes!(concat!(env!("OUT_DIR"), "/online-build.bin")));
     build.install();
     let update = skate2_update::Config::for_build(
         option_env!("SKATE2_UPDATE_PUBLIC_KEY"),

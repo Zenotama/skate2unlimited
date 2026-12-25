@@ -13,8 +13,7 @@ members = [
 ]
 
 [workspace.package]
-# The release version: with a release key it names the build's secret (apps/build_secret.rs), so a
-# new version's game and server meet only each other.
+# Unlimited's release and updater version. Multiplayer compatibility is set in apps/build_secret.rs.
 version = "0.3.7"
 edition = "2024"
 license = "GPL-3.0-only"

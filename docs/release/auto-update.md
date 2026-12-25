@@ -27,8 +27,8 @@ only to a server of the same release.
   which has no `config.json` before the game folder is picked, records it without showing it,
   and a `changelog.txt` without changes shows nothing. `skate2-pc --changelog` shows it at any
   launch.
-- **No:** the game carries on. That version is offered again at the next start, or when the
-  server refuses this version ("Your game doesn't match the server's version...").
+- Declining an update defers the offer until the next launch. Multiplayer refusals leave
+  that choice intact.
 - **A failure** (no connection, a release that does not check out, a folder that cannot be
   written to) shows "The update could not be installed, and the game is unchanged." with what
   to do, and OK.
@@ -96,27 +96,13 @@ build has no key and never looks for updates.
 
 ## The release key and the build secret
 
-`release-secret.txt` (64 hexadecimal digits, made once by `tools/new_release_secret.py`, kept
-private, never committed) is the one secret a release needs. Two things are derived from it,
-each under its own label:
+Keep Unlimited's `release-secret.txt` private and stable. The release tool signs manifests
+with the corresponding signing key and the game embeds its public verification key.
+Changing the update key prevents existing installations from accepting the next update.
 
-- **The build secret** = SHA-256 of the release key and the workspace version in `Cargo.toml`.
-  Every connection starts with a handshake keyed by this secret, and the server refuses any
-  build whose secret differs ("Your game doesn't match the server's version"). So:
-  - the Windows game, the Linux game and the Linux server built from the same
-    `release-secret.txt` and the same version have the same secret and play together, though
-    they are separate compiles on separate systems: nothing about the system goes into it;
-  - raising the version gives the next release a new secret, so old games cannot join the new
-    server until they update;
-  - a build without `release-secret.txt` makes a random secret each compile, so it meets only a
-    server run from the same executable (`skate2-pc --server`).
-- **The update signing key** = an Ed25519 key whose seed is SHA-256 of a label and the release
-  key. It does not depend on the version, so every release checks the next one. The release
-  tool signs with it; builds carry only its public key.
-
-Never change `release-secret.txt` after the first release: builds made with the old key would
-neither reach the new server nor accept the new releases, and their players would have to
-download a new release by hand.
+Use the separate [multiplayer build input](../online/unlimited.md#building-with-independent-credentials)
+for both clients and servers. A build with only an update key gets a local multiplayer
+identity. A build with only a multiplayer key has no self-update trust configured.
 
 ## Setting up (once)
 
@@ -151,5 +137,5 @@ download a new release by hand.
 7. Update the server: stop it, run `./skate2-server --update` (`./skate2-pc --update` when the
    game hosts), start it again. (Unzipping the new Linux zip over the old files works too.)
 
-Players get the update the next time they start the game. Until then the new server refuses
-their old build, and they are offered the update again when that happens.
+Players get the update the next time they start the game. Online compatibility depends on
+the multiplayer release target and credential.

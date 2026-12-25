@@ -301,7 +301,7 @@ fn main() -> ExitCode {
     gpu_log::install();
     // This executable's build (its build script's secret): its server and its client meet only
     // the same build.
-    let build = skate2_net::crypto::Build::from_hex(env!("SKATE2_BUILD_SECRET")).unwrap_or(skate2_net::crypto::Build::DEVELOPMENT);
+    let build = skate2_net::crypto::Build::new(*include_bytes!(concat!(env!("OUT_DIR"), "/online-build.bin")));
     build.install();
     if env::args().any(|argument| argument == "--update") {
         return if game_update::update_from_command_line() { ExitCode::SUCCESS } else { ExitCode::FAILURE };

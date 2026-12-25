@@ -1,34 +1,43 @@
-//! The build's secret (`skate2_net::crypto::Build`), shared by the game's and the dedicated
-//! server's build scripts. With a release key in `SKATE2_RELEASE_SECRET` (64 hexadecimal digits,
-//! which `build-release.bat` and `build-release.sh` read from `release-secret.txt`) every build of
-//! one version gets the same secret, on Windows and on Linux, so a release's game and its server
-//! meet and the next version's do not. Without one a build makes 32 random bytes, and its game and
-//! server match only each other. A release build also carries `SKATE2_UPDATE_PUBLIC_KEY`, the
-//! public key of the release key's update signing key, which checks the releases it updates to
-//! (`crates/skate2-update`); a development build has none and never updates.
+//! Shared build inputs for the game and the dedicated server. The updater trusts only
+//! Unlimited's signing key. Multiplayer uses an independently supplied key file, or a
+//! fresh local identity for an unconfigured build.
 
 use sha2::{Digest, Sha256};
 
 #[path = "../crates/skate2-update/src/release_key.rs"]
 mod release_key;
 
-/// Hands the secret to the crate as `SKATE2_BUILD_SECRET`; `inputs` are the paths whose change
-/// makes a development build's secret anew.
+/// The upstream multiplayer release supported by this protocol implementation.
+/// Independent of the Unlimited package version, like CE's online release target.
+const ONLINE_RELEASE: &str = "0.3.9";
+
+fn online_key() -> Option<String> {
+    let path = std::path::PathBuf::from(std::env::var_os("SKATE2_ONLINE_KEY_FILE")?);
+    assert!(path.is_absolute(), "SKATE2_ONLINE_KEY_FILE must be an absolute file path");
+    let name = path.to_str().expect("online key path must be UTF-8");
+    assert!(!name.contains(['\r', '\n']), "invalid online key path");
+    println!("cargo:rerun-if-changed={name}");
+    let contents = std::fs::read_to_string(path).expect("cannot read SKATE2_ONLINE_KEY_FILE");
+    Some(release_key::parse(&contents).expect("online key file must contain 64 hexadecimal digits"))
+}
+
 pub fn emit(inputs: &[&str]) {
+    println!("cargo:rerun-if-env-changed=SKATE2_ONLINE_KEY_FILE");
     println!("cargo:rerun-if-env-changed=SKATE2_RELEASE_SECRET");
     for path in inputs {
         println!("cargo:rerun-if-changed={path}");
     }
-    let secret = match std::env::var("SKATE2_RELEASE_SECRET") {
-        Ok(key) => {
-            let key = release_key::parse(&key).expect("SKATE2_RELEASE_SECRET (release-secret.txt) must be 64 hexadecimal digits");
-            let update = ed25519_dalek::SigningKey::from_bytes(&release_key::update_signing_seed(&key)).verifying_key();
-            println!("cargo:rustc-env=SKATE2_UPDATE_PUBLIC_KEY={}", hex(update.as_bytes()));
-            release(&key)
-        }
-        Err(_) => random(),
-    };
-    println!("cargo:rustc-env=SKATE2_BUILD_SECRET={}", hex(&secret));
+    let online = online_key();
+    if let Some(raw) = std::env::var_os("SKATE2_RELEASE_SECRET") {
+        let key = raw.to_str().and_then(release_key::parse).expect("Unlimited update key must contain 64 hexadecimal digits");
+        assert!(online.as_ref() != Some(&key), "use separate keys for multiplayer and Unlimited updates");
+        let update = ed25519_dalek::SigningKey::from_bytes(&release_key::update_signing_seed(&key)).verifying_key();
+        println!("cargo:rustc-env=SKATE2_UPDATE_PUBLIC_KEY={}", hex(update.as_bytes()));
+    }
+    // Keep key material out of Cargo's stdout and rustc environment.
+    let secret = online.as_deref().map_or_else(random, release);
+    let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").expect("Cargo output directory"));
+    std::fs::write(out.join("online-build.bin"), secret).expect("write multiplayer identity");
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -39,11 +48,9 @@ fn hex(bytes: &[u8]) -> String {
     })
 }
 
-/// The release key (lowercase, as `release_key::parse` gives it) and the workspace version,
-/// hashed.
+/// Use the existing release derivation with the multiplayer compatibility version.
 fn release(key: &str) -> [u8; 32] {
-    let version = std::env::var("CARGO_PKG_VERSION").expect("cargo names the package version");
-    let digest = Sha256::new().chain_update(b"skate2 release build\0").chain_update(key).chain_update(b"\0").chain_update(version).finalize();
+    let digest = Sha256::new().chain_update(b"skate2 release build\0").chain_update(key).chain_update(b"\0").chain_update(ONLINE_RELEASE).finalize();
     let mut secret = [0_u8; 32];
     secret.copy_from_slice(&digest);
     secret

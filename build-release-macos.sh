@@ -1,9 +1,9 @@
 #!/bin/sh
 # Builds the macOS release programs into dist/macos: the game (skate2-pc, which also hosts with
 # --server), the dedicated server (skate2-server) and the Skate 2.app bundle that runs the game
-# from its own data folder. With release-secret.txt (the same file the other scripts read) their
-# secret is the release's, so they meet the Windows and Linux builds of the same version in
-# Cargo.toml. `./build-release-macos.sh server` builds only the server, all a server's host
+# from its own data folder. Set SKATE2_ONLINE_KEY_FILE to the absolute path of the separate
+# multiplayer credential. Only Unlimited updates use release-secret.txt.
+# `./build-release-macos.sh server` builds only the server, all a server's host
 # needs; `./build-release-macos.sh game` only the game. docs/release/macos.md lists what the
 # build needs.
 set -e
@@ -20,10 +20,10 @@ if [ -f release-secret.txt ]; then
     SKATE2_RELEASE_SECRET=$(tr -d ' \r\n' < release-secret.txt)
     export SKATE2_RELEASE_SECRET
 fi
-if [ -n "${SKATE2_RELEASE_SECRET:-}" ]; then
-    echo "Release build: its secret comes from the release key and the version in Cargo.toml."
+if [ -n "${SKATE2_ONLINE_KEY_FILE:-}" ]; then
+    echo "Multiplayer: separate online key file."
 else
-    echo "Development build: no release-secret.txt, so its secret is random."
+    echo "Multiplayer: local build identity."
 fi
 # release-repository.txt names the GitHub repository (owner/name) whose releases a release build
 # updates to (docs/release/auto-update.md). A build for macOS has no zip to update from yet, so

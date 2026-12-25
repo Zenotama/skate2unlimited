@@ -2,7 +2,7 @@
 
 The game and the dedicated server both build for 64-bit Linux. A release's Linux zip holds
 both: `skate2-pc` (the game, which also hosts with `--server`) and `skate2-server` (the server
-alone). Built from the same `release-secret.txt` and version as the Windows game, they play
+alone). Built with the same multiplayer key and online target as the Windows game, they play
 together with it on one server ([auto-update.md](auto-update.md#the-release-key-and-the-build-secret)),
 and each updates itself from the Linux zip.
 

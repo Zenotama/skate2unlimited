@@ -1,7 +1,7 @@
 @echo off
 setlocal
 rem Builds the Linux release programs (build-release.sh) in WSL's default Linux distribution,
-rem into dist\linux: the game and the dedicated server, with release-secret.txt's secret.
+rem into dist\linux: the game and the dedicated server, using the WSL environment for multiplayer credentials.
 rem docs\release\linux.md sets the distribution up. Arguments go to build-release.sh
 rem (game or server builds only that one).
 pushd "%~dp0"

@@ -1,8 +1,8 @@
 #!/bin/sh
 # Builds the Linux release programs into dist/linux: the game (skate2-pc, which also hosts with
-# --server) and the dedicated server (skate2-server). With release-secret.txt (the same file
-# build-release.bat reads on Windows) their secret is the release's, so they meet the Windows game
-# of the same version in Cargo.toml. `./build-release.sh server` builds only the server, all a
+# --server) and the dedicated server (skate2-server). Set SKATE2_ONLINE_KEY_FILE to the absolute path of the separate
+# multiplayer credential. Only Unlimited updates use release-secret.txt.
+# `./build-release.sh server` builds only the server, all a
 # server's host needs; `./build-release.sh game` only the game. docs/release/linux.md lists what
 # the build needs.
 set -e
@@ -19,10 +19,10 @@ if [ -f release-secret.txt ]; then
     SKATE2_RELEASE_SECRET=$(tr -d ' \r\n' < release-secret.txt)
     export SKATE2_RELEASE_SECRET
 fi
-if [ -n "${SKATE2_RELEASE_SECRET:-}" ]; then
-    echo "Release build: its secret comes from the release key and the version in Cargo.toml."
+if [ -n "${SKATE2_ONLINE_KEY_FILE:-}" ]; then
+    echo "Multiplayer: separate online key file."
 else
-    echo "Development build: no release-secret.txt, so its secret is random."
+    echo "Multiplayer: local build identity."
 fi
 # release-repository.txt names the GitHub repository (owner/name) whose releases a release build
 # updates to (docs/release/auto-update.md).

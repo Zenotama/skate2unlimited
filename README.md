@@ -242,7 +242,7 @@ SDL3 builds from source here too, so CMake, Ninja and the Xcode command line too
 the bundle's icon is made with the `sips` and `iconutil` that macOS ships. The rest is in
 [docs/release/macos.md](docs/release/macos.md).
 
-A build without `release-secret.txt` makes its own online key, so it plays only on a server run
+A build without [`SKATE2_ONLINE_KEY_FILE`](docs/online/unlimited.md#building-with-independent-credentials) makes its own online key, so it plays only on a server run
 from the same executable (`skate2-pc --server`). Releases (the release key, the update files and
 the steps) are in [docs/release/auto-update.md](docs/release/auto-update.md). Run the tests with
 `cargo test --workspace`; tests that read the original files use `SKATE2_GAME_ROOT`. Diagnostic

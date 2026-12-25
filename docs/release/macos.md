@@ -3,7 +3,7 @@
 The game and the dedicated server build for macOS. There is no macOS zip in a release yet, so
 the two are built from source, into `dist/macos`: `skate2-pc` (the game, which also hosts with
 `--server`), `skate2-server` (the server alone) and **`Skate 2.app`**, the bundle to open. Built
-from the same `release-secret.txt` and version as the Windows and Linux programs, they play
+with the same multiplayer key and online target as the Windows and Linux programs, they play
 together with them on one server
 ([auto-update.md](auto-update.md#the-release-key-and-the-build-secret)).
 
