@@ -20,6 +20,9 @@ pub struct Pack {
     // Entry L/R, exit L/R, then eight social clips. Each frame holds
     // spine, left and right upper arm, forearm, thigh and shin directions.
     pub clips: Vec<Vec<[[f32; 3]; 9]>>,
+    // Optional SR2 social tracks. Left then right, five digits each,
+    // wrist-to-knuckle, proximal and distal direction for each digit.
+    pub hands: Vec<Vec<[[f32; 3]; 30]>>,
 }
 
 // pml1.xtbl -> customizable_action.xtbl -> static_us.le_strings.
@@ -143,7 +146,25 @@ fn decode(bytes: &[u8]) -> Option<Pack> {
             wear.push(r.meshes()?);
         }
     }
+    let mut hands = Vec::new();
+    if !r.0.is_empty() {
+        if &r.take::<4>()? != b"HAND" {
+            return None;
+        }
+        for clip in &clips[4..] {
+            let mut poses = Vec::with_capacity(clip.len());
+            for _ in clip {
+                let mut pose = [[0.; 3]; 30];
+                for dir in &mut pose {
+                    *dir = r.floats()?;
+                }
+                poses.push(pose);
+            }
+            hands.push(poses);
+        }
+    }
     r.0.is_empty().then_some(Pack {
+        hands,
         wear,
         hair,
         beard,

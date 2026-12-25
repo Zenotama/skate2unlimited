@@ -54,6 +54,16 @@ fn local_wardrobe_catalogue() {
         return;
     } // Prior revisions have no belt library.
     assert_eq!(p.wear[19].len(), 14);
+    if !p.hands.is_empty() {
+        assert_eq!(p.hands.len(), 8);
+        for (digits, body) in p.hands.iter().zip(&p.clips[4..]) {
+            assert_eq!(digits.len(), body.len());
+            for v in digits.iter().flatten() {
+                assert!((v.iter().map(|x| x*x).sum::<f32>() - 1.).abs() < 0.001);
+            }
+            assert!(digits.windows(2).any(|pair| pair[0] != pair[1]));
+        }
+    }
     for (site, group) in p.wear.iter().enumerate() {
         assert!(!group.is_empty());
         for mesh in group {

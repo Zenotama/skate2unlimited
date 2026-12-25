@@ -54,7 +54,9 @@ pub(crate) fn animate(
     preview: bool,
 ) -> RenderResult<Option<CharacterPalette>> {
     let Some(pack) = pack() else { return Ok(None) };
-    let duration = (pack.clips[id + 4].len() - 1) as f32 / 30.;
+    // Sample one donor time unit per 60 Hz gameplay tick. The editor
+    // uses the same elapsed seconds even if the render rate changes.
+    let duration = (pack.clips[id + 4].len() - 1) as f32 / 60.;
     let t = if preview {
         seconds % (duration + 0.45)
     } else {
@@ -77,7 +79,10 @@ pub(crate) fn animate(
     else {
         return Ok(None);
     };
-    if !pose::taxi::social(&mut skin, bind, id, t / duration) {
+    let Some(world) = palette.world_transform() else {
+        return Ok(None);
+    };
+    if !pose::taxi::social(&mut skin, bind, &world, id, t / duration) {
         return Ok(None);
     }
     Ok(Some(palette.with_skater_body_pose(&skin)?))
@@ -161,7 +166,11 @@ pub(crate) fn draw(
         .scene()
         .components
         .iter()
-        .filter(|c| c.name == "Rostral" || (style.wear[19] != 0 && c.name == "Pants"))
+        .filter(|c| {
+            c.name == "Rostral"
+                || (style.hat && c.name == "Hat")
+                || (style.wear[19] != 0 && c.name == "Pants")
+        })
         .flat_map(|c| &c.models)
         .flat_map(|m| m.lods.first())
         .flat_map(|lod| &lod.arena.meshes)
@@ -272,11 +281,33 @@ fn paint_wear(
     .enumerate()
     {
         let Some(mat) = selected(site) else { continue };
+        let second = site == 0
+            && style.wear[0] == 2
+            && tiles.len() == 8 + 3 * pack.wear.get(19).map_or(0, Vec::len);
+        let tile = if second {
+            tiles.len() - 3
+                + match i {
+                    0 => 0,
+                    1 => 1,
+                    _ => 2,
+                }
+        } else {
+            tile
+        };
+        let channel = if second {
+            match i {
+                0 => 0,
+                1 => 1,
+                _ => 2,
+            }
+        } else {
+            channel
+        };
         for (j, la) in tiles[tile].pixels.chunks_exact(2).enumerate() {
             let x = 512 + (i % 2) * 256 + j % 256;
             let y = i / 2 * 256 + j / 256;
             paint(x, y, mat.rgb(channel), 0.42 + la[0] as f32 / 270.);
-            if i == 1 {
+            if i == (if second { 5 } else { 1 }) {
                 let p = 4 * (y * 1024 + x);
                 alpha[p..p + 4].fill(la[1]);
             }
@@ -319,6 +350,12 @@ fn paint_wear(
             let light = |i| maps.map_or(1., |pair| 0.38 + f32::from(pair.pixels[i]) / 246.);
             paint(j % 256, 512 + j / 256, leather, light(j));
             paint(256 + j % 256, 512 + j / 256, buckle, light(j + 65536));
+            if let Some(masks) = tiles.get(slot + 2 * pack.wear[19].len()) {
+                for layer in 0..2 {
+                    let p = 4 * ((512 + j / 256) * 1024 + layer * 256 + j % 256);
+                    alpha[p..p + 4].fill(masks.pixels[j + layer * 65536]);
+                }
+            }
         }
     }
 }
@@ -345,7 +382,9 @@ fn surfaces(pack: &skate2_core::stilwater::Pack) -> Option<&'static [Surface]> {
             std::io::BufReader::new(std::fs::File::open(path.with_extension("tex")).ok()?);
         let mut header = [0; 8];
         file.read_exact(&mut header).ok()?;
-        if &header != b"STILUV02" {
+        let separate_hat = &header == b"STILUV04";
+        let detailed = separate_hat || &header == b"STILUV03";
+        if !detailed && &header != b"STILUV02" {
             return None;
         }
         let mut result = Vec::new();
@@ -368,7 +407,11 @@ fn surfaces(pack: &skate2_core::stilwater::Pack) -> Option<&'static [Surface]> {
             result.push(Surface { uv, pixels });
         }
         if !pack.wear.is_empty() {
-            for _ in 0..5 + 2 * pack.wear.get(19).map_or(0, Vec::len) {
+            let extra = if separate_hat { 3 } else { 0 };
+            for _ in 0..5
+                + extra
+                + (if detailed { 3 } else { 2 }) * pack.wear.get(19).map_or(0, Vec::len)
+            {
                 let mut pixels = vec![0; 256 * 256 * 2];
                 file.read_exact(&mut pixels).ok()?;
                 result.push(Surface {

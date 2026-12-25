@@ -127,6 +127,7 @@ impl fmt::Display for CharacterGpuError {
 impl Error for CharacterGpuError {}
 
 pub(super) struct CharacterBinding {
+    fitted: bool,
     living_exposure: ExposureOverride,
     /// Independent LivingWorld ShadowView inputs; None denotes the existing
     /// local-skater admission retained by ShadowCascades.
@@ -183,6 +184,7 @@ pub(super) struct CharacterPipelines {
     stamp: stamp::Pipelines,
     /// defaulthair `default` passes 0-2.
     hair: [wgpu::RenderPipeline; 3],
+    fitted: [wgpu::RenderPipeline; 2],
     /// defaultcharacter(_ropa) `ghost` passes 0-1.
     ghost: [wgpu::RenderPipeline; 2],
 }
@@ -234,6 +236,14 @@ impl CharacterPipelines {
             ropa: pipeline(DEFAULT_PASS),
             stamp: stamp::Pipelines::new(device,format,sample_count,object_layout,texture_layout,&row_layout),
             hair: HAIR_PASSES.map(&pipeline),
+            // The fitted atlas contains solid shells as well as alpha cards.
+            // Resolve the nearest solid texel before blending wispy edges.
+            fitted: [
+                CharacterPass { label: "Fitted coverage", fragment: "fs_coverage",
+                    cull: CullMode::None, ..HAIR_PASSES[2] },
+                CharacterPass { label: "Fitted colour", cull: CullMode::None,
+                    ..HAIR_BLEND },
+            ].map(&pipeline),
             ghost: GHOST_PASSES.map(&pipeline),
             row_layout,
             alpha_layout,
@@ -266,6 +276,9 @@ impl CharacterPipelines {
         }
         if character.stamp.is_some() {
             return self.stamp.surface_technique(character.family,ghosted);
+        }
+        if character.fitted {
+            return &self.fitted;
         }
         match character.family {
             CharacterShaderFamily::LivingWorldStamp => self.stamp.technique(ghosted),
@@ -378,6 +391,8 @@ impl GpuRenderer {
             }],
         });
         object.character = Some(CharacterBinding {
+            fitted: family == CharacterShaderFamily::Hair && declared_uv(geometry, 1)?
+                .and_then(|uv| uv.first()).is_some_and(|coord| coord[0] < -14.),
             living_exposure: ExposureOverride::new(pose.living_world.map_or(1., |p| p[4][1])),
             shadow_bounds:None,
             selected_identity: None,
@@ -901,12 +916,22 @@ struct HairOutput {
     @builtin(position) @invariant position: vec4<f32>,
     @location(0) @interpolate(perspective, centroid) uv: vec4<f32>,
     @location(1) world: vec3<f32>,
+    @location(2) smooth_normal: vec3<f32>,
 }
 @vertex fn vs_hair(@location(0) position: vec3<f32>, @location(1) uv: vec2<f32>,
                   @location(2) weights: vec4<u32>, @location(3) indices: vec4<u32>,
                   @location(4) alpha_uv: vec2<f32>) -> HairOutput {
     var output: HairOutput;
     output.world = skin_world(position, weights, indices).xyz;
+    output.smooth_normal = vec3<f32>(0.);
+    if (alpha_uv.x < -14.0) {
+        let xy = alpha_uv + vec2<f32>(16.,0.);
+        var n = vec3<f32>(xy,1.-abs(xy.x)-abs(xy.y));
+        if (n.z < 0.) {
+            n = vec3<f32>((1.-abs(xy.yx))*select(vec2<f32>(-1.),vec2<f32>(1.),xy>=vec2<f32>(0.)),n.z);
+        }
+        output.smooth_normal = skin_world(position + n*0.5, weights, indices).xyz - output.world;
+    }
     // The shipped defaulthair_defaultVS.vpo writes oPos with the same four
     // dp4 as every character program: `GetZBias(z, 0)` compiled away.
     output.position = skin_position(position, weights, indices);
@@ -932,19 +957,27 @@ struct HairOutput {
 // defaulthair.fx defaultPS coverage around the diagnostic colour:
 // `vDiffuse.a = tex2D(i_alpha, In.UV.zw)` keeps the fetch's first lane and
 // `outcolor.a = vDiffuse.a * i_params[0].x` (the Object colour alpha).
-@fragment fn fs_hair(@location(0) @interpolate(perspective, centroid) uv: vec4<f32>, @location(1) world: vec3<f32>) -> @location(0) vec4<f32> {
+@fragment fn fs_coverage(@location(0) @interpolate(perspective, centroid) uv: vec4<f32>,
+                         @location(1) world: vec3<f32>, @location(2) normal: vec3<f32>) -> @location(0) vec4<f32> {
+    if (textureSample(hair_alpha,hair_alpha_sampler,uv.xy).r < 0.56) { discard; }
+    return vec4<f32>(0.);
+}
+@fragment fn fs_hair(@location(0) @interpolate(perspective, centroid) uv: vec4<f32>,
+                     @location(1) world: vec3<f32>, @location(2) n: vec3<f32>) -> @location(0) vec4<f32> {
     let sampled = albedo_sample(diffuse, diffuse_sampler, uv.xy);
-    // Only the fitted atlas tags its alpha coordinate. Other hair passes
-    // keep their stock material, including tiled negative UVs.
     let fitted = uv.z < -14.0;
     let coverage = textureSample(hair_alpha, hair_alpha_sampler, select(uv.zw, uv.xy, fitted)).r;
-    let n = cross(dpdx(world), dpdy(world));
+    if (!fitted) { return vec4<f32>(sampled.rgb, coverage * object.color.a); }
+    if (coverage < 0.025) { discard; }
     let normal = n * inverseSqrt(max(dot(n,n),1e-24));
     let light = abs(dot(normal,normalize(vec3<f32>(0.32,0.88,0.36))));
     let metal = (uv.x > 0.97 && uv.y > 0.999) || (uv.x>=0.25 && uv.x<0.5 && uv.y>=0.5);
-    let sheen = select(0.028,0.48,metal) * pow(light,12.0);
-    let shaded = sampled.rgb*(0.56+0.58*light)+vec3<f32>(sheen);
-    return vec4<f32>(select(sampled.rgb,shaded,fitted), coverage * object.color.a);
+    let strands = uv.x<0.5 && uv.y<0.5;
+    let reflection = abs(dot(normal, normalize(vec3<f32>(-0.32,0.56,0.76))));
+    let gloss = select(select(0.024,0.065,strands),0.68,metal);
+    let sheen = gloss * (pow(reflection,18.) + 0.6*pow(light,32.));
+    let diffuse_light = select(0.52+0.63*light,0.32+0.98*light,metal);
+    return vec4<f32>(sampled.rgb * diffuse_light + vec3<f32>(sheen), smoothstep(0.025,0.86,coverage) * object.color.a);
 }
 ";
 

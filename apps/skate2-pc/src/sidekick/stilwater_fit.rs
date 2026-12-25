@@ -31,6 +31,10 @@ pub(in super::super) struct Face {
     skin: Vec<[Vertex; 3]>,
     lip: f32,
     top: f32,
+    band: [f32; 16],
+}
+fn sector(x: f32, z: f32) -> usize {
+    ((x.atan2(z) * 16. / std::f32::consts::TAU).round() as i32).rem_euclid(16) as usize
 }
 impl Face {
     pub fn new(palette: &CharacterPalette) -> Self {
@@ -38,9 +42,23 @@ impl Face {
             skin: Vec::new(),
             lip: 1.579,
             top: 1.75,
+            band: [1.70; 16],
         };
         for part in &palette.skinning().parts {
             let component = &palette.scene().components[part.component_index];
+            if component.name == "Hat" {
+                let lod = &component.models[part.model_index].lods[part.lod_index];
+                for mesh in &lod.arena.meshes {
+                    for &[x, y, z] in &mesh.geometry.positions {
+                        let y = 2. * y + 0.8;
+                        if (1.60..1.71).contains(&y) && (0.069..0.123).contains(&(2. * x.hypot(z)))
+                        {
+                            let k = sector(x, z);
+                            face.band[k] = face.band[k].min(y);
+                        }
+                    }
+                }
+            }
             if component.name != "Rostral" {
                 continue;
             }
@@ -210,6 +228,20 @@ impl Face {
                 p[axis] += sign * need;
             }
         }
+        if hat {
+            // Keep the lower locks free. Compress the crown inside the
+            // actual hat band, including the sides of low baseball caps.
+            let i = sector(x, z);
+            let rim = self.band[i]
+                .min(self.band[(i + 15) % 16])
+                .min(self.band[(i + 1) % 16])
+                .min(self.top - 0.086);
+            let k = ((p[1] - rim + 0.018) / 0.035).clamp(0., 1.);
+            let k = k * k * (3. - 2. * k);
+            p[0] *= 1. - 0.29 * k;
+            p[2] *= 1. - 0.26 * k;
+            p[1] = p[1].min(self.top - 0.033);
+        }
         rigid(p, 8)
     }
     pub fn beard(&self, id: u8, [x, y, z]: P) -> Vertex {
@@ -274,29 +306,39 @@ impl Face {
         } else {
             -1.
         };
+        let nose = (0..=32)
+            .filter_map(|j| self.front(0., self.lip + 0.021 + j as f32 * 0.001))
+            .max_by(|a, b| a.p[2].total_cmp(&b.p[2]))
+            .map_or(1.610, |v| v.p[1]);
         let (x, y, z) = match i {
-            2 | 3 => (0.073, 1.611, 0.001),
-            4 | 5 => (0.078, 1.632, -0.012),
-            6 | 7 => (0.078, 1.65, -0.008),
-            8 | 9 => (0.046, 1.65, 0.087),
-            10 | 12 => (0.013, 1.601, 0.104),
-            11 => (0., 1.597, 0.103),
-            13 | 14 => (0.018, self.lip - 0.007, 0.091),
-            15 | 16 => (0.018, self.lip + 0.007, 0.092),
-            17 => (0., self.lip - 0.011, 0.094),
-            _ => (0., 1.633, 0.102),
+            2 | 3 => (0.074, 1.605, -0.008),
+            4 | 5 => (0.081, 1.622, -0.024),
+            6 | 7 => (0.084, 1.644, -0.023),
+            8 | 9 => (0.047, nose + 0.052, 0.087),
+            10 | 12 => (0.014, nose - 0.003, 0.112),
+            11 => (0., nose - 0.013, 0.113),
+            13 | 14 => (0.014, self.lip - 0.006, 0.104),
+            15 | 16 => (0.017, self.lip + 0.006, 0.104),
+            17 => (0., self.lip - 0.007, 0.109),
+            _ => (0., nose + 0.025, 0.102),
         };
         let p = [x * side, y, z];
         let mut anchor = if i < 8 {
-            self.hit(p, 0, side)
+            // Search for the outer helix near this level on the morphed ear.
+            (-5..=5)
+                .filter_map(|j| self.hit([p[0], y, z + j as f32 * 0.0015], 0, side))
+                .max_by(|a, b| a.p[0].abs().total_cmp(&b.p[0].abs()))
         } else {
             self.front(p[0], p[1])
         }
         .unwrap_or(rigid(p, 8));
         if i < 8 {
-            anchor.p[0] += side * 0.001;
+            anchor.p[0] -= side * 0.002;
+        } else if i == 18 {
+            // Bridge bar passes through the nose, with both ends exposed.
+            anchor.p[2] -= 0.004;
         } else {
-            anchor.p[2] += 0.0018;
+            anchor.p[2] += 0.0008;
         }
         anchor
     }
@@ -315,7 +357,11 @@ pub(in super::super) fn coat([x, y, z]: P, palette: &CharacterPalette) -> Vertex
     let arm = if side * joint(10)[0] > 0. { 10 } else { 14 };
     // Give the outer coat clearance over the waistband during hip twists.
     let ease = (1. - (y - 0.96).abs() * 4.).clamp(0., 1.);
-    let mut p = [x * (1.09 + 0.14 * ease), y * 1.026, z * (1.12 + 0.12 * ease)];
+    let mut p = [
+        x * (1.09 + 0.14 * ease),
+        y * 1.026,
+        z * (1.12 + 0.12 * ease),
+    ];
     let weights = |p: P, a: usize, b: usize, t: f32| {
         let w = (255. * t.clamp(0., 1.)).round() as u8;
         Vertex {
@@ -436,7 +482,11 @@ pub(in super::super) fn hat([x, y, z]: P, face: &Face) -> Vertex {
     // so the wide brim and plume keep their original proportions.
     let band = (1. - ((x.abs() - 0.095) * 8.).max(0.)).max(0.);
     rigid(
-        [x * (1. + 0.12 * band), face.top + (y - 1.719) + z * 0.045, z * 1.06 - 0.017],
+        [
+            x * (1. + 0.12 * band),
+            face.top + (y - 1.719) + z * 0.045,
+            z * 1.06 - 0.017,
+        ],
         8,
     )
 }

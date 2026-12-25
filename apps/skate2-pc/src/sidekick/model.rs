@@ -291,7 +291,11 @@ pub(crate) fn hair(
     let face = fit::Face::new(palette);
     let mut mesh = Mesh::default();
     let mut weights = Vec::new();
-    let amount = (((i32::from(style.length) + 4) % 9) - 4) as f32 * 0.1;
+    let amount = if pack.has_hair(1, style.hair) {
+        (((i32::from(style.length) + 4) % 9) - 4) as f32 * 0.1
+    } else {
+        0.
+    };
     let styles = if style.hat { &pack.hat } else { &pack.hair };
     let waist = (style.wear[19] != 0).then(|| fit::Waist::new(palette));
     let mut slots = vec![(style.hair, styles), (style.beard, &pack.beard)];
@@ -303,10 +307,31 @@ pub(crate) fn hair(
         let offset = mesh.positions.len() as u32;
         let mut center = [0f32; 3];
         let anchor = if (4..21).contains(&piece) {
+            let mut lo = [f32::INFINITY; 3];
+            let mut hi = [f32::NEG_INFINITY; 3];
             for p in &source.vertices {
                 for i in 0..3 {
-                    center[i] += p[i] / source.vertices.len() as f32;
+                    lo[i] = lo[i].min(p[i]);
+                    hi[i] = hi[i].max(p[i]);
                 }
+            }
+            center = std::array::from_fn(|i| (hi[i] + lo[i]) * 0.5);
+            let site = piece - 2;
+            let span = hi[1] - lo[1];
+            if (site < 8 || site == 11) && span > 0.010 {
+                center[1] = hi[1] - 0.003;
+            }
+            if matches!(site, 10 | 12..=17) && span > 0.010 {
+                center[1] += match site {
+                    15 | 16 => -0.0025,
+                    10 | 12 => 0.003,
+                    _ => 0.0025,
+                };
+                center[2] -= if matches!(site, 15 | 16) {
+                    0.004
+                } else {
+                    0.0018
+                };
             }
             Some(face.site(piece - 2))
         } else {
@@ -325,9 +350,14 @@ pub(crate) fn hair(
                 21 => waist.as_ref().unwrap().place([x, y, z]),
                 _ => {
                     let mut v = anchor.expect("piercing anchor");
-                    v.p[0] -= x - center[0];
-                    v.p[1] += y - center[1];
-                    v.p[2] += z - center[2];
+                    let scale = if matches!(piece, 12 | 14 | 15..=19) {
+                        0.88
+                    } else {
+                        1.
+                    };
+                    v.p[0] -= (x - center[0]) * scale;
+                    v.p[1] += (y - center[1]) * scale;
+                    v.p[2] += (z - center[2]) * scale;
                     v
                 }
             };
@@ -364,11 +394,43 @@ pub(crate) fn hair(
             a.values = NativeVertexAttributeValues::UnsignedByte4(std::mem::take(&mut weights));
         }
     }
-    // Negative secondary U marks imported two-sided materials in the hair pass.
-    let coords = match &geo.attributes[0].values {
-        NativeVertexAttributeValues::Float2(uv) => uv.iter().map(|p| [p[0] - 16., p[1]]).collect(),
-        _ => unreachable!(),
-    };
+    // UV1 carries an octahedral normal, offset to mark the fitted shader.
+    let mut normals = vec![[0f32; 3]; geo.positions.len()];
+    for tri in geo.indices.chunks_exact(3) {
+        let [a, b, c] = std::array::from_fn(|j| geo.positions[tri[j] as usize]);
+        let u: [f32; 3] = std::array::from_fn(|i| b[i] - a[i]);
+        let v: [f32; 3] = std::array::from_fn(|i| c[i] - a[i]);
+        let n = [
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ];
+        for &j in tri {
+            let t = &mut normals[j as usize];
+            let sign = if t[0] * n[0] + t[1] * n[1] + t[2] * n[2] < 0. {
+                -1.
+            } else {
+                1.
+            };
+            for i in 0..3 {
+                t[i] += sign * n[i];
+            }
+        }
+    }
+    let coords = normals
+        .into_iter()
+        .map(|[x, y, z]| {
+            let k = (x.abs() + y.abs() + z.abs()).max(1e-15);
+            if z < 0. {
+                [
+                    -16. + (1. - y.abs() / k) * x.signum(),
+                    (1. - x.abs() / k) * y.signum(),
+                ]
+            } else {
+                [x / k - 16., y / k]
+            }
+        })
+        .collect();
     geo.attributes.push(NativeVertexAttribute {
         semantic: VertexSemantic::TextureCoordinate(1),
         original_format: VERTEX_FORMAT_FLOAT2,

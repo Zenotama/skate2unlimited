@@ -2096,7 +2096,7 @@ impl EditSkaterController {
                 rows.extend([O::SaintsRow1, O::SaintsRow2]);
                 self.indices[menu as usize] = 0;
             }
-            if menu == M::Hair && self.saints_pool != 0 {
+            if menu == M::Hair && self.saints_pool == 1 {
                 rows.insert(1, O::HairLength);
             }
             if !pack.wear.is_empty() {

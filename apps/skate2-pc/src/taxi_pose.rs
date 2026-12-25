@@ -181,6 +181,7 @@ fn retarget(
 pub(crate) fn social(
     skin: &mut [Matrix; BONES],
     bind: &[Matrix; BONES],
+    world: &Matrix,
     id: usize,
     t: f32,
 ) -> bool {
@@ -188,23 +189,77 @@ pub(crate) fn social(
         return false;
     };
     let mut bones = std::array::from_fn(|i| multiply(&skin[i], &inverse(&bind[i])));
-    let side = (origin(&bones[10]) - origin(&bones[14])).unit();
-    let front = (origin(&bones[5]) - origin(&bones[1])).cross(side).unit();
-    let up = side.cross(front).unit();
+    let up = vector(&inverse(world), Vec3(0., 1., 0.)).unit();
+    let front = up.cross(origin(&bones[10]) - origin(&bones[14])).unit();
+    let side = front.cross(up).unit();
     if !(front.length() > 0.9) {
         return false;
     }
-    retarget(
-        skin,
-        &mut bones,
-        dirs,
-        side,
-        up,
-        front,
-        smooth(t * 9.) * smooth((1. - t) * 7.),
-        false,
-    );
+    // Do not add the donor's torso inclination to the existing skating lean.
+    // Keep the board stance and limit lumbar extension on upright emotes.
+    let mut dirs = dirs;
+    dirs[0][2] = dirs[0][2].max(-0.055);
+    let w = smooth(t * 9.) * smooth((1. - t) * 7.);
+    retarget(skin, &mut bones, dirs, side, up, front, w, false);
+    if let Some(clip) = skate2_core::stilwater::pack().and_then(|p| p.hands.get(id)) {
+        let frame = t.clamp(0., 1.) * (clip.len() - 1) as f32;
+        let a = frame as usize;
+        let b = (a + 1).min(clip.len() - 1);
+        for n in 0..2 {
+            let hand = std::array::from_fn(|j| {
+                let i = 15 * (1 - n) + j;
+                let v = |[x, y, z]: [f32; 3]| side * x + up * y + front * z;
+                v(clip[a][i]).lerp(v(clip[b][i]), frame.fract()).unit()
+            });
+            pose_hand(skin, &mut bones, n, hand, w);
+        }
+    }
     true
+}
+
+// Preserve Skate's finger lengths and metacarpal offsets. First swing and
+// roll the palm using the middle and index knuckles, then flex each digit.
+fn pose_hand(
+    skin: &mut [Matrix; BONES],
+    bones: &mut [Matrix; BONES],
+    n: usize,
+    hand: [Vec3; 15],
+    w: f32,
+) {
+    let wrist = 12 + 4 * n;
+    let root = 49 - 17 * n;
+    let at = origin(&bones[wrist]);
+    let mid = origin(&bones[root + 6]) - at;
+    let swing = align(mid, hand[3], at, at, w, hand[0]);
+    let along = vector(&swing, mid).unit();
+    let project = |v: Vec3| (v - along * v.dot(along)).unit();
+    let across = project(vector(
+        &swing,
+        origin(&bones[root + 3]) - origin(&bones[root + 14]),
+    ));
+    let target = project(hand[0] - hand[9]);
+    let twist = along.dot(across.cross(target)).atan2(across.dot(target));
+    let palm = multiply(&turn(along, twist * w, at, at), &swing);
+    for i in (root..root + 17).chain([wrist, 68 + n]) {
+        apply(skin, bones, i, &palm);
+    }
+    for (d, start) in [3, 6, 10, 14, 0].into_iter().enumerate() {
+        for k in 0..2 {
+            let joint = root + start + k;
+            let p = origin(&bones[joint]);
+            let delta = align(
+                origin(&bones[joint + 1]) - p,
+                hand[3 * d + 1 + k],
+                p,
+                p,
+                w,
+                along,
+            );
+            for i in joint..root + start + 3 {
+                apply(skin, bones, i, &delta);
+            }
+        }
+    }
 }
 
 pub(crate) fn head(palette: &skate2_core::character::palette::CharacterPalette) -> Option<Matrix> {
@@ -250,6 +305,12 @@ mod tests {
         source[7] = translate(0., 0.58, 0.);
         for n in 0..2 {
             let sign = 2. * n as f32 - 1.;
+            for (d, offset) in [0, 3, 6, 10, 14].into_iter().enumerate() {
+                for k in 0..3 {
+                    source[49 - 17 * n + offset + k] =
+                        translate(0.19 * sign, -0.21 - 0.03 * k as f32, 0.04 - 0.02 * d as f32);
+                }
+            }
             for j in 0..3 {
                 source[10 + 4 * n + j] = translate(0.19 * sign, 0.42 - j as f32 * 0.27, 0.);
                 source[17 + 4 * n + j] = translate(0.09 * sign, -0.43 * j as f32, 0.);
@@ -268,7 +329,15 @@ mod tests {
                         ([1., 0., 0.], 0.21 + t * 0.34, 2.2, id >= 2, id % 2 == 1)
                     ));
                 } else {
-                    assert!(social(&mut skin, &bind, id - 4, t));
+                    assert!(social(&mut skin, &bind, &bind[0], id - 4, t));
+                    for root in [32, 49] {
+                        for i in [0, 3, 6, 10, 14] {
+                            for j in root + i..root + i + 2 {
+                                let delta = origin(&skin[j + 1]) - origin(&skin[j]);
+                                assert!((delta.length() - 0.03).abs() < 0.0001);
+                            }
+                        }
+                    }
                     assert_eq!(&skin[17..25], &source[17..25]);
                 }
                 assert!(skin.iter().flatten().all(|v| v.is_finite()));

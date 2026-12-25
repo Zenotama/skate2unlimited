@@ -115,7 +115,7 @@ fn imported_sources_follow_parents_through_back_and_reentry() {
             assert_eq!(editor.menu(), menu);
             assert_eq!(
                 editor.options().contains(&O::HairLength),
-                menu == M::Hair && source != O::Skate2Hair
+                menu == M::Hair && source == O::SaintsRow1
             );
             back(&mut editor);
         }

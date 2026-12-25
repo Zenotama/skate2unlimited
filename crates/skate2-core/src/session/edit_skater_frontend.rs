@@ -2292,7 +2292,7 @@ impl EditSkaterFrontend {
                     self.record.replace_customizations(&custom.encode()?)?;
                     None
                 }
-                O::HairLength if pack.has_hair(self.controller.saints_pool, style.hair) => Some((Finish::RowLength,cycle(style.length as usize,9,forward))),
+                O::HairLength if self.controller.saints_pool == 1 && pack.has_hair(1, style.hair) => Some((Finish::RowLength,cycle(style.length as usize,9,forward))),
                 O::HairLength => return Ok(false),
                 _ if o.row_wear().is_some() => o.row_wear().map(|i| {
                     let mut choices = vec![0];

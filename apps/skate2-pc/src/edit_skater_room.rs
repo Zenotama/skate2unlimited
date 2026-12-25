@@ -142,10 +142,16 @@ impl EditSkaterRoomView {
         use crate::live_skating_view::sidekick::stilwater;
         let style=character.materials.stilwater();
         let preview=editor_view.rows.get(editor_view.selected)
-            .and_then(|r|r.subtitle.strip_prefix("#SR2 "))
+            .filter(|_|style.social.is_some() && editor_view.menu==skate2_core::ui::edit_skater::EditSkaterMenu::Gestures)
+            .and_then(|r|r.subtitle.strip_prefix('#'))
             .and_then(|label|skate2_core::stilwater::SOCIAL.iter().position(|&s|s==label));
         if let Some(id)=preview {
-            if self.social.map(|p|p.0)!=Some(id){ self.social=Some((id,now)); }
+            if self.social.map(|p|p.0)!=Some(id){
+                self.social=Some((id,now));
+                if std::env::var_os("SKATE2_TRACE_DRAWN_SKATER").is_some() {
+                    eprintln!("Stilwater preview {}",skate2_core::stilwater::SOCIAL[id]);
+                }
+            }
             let t=now.saturating_duration_since(self.social.unwrap().1).as_secs_f32();
             if let Some(pose)=stilwater::animate(&character.palette,id,t,true)? { character.palette=pose; }
         } else {self.social=None;}
