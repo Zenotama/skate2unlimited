@@ -41,6 +41,79 @@ fn admissible(recipe:&CharacterRecipe)->Result<()> {
     check_look(recipe,false)
 }
 
+// A stock receiver substitutes or removes a whole component if even one file
+// is unavailable. That shifts the indices of later skinning parts. Project the
+// outgoing CAC onto shared disc assets first, keeping one matching index map.
+#[derive(Default)]
+struct OnlineParts(Vec<Vec<Option<(usize,usize)>>>);
+impl OnlineParts {
+    fn project(recipe:&mut CharacterRecipe,category:&str,present:impl Fn(&str)->bool)->Result<Self> {
+        let mut map=Self::default();
+        let components=std::mem::take(&mut recipe.components);
+        let mut probe=recipe.clone();
+        for mut component in components {
+            let mut indices=Vec::new();
+            let layered=component.name=="Pants" && component.models.len()>1;
+            for mut model in std::mem::take(&mut component.models) {
+                // These reuse retail arena paths but replace or duplicate the
+                // donor meshes. Their local skin palettes are not portable.
+                if category=="createacharacter" {
+                    if (layered && model.asset_id==crate::underwear::MODEL)
+                        || (component.name=="Piercings" && crate::beta_piercings::ExpandedPlacement::from_model(model.asset_id).is_some())
+                    {
+                        indices.push(None);
+                        continue;
+                    }
+                    if component.name=="Pants" && model.asset_id==crate::underwear::MODEL {
+                        model.asset_id=crate::underwear::RETRO_SHORTS;
+                    }
+                }
+                let available=category!="createacharacter" || {
+                    probe.components=vec![CharacterComponent{name:component.name.clone(),models:vec![model.clone()]}];
+                    probe.asset_requests(category).iter().all(|r|present(&r.entry_path))
+                };
+                indices.push(if available && component.models.len()<MOST_MODELS {
+                    let index=(recipe.components.len(),component.models.len());
+                    component.models.push(model);
+                    Some(index)
+                } else {None});
+            }
+            map.0.push(indices);
+            if !component.models.is_empty() {recipe.components.push(component);}
+        }
+        if recipe.components.is_empty() {return Err("no shared character models".into());}
+        admissible(recipe)?;
+        Ok(map)
+    }
+
+    // With no trousers equipped the liner is the only Pants model. Its
+    // original shorts have the same skeleton, but a different mesh palette.
+    fn restore_shorts(scene:&CharacterScene,state:&mut CharacterSkinningState,mounts:&MountSet)->Result<()> {
+        use skate2_formats::rw4::Arena;
+        for part in &mut state.parts {
+            let component=&scene.components[part.component_index];
+            if component.name!="Pants" || component.models.len()!=1 || component.models[0].asset_id!=crate::underwear::MODEL {continue;}
+            let path=&component.models[0].lods[part.lod_index].entry_path;
+            let bytes=mounts.read_path(path).map_err(|e|e.to_string())?;
+            let resources=Arena::split_file_resources(&bytes).map_err(|e|e.to_string())?;
+            let arena=Arena::parse(&resources).map_err(|e|e.to_string())?;
+            let original=crate::mounted_character_scene::own_presentation_arena(&arena,&resources).map_err(|e|e.to_string())?;
+            let model=original.instances.iter().find_map(|i|i.render_model).and_then(|i|original.models.get(i))
+                .ok_or("missing shorts donor")?;
+            part.packed_matrix_count=usize::from(model.total_bone_count);
+        }
+        Ok(())
+    }
+
+    fn remap(&self,state:&mut CharacterSkinningState) {
+        state.parts.retain_mut(|p| {
+            let Some(&Some(index))=self.0.get(p.component_index).and_then(|m|m.get(p.model_index)) else {return false};
+            (p.component_index,p.model_index)=index;
+            true
+        });
+    }
+}
+
 fn check_look(recipe:&CharacterRecipe,recorded_cac:bool)->Result<()> {
     // Only a saved local CAC can stack independent placements and one legacy
     // accessory. Network looks retain the original per-component and total caps.
@@ -90,6 +163,13 @@ impl Catalog {
         let i=self.rigs.len();self.rigs.push(Arc::clone(rig));i
     }
     pub fn put(&self,w:&mut Writer)->Result<()> {
+        self.write_catalog(w,None)
+    }
+    pub fn put_online(&self,w:&mut Writer,mounts:&MountSet)->Result<()> {
+        self.write_catalog(w,Some(mounts))
+    }
+    fn write_catalog(&self,w:&mut Writer,online:Option<&MountSet>)->Result<()> {
+        let mut maps=Vec::new();
         self.scenes.len().put(w);
         for scene in &self.scenes {
             let lod=scene.components.iter().flat_map(|p|&p.models).flat_map(|m|&m.lods).next().ok_or("empty replay character")?;
@@ -98,17 +178,30 @@ impl Catalog {
             category.to_owned().put(w);
             // Only allocation hints differ; geometry, materials and CAC values
             // come from the actual retained recipe. Clone3 is the gameplay copy.
-            let recipe=CharacterRecipe {version:7,schema_name:scene.schema_name.clone(),category:scene.category,memory_category:15,clone_type:3,
+            let mut recipe=CharacterRecipe {version:7,schema_name:scene.schema_name.clone(),category:scene.category,memory_category:15,clone_type:3,
                 components:scene.components.iter().map(|part|CharacterComponent {name:part.name.clone(),models:part.models.iter().map(|model|CharacterModel {
                     asset_id:model.asset_id,lods:model.lods.iter().map(|lod|CharacterLod {level:lod.level,asset_id:lod.asset_id,arena_asset_id:lod.arena_asset_id,
                         material_instances:lod.material_instances.clone()}).collect()}).collect()}).collect(),
                 has_customizations:scene.customizations.is_some(),customizations:scene.customizations.clone().map(shared),packed_size:0};
+            if let Some(mounts)=online {
+                maps.push(OnlineParts::project(&mut recipe,category,|path|
+                    mounts.archives().iter().any(|archive|archive.archive().find_path(path).is_some()))?);
+            }
             recipe.encode().map_err(|e|e.to_string())?.put(w);
         }
         self.palettes.len().put(w);
         for palette in &self.palettes {
-            self.scenes.iter().position(|s|Arc::ptr_eq(s,palette.scene())).ok_or("replay palette scene absent")?.put(w);
-            palette.skinning().put(w);
+            let index=self.scenes.iter().position(|s|Arc::ptr_eq(s,palette.scene())).ok_or("replay palette scene absent")?;
+            index.put(w);
+            let state=palette.skinning();
+            if let Some(mounts)=online {
+                let mut projected=state.clone();
+                OnlineParts::restore_shorts(palette.scene(),&mut projected,mounts)?;
+                maps[index].remap(&mut projected);
+                projected.put(w);
+            } else {
+                state.put(w);
+            }
         }
         self.rigs.len().put(w);
         for rig in &self.rigs {
@@ -208,6 +301,60 @@ mod tests {
             components:(0..components).map(|part|CharacterComponent {name:format!("part{part}"),models:vec![CharacterModel {asset_id:part as u64,
                 lods:(0..lods).map(|level|CharacterLod {level:level as u8,asset_id:level as u64,arena_asset_id:(part*8+level) as u64,material_instances:vec![]}).collect()}]}).collect(),
             has_customizations:false,customizations:None,packed_size:0}
+    }
+
+    #[test]
+    fn online_stacks_keep_peer_limits_and_matching_remaps() {
+        use crate::character::CharacterSkinningPart;
+        let mut local=recipe(19,2);
+        local.components[0].name="Piercings".into();
+        let model=local.components[0].models[0].clone();
+        local.components[0].models=(0..19).map(|asset_id|CharacterModel {asset_id,..model.clone()}).collect();
+        let mut look=local.clone();
+        let map=OnlineParts::project(&mut look,"createacharacter",|_|true).unwrap();
+        assert_eq!(local.components[0].models.len(),19);
+        assert_eq!(look.components[0].models,local.components[0].models[..4]);
+        assert_eq!(look.components[1..],local.components[1..]);
+        let mut state=CharacterSkinningState {lod_level:0,hierarchy_inverse_bind_pose:Arc::from([]),
+            parts:local.components.iter().enumerate().flat_map(|(component_index,c)|
+                (0..c.models.len()).map(move |model_index|CharacterSkinningPart {
+                    component_index,model_index,lod_index:0,bone_remap:vec![],fallback_bone_count:0,packed_matrix_count:0
+                })).collect()};
+        map.remap(&mut state);
+        assert_eq!(state.parts.len(),22);
+        for part in state.parts {
+            assert_eq!(look.components[part.component_index].models[part.model_index],
+                local.components[part.component_index].models[part.model_index]);
+        }
+        assert!(OnlineParts::project(&mut recipe(33,1),"createacharacter",|_|true).is_err());
+    }
+
+    #[test]
+    fn online_missing_model_and_component_shift_only_their_surviving_peers() {
+        let mut look=recipe(4,2);
+        let sibling=look.components.remove(2).models.remove(0);
+        look.components[1].models.push(sibling);
+        let map=OnlineParts::project(&mut look,"createacharacter",|path|
+            !path.ends_with("0001.rx2") && !path.ends_with("0008.rx2")).unwrap();
+        assert_eq!(map.0,vec![vec![None],vec![None,Some((0,0))],vec![Some((1,0))]]);
+        assert_eq!(look.components[0].models[0].asset_id,2);
+        assert_eq!(look.components[1].models[0].asset_id,3);
+        assert!(OnlineParts::project(&mut look,"createacharacter",|_|false).is_err());
+    }
+
+    #[test]
+    fn online_uses_retail_shorts_only_for_a_standalone_liner() {
+        let mut look=recipe(1,2);
+        let pants=&mut look.components[0];
+        pants.name="Pants".into();
+        let liner=CharacterModel{asset_id:crate::underwear::MODEL,..pants.models[0].clone()};
+        pants.models.push(liner.clone());
+        let map=OnlineParts::project(&mut look,"createacharacter",|_|true).unwrap();
+        assert_eq!(map.0,vec![vec![Some((0,0)),None]]);
+        assert_eq!(look.components[0].models.len(),1);
+        look.components[0].models=vec![liner];
+        OnlineParts::project(&mut look,"createacharacter",|_|true).unwrap();
+        assert_eq!(look.components[0].models[0].asset_id,crate::underwear::RETRO_SHORTS);
     }
 
     #[test]

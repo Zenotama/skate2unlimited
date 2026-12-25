@@ -2010,8 +2010,19 @@ fn skate3_offboard_marker_return_allows_walking() {
 }
 
 #[test]
-#[ignore = "requires original Skate 2 map and embedded player assets"]
+#[ignore = "requires SKATE2_GAME_ROOT and SKATE3_DATA, run in isolation"]
 fn skate3_online_map_reset_supersedes_unfinished_offboard_continuation() {
+    use crate::skate3::{self, Skate3Data};
+    struct RestoreLink(Option<Arc<Skate3Data>>);
+    impl Drop for RestoreLink {
+        fn drop(&mut self) {
+            skate3::set_linked(self.0.take());
+        }
+    }
+    let root = PathBuf::from(std::env::var_os("SKATE3_DATA").expect("original Skate 3 data"));
+    let data = Skate3Data::open(&root).unwrap();
+    let _link = RestoreLink(skate3::linked());
+    skate3::set_linked(Some(Arc::new(data)));
     std::thread::Builder::new().name("online-reset-supersession".into()).stack_size(16 << 20)
         .spawn(|| run_embedded_player_corpus(true, false, Some(PlayerProbe::OnlineResetSupersession)))
         .unwrap().join().unwrap();

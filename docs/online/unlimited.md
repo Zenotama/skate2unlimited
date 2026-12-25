@@ -54,4 +54,41 @@ Compared on 25 December 2026. The Rust Port fork point was 0.3.7. The last recor
 - [Community Edition transport](https://github.com/l-S4M-l/Skate-3-Community-Edition/blob/5d05895e3575598c2ee30361011c200c6b675ab0/online/include/skate3/online/transport.hpp) uses protocol 20. [The CE build configuration](https://github.com/l-S4M-l/Skate-3-Community-Edition/blob/5d05895e3575598c2ee30361011c200c6b675ab0/online/CMakeLists.txt) targets Rust Port 0.3.9 and matchmaking string `skate2-pc/0.1.0/net2`.
 - [Byte-vector test](../../crates/skate2-net/tests/ce_protocol.rs) uses the outputs of CE's C++ message encoders for sign-in framing, a University whole-map request, the content list, a challenge proposal, UTF-8 chat and a join code. Run `cargo test -p skate2-net` to include the server and mixed-client simulations.
 - Shared content includes whole-map Freeskate keys, Skate 3 Spot Battle manual and revert rules, Hall of Meat battles and lobby challenge proposals. Linked data determines which games can be advertised. Unlimited's separate Skate 1 city integration has no verified shared online catalog yet. CE tournament hosting support is server-side only.
-- A Windows Unlimited build with an authorized online credential and the 0.3.9 multiplayer target completed one live community sign-in on 25 December 2026. The earlier unconfigured build received a build refusal. The signed-in client returned to the main menu without joining a lobby. Local Freeskate passed with matching builds. Mixed-client joining, lobby codes, content filtering, proposal voting, trick results, remote appearance, disconnects and host migration still need live verification.
+- A Windows Unlimited build with an authorized online credential and the 0.3.9 multiplayer target completed one live community sign-in on 25 December 2026. The earlier unconfigured build received a build refusal. The signed-in client returned to the main menu without joining a lobby. Local Freeskate passed with matching builds.
+
+## Two-player cross-client checks
+
+Unlimited played each peer on an isolated Unlimited server on loopback. Each run used a fresh lobby, the retail data and a scratch save. The peers were the unmodified Windows releases of [Rust Port 0.3.9](https://github.com/skate6743/skate2-rust-port/releases/tag/v0.3.9) and [Community Edition 0.5.2](https://github.com/l-S4M-l/Skate-3-Community-Edition/releases/tag/V.0.5.2). CE had the Skate 2 data linked and its shared challenges enabled. Older clients with incompatible protocol versions still need matching releases.
+
+| Mode | Example challenge | Rust Port | CE |
+| --- | --- | --- | --- |
+| Spot Battle | `ots_univ_01_ol` | Both hosts | Both hosts |
+| Best Trick | `ol_bt_01_dt_atthemovies` | Both hosts | No shared challenge |
+| Jam | `ol_jam_01_pj_jamslappy` | Both hosts | No shared challenge |
+| 1-Up | `1up_univ_02` | Both hosts | Both hosts |
+| S.K.A.T.E. | `skate_univ_01` | Both hosts | Both hosts |
+| Death Race | `race_univ_01` | Both hosts | Both hosts |
+| Hall of Meat | `hom_univ_01` | Both hosts | Both hosts |
+| Free Skate | Whole map | Both hosts | Both hosts |
+
+“Both hosts” means one run with Unlimited creating the game and one with the peer creating it. The clients used diagnostic pad sequences, scripted bails and race gate traversal. Keep input active after a bail so the skater can recover. The checks cover complete matches at representative locations. Free Skate has no results screen, so it requires ongoing remote playback on both clients. There was no SLAP challenge in the loaded catalog.
+
+On 25 December 2026 the Windows release passed 24 scored pairings with 832 matched state changes and four Free Skate pairings. Both CE Spot Battle directions included a 10–0 finish after timing the flick to the scoring area. The additional `hom_univ_01_sp` run also finished. The totals count one verified run per pairing and exclude aborted attempts. For S.K.A.T.E. vary the flicks between players and turns so the repeat-trick rule cannot exhaust a short script.
+
+### Recheck a match
+
+Use a single private server log and both client traces from a fresh two-player game. Enable `SKATE2_TRACE_ONLINE=1` and `SKATE2_TRACE_CAREER=1` for Rust clients and `--online-trace` for CE. Keep raw logs private because they include identifiers.
+
+```text
+python tools/check_online_round.py --require-looks ots_univ_01_ol server.log unlimited.log peer.log
+python tools/check_online_round.py --require-looks freeskate server.log unlimited.log peer.log
+python tools/test_check_online_round.py
+```
+
+The checker compares the first finished match up to its scoreboard, including each transition tick, both player identities, rankings and scores. It normalizes CE's zero-based ticks. A premature departure or a failed skinning update fails the check. `--require-looks` also checks for rejected or default appearances.
+
+### What peers see
+
+The recipe message uses the shared Skate 2 disc models and textures. The original receivers support at most four models in a component. A missing model can remove a whole component and invalidate the later palette indices. Unlimited filters the outgoing copy, remaps surviving bone palettes, and leaves the saved skater and local replays intact. The extra waistband and generated piercing meshes use different skin palettes even when they share a disc asset path. They stay local. Standalone boxers use their original shorts mesh on the wire.
+
+This is a common appearance for the lobby. Peers may see fewer accessories, including other Unlimited clients. It does not prove visual identity, every DLC combination, public matchmaking, latency tolerance, voting, larger lobbies, disconnect recovery or host migration.

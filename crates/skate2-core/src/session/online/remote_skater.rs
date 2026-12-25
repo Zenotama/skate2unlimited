@@ -124,12 +124,12 @@ const STALE_TICKS: u32 = 180;
 /// # Errors
 /// A palette the catalog cannot describe, or a message past the server's limit (the server
 /// drops a connection that sends one).
-pub(super) fn encode_character(frame: &SkaterFrame) -> Result<Vec<u8>, String> {
+pub(super) fn encode_character(frame: &SkaterFrame, mounts: &MountSet) -> Result<Vec<u8>, String> {
     let mut catalog = Catalog::default();
     catalog.palette(&frame.palette);
     catalog.rig(&frame.rig);
     let mut writer = Writer(vec![CHARACTER_VERSION]);
-    catalog.put(&mut writer)?;
+    catalog.put_online(&mut writer, mounts)?;
     if writer.0.len() > skate2_net::protocol::MAX_RECIPE {
         return Err(format!("{} bytes, past the server's limit", writer.0.len()));
     }

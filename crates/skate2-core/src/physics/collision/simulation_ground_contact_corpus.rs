@@ -184,7 +184,7 @@ pub(crate) fn mounted_corpus() -> MountSet {
     let mut mounts = MountSet::new();
     for archive in &SKATE2_ARCHIVES {
         let path = archive.path_under(Path::new(&root));
-        if path.is_file() {
+        if skate2_formats::host_path::is_file(&path) {
             mounts.push(MountedBig::open(path, archive.use_external_header).unwrap());
         }
     }

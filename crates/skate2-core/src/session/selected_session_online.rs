@@ -1658,6 +1658,7 @@ impl<T, C> SelectedLiveSession<T, C> {
         let assets = self.inner.assets.as_ref().ok_or_else(|| error("assets absent"))?;
         let vault = Arc::clone(&assets.vault);
         let cvars = assets.cvars.clone();
+        let mounts = Arc::clone(&assets.mounts);
         let local = match (self.inner.presentation_runtime.as_mut(), self.inner.player.as_ref().and_then(|player| player.selected.owners.presentation.as_ref())) {
             (Some(runtime), Some(presentation)) => runtime.submitted_frame(presentation, &vault).map_err(error)?,
             _ => None,
@@ -1687,7 +1688,7 @@ impl<T, C> SelectedLiveSession<T, C> {
         }
         if let Some(frame) = local {
             if !game.character_sent && character_loaded && game.character_sent_at.is_none_or(|at| at.elapsed() >= RECIPE_SPACING) {
-                match remote_skater::encode_character(&frame) {
+                match remote_skater::encode_character(&frame, &mounts) {
                     Ok(data) => {
                         trace(format_args!("sending our character ({} bytes)", data.len()));
                         game.own_rig = Some((Arc::clone(&frame.rig), frame.palette.skinning().lod_level));

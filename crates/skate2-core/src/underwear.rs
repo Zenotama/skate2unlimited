@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 pub(crate) const MODEL: u64 = 0xf380_396e_64d9_5b22;
-const RETRO_SHORTS: u64 = 0x8ad9_f5b7_b499_2261;
+pub(crate) const RETRO_SHORTS: u64 = 0x8ad9_f5b7_b499_2261;
 const GREY: u64 = 0x0000_5b18_03e3_87e5;
 const SLOT: u8 = 15;
 
