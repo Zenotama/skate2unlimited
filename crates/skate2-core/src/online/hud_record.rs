@@ -333,8 +333,12 @@ impl HudRecorder {
         r.aerial = frame.aerial;
         r.switched = frame.switched;
         r.fakie = frame.fakie;
-        r.spins = frame.spins.clamp(-MAX_SPINS, MAX_SPINS);
-        r.flips = frame.flips.clamp(-MAX_FLIPS, MAX_FLIPS);
+        // The backend samples rotation in the air only. Repeat that sample in the
+        // landing record so losing the final airborne datagram cannot shorten a spin.
+        if frame.aerial || !frame.air_finished {
+            r.spins = frame.spins.clamp(-MAX_SPINS, MAX_SPINS);
+            r.flips = frame.flips.clamp(-MAX_FLIPS, MAX_FLIPS);
+        }
         r.multiplier = held(frame.multiplier, MAX_MULTIPLIER).max(0.0);
         r.hud_score = frame.hud_score;
         r.line_score = frame.line_score;
@@ -411,6 +415,7 @@ pub struct HudStep {
     events: Events,
     /// Ticks were lost between the two records, so their events' order is unknown.
     after_gap: bool,
+    restore_rotation: bool,
 }
 
 /// The most steps kept between two local ticks: a playout catching up after a stall passes many
@@ -431,10 +436,19 @@ impl HudFollower {
     /// lost tick is.
     pub fn pass(&mut self, tick: u32, words: &[u32]) {
         let Some(record) = HudRecord::from_words(words) else { return };
-        let step = match &self.last {
-            Some((last_tick, last)) => HudStep { events: Events::between(last.counts, record.counts), after_gap: tick.wrapping_sub(*last_tick) > 1, record: record.clone() },
-            None => HudStep { events: Events::default(), after_gap: false, record: record.clone() },
-        };
+        let mut step = HudStep { events: Events::default(), after_gap: false, restore_rotation: false, record: record.clone() };
+        if let Some((last_tick, last)) = &self.last {
+            step.events = Events::between(last.counts, record.counts);
+            step.after_gap = tick.wrapping_sub(*last_tick) > 1;
+            // Older senders clear both fields at touchdown. Keep the last known
+            // spin in that case, and never invent a takeoff on a grounded tick.
+            step.restore_rotation = step.after_gap
+                && last.aerial
+                && step.events.air_finished
+                && !record.aerial
+                && (record.spins, record.flips) != (0, 0)
+                && (record.spins, record.flips) != (last.spins, last.flips);
+        }
         self.last = Some((tick, record));
         if self.steps.len() == MAX_STEPS {
             self.steps.remove(0);
@@ -512,7 +526,8 @@ fn held_frame(record: &HudRecord) -> PhysicsFrame {
 
 /// The HUD frames of a followed remote skater for one local tick, replacing the local skater's
 /// `local` frame: one frame per step with events (two where a gap hides whether a start came
-/// before an end: the ends go first, as a skater ends a trick before its next), the newest
+/// before an end: the ends go first). A recovery sample can restore the last airborne
+/// rotation or a held score after a missed sequence ending. The newest
 /// values on the last, and a frame of the newest values when no step brought an event, so the
 /// HUD keeps its once-a-tick pace. The local frame's backend commands (simulation requests the
 /// one `TricksBackEnd` takes whichever skater it follows), its simulation rate and its line
@@ -526,11 +541,28 @@ fn held_frame(record: &HudRecord) -> PhysicsFrame {
 pub fn followed_frames(steps: &[HudStep], latest: Option<&HudRecord>, local: PhysicsFrame, mut name: impl FnMut(u64) -> Option<TrickName>) -> Vec<PhysicsFrame> {
     let mut frames = Vec::new();
     for step in steps.iter().filter(|step| step.events.any()) {
+        if step.restore_rotation {
+            // Apply only the missed rotation before touchdown. Landing events,
+            // contexts and scores belong to the real record below.
+            frames.push(PhysicsFrame {
+                aerial: true,
+                spins: step.record.spins,
+                flips: step.record.flips,
+                switched: step.record.switched,
+                fakie: step.record.fakie,
+                ..PhysicsFrame::default()
+            });
+        }
         if step.after_gap && step.events.ends() && step.events.starts() {
             frames.push(frame(&step.record, step.events.only_ends(), &mut name));
             frames.push(frame(&step.record, step.events.only_starts(), &mut name));
         } else {
             frames.push(frame(&step.record, step.events, &mut name));
+            if step.after_gap && step.events.sequence_completed {
+                // EndSequence briefly shows the completed score. The newest
+                // sample after a gap can already be showing the next score.
+                frames.push(held_frame(&step.record));
+            }
         }
     }
     let newest = steps.last().map(|step| &step.record).or(latest);

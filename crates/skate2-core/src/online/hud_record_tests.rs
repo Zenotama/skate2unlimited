@@ -246,6 +246,19 @@ fn malformed_records_are_dropped() {
 }
 
 #[test]
+fn a_landing_repeats_rotation_for_one_sample_only() {
+    let mut recorder = HudRecorder::default();
+    recorder.record(&PhysicsFrame { aerial: true, spins: -2, flips: 1, ..Default::default() });
+    recorder.record(&PhysicsFrame { air_finished: true, ..Default::default() });
+    let landing = HudRecord::from_words(&recorder.words()).unwrap();
+    assert!(!landing.aerial);
+    assert_eq!((landing.spins, landing.flips), (-2, 1));
+    recorder.record(&PhysicsFrame::default());
+    let idle = HudRecord::from_words(&recorder.words()).unwrap();
+    assert_eq!((idle.spins, idle.flips), (0, 0));
+}
+
+#[test]
 fn a_dropped_record_counts_as_lost() {
     let frames = owner_frames();
     let mut recorder = HudRecorder::default();
