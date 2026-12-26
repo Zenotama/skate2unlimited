@@ -12,7 +12,8 @@ use std::fmt::Write as _;
 use std::sync::OnceLock;
 
 /// The English titles of the game's challenges by key (the `challenges` collection key as
-/// decimal text), as the game's English localization reads them.
+/// decimal text), including the English titles from linked Skate 3 online spots.
+/// The standalone server can name a proposal without mounting either game.
 const CHALLENGE_NAMES: &str = include_str!("../data/challenge_names.json");
 
 /// What a name reads for a challenge key the list does not hold.
@@ -111,6 +112,8 @@ mod tests {
         assert!(names().len() > 500, "the list reads whole");
         assert_eq!(challenge_name(326_571_255_016_410_850), "The Rez: Midtown");
         assert_eq!(challenge_name(187_379_566_711_254_103), "It's On!", "escapes read as the text");
+        assert_eq!(challenge_name(10_970_825_180_519_641_589), "Campus Cruiser");
+        assert_eq!(challenge_name(6_253_445_597_386_553_571), "Pavilion of Peril");
         assert_eq!(challenge_name(1), UNKNOWN);
         assert_eq!(challenge_type_name(challenge::SKATE), "S.K.A.T.E.");
         assert_eq!(challenge_type_name(challenge::OWN_THE_SPOT), "Spot Battle");

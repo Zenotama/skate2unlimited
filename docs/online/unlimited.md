@@ -75,17 +75,38 @@ Unlimited played each peer on an isolated Unlimited server on loopback. Each run
 
 On 25 December 2026 the Windows release passed 24 scored pairings with 832 matched state changes and four Free Skate pairings. Both CE Spot Battle directions included a 10–0 finish after timing the flick to the scoring area. The additional `hom_univ_01_sp` run also finished. The totals count one verified run per pairing and exclude aborted attempts. For S.K.A.T.E. vary the flicks between players and turns so the repeat-trick rule cannot exhaust a short script.
 
+### Three-client lobby checks
+
+On 25 December 2026 a loopback Unlimited server ran the three Windows clients together. Each row was a fresh Hall of Meat lobby on Pavilion of Peril (`hom_univ_01`). The clients used scripted controls and judging inputs. Each run matched all 38 graph transitions across the three clients, the Rust vote traces and the final rankings and scores.
+
+| Join order, host first | Ticks to completion | Host after disconnect |
+| --- | ---: | --- |
+| Unlimited, Rust Port, CE | 6,456 | Rust Port |
+| Rust Port, CE, Unlimited | 5,663 | CE |
+| CE, Unlimited, Rust Port | 5,864 | Unlimited |
+
+After each scoreboard, disconnect the first player without quitting through the menus. Wait for both survivors to confirm the second player as host. Rejoin the first player, then disconnect and rejoin the third. Check that both returning clients see two remote skaters in the same game. CE can omit a custom hair mesh sent by the unmodified Rust Port. A fresh Rust Port skater passed the appearance check.
+
+Additional scenarios exercised the following paths.
+
+- Unlimited transferred hosting to the Rust Port. CE proposed Campus Cruiser (`race_univ_01`). Unlimited accepted, reaching the two-of-three majority. The Rust Port started the race and all three clients completed it. In a separate lobby both Rust clients declined and the mode stayed on Hall of Meat.
+- Unlimited disconnected during judging and returned to the pre-game lobby with CE hosting. The two finishers agreed on 32 transitions and both ranked scores. CE also logged a zero-rank placeholder for the original player. After the round, CE proposed Campus Cruiser, the returning Unlimited client accepted and all three played the race in the same lobby. All 15 transitions and the results matched.
+- The server's embedded [name table](../../crates/skate2-net/data/challenge_names.json) now includes the 113 distinct keys and English titles from the linked base game's `Skate3Data::online_spots` across all network types. This lets the server name proposals and public games without a game installation. Unlisted keys still display as `Unknown`.
+
+These runs cover the local server's protocol and client behavior. They do not measure internet latency, live service policy or NAT traversal.
+
 ### Recheck a match
 
-Use a single private server log and both client traces from a fresh two-player game. Enable `SKATE2_TRACE_ONLINE=1` and `SKATE2_TRACE_CAREER=1` for Rust clients and `--online-trace` for CE. Keep raw logs private because they include identifiers.
+Use a single private server log and the client traces from a fresh two- or three-player game. Enable `SKATE2_TRACE_ONLINE=1` and `SKATE2_TRACE_CAREER=1` for Rust clients and `--online-trace` for CE. Keep raw logs private because they include identifiers.
 
 ```text
 python tools/check_online_round.py --require-looks ots_univ_01_ol server.log unlimited.log peer.log
 python tools/check_online_round.py --require-looks freeskate server.log unlimited.log peer.log
+python tools/check_online_round.py hom_univ_01 server.log unlimited.log rust.log ce.log --rejoins unlimited-return.log ce-return.log
 python tools/test_check_online_round.py
 ```
 
-The checker compares the first finished match up to its scoreboard, including each transition tick, both player identities, rankings and scores. It normalizes CE's zero-based ticks. A premature departure or a failed skinning update fails the check. `--require-looks` also checks for rejected or default appearances.
+The checker compares the first finished match up to its scoreboard, including each transition tick, all player identities, rankings, scores and the vote stream between Rust clients. It normalizes CE's zero-based ticks. A premature departure or a failed skinning update fails the check. `--require-looks` also checks for rejected or default appearances. For the three-player sequence above, supply the returning original host and third guest logs in that order with `--rejoins`. A deliberate mid-round departure needs a separate comparison of the surviving clients and is excluded from this full-round check.
 
 ### What peers see
 
