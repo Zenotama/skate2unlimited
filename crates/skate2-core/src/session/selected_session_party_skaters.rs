@@ -267,6 +267,7 @@ impl<T, C> SelectedSession<T, C> {
             let Some(render) = runtime.render_opacity() else { continue };
             visuals.push(crate::SelectedSkaterVisual {
                 name_tag: None,
+                effects: None,
                 palette: runtime.palette().map_err(|e| error("palette", e))?,
                 materials: Arc::clone(runtime.materials().map_err(|e| error("materials", e))?),
                 hips_position: (if borrowed { runtime.borrowed_hips_position() } else { runtime.published_hips_position() })

@@ -284,6 +284,14 @@ mod tests {
         let (floats, words) = flatten(&record);
         assert_eq!(unflatten(&floats, &words), Some(record.clone()));
         assert_eq!(unflatten(&floats[..10], &words), None);
+        use skate2_net::frames::{append_effects, effects, AUDIO_WORDS};
+        assert_eq!(words.len(), AUDIO_WORDS);
+        assert_eq!(words.len() - integer_count(), 2);
+        let mut extended = words.clone();
+        assert_eq!(effects(&extended), None);
+        append_effects(&mut extended, &[3]);
+        assert_eq!(effects(&extended), Some([3].as_slice()));
+        assert_eq!(unflatten(&floats, &extended), Some(record.clone()));
         let root = [100.0, -40.0, 900.0];
         let relative = relative_to_root(record.clone(), root);
         assert_eq!(relative.wheel_pos[3], [-104.0, 45.5, -894.0, 1.0]);

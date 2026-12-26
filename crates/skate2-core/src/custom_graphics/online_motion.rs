@@ -123,14 +123,14 @@ fn preview_bytes(source: &[u8], budget: usize) -> Option<Vec<u8>> {
     None
 }
 
-const EMPTY: &str = "ULCLIENT:empty";
+const EMPTY: &str = "ULCLIENT:FX1:empty";
 
 pub(crate) fn identify(custom: &mut CharacterCustomizations, empty: bool) {
-    append(custom, 0, if empty { EMPTY } else { "ULCLIENT" }.into());
+    append(custom, 0, if empty { EMPTY } else { "ULCLIENT:FX1" }.into());
 }
 
 pub(crate) fn identity_only(custom: &CharacterCustomizations) -> bool {
-    matches!(custom.stamps.as_slice(), [stamp] if stamp.user_generated && stamp.model_id == 0 && stamp.path == EMPTY)
+    matches!(custom.stamps.as_slice(), [stamp] if stamp.user_generated && stamp.model_id == 0 && matches!(stamp.path.as_str(), EMPTY | "ULCLIENT:empty"))
         && custom.colours.is_empty()
         && custom.morph_bits.is_empty()
         && custom.embedded.is_empty()

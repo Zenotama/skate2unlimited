@@ -197,6 +197,8 @@ pub struct OnlinePlayer {
 /// The game the player is in.
 pub(super) struct OnlineGame {
     families: BTreeMap<u64, skate2_net::clients::Family>,
+    effects_peers: std::collections::BTreeSet<u64>,
+    effect_words: Vec<u32>,
     pub(super) id: u32,
     pub(super) local_slot: u8,
     pub(super) attributes: GameAttributes,
@@ -1042,6 +1044,8 @@ impl<T, C> SelectedLiveSession<T, C> {
             .collect();
         let start = self.online_location(&attributes, slot)?;
         self.online.game = Some(OnlineGame {
+            effects_peers: Default::default(),
+            effect_words: Vec::new(),
             families: local.into_iter().map(|id| (id, skate2_net::clients::Family::Unlimited)).collect(),
             id,
             local_slot: slot,
@@ -1448,6 +1452,7 @@ impl<T, C> SelectedLiveSession<T, C> {
         game.players.retain(|player| player.user_id != user_id);
         game.participants.retain(|&participant| participant != user_id);
         game.families.remove(&user_id);
+        game.effects_peers.remove(&user_id);
         game.remotes.remove(&user_id);
         game.recipes.remove(&user_id);
         game.announced.retain(|&announced| announced != user_id);
@@ -1512,7 +1517,11 @@ impl<T, C> SelectedLiveSession<T, C> {
         let Some(game) = self.online.game.as_mut() else { return Ok(()) };
         if game.players.iter().any(|p| p.user_id == user_id)
             && let Some(family) = skate2_net::clients::Family::from_look(&data) {
-            trace(format_args!("player client {}", family.tag()));
+            const FX: &[u8] = b"ULCLIENT:FX1";
+            let supports = Some(user_id) != self.online.user_id && family == skate2_net::clients::Family::Unlimited
+                && data.windows(FX.len()).any(|w| w == FX);
+            if supports { game.effects_peers.insert(user_id); } else { game.effects_peers.remove(&user_id); }
+            trace(format_args!("player client {} effects={supports}", family.tag()));
             self.online.lobby_hud_dirty |= game.families.insert(user_id, family) != Some(family);
         }
         if !game.entered {
@@ -1679,6 +1688,32 @@ impl<T, C> SelectedLiveSession<T, C> {
         result
     }
 
+    // Offering the Spectate row just means there is another player in the
+    // lobby. Only actually watching them should suppress the local prop.
+    pub(super) fn sidekick_held(&self) -> bool {
+        self.inner.session_marker.as_ref().is_some_and(|marker| {
+            let hud = &marker.hud;
+            hud.bumper_held && hud.visible && !hud.phone_hidden
+                && (hud.permissions.is_some() || self.career_instant_restart_offered())
+        }) && !self.online_spectating() && !self.pause_menu.snapshot().visible
+    }
+
+    fn peer_effects(&self) -> crate::online::effects::Effects {
+        let phone = self.sidekick_held();
+        let mut fx = crate::online::effects::Effects {
+            phone, tap: phone && self.controls.pressed & 0xf00f != 0,
+            deck: self.displayed_deck(), injuries: self.displayed_injuries(),
+            headwear: self.displayed_headwear(), footwear: self.displayed_footwear(),
+            separated: self.displayed_separation(), pelvis_legs: self.displayed_legs(),
+            spray: self.displayed_spray(), soft: self.displayed_soft(), blood: Default::default(),
+        };
+        let blood = self.displayed_blood();
+        for (slot, site) in fx.blood.iter_mut().zip(blood.as_chunks::<2>().0.iter().rev().filter(|s| s[0][3] > 0.)) {
+            *slot = *site;
+        }
+        fx
+    }
+
     fn online_tick_frame(&mut self) -> Result<(), SelectedLiveError> {
         // Online, a skater the challenge pins still gestures (the retail game; the debug build's
         // GenerateActionGraphIntents 0x825fda28 skips the whole fill while pinned).
@@ -1741,7 +1776,10 @@ impl<T, C> SelectedLiveSession<T, C> {
         let character_loaded = self.inner.player.as_ref().is_some_and(|player| {
             matches!(player.selected.owners.loader.phase(), crate::player::PlayerLoadPhase::Loaded { .. })
         });
+        let share = self.replay_clock.is_none() && self.online.game.as_ref().is_some_and(|g| !g.effects_peers.is_empty());
+        let effects = (share && tick % 3 == 0).then(|| self.peer_effects());
         let game = self.online.game.as_mut().expect("checked");
+        if !share { game.effect_words.clear(); }
         // The camera frame's own field of view: Gameplay Settings' Field of View (PC port addition)
         // is each console's, applied to what it shows, so a watched player's never reaches another.
         let camera = projection.map(|projection| remote_skater::camera_values(&projection.camera_matrix, projection.frame_fov_y_degrees, game.last_camera_rotation));
@@ -1795,6 +1833,23 @@ impl<T, C> SelectedLiveSession<T, C> {
                 })
                 .collect();
             let mut net = NetFrame { tick, header, pose: Some(pose), twist: frame.twist_ratios, camera: camera.map(|values| values.to_vec()).unwrap_or_default(), audio_floats, audio_words, hud: self.online.hud.words() };
+            if let Some(mut fx) = effects {
+                // An explicit loopback-only fixture exercises all three playback paths.
+                static PROBE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+                if self.online.local_server && *PROBE.get_or_init(|| std::env::var_os("SKATE2_DIAGNOSTIC_PEER_FX").is_some())
+                    && tick % 300 < 210
+                {
+                    fx.phone = true;
+                    fx.tap = tick % 36 < 6;
+                    fx.injuries[8] = 6;
+                    fx.deck.broken = true;
+                    fx.deck.pieces = [-0.5, 0.5].map(|dx| [root[0]+dx, root[1]+0.2, root[2], dx]);
+                    fx.blood[0] = [[root[0], root[1], root[2], 0.3], [0.,1.,0.,0.]];
+                }
+                fx.restrict();
+                game.effect_words = fx.encode(root);
+            }
+            skate2_net::frames::append_effects(&mut net.audio_words, &game.effect_words);
             if let Some(path) = std::env::var_os("SKATE2_DIAGNOSTIC_ONLINE_FRAME_DUMP")
                 && self.online.frame_dump.is_none()
             {
@@ -2011,6 +2066,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             .filter(|remote| !self.online_remote_hidden(remote.user_id))
             .filter_map(|remote| {
                 let mut visual = remote.visual()?;
+                if !game.effects_peers.contains(&remote.user_id) { visual.effects = None; }
                 visual.name_tag = game.players.iter().position(|player| player.user_id == remote.user_id).and_then(|row| {
                     let name = &game.players[row].name;
                     let index = round.and_then(|round| round.player_index(remote.user_id)).unwrap_or(row);

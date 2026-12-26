@@ -722,6 +722,7 @@ impl RenderWindowClient for Inspection {
             map: Some(map),
             objects: Vec::new(),
             held_phone: None,
+            peer_phones: Vec::new(),
             dynamic_objects: Vec::new(),
             tick_due: None,
             unchanged: false,

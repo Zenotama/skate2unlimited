@@ -7,6 +7,8 @@
 pub mod activities;
 #[path = "audio_record.rs"]
 pub mod audio_record;
+#[path = "effects.rs"]
+pub mod effects;
 #[path = "catalog.rs"]
 pub mod catalog;
 #[path = "chat.rs"]

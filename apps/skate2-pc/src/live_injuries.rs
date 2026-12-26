@@ -71,6 +71,17 @@ impl Frame {
         })
     }
 
+    pub fn relative_to(&mut self, camera: [f32;3]) {
+        for row in self.pelvis_legs.iter_mut()
+            .chain(self.soft.iter_mut().filter(|r| r[3] > 0.))
+            .chain(self.spray.iter_mut().filter(|d| d[0][3] > 0.).map(|d| &mut d[0]))
+            .chain(self.footwear.iter_mut().chain(&mut self.headwear).map(|d| &mut d[0]))
+            .chain(self.separated.iter_mut().map(|d| &mut d[0]))
+        {
+            for k in 0..3 { row[k] -= camera[k]; }
+        }
+    }
+
     pub fn observe(&mut self, view: &CharacterMaterialView<'_>) {
         for &i in &view.geometry.skin_palette {
             let i = usize::from(i);

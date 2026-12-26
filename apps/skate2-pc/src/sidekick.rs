@@ -292,6 +292,7 @@ impl Sidekick {
         camera: &CameraRelativeClip,
         ghost: CharacterGhostState,
         frame: Option<&Frame>,
+        local: bool,
     ) -> RenderResult<Option<Arc<[f32]>>> {
         let Some(world) = frame.and_then(|frame| frame.phone.as_ref()) else {
             if let Some(object) = object {
@@ -318,7 +319,7 @@ impl Sidekick {
         };
         let assets = Assets::get();
         // Replace the texture only when the media session changes artwork.
-        let art=self.held && skate2_core::phone_music::art();
+        let art=local && self.held && skate2_core::phone_music::art();
         let cover=if art {crate::studio_media::current().cover}else{None};
         if self.art_view!=art || self.cover.as_ref().map(Arc::as_ptr)!=cover.as_ref().map(Arc::as_ptr){
             self.art_view=art;

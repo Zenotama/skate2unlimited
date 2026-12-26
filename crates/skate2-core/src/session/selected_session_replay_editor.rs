@@ -580,7 +580,7 @@ impl<T,C> SelectedLiveSession<T,C> {
             for (i,skater) in frame.visual.skaters.iter().enumerate().skip(1) {
                 if let Some(restored)=self.replay_restorer.skater(&skater.palette_identity())
                     && let Some(materials)=restored.materials {
-                    visual.party_skaters.push(SelectedSkaterVisual {name_tag:None,palette:restored.palette,materials:materials.clone(),
+                    visual.party_skaters.push(SelectedSkaterVisual {effects:None,name_tag:None,palette:restored.palette,materials:materials.clone(),
                         hips_position:restored.hips_position,world_bounds:restored.bounds,opacity:restored.opacity,
                         ghosted:restored.ghosted,entity_type:0x122,lobby_ghost:false,players_recipe:frame.players_recipe[i]});
                 }

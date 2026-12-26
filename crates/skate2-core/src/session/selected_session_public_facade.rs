@@ -281,6 +281,7 @@ pub struct SelectedVisualSnapshot<'a> {
     /// VDReader's recorded bail fields, restored on the replay timeline.
     pub hom_visual: Option<replay_session::BailVisual>,
     pub fatal_bail: bool,
+    pub sidekick_held: bool,
     pub phone_buttons: u16,
     pub phone_idle:bool,
     pub minimap: crate::ui::minimap::Frame,
@@ -440,6 +441,7 @@ pub struct SelectedSceneCharacterVisual<'a> {
 pub struct SelectedSkaterVisual<'a> {
     /// `mPlayerName` and `mPlayerId` while `mDrawPlayerName` is set.
     pub name_tag: Option<SkaterNameTag>,
+    pub effects: Option<std::sync::Arc<crate::online::effects::Effects>>,
     pub palette: &'a CharacterPalette,
     pub materials: Arc<std::sync::Mutex<CharacterMaterialAdmission>>,
     /// `SkaterPresentation::GetHipsPos` 0x827e3ef0.
@@ -5719,6 +5721,7 @@ impl<T, C> SelectedLiveSession<T, C> {
         Ok(SelectedVisualSnapshot {
             hom_visual: self.bail_visual(),
             fatal_bail: self.passive_bail,
+            sidekick_held: self.sidekick_held(),
             phone_buttons: self.controls.pressed,
             phone_idle:self.controls.phone_idle,
             minimap: self.try_minimap_frame().map_err(|e| SelectedLiveError::failed(Stage::Visual,e))?,

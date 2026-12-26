@@ -513,6 +513,7 @@ impl LiveSkatingView {
             view.particles = None;
             view.crowd = Default::default();
             view.held_phone = None;
+            view.peer_phones.clear();
         }
         self.viewer = None;
         self.frontend_ai.clear();
@@ -759,7 +760,7 @@ impl LiveSkatingView {
                     bindings.push(binding);
                     scene.objects.push(object);
                 }
-                frontend_ai.push(PartySkaterObjects { palette: skater.palette.identity(), bindings, lighting });
+                frontend_ai.push(PartySkaterObjects { palette: skater.palette.identity(), bindings, lighting, sidekick: Default::default() });
             }
         }
         Ok(())
@@ -837,6 +838,7 @@ impl LiveSkatingView {
         career: Option<&skate2_core::CareerHud>,
     ) -> RenderResult<()> {
         self.sidekick = sidekick::Sidekick::default();
+        for phone in scene.peer_phones.iter_mut().flatten() { phone.hidden = true; }
         if let Some(phone) = &mut scene.held_phone {
             phone.hidden = true;
         }
@@ -899,6 +901,7 @@ impl LiveSkatingView {
             entity_type: visual.skater_entity_type,
             players_recipe: true,
             name_tag: None,
+            effects: None,
             lobby_ghost: false,
         };
         let party: Vec<RetainedSkater> = visual
@@ -913,6 +916,7 @@ impl LiveSkatingView {
                 entity_type: skater.entity_type,
                 players_recipe: skater.players_recipe,
                 name_tag: skater.name_tag.clone(),
+                effects: skater.effects.clone(),
                 lobby_ghost: skater.lobby_ghost,
             })
             .collect();
@@ -925,7 +929,6 @@ impl LiveSkatingView {
                 .position(|skater| (skater.hips_position, skater.bounds) == shadow)
                 .map_or(ShadowSkater::Fixed(shadow), ShadowSkater::Party)
         };
-        let phone = visual.marker_hud;
         let active_skater = match shadow_skater {
             ShadowSkater::Local => Some(&local),
             ShadowSkater::Party(_) => None,
@@ -935,8 +938,7 @@ impl LiveSkatingView {
             && !pause.visible && replay.is_none() && visual.scene_characters.is_empty()
         {
             self.sidekick.tick(visual.simulation_tick, skater.palette.identity(),
-                phone.bumper_held && phone.visible && !phone.phone_hidden && !phone.spectate
-                    && (phone.permissions.is_some() || phone.instant_restart), visual.phone_buttons,
+                visual.sidekick_held, visual.phone_buttons,
                 visual.phone_idle && visual.minimap.velocity[0].hypot(visual.minimap.velocity[2])<0.55
                     && !visual.scoring_hud_frames.iter().any(|f|f.aerial || f.begun.is_some() || f.grind_distance>0. || f.manual_length>0.));
         } else {
@@ -1223,6 +1225,11 @@ impl LiveSkatingView {
         let taxi = self.flight.as_ref().and_then(travel_camera::Flight::taxi);
         if let Some(map) = scene.map.as_mut() {
             map.blood = retained.blood;
+            let sites = party.iter().filter_map(|s| s.effects)
+                .flat_map(|fx| &fx.blood).filter(|site| site[0][3] > 0.);
+            for (slot, site) in map.blood.chunks_exact_mut(2).filter(|s| s[0][3] == 0.).zip(sites) {
+                slot.copy_from_slice(site);
+            }
             map.travel_ground = if let Some(cab) = taxi {
                 let m = cab.root;
                 [[m[12], m[13], m[14], -1.], [m[8], m[9], m[10], 0.]]
@@ -1316,18 +1323,7 @@ impl LiveSkatingView {
                 let mut injuries = crate::live_injuries::Frame::new(retained.injuries, retained.footwear, retained.headwear, retained.separated, retained.spray, retained.soft, retained.pelvis_legs);
                 if let Some(frame) = &mut injuries {
 
-                    for p in &mut frame.pelvis_legs {for k in 0..3 {p[k]-=camera.camera[k];}}
-                    for p in &mut frame.soft {
-                        if p[3]>0. {for k in 0..3 {p[k]-=camera.camera[k];}}
-                    }
-                    for drop in &mut frame.spray {
-                        if drop[0][3]>0. {
-                            for k in 0..3 { drop[0][k]-=camera.camera[k]; }
-                        }
-                    }
-                    for shoe in frame.footwear.iter_mut().chain(&mut frame.headwear) {
-                        for k in 0..3 { shoe[0][k] -= camera.camera[k]; }
-                    }
+                    frame.relative_to(camera.camera);
                     // Isolated neck seam visual probe for the severe-impact demo.
                     if frame.separated[3][0][3]>0. && frame.separated[4][0][3]==0.
                         && std::env::var_os("SKATE2_DIAGNOSTIC_HOM_HEAD").is_some()
@@ -1338,7 +1334,6 @@ impl LiveSkatingView {
                         frame.separated[4][0][3]=1.;
                         frame.separated[4][0][1]+=0.47;
                     }
-                    for pose in &mut frame.separated { for k in 0..3 { pose[0][k] -= camera.camera[k]; } }
                     for binding in &self.bindings {
                         let (part, mesh) = binding.part_mesh();
                         let view = materials.view(local.palette, part, mesh)?;
@@ -1427,7 +1422,7 @@ impl LiveSkatingView {
         let owner = phone_owner.filter(|(kind, recipe, _)| drawn(*kind, 0, *recipe));
         let phone = sidekick.as_ref().filter(|_| owner.is_some() && dust < 0.18 && travel_shift == [0.;3]);
         let ghost = owner.map_or(local.ghost, |(_, _, ghost)| ghost);
-        if let Some(samples) = self.sidekick.draw(renderer, &mut scene.held_phone, &camera, ghost, phone)?
+        if let Some(samples) = self.sidekick.draw(renderer, &mut scene.held_phone, &camera, ghost, phone, true)?
             && let Some(audio) = &self.audio
         {
             audio.play_gameplay_one_shot(samples);
@@ -1437,7 +1432,8 @@ impl LiveSkatingView {
                 || !drawn(local.entity_type, 0, local.players_recipe);
         }
         let mut at = self.bindings.len();
-        for (objects, skater) in self.party.iter().zip(&party) {
+        for ((objects, skater), phone) in self.party.iter().zip(&party).zip(&mut scene.peer_phones) {
+            if let Some(phone) = phone { phone.hidden |= !drawn(skater.entity_type, 0, skater.players_recipe); }
             for object in &mut scene.objects[at..at + objects.bindings.len()] {
                 object.hidden = !drawn(skater.entity_type, 0, skater.players_recipe);
             }
@@ -1448,7 +1444,15 @@ impl LiveSkatingView {
         let camera_rows = [view.right, view.up, view.forward, view.position];
         let mut deck_boxes: Vec<_> = party.iter()
             .filter(|skater| !skater.lobby_ghost && drawn(skater.entity_type, 0, skater.players_recipe))
-            .filter_map(|skater| crate::gpu_renderer::deck_ao::deck_box(&skater.palette.deck_world()?, &clip_from_world, camera_rows))
+            .flat_map(|skater| {
+                use crate::gpu_renderer::deck_ao::{deck_box, piece_matrix};
+                let decks = if let Some(fx) = skater.effects.filter(|fx| fx.deck.broken) {
+                    [0, 1].map(|i| Some(piece_matrix(fx.deck, i)))
+                } else {
+                    [skater.palette.deck_world(), None]
+                };
+                decks.into_iter().flatten().filter_map(move |deck| deck_box(&deck, &clip_from_world, camera_rows))
+            })
             .collect();
         if travel_shift == [0.;3] && dust < 0.18 && !local.lobby_ghost && drawn(local.entity_type, 0, local.players_recipe) {
             use crate::gpu_renderer::deck_ao::{deck_box, piece_matrix};
@@ -1603,6 +1607,7 @@ struct RetainedSkater {
     players_recipe: bool,
     /// Its online name while `mDrawPlayerName` is set.
     name_tag: Option<skate2_core::SkaterNameTag>,
+    effects: Option<Arc<skate2_core::online::effects::Effects>>,
     /// A challenge's player watched from its pre-game lobby: its tick's ghost opacity holds,
     /// and it casts no deck shadow.
     lobby_ghost: bool,
@@ -1621,6 +1626,7 @@ impl RetainedSkater {
                 entity_type: self.entity_type,
                 players_recipe: self.players_recipe,
                 name_tag: self.name_tag.as_ref(),
+                effects: self.effects.as_deref(),
                 lobby_ghost: self.lobby_ghost,
             },
             None => SkaterDraw {
@@ -1632,6 +1638,7 @@ impl RetainedSkater {
                 entity_type: self.entity_type,
                 players_recipe: self.players_recipe,
                 name_tag: self.name_tag.as_ref(),
+                effects: self.effects.as_deref(),
                 lobby_ghost: self.lobby_ghost,
             },
         }
@@ -1648,6 +1655,7 @@ struct SkaterDraw<'a> {
     entity_type: u32,
     players_recipe: bool,
     name_tag: Option<&'a skate2_core::SkaterNameTag>,
+    effects: Option<&'a skate2_core::online::effects::Effects>,
     lobby_ghost: bool,
 }
 
@@ -1766,6 +1774,7 @@ const ENTITY_DYNAMIC_OBJECT: u32 = 0x42;
 
 /// A later skater's `SkaterPresEntity` objects and its lighting.
 struct PartySkaterObjects {
+    sidekick: sidekick::Sidekick,
     palette: skate2_core::character::palette::CharacterPaletteIdentity,
     bindings: Vec<SelectedCharacterGpuBinding>,
     lighting: crate::render_irradiance::SkaterLighting,
@@ -1819,37 +1828,55 @@ impl LiveSkatingView {
             }
             previous.push((objects, owned));
         }
-        for skater in skaters {
+        scene.peer_phones.resize_with(skaters.len(), || None);
+        for (skater, handset) in skaters.iter().zip(&mut scene.peer_phones) {
             let probe = self.map.light_probe_at(skater.hips_position);
             let identity = skater.palette.identity();
             let materials = skater.materials.lock().map_err(|_| "party skater materials lock poisoned")?;
-            if let Some(at) = previous.iter().position(|(objects, _)| objects.palette == identity) {
-                let (mut objects, owned) = previous.remove(at);
-                objects.lighting.update_tick(probe, simulation_tick);
-                for (binding, mut object) in objects.bindings.iter().zip(owned) {
-                    selected_character_material::update_object(
-                        renderer, binding, &mut object, skater.palette, &materials, camera, skater.ghost,
-                        self.map.environment(), self.map.frame_environment(), objects.lighting.coefficients,
-                    )?;
-                    renderer.set_character_shadow_bounds(&mut object, skater.hips_position, skater.bounds)?;
-                    scene.objects.push(object);
-                }
-                self.party.push(objects);
+            let (mut objects, owned) = if let Some(at) = previous.iter().position(|(objects, _)| objects.palette == identity) {
+                previous.remove(at)
             } else {
                 let mut lighting = crate::render_irradiance::SkaterLighting::new(self.map.environment().default_irradiance);
                 lighting.update_tick(probe, simulation_tick);
-                let created = selected_character_material::create_objects(
+                let (bindings, owned) = selected_character_material::create_objects(
                     renderer, &self.mounts, skater.palette, &materials, camera, skater.ghost,
                     self.map.environment(), self.map.frame_environment(), lighting.coefficients,
-                )?;
-                let mut bindings = Vec::new();
-                for (binding, mut object) in created {
-                    renderer.set_character_shadow_bounds(&mut object, skater.hips_position, skater.bounds)?;
-                    bindings.push(binding);
-                    scene.objects.push(object);
+                )?.into_iter().unzip();
+                (PartySkaterObjects { palette: identity, bindings, lighting, sidekick: Default::default() }, owned)
+            };
+            objects.lighting.update_tick(probe, simulation_tick);
+            let fx = skater.effects;
+            objects.sidekick.tick(simulation_tick, skater.palette.identity(), fx.is_some_and(|f| f.phone),
+                u16::from(fx.is_some_and(|f| f.tap)), false);
+            let phone = objects.sidekick.pose(skater.palette, &self.mounts)?;
+            let palette = phone.as_ref().map_or(skater.palette, |frame| &frame.palette);
+            let _ = objects.sidekick.draw(renderer, handset, camera, skater.ghost, phone.as_ref(), false)?;
+            let mut injuries = fx.and_then(|f| crate::live_injuries::Frame::new(f.injuries, f.footwear,
+                f.headwear, f.separated, f.spray, f.soft, f.pelvis_legs));
+            if let Some(frame) = &mut injuries {
+                frame.relative_to(camera.camera);
+                for binding in &objects.bindings {
+                    let (part, mesh) = binding.part_mesh();
+                    frame.observe(&materials.view(palette, part, mesh)?);
                 }
-                self.party.push(PartySkaterObjects { palette: skater.palette.identity(), bindings, lighting });
             }
+            for (binding, mut object) in objects.bindings.iter().zip(owned) {
+                let (part, mesh) = binding.part_mesh();
+                let name = &palette.scene().components[palette.skinning().parts[part].component_index].name;
+                let board = matches!(name.as_str(), "SkateBoard" | "SkateTruck" | "SkateWheel");
+                let wounds = if let Some(frame) = &mut injuries && !board {
+                    Some(frame.for_mesh(&materials.view(palette, part, mesh)?, name))
+                } else { None };
+                object.set_injuries(wounds);
+                object.set_deck_break(fx.filter(|_| board).map(|f| f.deck).unwrap_or_default(), camera.camera);
+                selected_character_material::update_object(
+                    renderer, binding, &mut object, palette, &materials, camera, skater.ghost,
+                    self.map.environment(), self.map.frame_environment(), objects.lighting.coefficients,
+                )?;
+                renderer.set_character_shadow_bounds(&mut object, skater.hips_position, skater.bounds)?;
+                scene.objects.push(object);
+            }
+            self.party.push(objects);
         }
         Ok(())
     }

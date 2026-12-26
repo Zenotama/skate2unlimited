@@ -571,6 +571,7 @@ pub(super) struct RemoteSkater {
     stale: bool,
     /// The trick HUD records of the ticks the moment shown has passed, and the newest such tick.
     hud: HudFollower,
+    effects: Option<std::sync::Arc<crate::online::effects::Effects>>,
     hud_through: Option<u32>,
     /// The character a recipe is building on its own thread, and how long it took.
     building: Option<std::thread::JoinHandle<(Result<Character, String>, std::time::Duration)>>,
@@ -615,6 +616,7 @@ impl RemoteSkater {
             teleports: 0,
             stale: true,
             hud: HudFollower::default(),
+            effects: None,
             hud_through: None,
             building: None,
             stood_in: false,
@@ -845,12 +847,24 @@ impl RemoteSkater {
         let mut words = header_at(before, after);
         let twist = before.twist;
         let root = [words[ROOT_WORD + 4], words[ROOT_WORD + 5], words[ROOT_WORD + 6]].map(f32::from_bits);
+        let effects = skate2_net::frames::effects(&before.audio_words)
+            .and_then(crate::online::effects::Effects::decode)
+            .map(|mut fx| {
+                fx.restrict();
+                Arc::new(fx)
+            });
         let audio = crate::online::audio_record::unflatten(&before.audio_floats, &before.audio_words).map(|record| crate::online::audio_record::at_root(record, root));
         let Some(pose) = self.pose(time) else { return Ok(()) };
         let Some(character) = self.character.as_mut() else { return Ok(()) };
         if pose.len() != character.rig.bind.len() {
             return Err("remote pose does not fit the rig".into());
         }
+        if self.effects.is_some() != effects.is_some() {
+            super::trace(format_args!("peer presentation phone={} deck={} injuries={}",
+                effects.as_ref().is_some_and(|f| f.phone), effects.as_ref().is_some_and(|f| f.deck.broken),
+                effects.as_ref().is_some_and(|f| f.injuries != [0; 25])));
+        }
+        self.effects = effects;
         words[FLAGS_WORD] &= !LOCAL_FLAG;
         let peer = self.user_id.to_be_bytes();
         words[PEER_WORD] = u32::from_be_bytes([peer[0], peer[1], peer[2], peer[3]]);
@@ -931,6 +945,7 @@ impl RemoteSkater {
         let restore = self.restore.as_ref()?;
         let shown = self.shown()?;
         Some(crate::SelectedSkaterVisual {
+            effects: self.effects.clone(),
             name_tag: None,
             palette: &restore.palette,
             materials: Arc::clone(shown.frame.materials.as_ref()?),
