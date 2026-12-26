@@ -35,6 +35,7 @@ mod studio_controls;
 pub mod hud_theme;
 pub mod phone_music;
 pub mod skate1_city;
+pub mod skate1_import;
 pub mod skate_lighting;
 pub mod gap_to_meat;
 mod hoodie;

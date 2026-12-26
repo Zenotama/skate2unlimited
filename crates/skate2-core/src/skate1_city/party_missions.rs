@@ -92,6 +92,7 @@ pub(crate) fn load(custom: &Path) {
     MISSIONS.get_or_init(|| {
         let sibling = |p: &Path| Some(p.parent()?.parent()?.join("Skate1/Skate_1_English.iso"));
         let roots = [
+            crate::skate1_import::source(),
             std::env::var_os("SKATE1_GAME_ROOT").map(Into::into),
             sibling(custom),
             std::env::current_exe().ok().and_then(|p| sibling(&p)),

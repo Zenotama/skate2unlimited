@@ -230,6 +230,7 @@ mod game_update;
 mod clipboard;
 mod dlc_link;
 mod skate3_link;
+mod skate1_link;
 mod song_picker;
 mod animated_graphics;
 mod custom_graphics_picker;
@@ -303,6 +304,17 @@ fn main() -> ExitCode {
     // the same build.
     let build = skate2_net::crypto::Build::new(*include_bytes!(concat!(env!("OUT_DIR"), "/online-build.bin")));
     build.install();
+    if let Some(index) = env::args_os().position(|arg| arg == "--import-skate1") {
+        let result = (|| -> Result<(), String> {
+            let file = env::args_os().nth(index + 1).ok_or("Supply a Skate 1 ISO or XEX")?;
+            let root = game_root::resolve()?.ok_or("Select a Skate 2 game folder first")?;
+            skate1_link::import(std::path::Path::new(&file), &root)
+        })();
+        return match result {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => { std::eprintln!("Skate 1 import failed: {e}"); ExitCode::FAILURE }
+        };
+    }
     if env::args().any(|argument| argument == "--update") {
         return if game_update::update_from_command_line() { ExitCode::SUCCESS } else { ExitCode::FAILURE };
     }

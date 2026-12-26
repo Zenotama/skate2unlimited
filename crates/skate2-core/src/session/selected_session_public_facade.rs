@@ -580,6 +580,7 @@ pub struct SelectedLiveSession<T, C> {
     dlc_link_request: bool,
     /// The screen's Link Skate 3 Data, not yet taken by the host.
     skate3_link_request: bool,
+    skate1_link_request: bool,
     /// X on the Downloadable Content screen: the row of the pack the host unlinks.
     dlc_unlink_request: Option<usize>,
     /// What the pending travel does with the worlds, and the additional world the
@@ -762,6 +763,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             linked_dlc: Vec::new(),
             dlc_link_request: false,
             skate3_link_request: false,
+            skate1_link_request: false,
             dlc_unlink_request: None,
             map_travel_world: world_travel::TravelWorld::Keep,
             presentation_additional_world: None,
@@ -2427,6 +2429,7 @@ impl<T, C> SelectedLiveSession<T, C> {
                     crate::ui::main_menu::Selection::OpenMods => self.open_mods(),
                     crate::ui::main_menu::Selection::LinkDlc => self.dlc_link_request = true,
                     crate::ui::main_menu::Selection::LinkSkate3 => self.skate3_link_request = true,
+                    crate::ui::main_menu::Selection::LinkSkate1 => self.skate1_link_request = true,
                     crate::ui::main_menu::Selection::UnlinkDlc(row) => self.dlc_unlink_request = Some(row),
                     // PC: the fade covers, then the host closes the window (`exit_to_desktop_ready`).
                     crate::ui::main_menu::Selection::ExitToDesktop => {

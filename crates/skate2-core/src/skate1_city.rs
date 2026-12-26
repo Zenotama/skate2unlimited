@@ -14,7 +14,7 @@ pub mod visuals;
 pub mod character_shadows;
 pub mod streaming;
 pub mod pedestrian;
-mod heightmap;
+pub(crate) mod heightmap;
 pub(crate) mod gates;
 pub(crate) mod camera;
 pub(crate) mod glass;
@@ -43,8 +43,9 @@ pub(crate) struct Destination {
 
 static DESTINATIONS: OnceLock<Vec<Destination>> = OnceLock::new();
 
-pub fn mount(mounts: &Arc<MountSet>, custom: &Path) {
-    let path = custom.join("Skate 1 San Vanelona.big");
+pub fn mount(mounts: &Arc<MountSet>, custom: &Path, cache: Option<&Path>) {
+    if installed() { return; }
+    let path = cache.map_or_else(|| custom.join("Skate 1 San Vanelona.big"), |dir| dir.join(crate::skate1_import::CITY));
     if !path.is_file() {
         return;
     }
@@ -71,7 +72,10 @@ pub fn mount(mounts: &Arc<MountSet>, custom: &Path) {
         Ok(locations)
     })();
     match result {
-        Ok(locations) => { let _ = DESTINATIONS.set(locations); }
+        Ok(locations) => {
+            eprintln!("Skate 1 San Vanelona: {} destinations", locations.len());
+            let _ = DESTINATIONS.set(locations);
+        }
         Err(error) => eprintln!("Skate 1 San Vanelona: {error}"),
     }
 }
@@ -86,7 +90,7 @@ pub(crate) fn destination(key: u64) -> Option<&'static Destination> {
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 
-pub(crate) fn installed() -> bool {
+pub fn installed() -> bool {
     DESTINATIONS.get().is_some()
 }
 
@@ -112,7 +116,7 @@ pub fn is_world(world: &str) -> bool {
     installed() && world.eq_ignore_ascii_case(WORLD)
 }
 
-fn city_locations(archive: &MountedBig) -> Result<Vec<Destination>> {
+pub(crate) fn city_locations(archive: &MountedBig) -> Result<Vec<Destination>> {
     let vault = archive.read_path(VAULT)?;
     let metadata = AttributeVaultMetadata::parse(&vault)?;
     let pointers = metadata.resolve_pointers(&[vault.len()])?;

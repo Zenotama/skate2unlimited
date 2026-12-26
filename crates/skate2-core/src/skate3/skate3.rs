@@ -2003,12 +2003,16 @@ pub fn set_district_active(active: bool) {
     DISTRICT_ACTIVE.store(active, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// A native streaming table's fixed capacity, four times over while Skate 3 data is linked: a
-/// district's collections join San Vanelona's registered ones (Industrial's Sim stream alone holds
-/// 1215), past the tables Skate 2 sized for its own city.
+/// Imported cities register alongside the original city. The Skate 1 school
+/// route alone reaches 2,121 entries in the 2,048-entry collection table.
+/// Use the same expanded limits for either game, including legacy city packs.
 #[must_use]
 pub fn stream_capacity(native: usize) -> usize {
-    if linked().is_some() { native * 4 } else { native }
+    if linked().is_some() || crate::skate1_city::installed() {
+        native * 4
+    } else {
+        native
+    }
 }
 
 /// The `material_character` collections Skate 3's clothing models name that Skate 2 lacks, with

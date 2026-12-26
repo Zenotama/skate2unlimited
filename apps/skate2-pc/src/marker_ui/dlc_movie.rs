@@ -54,6 +54,16 @@ impl DlcMovie {
     /// The popup over the screen: `ID_DLC_REGISTERING` with no options, or the result with OK.
     pub fn popup(state: Option<&Snapshot>) -> Option<((String, String, usize), Vec<String>)> {
         match &state?.page {
+            Page::Importing(percent) => {
+                let phase = match percent {
+                    0..=59 => "Converting San Vanelona",
+                    60..=63 => "Building city resources",
+                    64..=70 => "Checking Time Travel landings",
+                    71..=72 => "Saving city streams",
+                    _ => "Importing clothing",
+                };
+                Some((("#Skate 1".into(), format!("#{phase}  {percent}%^^Please keep the game open."), 0), Vec::new()))
+            }
             Page::Registering => {
                 Some((("ID_MAIN_MENU_DOWNLOADABLE_CONTENT".to_owned(), "ID_DLC_REGISTERING".to_owned(), 0), Vec::new()))
             }

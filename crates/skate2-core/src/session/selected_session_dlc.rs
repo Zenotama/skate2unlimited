@@ -40,8 +40,8 @@ impl<T, C> SelectedLiveSession<T, C> {
         let custom = std::env::current_exe().ok().and_then(|p| p.parent().map(|root| root.join("custom")));
         let present = |name: &str| custom.as_ref().is_some_and(|dir| dir.join(name).is_file());
         let mods = [
-            (assets.is_some_and(|a| a.mounts.dlc_archives().into_iter().any(|p| p.data_path().ends_with("skate1_cac.big"))),
-                "Skate 1 Wardrobe", "Browse imported clothing in Edit Skater.", "skate1_cac.big"),
+            (assets.is_some_and(|a| a.mounts.dlc_archives().into_iter().any(|p| crate::beta_wardrobe::is_skate1(p.data_path()))),
+                "Skate 1 Wardrobe", "Browse imported clothing in Edit Skater.", "Link Skate 1 Data"),
             (present("Sidekick Skate 1.big"), "Sidekick Artwork", "Optional phone artwork and sounds. File check only.", "Sidekick Skate 1.big"),
             (present("HUD.big"), "Skate 1 HUD", "Optional HUD and map artwork. File check only.", "HUD.big"),
             (present("HUD Skate 3.big"), "Skate 3 HUD", "Optional HUD artwork. File check only.", "HUD Skate 3.big"),
@@ -74,7 +74,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             (crate::beta_skate_profile::archive().is_some(), "Beta Skate Profile",
                 "Use the October skate profile and skater portrait.", "Beta Skate Profile.big"),
             (crate::skate1_city::installed(), crate::skate1_city::TITLE,
-                "Skate San Vanelona in Free Skate and Party Play and travel between cities.", "Skate 1 San Vanelona.big"),
+                "Skate San Vanelona in Free Skate and Party Play and travel between cities.", "Link Skate 1 Data"),
         ];
         for pack in &mut packs {
             pack.title.insert_str(0, "[X] ");
@@ -107,6 +107,16 @@ impl<T, C> SelectedLiveSession<T, C> {
     /// Link DLCs was selected since the last call: the host opens its file picker.
     pub fn take_dlc_link_request(&mut self) -> bool {
         std::mem::take(&mut self.dlc_link_request)
+    }
+
+    pub fn take_skate1_link_request(&mut self) -> bool {
+        std::mem::take(&mut self.skate1_link_request)
+    }
+
+    pub fn skate1_progress(&mut self, percent: u8) {
+        if let Some(dlc) = self.main_menu.as_mut().and_then(|menu| menu.dlc.as_mut()) {
+            dlc.state.page = crate::ui::dlc_menu::Page::Importing(percent);
+        }
     }
 
     /// Link Skate 3 Data was selected since the last call: the host opens its file picker for

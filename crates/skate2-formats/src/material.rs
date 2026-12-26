@@ -17,6 +17,8 @@ pub const PIXEL_FORMAT_DXT5: u32 = 438_305_108;
 /// `renderengine::PixelFormat::LIN_DXT5`: the same BC3 blocks without tiling.
 pub const PIXEL_FORMAT_LIN_DXT5: u32 = 0x1a20_0054;
 pub const PIXEL_FORMAT_R5G6B5: u32 = 673_710_404;
+/// Single-channel luminance in Skate 1 material masks.
+pub const PIXEL_FORMAT_L8: u32 = 0x2800_0102;
 
 const MATERIAL_DATA_SIZE: usize = 20;
 const MATERIAL_SIZE: usize = 12;
@@ -568,6 +570,7 @@ fn texture_block_layout(pixel_format: u32) -> Result<TextureBlockLayout, Materia
         PIXEL_FORMAT_DXT1 => (4, 4, 8),
         PIXEL_FORMAT_DXT5 | PIXEL_FORMAT_LIN_DXT5 => (4, 4, 16),
         PIXEL_FORMAT_R5G6B5 => (1, 1, 2),
+        PIXEL_FORMAT_L8 => (1, 1, 1),
         _ => return Err(MaterialError::UnsupportedTextureFormat(pixel_format)),
     };
     Ok(TextureBlockLayout {
@@ -701,7 +704,7 @@ fn tiled_surface_offset(
     width: u32,
     bytes_per_block: u32,
 ) -> Result<usize, MaterialError> {
-    if !matches!(bytes_per_block, 2 | 4 | 8 | 16) {
+    if !matches!(bytes_per_block, 1 | 2 | 4 | 8 | 16) {
         return Err(MaterialError::UnsupportedTextureBlockSize(bytes_per_block));
     }
     let aligned_width = width

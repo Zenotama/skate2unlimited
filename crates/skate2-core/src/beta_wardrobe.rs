@@ -139,7 +139,7 @@ pub(crate) fn clothing_catalog(mounts: &MountSet) -> Result<(CacPartDb, Wardrobe
         Some(archive) => packed_catalog(&archive)?,
         None => (CacPartDb::parse(&mounts.read_path(DATABASE_PATH)?)?, Wardrobe::default()),
     };
-    let Some(pack) = mounts.dlc_archives().into_iter().find(|a| a.data_path().ends_with(S1)) else {
+    let Some(pack) = mounts.dlc_archives().into_iter().find(|a| is_skate1(a.data_path())) else {
         return Ok((db, wardrobe));
     };
     match read_skate1(&pack).and_then(|(local, display)| {
@@ -226,19 +226,32 @@ fn read_skate1(pack: &MountedBig) -> Result<(CacPartDb, DisplayMap)> {
         && !display.contains_key(&(p.model_id,p.material_id))) {
         return Err("incomplete Skate 1 clothing manifest".into());
     }
+    Ok((db, display))
+}
+
+pub(crate) fn validate_skate1(pack: &MountedBig) -> Result<()> {
+    read_skate1(pack).map(|_| ())
+}
+
+fn register_skate1(db: &CacPartDb) {
     // Free Skate can load a saved recipe before the first editor visit.
     // Register IDs at pack validation, shared by startup and catalog assembly.
     IMPORT_MODELS.get_or_init(|| db.parts.iter()
         .filter(|p| matches!(p.slot, 15 | 23))
         .map(|p| (p.model_id, p.slot)).collect());
-    Ok((db, display))
 }
 
-pub fn mount_skate1(mounts: &MountSet, custom: &Path) -> Result<()> {
-    let path = custom.join(S1);
+pub(crate) fn is_skate1(path: &Path) -> bool {
+    path.ends_with(S1) || path.ends_with(crate::skate1_import::WARDROBE)
+}
+
+pub fn mount_skate1(mounts: &MountSet, custom: &Path, cache: Option<&Path>) -> Result<()> {
+    if mounts.dlc_archives().iter().any(|a| is_skate1(a.data_path())) { return Ok(()); }
+    let path = cache.map_or_else(|| custom.join(S1), |dir| dir.join(crate::skate1_import::WARDROBE));
     if !path.try_exists()? { return Ok(()); }
     let pack = MountedBig::open(path, false)?;
-    let (_, entries) = read_skate1(&pack)?;
+    let (db, entries) = read_skate1(&pack)?;
+    register_skate1(&db);
     eprintln!("Skate 1 clothing: {} model/material pairs", entries.len());
     mounts.push_dlc(pack);
     Ok(())

@@ -9,7 +9,7 @@ use std::{
 
 #[allow(dead_code)]
 #[path = "packed_pedestrian.rs"]
-mod packed;
+pub(crate) mod packed;
 
 type Matrix = [f32; 16];
 type Position = [f32; 3];

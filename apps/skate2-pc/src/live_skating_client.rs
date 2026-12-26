@@ -73,7 +73,7 @@ fn spawn_sim_collection(mounts: &MountSet) -> RenderResult<CollectionId> {
 /// The Downloadable Content screen's packs: the linked downloadable content's, then linked Skate
 /// 3 data's.
 fn linked_packs(dlc: &crate::dlc_link::DlcLinks, skate3: &crate::skate3_link::Skate3Link) -> Vec<skate2_core::ui::dlc_menu::Pack> {
-    dlc.packs().into_iter().chain(skate3.pack()).chain(skate3.dlc_packs()).collect()
+    dlc.packs().into_iter().chain(skate3.pack()).chain(skate3.dlc_packs()).chain(crate::skate1_link::pack()).collect()
 }
 
 const MAX_TICKS_PER_REDRAW: u32 = 4;
@@ -359,11 +359,12 @@ pub(crate) fn run(root: &std::path::Path) -> RenderResult<()> {
         if let Err(error) = skate2_core::beta_wardrobe::mount(&mounts, &custom) {
             eprintln!("Skate 2 Beta Wardrobe: {error}");
         }
-        if let Err(err) = skate2_core::beta_wardrobe::mount_skate1(&mounts, &custom) {
+        let cache = skate2_core::skate1_import::linked_cache(root);
+        if let Err(err) = skate2_core::beta_wardrobe::mount_skate1(&mounts, &custom, cache.as_deref()) {
             eprintln!("Skate 1 clothing unavailable: {err}");
         }
         skate2_core::cut_activities::mount(&mounts, &custom);
-        skate2_core::skate1_city::mount(&mounts, &custom);
+        skate2_core::skate1_city::mount(&mounts, &custom, cache.as_deref());
         skate2_core::custom_graphics::mount(&mounts, &custom);
         if let Err(error) = skate2_core::npc_accessories::mount(&mounts) {
             eprintln!("Marquee accessories unavailable: {error}");
@@ -500,6 +501,7 @@ pub(crate) fn run(root: &std::path::Path) -> RenderResult<()> {
         update: crate::game_update::GameUpdate::start(),
         dlc,
         skate3,
+        skate1: crate::skate1_link::Skate1Link::new(root, &mounts),
         song_picker: crate::song_picker::SongPicker::default(),
         graphic_picker: crate::custom_graphics_picker::GraphicPicker::default(),
         custom_songs: 0,
@@ -604,6 +606,7 @@ struct LiveSkatingClient {
     dlc: crate::dlc_link::DlcLinks,
     /// PC: the linked Skate 3 data and its picker.
     skate3: crate::skate3_link::Skate3Link,
+    skate1: crate::skate1_link::Skate1Link,
     /// PC: the music player's Add Song picker, and the custom songs the music system was last
     /// given (`custom_songs::generation`).
     song_picker: crate::song_picker::SongPicker,
@@ -4623,6 +4626,27 @@ impl LiveSkatingClient {
         if self.session.take_dlc_link_request() {
             self.dlc.open_picker(self.skate3.context());
         }
+        if self.session.take_skate1_link_request() {
+            self.skate1.open_picker();
+        }
+        if let Some(event) = self.skate1.poll() {
+            use crate::skate1_link::Event;
+            match event {
+                Event::Cancel => self.session.dlc_picked(false),
+                Event::Progress(percent) => self.session.skate1_progress(percent),
+                Event::Done(result) => {
+                    let (report, changed) = match result.and_then(|source| self.skate1.finish(source)) {
+                        Ok(true) => ("#Skate 1 linked. San Vanelona and clothing are available. Restart to refresh menu media.".into(), true),
+                        Ok(false) => ("#Skate 1 linked. Restart to switch the active city and wardrobe.".into(), false),
+                        Err(error) => {
+                            eprintln!("Skate 1 import: {error}");
+                            (format!("#Skate 1 import failed.^^{}", error.chars().take(160).collect::<String>()), false)
+                        }
+                    };
+                    self.session.dlc_linked(linked_packs(&self.dlc, &self.skate3), report, changed);
+                }
+            }
+        }
         if self.session.take_skate3_link_request() {
             self.skate3.open_picker();
         }
@@ -4645,12 +4669,16 @@ impl LiveSkatingClient {
             let skate3_row = usize::from(self.skate3.pack().is_some());
             // A Skate 3 pack's row: the data is read again without it, and the Skate 3 link's
             // poll below reports the unlink.
-            let pending = row >= dlc_count + skate3_row && self.skate3.unlink_dlc(row - dlc_count - skate3_row);
+            let skate1_row = dlc_count + skate3_row + self.skate3.dlc_packs().len();
+            let pending = row >= dlc_count + skate3_row && row < skate1_row
+                && self.skate3.unlink_dlc(row - dlc_count - skate3_row);
             if !pending {
                 let report = if row < dlc_count {
                     self.dlc.unlink(row)
                 } else if row == dlc_count && skate3_row == 1 {
                     Some(self.skate3.unlink())
+                } else if row == skate1_row && crate::skate1_link::pack().is_some() {
+                    Some(crate::skate1_link::unlink())
                 } else {
                     None
                 };

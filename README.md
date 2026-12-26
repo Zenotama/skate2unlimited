@@ -14,6 +14,10 @@ Open **Online** from the main menu to sign in or access Skate.Reel. [Multiplayer
 
 Hold **LB** in gameplay to pull out a T-Mobile Sidekick 3 and release it to put the phone away. The skater glances down and uses both free hands, or the free hand when carrying the deck. Unlimited includes a handset model with built-in artwork and swivel sounds. Install the optional local `custom/Sidekick Skate 1.big` companion beside the executable to use Skate 1's handset textures and swivel sounds.
 
+### Link Skate 1
+
+Open **Downloadable Content → Link Skate 1 Data** and select your Xbox 360 Skate 1 ISO or an XEX in its extracted game folder. Keep the game open during the first import and allow 6 GB of free space. Unlimited builds San Vanelona and the men's shoes, bottoms and tops together. Keep the disc image or folder in place for subsequent launches. [Import and troubleshooting details](docs/evidence/skate1-link.md).
+
 ### Mods from my previous build
 
 These features were mods I made for the rust port. I used an ASI loader and had each of these as separate modules in ASI format that could plug into the game and add to the code without touching the exe directly. This fork is doing direct exe editing instead, so that when the port gets updated it's easier to compare and I don't have a million individual modules to update and test if they broke or not.
