@@ -2557,7 +2557,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             }
             if ready && self.map_travel_presentation_ready {
                 trace_travel(&mut self.map_travel_gate, "the teleport");
-                let city = terrain.additional_world().is_some_and(crate::skate1_city::is_world);
+                let city = terrain.additional_world().is_some_and(crate::skate1_city::is_city);
                 if self.time_travel_stance.is_some() || (self.map_flight && self.party_play.game.is_none()
                     && self.online.game.is_none() && (city || crate::skate3::district_active()))
                 {
@@ -3134,7 +3134,7 @@ impl<T, C> SelectedLiveSession<T, C> {
                 }
                 for p in locations {
                     let (game,world)=if p.category==crate::ui::map_menu::MapCategory::Skate1{
-                        (1,crate::skate1_city::WORLD)
+                        (1,crate::skate1_city::map_stream())
                     } else if let Some(d)=p.category.skate3_area().and_then(|i|linked.as_ref()?.districts.get(i)){
                         (3,d.spec.stream)
                     }else{(2,"BAM")};
@@ -4701,12 +4701,12 @@ impl<T, C> SelectedLiveSession<T, C> {
         if self.map_travel.is_some() || self.online.game.is_some() || self.party_play.game.is_some()
             || self.pause_menu.snapshot().visible
             || self.career.as_ref().is_some_and(career::CareerSession::main_challenge_active)
-            || crate::skate1_city::destinations().is_empty()
+            || crate::skate1_city::map_destinations().is_empty()
         {
             return None;
         }
         let held = self.inner.terrain.as_ref()?.additional_world();
-        let skate1 = held.is_some_and(crate::skate1_city::is_world);
+        let skate1 = held.is_some_and(crate::skate1_city::is_city);
         if held.is_some() && !skate1 {
             return None;
         }
@@ -4735,6 +4735,8 @@ impl<T, C> SelectedLiveSession<T, C> {
         let transform = [fz, 0., -fx, 0., 0., 1., 0., 0., fx, 0., fz, 0., x, y, z, 1.];
         let world = if skate1 {
             world_travel::TravelWorld::Main
+        } else if let Some(data) = crate::skate1::linked() {
+            world_travel::TravelWorld::of_location(data.district.spec.stream, data.district.render_location)
         } else {
             world_travel::TravelWorld::of_location(
                 crate::skate1_city::WORLD, skate2_formats::attrib::string_hash64("s1_city_matrix"),
@@ -5048,7 +5050,7 @@ impl<T, C> SelectedLiveSession<T, C> {
 
     pub fn audio_skate1_city(&self) -> bool {
         self.inner.terrain.as_ref().is_some_and(|terrain| terrain.additional_world_loaded()
-            && terrain.additional_world().is_some_and(crate::skate1_city::is_world))
+            && terrain.additional_world().is_some_and(crate::skate1_city::is_city))
     }
 
     pub fn audio_skate1_emitters(&self) -> bool {
@@ -5909,7 +5911,7 @@ impl<T, C> SelectedLiveSession<T, C> {
         };
         Ok(WorldPainterKeys {
             fog: key(15)?,
-            colour_cube: if self.audio_skate1_city() {
+            colour_cube: if self.audio_skate1_city() && !crate::skate1::active() {
                 let region = layers.try_skate1_key(11, position).map_err(|error| error.to_string())?;
                 if region == 0 { 0 } else { crate::skate1_city::visuals::cube_key(region) }
             } else { key(11)? },

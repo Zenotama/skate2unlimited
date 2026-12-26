@@ -390,7 +390,7 @@ fn reevaluate_global_activity_bboxes(world: &mut World) {
 pub(crate) fn perform_bbox_tests(world: &mut World) {
     let Some(base) = world.player.tester_base else { return };
     let mut current = world.activities.global_tree.collisions(super::characters::tester_bounds(base));
-    if !crate::skate1_city::destinations().is_empty() {
+    if !crate::skate1_city::map_destinations().is_empty() {
         current.retain(|&index| world.activities.global_tree.entry(index).is_some_and(|activity| {
             crate::skate1_city::spots::is_solo(world.activities.activities[activity].key) == world.skate1_city
         }));

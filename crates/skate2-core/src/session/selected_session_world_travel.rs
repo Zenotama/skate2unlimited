@@ -187,7 +187,7 @@ impl<T, C> SelectedLiveSession<T, C> {
         }
         let terrain = self.inner.terrain.as_mut().ok_or_else(|| error("terrain absent"))?;
         if terrain.additional_world().is_none() {
-            if crate::skate1_city::is_world(&file) {
+            if crate::skate1_city::is_city(&file) {
                 crate::skate1_city::gates::apply_outside_city();
             }
             terrain.try_start_additional_world(&file).map_err(error)?;

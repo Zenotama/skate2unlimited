@@ -39,7 +39,11 @@ fn authored_name(name: &str) -> &str {
 
 pub(super) fn load(archive: &MountedBig) {
     let Ok(bytes) = archive.read_path(SOURCE) else { return };
-    let source = String::from_utf8_lossy(&bytes);
+    load_shots(&bytes);
+}
+
+pub(crate) fn load_shots(bytes: &[u8]) {
+    let source = String::from_utf8_lossy(bytes);
     let shots = source.lines().filter_map(|line| {
         let row = line.trim_start().strip_prefix("Shot{")?.split_once('}')?.0;
         let fields: BTreeMap<_, _> = row.split(',').filter_map(|field| field.trim().split_once('='))
@@ -58,7 +62,7 @@ pub(super) fn load(archive: &MountedBig) {
 }
 
 pub(crate) fn tune(shot: &mut CameraShot, name: &str) {
-    if !super::active() || settings::value(Setting::FollowCamera) != 0 || shot.shot_type != 0 {
+    if !(super::active() || crate::skate1::active()) || settings::value(Setting::FollowCamera) != 0 || shot.shot_type != 0 {
         return;
     }
     let Some(&[distance, lens, direction, elevation, yaw, pitch]) =

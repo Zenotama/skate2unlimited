@@ -91,7 +91,7 @@ impl Atlas {
                 let layout = Layout::for_world(source, &pin.world).unwrap_or(Layout::MAIN);
                 let (title, origin, side) = match pin.world.as_str() {
                     "BAM" => ("New San Vanelona".into(), [0., 0.], 620.),
-                    crate::skate1_city::WORLD => ("San Vanelona".into(), [-650., 0.], 620.),
+                    crate::skate1_city::WORLD | skate2_formats::skate1_stream::WORLD => ("San Vanelona".into(), [-650., 0.], 620.),
                     "DIST_University" => ("University".into(), [505., -170.], 310.),
                     "DIST_DownTown" => ("Downtown".into(), [840., -170.], 310.),
                     "DIST_Industrial" => ("Industrial".into(), [505., 170.], 310.),
@@ -310,7 +310,7 @@ impl Layout {
         }
         // The two remote Skate 1 parks reach x=2487 and z=2006.
         // Keep both clear of the feathered edge and leave room to pan.
-        if world.eq_ignore_ascii_case("S1_BAM") {
+        if world.eq_ignore_ascii_case(crate::skate1_city::WORLD) || crate::skate1::is_world(world) {
             return Some(Self {
                 center: [400., -50.],
                 span: 5100.,

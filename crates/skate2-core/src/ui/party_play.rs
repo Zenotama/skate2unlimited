@@ -123,7 +123,7 @@ pub fn locations(db: &AttribDb, unlockables: &Unlockables, game: Game, points: &
         }
         Game::Hom => add_locations(db, all_unlocked, HALL_OF_MEAT, false, points, &mut keys),
     }
-    if !crate::skate1_city::destinations().is_empty() {
+    if !crate::skate1_city::map_destinations().is_empty() {
         for key in crate::skate1_city::spots::party_keys(game) {
             if !keys.contains(&key) && db.attribute(CHALLENGES, key, TITLE).is_some() {
                 keys.push(key);
@@ -197,7 +197,9 @@ impl MapGame {
 
 impl Location {
     fn map_game(&self) -> MapGame {
-        if crate::skate1_city::spots::is_party(self.key) {
+        if crate::skate1_city::spots::is_party(self.key)
+            || crate::skate1::linked().is_some_and(|data| data.online_spot(self.key).is_some())
+        {
             MapGame::Skate1
         } else if self.image == "any_location" && self.title.starts_with('#') {
             MapGame::Skate3

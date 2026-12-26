@@ -7,6 +7,29 @@ const ASSET: &str = r"data\skate1\time_travel.bin";
 const LANDMARK_ASSET: &str = r"data\skate1\time_travel_landmarks.bin";
 static FLOORS: OnceLock<Floors> = OnceLock::new();
 static LANDMARKS: OnceLock<Vec<Landmark>> = OnceLock::new();
+// Reuse the original two-city clearance checks, with the native stream as the file provider.
+#[allow(dead_code)]
+#[path = "../skate1_import/skate2_beta_world.rs"]
+mod skate2_beta_world;
+#[allow(dead_code)]
+#[path = "../skate1_import/travel.rs"]
+mod travel;
+type Result<T, E = Box<dyn std::error::Error>> = std::result::Result<T, E>;
+
+/// Run on the link worker after indexing. Never hold up a frame on a collision read.
+pub fn prepare_native(mounts: &skate2_formats::mount::MountSet) -> Result<()> {
+    if FLOORS.get().is_some() && LANDMARKS.get().is_some() {
+        return Ok(());
+    }
+    let [(_, floors), (_, landmarks)] = travel::native(mounts)?;
+    let floors = parse(&floors).ok_or("invalid native floor survey")?;
+    let landmarks = parse_landmarks(&landmarks).ok_or("invalid native landmark survey")?;
+    eprintln!("Skate 1 Time Travel: {} shared cells, {} landmarks", floors.len(), landmarks.len());
+    let _ = LANDMARKS.set(landmarks);
+    let _ = FLOORS.set(floors);
+    Ok(())
+}
+
 fn take<const N: usize>(bytes: &mut &[u8]) -> Option<[u8; N]> {
     let (head, rest) = bytes.split_at_checked(N)?;
     *bytes = rest;

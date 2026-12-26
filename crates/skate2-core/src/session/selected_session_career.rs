@@ -772,7 +772,7 @@ impl LinkedGames {
 
     /// The data the game at `challenge` is of, if any.
     fn of(challenge: u64) -> Self {
-        let skate1 = crate::skate1::linked().filter(|data| data.online_spot(challenge).is_some());
+        let skate1 = crate::skate1::linked().filter(|data| data.online_spot(challenge).is_some() || crate::skate1_city::spots::is_party(challenge));
         let locations = skate1.as_ref().map(|data| data.locations_of([challenge])).unwrap_or_default();
         Self { skate3: crate::skate3::linked().filter(|data| data.online_spot(challenge).is_some()), skate1, locations }
     }
@@ -811,7 +811,7 @@ impl CareerSession {
                 skate3.graft_online_challenges(&mut db);
             }
         }
-        if let Some(skate1) = linked.skate1.as_deref() {
+        if let Some(skate1) = linked.skate1.as_deref().filter(|_| !solo) {
             skate1.graft_online_challenges(&mut db);
         }
         let db = Arc::new(db);
@@ -1799,7 +1799,7 @@ impl CareerSession {
                         .map(|s|crate::challenge::sponsors::world_file_name(&s).into_owned())
                         .unwrap_or_else(||"BAM".into());
                     let (game,stream)=if crate::skate1_city::spots::is_solo(key) || crate::skate1_city::is_world(&file) {
-                        (1,crate::skate1_city::WORLD.to_owned())
+                        (1, crate::skate1_city::map_stream().to_owned())
                     } else if let Some(d)=crate::skate3::linked().and_then(|data|data.district(&file).map(|d|d.spec.stream)){
                         (3,d.to_owned())
                     } else { (2,file) };
@@ -2053,7 +2053,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             .try_scalar_word(WIPEOUT_ALMOST_OVER, 0)
             .map_err(error)?
             .map_or(0.0, f32::from_bits);
-        let mut career = CareerSession::new(&assets.mounts, almost_over, self.host_calendar, &LinkedGames { skate3: crate::skate3::linked(), ..Default::default() }, true).map_err(error)?;
+        let mut career = CareerSession::new(&assets.mounts, almost_over, self.host_calendar, &LinkedGames { skate3: crate::skate3::linked(), skate1: crate::skate1::linked(), ..Default::default() }, true).map_err(error)?;
         career.set_audio(self.audio.interface.clone());
         self.bind_challenge_players(&mut career, crate::challenge::players::GM_SINGLE_PLAYER)?;
         let store = EditSkaterProfileStore::open(EditSkaterProfileStore::default_path().map_err(error)?).map_err(error)?;
@@ -3159,7 +3159,7 @@ impl<T, C> SelectedLiveSession<T, C> {
         system.world_mut().random = random;
         system.world_mut().dynamic_hulls.teleport_hold = self.map_travel.is_some();
         let stream = self.inner.terrain.as_ref().and_then(|terrain| terrain.additional_world());
-        system.world_mut().skate1_city = stream.is_some_and(crate::skate1_city::is_world);
+        system.world_mut().skate1_city = stream.is_some_and(crate::skate1_city::is_city);
         let district = stream.and_then(crate::skate3::district_spec).map(|d| d.stream);
         crate::challenge::signup::set_spot_district(system.world_mut(), district);
         system.update(loading, 1.0 / 60.0);

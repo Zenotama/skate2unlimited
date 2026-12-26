@@ -832,7 +832,10 @@ impl PostFx {
         }
         c[15][0] = if frame.cinematic { 1.41412354 } else { 1.41 };
         c[25] = frame.final_mult;
-        if let Some(lens) = city.filter(|_| !frame.cinematic && visuals::lens_enabled()) {
+        // Linked San Van keeps its native bloom and grading. The optional camera
+        // distortion is independent of the legacy conversion's colour pass.
+        let camera = city.or_else(|| skate2_core::skate1::active().then(visuals::lens).flatten());
+        if let Some(lens) = camera.filter(|_| !frame.cinematic && visuals::lens_enabled()) {
             c[16] = [lens.far_ramp[0], 1. / (lens.far_ramp[1] - lens.far_ramp[0]), lens.circle_of_confusion, 1.];
             c[17] = lens.vignette;
             c[18] = lens.radial;

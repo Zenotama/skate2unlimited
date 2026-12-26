@@ -107,7 +107,12 @@ impl LocationManager {
         if let Some(more) = more {
             Self::collect_global_locations(more, &mut global)?;
         }
-        if !crate::skate1_city::destinations().is_empty() {
+        // Compiled party locators carry the individual spawn slots. The city table
+        // only supplies a root transform for names that are still missing.
+        for data in compiled.iter().flat_map(|cell| cell.iter()) {
+            push_locations(data, &mut global);
+        }
+        if !crate::skate1_city::map_destinations().is_empty() {
             let city = crate::skate1_city::spots::locators(mounts)?;
             let base: std::collections::HashSet<_> = global.iter().map(|location| location.hash).collect();
             global.extend(city.into_iter().filter_map(|spot| {
@@ -116,9 +121,6 @@ impl LocationManager {
                     sub_locations: spot.sub_locations, transform: spot.transform, hash,
                 })
             }));
-        }
-        for data in compiled.iter().flat_map(|cell| cell.iter()) {
-            push_locations(data, &mut global);
         }
         Ok(Self::with_global(global))
     }

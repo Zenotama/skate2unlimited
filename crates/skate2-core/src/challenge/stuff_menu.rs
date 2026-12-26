@@ -1738,7 +1738,7 @@ impl ChallengeMap {
             _ => None,
         };
         let preview_world = match category {
-            cat::SKATE1_DOWNLOADS | cat::SKATE1 | cat::SKATE1_SPOTS => Some(if crate::skate1::is_linked() {crate::skate1::SPEC.stream} else {crate::skate1_city::WORLD}.to_owned()),
+            cat::SKATE1_DOWNLOADS | cat::SKATE1 | cat::SKATE1_SPOTS => Some(crate::skate1_city::map_stream().to_owned()),
             cat::SKATE2_DOWNLOADS | cat::LOCATIONS | cat::LANDMARKS | cat::PLAZAS | cat::SKATEPARKS | cat::SPAWN_POINTS => Some("BAM".into()),
             cat::DLC_SPAWN_POINTS => preview_key.and_then(|key| crate::ui::freeskate_option::location_world(&world.db,key))
                 .map(|w|crate::challenge::sponsors::world_file_name(&w).into_owned()),
@@ -1844,6 +1844,9 @@ fn activity_world_location(world: &World, activity: &super::activity::Activity) 
 /// (`0x828a95b8`) holds for the invalid key or a missing collection.
 #[must_use]
 pub fn location_world_file(world: &World, location: u64) -> Option<String> {
+    if let Some(data) = crate::skate1::linked().filter(|data| location == data.district.render_location) {
+        return Some(data.district.spec.stream.to_owned());
+    }
     if location == u64::MAX || !world.db.has_collection(class::FE_LOCATIONS, location) {
         return None;
     }

@@ -805,6 +805,7 @@ impl RenderWindowClient for Inspection {
             .environment
             .light_direction_at(self.sun_sample_position.unwrap_or(view_position));
         let city = self.additional_world.as_deref().is_some_and(skate2_core::skate1_city::is_world);
+        let native_city = self.additional_world.as_deref().is_some_and(skate2_core::skate1::is_world);
         // SkateLighting hooks the sun query before the view and PostFX hooks
         // check for San Vanelona (PC v0.3.7 RVAs 0x558900 and 0xba8958).
         let lighting = crate::unlimited_lighting::settings();
@@ -891,6 +892,11 @@ impl RenderWindowClient for Inspection {
                 postfx.cube = cube;
             }
             postfx.city = Some(lens);
+        }
+        if native_city && let Some(lens) = skate2_core::skate1_city::visuals::lens()
+            && skate2_core::skate1_city::visuals::exposure_enabled() && !postfx.cinematic
+        {
+            postfx.exposure = lens.exposure;
         }
         postfx.lighting = lighting.filter(|_| !city);
         if let Some(prefs) = postfx.lighting {

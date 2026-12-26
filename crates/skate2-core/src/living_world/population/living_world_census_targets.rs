@@ -122,16 +122,28 @@ impl CensusState {
             let region = |layer: usize| -> Result<u32, E<RandomError>> {
                 painter.try_skate1_region(layer, [position[0], position[2]]).map_err(E::Painter)
             };
-            let mut spawn_minimum = population::minimum(&data.db, kind, region(census)?);
-            if !cvars.try_ignore_fe_census_sliders().map_err(E::Cvar)? {
-                spawn_minimum = (spawn_minimum as f32 * slider) as u32;
-            }
-            let members = if spawn_minimum == 0 {
+            use crate::skate1_city::settings;
+            let scale = if cvars.try_ignore_fe_census_sliders().map_err(E::Cvar)? { 1.0 } else { slider };
+            let count = population::minimum(&data.db, kind, region(census)?);
+            let spawn_minimum = settings::scaled_minimum(layer, count, scale);
+            let roster = settings::native_roster(layer);
+            let members = if spawn_minimum == 0 || roster == 0 {
                 Vec::new()
             } else {
                 population::members(&data.db, region(classes)?, |category| !vault.instance(CATEGORIES_CLASS, category).is_null())
             };
-            return Ok(PointCensus { group: CategoryGroup::Skate1(members), spawn_minimum });
+            // Mixed alternates the two groups across 16 m blocks without consuming simulation RNG.
+            let block = (position[0] / 16.).floor() as i32 ^ (position[2] / 16.).floor() as i32;
+            let group = if roster == 0 || (roster == 2 && (members.is_empty() || block & 1 == 0)) {
+                let instance = vault.instance(CENSUS_CLASS, fallback);
+                if let Some(layout) = instance.try_cached_layout_field(0, 32).map_err(E::Attribute)? {
+                    group = read_u64(layout.bytes(), 8);
+                }
+                CategoryGroup::Collection(group)
+            } else {
+                CategoryGroup::Skate1(members)
+            };
+            return Ok(PointCensus { group, spawn_minimum });
         }
         // PC port: inside a linked Skate 3 district, TU3's GetPointCensusInfo (0x826b8a28) reads
         // the district's painted layer: its key names a census of Skate 3's database, and an

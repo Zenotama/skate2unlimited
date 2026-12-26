@@ -29,10 +29,10 @@ pub(crate) fn emitter_set_key(key: u64) -> u64 {
     key ^ 0x5331_454d_4752_4f55
 }
 
-fn read_banks(archive: &MountedBig) -> Banks {
+fn read_banks(read: impl Fn(&str) -> Option<Vec<u8>>) -> Banks {
     let mut banks = Banks::new();
-    for bank in [r"data\skate1\audio\emitters.big", r"data\skate1\audio\emitters2.big"] {
-        let Ok(bytes) = archive.read_path(bank) else { continue };
+    for bank in ["emitters.big", "emitters2.big"] {
+        let Some(bytes) = read(bank) else { continue };
         let Ok(index) = BigArchive::parse(&bytes) else { continue };
         for entry in index.entries {
             let Ok(range) = entry.data_range() else { continue };
@@ -126,10 +126,21 @@ pub struct CityEmitters {
 }
 
 pub fn load(mounts: &MountSet, archive: &MountedBig, target: &mut AttribDb) -> Result<CityEmitters> {
-    let banks = read_banks(archive);
+    let banks = read_banks(|name| archive.read_path(&format!(r"data\skate1\audio\{name}")).ok());
     let source = AttribDb::load(mounts, &[VAULT])?;
+    register(&source, target, banks, &mounts.read_path(EMS)?)
+}
+
+pub fn load_native(data: &crate::skate1::Skate1Data, target: &mut AttribDb) -> Result<CityEmitters> {
+    use skate2_formats::host_path;
+    let read = |name: &str| host_path::read(&host_path::on_disk(&data.root.join("data/audio").join(name)));
+    let banks = read_banks(|name| read(name).ok());
+    register(&data.db, target, banks, &read("skate.ems")?)
+}
+
+fn register(source: &AttribDb, target: &mut AttribDb, banks: Banks, bytes: &[u8]) -> Result<CityEmitters> {
     let emitters: BTreeMap<_, _> = source.collections(AUD_EMITTER).iter().filter_map(|&key| {
-        source_emitter(&source, &banks, key).map(|emitter| (key, emitter))
+        source_emitter(source, &banks, key).map(|emitter| (key, emitter))
     }).collect();
     let template = target.collections(AUD_EMITTER).iter().copied()
         .find(|&key| target.layout_text(AUD_EMITTER, key, 0).is_some_and(|name| !name.is_empty()))
@@ -163,7 +174,6 @@ pub fn load(mounts: &MountSet, archive: &MountedBig, target: &mut AttribDb) -> R
         }
     }
 
-    let bytes = mounts.read_path(EMS)?;
     let (header, records) = bytes.split_at_checked(4).ok_or("Skate 1 emitter volume header")?;
     let count = u32::from_be_bytes(header.try_into()?) as usize;
     if count.checked_mul(SKATE1_VOLUME_SIZE) != Some(records.len()) { return Err("Skate 1 emitter volume length".into()); }
@@ -180,7 +190,7 @@ pub fn load(mounts: &MountSet, archive: &MountedBig, target: &mut AttribDb) -> R
     }
     let count = ((volumes.len() - 4) / SKATE2_VOLUME_SIZE) as u32;
     volumes[..4].copy_from_slice(&count.to_be_bytes());
-    graft_emitter_sets(&source, target, &emitters);
+    graft_emitter_sets(source, target, &emitters);
     Ok(CityEmitters {
         banks: banks.into_iter().map(|(name, bytes)| (format!("skate1/{name}"), bytes)).collect(),
         volumes,

@@ -100,7 +100,12 @@ fn values() -> &'static RwLock<Settings> {
 fn selected(settings: &Settings, setting: Setting) -> u8 {
     settings.get(setting.key()).copied()
         .filter(|&index| usize::from(index) < setting.choices().len())
-        .unwrap_or_default()
+        .unwrap_or_else(|| {
+            // Keep the native link's camera and grade unless the player opts in.
+            u8::from(crate::skate1::is_linked() && matches!(setting,
+                Setting::PedestrianRoster | Setting::TrafficRoster | Setting::FollowCamera
+                | Setting::Exposure | Setting::Lens))
+        })
 }
 
 pub(super) fn value(setting: Setting) -> u8 {
@@ -122,7 +127,7 @@ pub(crate) fn adjust(setting: Setting, forward: bool) -> io::Result<Preferences>
     let preferences = Preferences::from_settings(&updated);
     *current = updated;
     drop(current);
-    if setting == Setting::Gates && !super::active() {
+    if setting == Setting::Gates && !super::active() && !crate::skate1::active() {
         super::gates::apply_outside_city();
     }
     Ok(preferences)
@@ -133,8 +138,15 @@ pub(crate) fn positional_ambience() -> bool {
 }
 
 pub(crate) fn census_minimum(layer: usize, region: u64, vanilla_slider: f32) -> u32 {
+    scaled_minimum(layer, super::population::minimum(layer, region), vanilla_slider)
+}
+
+pub(crate) fn native_roster(layer: usize) -> u8 {
+    value(if layer == 2 { Setting::PedestrianRoster } else { Setting::TrafficRoster })
+}
+
+pub(crate) fn scaled_minimum(layer: usize, count: u32, vanilla_slider: f32) -> u32 {
     let (setting, budget) = if layer == 2 { (Setting::Pedestrians, 12) } else { (Setting::Traffic, 15) };
-    let count = super::population::minimum(layer, region);
     match value(setting) {
         1 => 0,
         2 => count.min(budget).div_ceil(3),

@@ -78,6 +78,9 @@ struct CachedLocators {
 static LOCATORS_CACHE: Mutex<Option<CachedLocators>> = Mutex::new(None);
 
 pub(crate) fn locators(mounts: &MountSet) -> Result<Vec<SpotLocator>, String> {
+    if let Some(data) = crate::skate1::linked() {
+        return Ok(data.spot_locators.clone());
+    }
     let Some(archive) = mounts.dlc_archives().into_iter()
         .find(|archive| archive.archive().find_path(TITLES).is_some()) else {
         return mounts.archives().iter().find(|archive| archive.archive().find_path(TITLES).is_some())
@@ -151,12 +154,35 @@ pub(crate) fn graft(mounts: &MountSet, db: &mut AttribDb) -> Result<(), String> 
         serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
     let source = AttribDb::load(mounts, &[VAULT]).map_err(|error| error.to_string())?;
     let locators = locators(mounts)?;
-    let has_location = |name: &str| {
-        locators
-            .iter()
-            .any(|locator| locator.name.eq_ignore_ascii_case(name))
-    };
-    venues::install(db, &source, &locators);
+    install(db, &source, &locators, &titles, Some(mounts))
+}
+
+pub(crate) fn titles(db: &AttribDb, english: impl Fn(&str) -> Option<String>) -> BTreeMap<String, String> {
+    (1..=COUNT).filter_map(|number| {
+        let name = name_in_skate(number);
+        let id = db.attribute(class::CHALLENGES, hash64(&name), hash64("Title"))?.text(0)?;
+        Some((name, english(id)?))
+    }).collect()
+}
+
+fn world_location() -> u64 {
+    crate::skate1::linked().map_or_else(|| hash64("s1_city_school"), |data| data.district.render_location)
+}
+
+/// The link supplies its own multiplayer graph. Only add the solo campaign and two extra ramps.
+pub(crate) fn graft_native(data: &crate::skate1::Skate1Data, db: &mut AttribDb) -> Result<(), String> {
+    install(db, &data.db, &data.spot_locators, &data.solo_titles, None)
+}
+
+fn install(
+    db: &mut AttribDb,
+    source: &AttribDb,
+    locators: &[SpotLocator],
+    titles: &BTreeMap<String, String>,
+    legacy: Option<&MountSet>,
+) -> Result<(), String> {
+    let has_location = |name: &str| locators.iter().any(|locator| locator.name.eq_ignore_ascii_case(name));
+    venues::install(db, source, locators, legacy.is_some());
     let progression = class::PROGRESSION_CHALLENGES;
     let native_progression = db
         .collections(progression)
@@ -170,7 +196,7 @@ pub(crate) fn graft(mounts: &MountSet, db: &mut AttribDb) -> Result<(), String> 
         let title = titles
             .get(&solo)
             .ok_or_else(|| format!("Skate spot title missing: {solo}"))?;
-        for party in [false, true] {
+        for &party in if legacy.is_some() { &[false, true][..] } else { &[false][..] } {
             let first = format!("mp_{solo}");
             let second = format!("mp_fp_u1_ownspot_{number:02}");
             let key = if party {
@@ -192,7 +218,7 @@ pub(crate) fn graft(mounts: &MountSet, db: &mut AttribDb) -> Result<(), String> 
                 party,
                 session: party && number == 6, // The Old Pool uses the host's Session Spot rules.
             };
-            graft_spot(db, &source, &spot, has_location)
+            graft_spot(db, source, &spot, has_location)
                 .ok_or_else(|| format!("Cannot register Skate spot {target}"))?;
             if !party && !graft_progression(db, native_progression, &spot) {
                 return Err(format!(
@@ -202,7 +228,7 @@ pub(crate) fn graft(mounts: &MountSet, db: &mut AttribDb) -> Result<(), String> 
             loaded += 1;
         }
     }
-    if mounts.contains_path(EXTRA_PARTY_SPOTS) {
+    if let Some(mounts) = legacy.filter(|m| m.contains_path(EXTRA_PARTY_SPOTS)) {
         let data = mounts.read_path(EXTRA_PARTY_SPOTS).map_err(|error| error.to_string())?;
         let extra: Vec<AdditionalPartySpot> = serde_json::from_slice(&data).map_err(|error| error.to_string())?;
         if extra.len() != usize::from(PARTY_COUNT - COUNT) {
@@ -218,14 +244,14 @@ pub(crate) fn graft(mounts: &MountSet, db: &mut AttribDb) -> Result<(), String> 
                 party: true,
                 session: entry.session,
             };
-            graft_spot(db, &source, &spot, has_location)
+            graft_spot(db, source, &spot, has_location)
                 .ok_or_else(|| format!("Cannot register Skate spot {target} ({})", entry.source))?;
             loaded += 1;
         }
     }
     if std::env::var_os("SKATE2_TRACE_CAREER").is_some() {
         eprintln!(
-            "Skate 1 Own the Spot: {loaded} entries use the native challenge graphs ({SKATE1_CITY_WORLD})"
+            "Skate 1 Own the Spot: {loaded} entries use the native challenge graphs"
         );
     }
     Ok(())
@@ -338,14 +364,14 @@ fn graft_spot(
         (
             hash64("WorldLocation"),
             values.value(
-                &reference(class::FE_LOCATIONS, hash64("s1_city_school")),
+                &reference(class::FE_LOCATIONS, world_location()),
                 &[],
             ),
         ),
         (hash64("AvailableOnline"), values.word([0; 4])),
     ];
     let image = format!("s1_ots_{:02}", spot.number);
-    global.push((hash64("FELargeImage"), values.text_value(&image)));
+    global.push((hash64("FELargeImage"), values.text_value(if crate::skate1::is_linked() { "any_location" } else { &image })));
     let mut challenge = vec![
         (hash64("Name"), values.text_value(spot.target)),
         (
@@ -564,5 +590,3 @@ fn reference(class: u64, key: u64) -> [u8; 24] {
     value[8..16].copy_from_slice(&key.to_be_bytes());
     value
 }
-
-pub const SKATE1_CITY_WORLD: &str = "S1_BAM";

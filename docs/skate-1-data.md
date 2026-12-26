@@ -23,7 +23,10 @@ Skate 3 data, and either can be linked without the other.
 - The online Map Pool's **Skate 1**: a free skate over the whole city ("All of San Van"), one at
   each `Z_` spot, the 26 Spot Battles of Skate 1's Party Play and its 9 online games of
   S.K.A.T.E.
-- The Spot Battles and the games of S.K.A.T.E. in this game's Party Play.
+- Party Play uses the same Spot Battles and games of S.K.A.T.E. as the native link, including
+  their compiled player starts. Unlimited supplies two additional Hall of Meat venues.
+- Unlimited also hosts the 20 solo Own the Spot challenges and checks shared landings for Time
+  Travel. See [Linking Skate 1 in Unlimited](evidence/skate1-link.md) for controls and settings.
 - Pedestrians and traffic in the career and in the main menu's Freeskate, whose two settings scale
   them. Party Play and online games have none, as in Skate 2's city.
 
@@ -109,7 +112,8 @@ answers for the three sets under the world name `SanVanSkate1` and makes each fi
   refuses such a triangle, so its physics leave them out (`static_ground_export::with_area`).
 - Trigger volumes are in the arena twice: as trigger records, which are Skate 2's, and as an
   instance list of type `0x46DB86E5`. The list is left out, as its boxes would stand solid.
-- The instances of a location that is still locked in Skate 1's career are left out.
+- Gate Access defaults to Open, omitting the gate instances that lock areas in Skate 1's career.
+  Closed retains them in both presentation and collision on the next city load.
 
 The loose models (`DIST_skybox`, `DIST_ProxyWorld` and their textures) take the same conversion.
 
@@ -122,6 +126,7 @@ The city streams what its people and cars need, in its simulation arenas:
 | `0x00EB0012` | 231 ground tiles of 128 m: 33 by 33 points, 2,048 triangle cells and a cost for each | A MeshStore tile of the linked games' kind |
 | `0x00EB0013` | 91 road records: 125 junctions and 640 roads | Skate 2's own record |
 | `0x00EB000F`, layers 2 to 5 | 1,304 painted squares of 128 m | Skate 2's own record, in slots of its own |
+| `0x00EB000F`, layers 15, 16 and 18 | 778 audio tiles | Skate 1 ambience, random emitters and reverb |
 
 - A cell's cost has Skate 2's scale: 0 where people walk, 0.5 on the road, 1 closed. All 24,832
   border edges between two tiles meet, so paths cross from tile to tile.
@@ -184,7 +189,7 @@ scene's alpha, its auto-exposure and its colour cubes.
 ## Differences from Skate 2's city
 
 - It has no security guards: neither the painted no-skate zones nor the guards' patrols are read.
-- Of the WorldPainter's layers only the population's four are read.
+- The stream exposes four population layers and three audio layers to the WorldPainter.
 - It has no `render_locations` record. `EnvironmentLighting::with_skate1_city` stands in for one.
 
 ## Tests

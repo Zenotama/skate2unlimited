@@ -135,6 +135,9 @@ fn valid_location(db: &AttribDb, mounts: &MountSet, key: u64) -> bool {
 /// A location's `WorldFile`: `BAM` for the main world, an additional world's stream otherwise.
 #[must_use]
 pub fn location_world(db: &AttribDb, key: u64) -> Option<String> {
+    if let Some(data) = crate::skate1::linked().filter(|data| key == data.district.render_location) {
+        return Some(data.district.spec.stream.to_owned());
+    }
     db.attribute(FE_LOCATIONS, key, WORLD).and_then(|world| world.text(0)).map(str::to_owned)
 }
 

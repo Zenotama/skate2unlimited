@@ -64,6 +64,12 @@ const PAINTED_TABLE: u32 = 0x00eb_0011;
 /// The painted layers the simulation is served: how many people there are to be, their classes, the
 /// cars' classes and how many cars.
 pub const POPULATION_LAYERS: [u32; 4] = [2, 3, 4, 5];
+/// Ambience beds, random emitters and reverb. Keep their original palette words.
+pub const AUDIO_LAYERS: [u32; 3] = [15, 16, 18];
+
+fn served_layer(layer: u32) -> bool {
+    POPULATION_LAYERS.contains(&layer) || AUDIO_LAYERS.contains(&layer)
+}
 /// What the first word of a served layer's 64-bit id has over the layer, which Skate 1's has alone:
 /// Skate 2's layers have the same ids, and other names for their regions.
 pub const PAINTED_LAYER: u32 = 0x5331_0000;
@@ -304,6 +310,7 @@ pub struct Skate1Stream {
     cells: Vec<Cell>,
     index: OnceLock<Result<Index, String>>,
     /// Collection files last read in ranges, newest first.
+    gates_closed: std::sync::atomic::AtomicBool,
     recent: Mutex<VecDeque<(String, Arc<Vec<u8>>)>>,
 }
 
@@ -326,7 +333,7 @@ impl Skate1Stream {
         let descriptors = toc.assets.iter().map(|asset| (asset.id, asset.resources)).collect();
         let space = CollectionSpace::parse(&sources.space).map_err(|error| format!("BAM.xss: {error:?}"))?;
         let cells = collections(&sources.collections, &space)?;
-        Ok(Self { sources, descriptors, cells, index: OnceLock::new(), recent: Mutex::new(VecDeque::new()) })
+        Ok(Self { sources, descriptors, cells, index: OnceLock::new(), gates_closed: Default::default(), recent: Mutex::new(VecDeque::new()) })
     }
 
     /// Reads where everything is, which a first use would otherwise wait for.
@@ -635,12 +642,21 @@ impl Skate1Stream {
         Ok(bytes)
     }
 
+    /// Change both collision and presentation at the city load boundary.
+    pub fn set_gates_closed(&self, closed: bool) {
+        if self.gates_closed.swap(closed, std::sync::atomic::Ordering::Relaxed) != closed {
+            self.recent.lock().unwrap_or_else(PoisonError::into_inner).clear();
+        }
+    }
+
     /// The arena's first resource, which holds its objects, as the served file has it.
     fn first_resource(&self, asset: &Asset, kind: Kind, arena: &[u8]) -> Result<Vec<u8>, String> {
         let mut first = arena.get(..asset.resources_in(kind)[0].size as usize).ok_or("arena shorter than its table says")?.to_vec();
+        let empty = BTreeSet::new();
+        let removed = if self.gates_closed.load(std::sync::atomic::Ordering::Relaxed) { &empty } else { &self.sources.removed_instances };
         match kind {
-            Kind::Simulation => translate(&mut first, true, &self.sources.removed_instances),
-            Kind::Presentation => translate(&mut first, false, &self.sources.removed_instances),
+            Kind::Simulation => translate(&mut first, true, removed),
+            Kind::Presentation => translate(&mut first, false, removed),
             Kind::Texture => Ok(()),
         }
         .map_err(|error| format!("asset {:016x}: {error}", asset.id))?;
@@ -898,7 +914,7 @@ fn translate(bytes: &mut [u8], simulation: bool, removed: &BTreeSet<u64>) -> Res
         let start = word(bytes, entry)? as usize;
         let skipped = match word(bytes, entry + 20)? {
             INSTANCES => word(bytes, start)? == TRIGGER_INSTANCES,
-            PAINTED_TILE => !POPULATION_LAYERS.contains(&word(bytes, start + 8)?),
+            PAINTED_TILE => !served_layer(word(bytes, start + 8)?),
             _ => false,
         };
         if skipped {
@@ -1102,7 +1118,7 @@ mod tests {
         let next = std::sync::atomic::AtomicUsize::new(0);
         let check = || {
             let mut file = host_path::open(&stream.sources.stream).expect("BAM.xsf");
-            let (mut served, mut failures) = ([0_usize; 8], Vec::new());
+            let (mut served, mut failures) = ([0_usize; 9], Vec::new());
             while let Some(asset) = index.assets.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
                 let kinds: &[Kind] = match asset.class {
                     Class::Simulation => &[Kind::Simulation],
@@ -1124,10 +1140,11 @@ mod tests {
                                 ROADS => served[6] += 1,
                                 PAINTED_TILE => {
                                     let layer = word(object, 8)?;
-                                    if !POPULATION_LAYERS.iter().any(|population| layer == PAINTED_LAYER | population) {
+                                    if layer & PAINTED_LAYER != PAINTED_LAYER || !served_layer(layer & !PAINTED_LAYER) {
                                         return Err(format!("asset {:016x}: painted layer {layer:#x} is served", asset.id));
                                     }
-                                    served[7] += 1;
+                                    let bucket = if AUDIO_LAYERS.contains(&(layer & !PAINTED_LAYER)) { 8 } else { 7 };
+                                    served[bucket] += 1;
                                 }
                                 _ => {}
                             }
@@ -1144,11 +1161,12 @@ mod tests {
             let workers: Vec<_> = (0..6).map(|_| scope.spawn(check)).collect();
             workers.into_iter().map(|worker| worker.join().expect("a worker")).collect()
         });
-        let served = parts.iter().fold([0; 8], |sum, (part, _)| [0, 1, 2, 3, 4, 5, 6, 7].map(|kind| sum[kind] + part[kind]));
+        let served = parts.iter().fold([0; 9], |sum, (part, _)| std::array::from_fn(|kind| sum[kind] + part[kind]));
         let failures: Vec<&String> = parts.iter().flat_map(|(_, failures)| failures).collect();
         println!("{:?} arenas in the Sim, Pres and Tex files, {} refused; {} collision triangles, {} without area", &served[..3], failures.len(), served[3], served[4]);
         assert!(failures.is_empty(), "{failures:#?}");
-        assert_eq!(served[5..], [231, 91, 1304], "the pedestrians' ground, the road records and the painted squares of who is where");
+        assert_eq!(served[5..8], [231, 91, 1304], "pedestrian ground, roads and population tiles");
+        assert_eq!(served[8], 778, "ambience, emitter and reverb tiles");
     }
 
     #[test]

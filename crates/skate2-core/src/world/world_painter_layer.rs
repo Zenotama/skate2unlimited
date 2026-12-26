@@ -97,6 +97,9 @@ fn skate3_layer(guid: u64) -> Option<usize> {
 fn skate1_layer(guid: u64) -> Option<usize> {
     let served = |layer: &u32| guid >> 32 == u64::from(PAINTED_LAYER | layer);
     if let Some(i)=POPULATION_LAYERS.iter().position(served){return Some(i);}
+    if let Some(index) = skate2_formats::skate1_stream::AUDIO_LAYERS.iter().position(served) {
+        return Some([7, 8, 10][index]);
+    }
     let [a, b, c, d, e, f, g, h] = guid.to_be_bytes();
     if [e, f, g, h] != *b"S1LY" { return None; }
     match u32::from_be_bytes([a, b, c, d]) {

@@ -50,7 +50,7 @@ pub fn source() -> Option<std::path::PathBuf> {
 }
 
 pub fn mount(mounts: &Arc<MountSet>, custom: &Path) {
-    if installed() { return; }
+    if installed() || crate::skate1::is_linked() { return; }
     let path = custom.join("Skate 1 San Vanelona.big");
     if !path.is_file() {
         return;
@@ -132,6 +132,14 @@ pub fn radar_district_region(tree: &[u8], dictionary: &[u8], position: [f32; 2])
     use crate::world_painter_layer_asset::{dictionary_region_word, quad_tree_lookup};
     let index = quad_tree_lookup(tree, position).ok().flatten()?;
     dictionary_region_word(dictionary, index).ok()
+}
+
+pub fn map_stream() -> &'static str {
+    if crate::skate1::is_linked() { crate::skate1::SPEC.stream } else { WORLD }
+}
+
+pub fn is_city(world: &str) -> bool {
+    crate::skate1::is_world(world) || is_world(world)
 }
 
 pub fn is_world(world: &str) -> bool {

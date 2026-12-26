@@ -23,7 +23,7 @@ use std::collections::BTreeMap;
 // challenge pins against the loaded stream, never the last map tab.
 pub(crate) fn nearby_icons(world: &World, stream: &str, player: [f32; 2], playing: bool) -> Vec<crate::ui::minimap::Icon> {
     use crate::ui::minimap::Icon;
-    let one = crate::skate1_city::is_world(stream) || crate::skate1::is_world(stream);
+    let one = crate::skate1_city::is_city(stream);
     let three = crate::skate3::linked().filter(|d| d.district(stream).is_some());
     let mut icons = minimap_icons(world);
     if one || three.is_some() {

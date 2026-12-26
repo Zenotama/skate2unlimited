@@ -436,7 +436,7 @@ fn cache_file(mounts: &MountSet,world:&str) -> Option<PathBuf> {
     let mut key = DefaultHasher::new();
     "studio-map-v3-full".hash(&mut key);
     if world!="BAM" {world.hash(&mut key);}
-    if world.eq_ignore_ascii_case("S1_BAM") {"skate1-materials-5100".hash(&mut key);}
+    if skate2_core::skate1_city::is_city(world) {"skate1-materials-5100".hash(&mut key);}
     let dlc = mounts.dlc_archives();
     let mut sources = std::collections::BTreeSet::new();
     for kind in ["Pres", "Tex"] {
@@ -614,7 +614,7 @@ impl Preview {
                     .or_else(|| row.and_then(|r| r.location_key));
                 let category = row.map_or(snapshot.category, |r| r.category);
                 if category == MapCategory::Skate1 {
-                    next = skate2_core::skate1_city::WORLD;
+                    next = skate2_core::skate1_city::map_stream();
                 } else if let Some(i) = category.skate3_area()
                     && let Some(d) = linked.as_ref().and_then(|data| data.districts.get(i))
                 {
@@ -629,7 +629,7 @@ impl Preview {
             // A local DLC location may point at its own stream.
             let preview = snapshot.career.as_ref().and_then(|c| c.preview_world.as_deref());
             next = match atlas.tab {
-                1 => skate2_core::skate1_city::WORLD,
+                1 => skate2_core::skate1_city::map_stream(),
                 2 => preview.unwrap_or("BAM"),
                 _ => preview.unwrap_or(next),
             };
@@ -637,7 +637,7 @@ impl Preview {
         next = stream(next).unwrap_or(next);
         if self.world != next {
             self.world = next.into();
-            self.points = if skate2_core::skate1_city::is_world(next) {
+            self.points = if skate2_core::skate1_city::is_city(next) {
                 skate2_core::ui::map_menu::skate1_locations().collect()
             } else if let Some(d) = linked.as_ref().and_then(|data| data.district(next)) {
                 skate2_core::ui::map_menu::skate3_locations()
@@ -705,7 +705,7 @@ impl Tiles {
         let worker=std::thread::Builder::new().name("Regional overhead".into()).spawn(move||{
             let mut tex=load(&source,&name,layout)?;
             tex.name=tile_name(&name);
-            let max=if name=="S1_BAM"{2048}else{1024};
+            let max=if skate2_core::skate1_city::is_city(&name){2048}else{1024};
             tex.linear_levels.retain(|l|l.width<=max);
             tex.width=tex.linear_levels.first()?.width;
             tex.height=tex.width;

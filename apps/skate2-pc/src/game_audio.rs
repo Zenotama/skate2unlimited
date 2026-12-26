@@ -338,12 +338,23 @@ fn load_system(mounts: &MountSet) -> Result<(AudioSystem, HashMap<String, u64>, 
     let city_archive = mounts.dlc_archives().into_iter().find(|archive| {
         archive.archive().find_path(r"data\skate1\audio\ambienceresident.big").is_some()
     });
+    let city = skate2_core::skate1::linked();
     let mut city_volumes = None;
-    if let Some(archive) = city_archive.as_ref() {
+    let emitters = if let Some(data) = city.as_ref() {
+        if let Err(error) = skate2_core::skate1_city::ambience::graft_from(&data.db, &mut db) {
+            eprintln!("Skate 1 San Vanelona ambience: {error}");
+        }
+        Some(skate2_core::skate1_city::emitters::load_native(data, &mut db))
+    } else if let Some(archive) = city_archive.as_ref() {
         if let Err(error) = skate2_core::skate1_city::ambience::graft(mounts, &mut db) {
             eprintln!("Skate 1 San Vanelona ambience: {error}");
         }
-        match skate2_core::skate1_city::emitters::load(mounts, archive, &mut db) {
+        Some(skate2_core::skate1_city::emitters::load(mounts, archive, &mut db))
+    } else {
+        None
+    };
+    if let Some(result) = emitters {
+        match result {
             Ok(emitters) => {
                 aems.emitters.banks.extend(emitters.banks);
                 city_volumes = Some(emitters.volumes);
@@ -358,7 +369,8 @@ fn load_system(mounts: &MountSet) -> Result<(AudioSystem, HashMap<String, u64>, 
     // data linked, its own ambience data for its districts.
     let skate3 = skate2_core::skate3::linked();
     let files = Arc::new(GameStreamFiles::new(root.clone())
-        .with_skate3(skate3.as_ref().map(|data| data.root.clone())).with_skate1(city_archive));
+        .with_skate3(skate3.as_ref().map(|data| data.root.clone())).with_skate1(city_archive)
+        .with_skate1_root(city.map(|data| data.root.clone())));
     system.set_stream_files(files.clone());
     system.set_skate3_attributes(skate3.as_deref().map(skate3_vault));
     let db = Arc::new(db);

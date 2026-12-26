@@ -36,7 +36,7 @@ pub struct Lens {
     pub bloom_scales: [f32; 2],
 }
 
-pub(super) fn load_lens(vault: &AttribDb) {
+pub(crate) fn load_lens(vault: &AttribDb) {
     let value = |class, collection, field, word: usize| {
         let bytes = vault.attribute(string_hash64(class), collection, string_hash64(field))?.value_bytes(0)?;
         Some(f32::from_be_bytes(bytes.get(word * 4..word * 4 + 4)?.try_into().ok()?)).filter(|x| x.is_finite())

@@ -313,6 +313,8 @@ pub struct Skate1Data {
     games: Vec<Game>,
     /// `BAM.loc`'s transforms by `GetHashValue32(name)`.
     locators: HashMap<u32, [f32; 16]>,
+    pub(crate) solo_titles: std::collections::BTreeMap<String, String>,
+    pub(crate) spot_locators: Vec<crate::skate1_city::spots::SpotLocator>,
     /// The compiled locations of the cells read, by cell.
     cells: Mutex<HashMap<(i32, i32), Arc<Vec<LocationDescData>>>>,
 }
@@ -514,6 +516,21 @@ impl Skate1Data {
             }
         }
         let games = games(&db, &strings, &locators, &missions);
+        // One of the original twenty titles is in FrontEnd instead of Global.
+        if let (Ok(histogram), Ok(frontend)) = (
+            mounts.read_path(&format!("{ENGLISH}_HISTOGRAM.BIN")),
+            mounts.read_path(&format!("{ENGLISH}_FrontEnd.BIN")),
+        ) {
+            let _ = decode_strings(&histogram, &frontend, &mut strings);
+        }
+        let solo_titles = crate::skate1_city::spots::titles(&db, |id| {
+            strings.get(&string_hash(id.as_bytes())).map(|text| title_case(text))
+        });
+        let spot_locators = table.locations.iter()
+            .filter(|loc| crate::skate1_city::spots::is_spot_locator(&loc.name.to_ascii_lowercase()))
+            .map(|loc| crate::skate1_city::spots::SpotLocator {
+                name: loc.name.clone(), transform: loc.transform, sub_locations: Vec::new(),
+            }).collect();
         let stream = Skate1Stream::open(Sources {
             stream: on_disc(root, &format!("{STREAM}.xsf")),
             assets: read(&format!("{STREAM}.xst"))?,
@@ -549,6 +566,8 @@ impl Skate1Data {
             district: District { spec: SPEC, render_location, spots },
             online,
             games,
+            solo_titles,
+            spot_locators,
             locators,
             cells: Mutex::new(HashMap::new()),
         })
@@ -793,6 +812,12 @@ pub fn is_linked() -> bool {
 
 /// The host linked (or unlinked) Skate 1 data.
 pub fn set_linked(data: Option<Arc<Skate1Data>>) {
+    if let Some(link) = &data {
+        crate::skate1_city::visuals::load_lens(&link.db);
+        if let Ok(bytes) = link.mounts.read_path(r"data\script\camera\Default_definitions.lua") {
+            crate::skate1_city::camera::load_shots(&bytes);
+        }
+    }
     let held = data.is_some();
     if !held {
         IS_LINKED.store(false, Ordering::Release);

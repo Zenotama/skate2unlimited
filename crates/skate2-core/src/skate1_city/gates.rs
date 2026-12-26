@@ -33,6 +33,12 @@ pub(super) fn mount(mounts: &Arc<MountSet>, archive: &MountedBig) {
 }
 
 pub(crate) fn apply_outside_city() {
+    if let Some(data) = crate::skate1::linked() {
+        let closed = settings::value(Setting::Gates) == 1;
+        data.stream.set_gates_closed(closed);
+        trace(closed);
+        return;
+    }
     let Some(mount) = GATES.get() else { return; };
     let mut mount = mount.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let closed = settings::value(Setting::Gates) == 1;

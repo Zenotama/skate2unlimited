@@ -58,6 +58,10 @@ fn graft_reverb(source: &AttribDb, target: &mut AttribDb) -> usize {
 pub fn graft(mounts: &MountSet, db: &mut AttribDb) -> Result<()> {
     if !mounts.contains_path(AUDIO_VAULT) { return Ok(()); }
     let source = AttribDb::load(mounts, &[AUDIO_VAULT])?;
+    graft_from(&source, db)
+}
+
+pub fn graft_from(source: &AttribDb, db: &mut AttribDb) -> Result<()> {
     let template = db.collections(AMBIENCE_CLASS).iter().copied()
         .find(|&key| db.layout_word(AMBIENCE_CLASS, key, 1) != 0)
         .ok_or("Stock ambience collection missing")?;
@@ -82,7 +86,7 @@ pub fn graft(mounts: &MountSet, db: &mut AttribDb) -> Result<()> {
             count += 1;
         }
     }
-    let reverbs = graft_reverb(&source, db);
+    let reverbs = graft_reverb(source, db);
     if std::env::var_os("SKATE2_TRACE_AMBIENCE").is_some() {
         eprintln!("Skate 1 San Vanelona: {count} ambience and {reverbs} reverb presets registered");
     }

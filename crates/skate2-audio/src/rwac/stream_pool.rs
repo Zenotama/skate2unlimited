@@ -418,6 +418,7 @@ pub struct GameStreamFiles {
     /// PC port: a linked Skate 3 data folder, whose files are named under [`SKATE3_FILES`].
     skate3_root: Mutex<Option<PathBuf>>,
     skate1: Option<Arc<MountedBig>>,
+    skate1_disc: Option<Box<Self>>,
     archives: Mutex<Vec<(String, Option<Arc<OpenArchive>>)>>,
 }
 
@@ -433,7 +434,7 @@ struct OpenArchive {
 impl GameStreamFiles {
     #[must_use]
     pub fn new(root: PathBuf) -> Self {
-        Self { root, skate3_root: Mutex::new(None), skate1: None, archives: Mutex::new(Vec::new()) }
+        Self { root, skate3_root: Mutex::new(None), skate1: None, skate1_disc: None, archives: Mutex::new(Vec::new()) }
     }
 
     /// PC port: these files with a linked Skate 3 data folder's under [`SKATE3_FILES`].
@@ -448,6 +449,21 @@ impl GameStreamFiles {
     pub fn with_skate1(mut self, archive: Option<Arc<MountedBig>>) -> Self {
         self.skate1 = archive;
         self
+    }
+
+    /// Use the same archive reader and range checks on the linked Skate 1 disc.
+    #[must_use]
+    pub fn with_skate1_root(mut self, root: Option<PathBuf>) -> Self {
+        self.skate1_disc = root.map(|root| Box::new(Self::new(root)));
+        self
+    }
+
+    fn skate1_path(name: &str) -> String {
+        if name == "ambienceresident.big" {
+            "data/audio/ambienceresident.big".to_owned()
+        } else {
+            format!("data/audio/ambience.big|{name}")
+        }
     }
 
     pub fn set_skate3(&self, root: Option<PathBuf>) {
@@ -495,6 +511,9 @@ impl GameStreamFiles {
 impl StreamFiles for GameStreamFiles {
     fn size(&self, path: &str) -> Option<u64> {
         if let Some(name) = path.strip_prefix(SKATE1_FILES) {
+            if let Some(disc) = &self.skate1_disc {
+                return disc.size(&Self::skate1_path(name));
+            }
             let archive = self.skate1.as_ref()?;
             return archive.archive().find_path(&format!(r"data\skate1\audio\{name}"))
                 .map(|entry| entry.stored_size);
@@ -508,6 +527,9 @@ impl StreamFiles for GameStreamFiles {
 
     fn read_at(&self, path: &str, offset: u64, buf: &mut [u8]) -> bool {
         if let Some(name) = path.strip_prefix(SKATE1_FILES) {
+            if let Some(disc) = &self.skate1_disc {
+                return disc.read_at(&Self::skate1_path(name), offset, buf);
+            }
             let data = self.skate1.as_ref().and_then(|archive| {
                 let end = offset.checked_add(buf.len() as u64)?;
                 archive.read_path_range(&format!(r"data\skate1\audio\{name}"), offset..end).ok()

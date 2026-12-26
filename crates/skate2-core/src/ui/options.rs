@@ -946,7 +946,7 @@ impl Controller {
         self.state.gore = crate::gore::current();
         self.state.hud_theme = crate::hud_theme::current();
         self.state.clock = super::world_clock::current();
-        self.state.city_map_installed = crate::skate1_city::installed();
+        self.state.city_map_installed = crate::skate1::is_linked() || crate::skate1_city::installed();
         self.state.city_map = crate::skate1_city::settings::current();
         self.state.page = Page::Options;
         self.state.selected = 0;

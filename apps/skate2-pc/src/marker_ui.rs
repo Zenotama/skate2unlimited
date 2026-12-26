@@ -1406,7 +1406,7 @@ impl MarkerUi {
             self.minimap_frame.district_name=Some(label);
         }
         if let Some(name)=world.as_deref() && self.preview.points.is_empty(){
-            self.minimap_frame.district_name=Some(if skate2_core::skate1_city::is_world(name) {"San Vanelona".into()}
+            self.minimap_frame.district_name=Some(if skate2_core::skate1_city::is_city(name) {"San Vanelona".into()}
             else if let Some(spec)=skate2_core::skate3::district_spec(name){spec.title.into()}
             else {name.trim_start_matches("DLC_").trim_start_matches("DIST_").replace('_'," ")});
         }

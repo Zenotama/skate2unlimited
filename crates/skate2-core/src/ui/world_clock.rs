@@ -137,7 +137,7 @@ pub(crate) fn ambient_limit(limit: i32, traffic: bool) -> i32 {
     let busy=if traffic {rise(4.,8.)*(1.-rise(19.,24.))} else {rise(5.,10.)*(1.-rise(17.,23.))};
     let night=if traffic {0.42} else {0.24};
     let activity = if crate::hud_theme::current().index(crate::hud_theme::Setting::CityLife) != 0 {
-        let city = if crate::skate1_city::active() { 1 }
+        let city = if crate::skate1_city::active() || crate::skate1::active() { 1 }
             else if crate::skate3::district_active() { 3 } else { 2 };
         local_activity(city, hour, traffic)
     } else { night+(1.-night)*busy };

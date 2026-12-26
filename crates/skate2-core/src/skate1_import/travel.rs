@@ -169,6 +169,20 @@ pub(super) fn survey(
             None => stock.read_path(path)?,
         })
     })?;
+    paired(one, two)
+}
+
+pub(super) fn native(mounts: &skate2_formats::mount::MountSet) -> Result<[(&'static str, Vec<u8>); 2]> {
+    let read = |path: &str, range| -> Result<Vec<u8>> {
+        Ok(match range {
+            Some(span) => mounts.read_path_range(path, span)?.bytes,
+            None => mounts.read_path(path)?,
+        })
+    };
+    paired(terrain(skate2_formats::skate1_stream::WORLD, read)?, terrain("BAM", read)?)
+}
+
+fn paired(one: Terrain, two: Terrain) -> Result<[(&'static str, Vec<u8>); 2]> {
     let bins: Vec<_> = one
         .keys()
         .filter(|key| two.contains_key(key))

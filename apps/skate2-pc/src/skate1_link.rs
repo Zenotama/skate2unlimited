@@ -34,15 +34,18 @@ impl Skate1Link {
     fn install(&self, data: Skate1Data) {
         // The index is read before a world or a lobby waits for it.
         let stream = Arc::clone(&data.stream);
+        self.mounts.set_skate1(Some(Arc::clone(&stream)));
+        let mounts = Arc::clone(&self.mounts);
         let prepare = move || {
             if let Err(error) = stream.prepare() {
                 eprintln!("skate 1 data: {error}");
+            } else if let Err(error) = skate2_core::skate1_city::time_travel::prepare_native(&mounts) {
+                eprintln!("Skate 1 Time Travel unavailable: {error}");
             }
         };
         if let Err(error) = std::thread::Builder::new().name("skate 1 index".into()).spawn(prepare) {
             eprintln!("skate 1 data: the index thread could not start: {error}");
         }
-        self.mounts.set_skate1(Some(Arc::clone(&data.stream)));
         skate1::set_linked(Some(Arc::new(data)));
     }
 

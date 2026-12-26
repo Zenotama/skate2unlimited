@@ -606,7 +606,7 @@ pub(in crate::marker_ui) fn atlas(
     } else if !main || ui::overhead::pending() {
         let status = if !main && preview.unavailable { "Map unavailable" } else { "Loading map" };
         let world = if main { "Skate 2".into() }
-            else if skate2_core::skate1_city::is_world(&preview.world) { "Skate 1".into() }
+            else if skate2_core::skate1_city::is_city(&preview.world) { "Skate 1".into() }
             else if let Some(spec) = skate2_core::skate3::district_spec(&preview.world) { spec.title.to_owned() }
             else { preview.world.trim_start_matches("DLC_").replace('_', " ") };
         let title = format!("{status}   {world}");

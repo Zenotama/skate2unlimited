@@ -74,9 +74,9 @@ pub(crate) fn party_keys(game: Game) -> impl Iterator<Item = u64> {
         )
 }
 
-pub(super) fn install(db: &mut AttribDb, source: &AttribDb, locators: &[super::SpotLocator]) {
+pub(super) fn install(db: &mut AttribDb, source: &AttribDb, locators: &[super::SpotLocator], legacy: bool) {
     for (index, (game, name, key)) in names().iter().enumerate() {
-        if *game == Game::Skate && super::missions::regions(*key).is_empty() {
+        if *game == Game::Skate && (!legacy || super::missions::regions(*key).is_empty()) {
             continue;
         }
         if add(db, source, index, *game, name, *key, locators).is_none() {
@@ -141,7 +141,7 @@ fn add(
     let local = db.attribute(C, base, hash64("LocalData"))?.ref_spec(0)?.1;
     let start = values.text_value(attempt);
     let world = values.value(
-        &reference(class::FE_LOCATIONS, hash64("s1_city_school")),
+        &reference(class::FE_LOCATIONS, super::world_location()),
         &[],
     );
     let photo = values.text_value("any_location");
