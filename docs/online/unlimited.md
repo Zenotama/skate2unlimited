@@ -335,6 +335,35 @@ players load, the controller visits the first peer, switches views,
 browses items and returns. Enable `SKATE2_TRACE_ONLINE=1` to log the
 selected rows.
 
+### Unlimited city freeskate
+
+Use an updated Unlimited server and matching clients. Create a freeskate
+at **All of New San Van**. Select **Create Public** or **Create Private**
+and set **Allowed Clients** to **S2U only**. The lobby browser
+shows the skating count out of 16 and a separate TV count out of four.
+A normal eight-seat listing means the extended city rules are inactive.
+The public service is deployed separately.
+
+* Open **Pause > Challenge Map** to pick a Skate 2 city location. Travel
+  belongs to the local skater. Other players stay in the same city.
+  The map excludes outside worlds, DLC areas and career missions.
+* Once 16 people are skating, use **Watch** in Lobby Browser. Spectators
+  can cycle cameras with **LB + B**. **Pause > Join
+  Freeskate** becomes available when a skating slot opens. The first
+  successful claim takes the vacancy. Watching does not reserve a place.
+* For larger groups, the corner HUD keeps the local entry and a count
+  of skaters and spectators. Use the online hub's Player List for all names.
+* The city stays in free skate. To play scored matches or activities,
+  create a regular room. Existing match sizes and voting stay unchanged.
+
+The server checks the S2U audience and city capability before admission.
+Only the New San Van whole-world key on an explicit S2U-only freeskate
+creation opens the larger room. Slots 0 through 15 skate. Slots 16
+through 19 can receive frames but cannot send skating frames to peers
+or inherit the host role. A successful claim reassigns the existing
+user to an open slot in one server update. Last-skater departure ends
+the room. Quick Match only admits skaters.
+
 ### Other differences and next steps
 
 Chat, proposals and the stock challenge state use separate messages.

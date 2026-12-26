@@ -251,6 +251,7 @@ struct Connection {
     /// such a connection is offered or let into a tournament's game.
     tournaments: bool,
     family: crate::clients::Family,
+    city: bool,
     next_clients: u8,
 }
 
@@ -407,7 +408,7 @@ impl Game {
     /// list's order) whose skater is in the game's world, as a player still on its way in cannot
     /// yet use the hub, else the first.
     fn next_host(&self) -> Option<u64> {
-        self.members.iter().find(|member| member.in_world).or_else(|| self.members.first()).map(|member| member.user_id)
+        self.members.iter().filter(|m| !self.watcher(m.user_id)).min_by_key(|m| !m.in_world).map(|m| m.user_id)
     }
 
     /// The freeskate activity under way.
@@ -426,6 +427,16 @@ impl Game {
 
     fn member_mut(&mut self, user_id: u64) -> Option<&mut Member> {
         self.members.iter_mut().find(|member| member.user_id == user_id)
+    }
+
+    fn city(&self) -> bool {
+        self.attributes.max_players == crate::clients::CITY_CAPACITY
+            && self.attributes.challenge_type == challenge::ONLINE_FREE_SKATE
+            && self.attributes.challenge_key == crate::clients::CITY_KEY
+    }
+
+    fn watcher(&self, id: u64) -> bool {
+        self.city() && self.member(id).is_some_and(|m| m.slot >= crate::clients::CITY_SKATERS)
     }
 
     fn free_slot(&self) -> Option<u8> {
@@ -767,6 +778,7 @@ impl ServerCore {
                 tournament_commands: Bucket::full(TOURNAMENT_RATE, now),
                 items: grant.filter(|grant| grant.features & ce_items::FEATURE_ITEMS != 0).map(|_| items::ItemConnection::new(now)),
                 family: crate::clients::Family::from_connect(features),
+                city: features.is_some_and(|bits| bits & crate::clients::CITY_FEATURE != 0),
                 next_clients: 7,
                 skate3: features.is_some(),
                 proposals: false,
@@ -1094,6 +1106,8 @@ impl ServerCore {
                         && attributes.ranked == ranked
                         && !game.members.is_empty()
                         && !game.full()
+                        && (!game.city() || (self.connections[&id].city
+                            && game.free_slot().is_some_and(|slot| slot < crate::clients::CITY_SKATERS)))
                         && !game.kicked.contains(&address)
                         && !self.shadowbanned_member(game)
                         && game.activity.is_none()
@@ -1132,7 +1146,10 @@ impl ServerCore {
                             challenge_type: play.challenge_type,
                             challenge_key: location,
                             private: play.private,
-                            max_players: u8::try_from(MAX_PLAYERS).unwrap_or(u8::MAX),
+                            max_players: if free_skate && location == crate::clients::CITY_KEY && play.create
+                                && clients == crate::clients::Family::Unlimited as u8 && self.connections[&id].city {
+                                crate::clients::CITY_CAPACITY
+                            } else { u8::try_from(MAX_PLAYERS).unwrap_or(u8::MAX) },
                             ranked,
                         },
                         members: Vec::new(),
@@ -1197,7 +1214,7 @@ impl ServerCore {
         let attributes = game.upcoming_attributes();
         let refused = attributes.game_version != version || attributes.ranked || (game.tournament.is_some() && !self.connections[&id].tournaments) || content.as_ref().is_some_and(|content| !content.contains(&attributes.challenge_key));
         // A disallowed code must reveal neither the room's state nor its existence.
-        let hidden = game.clients & self.connections[&id].family as u8 == 0
+        let hidden = (game.city() && !self.connections[&id].city) || game.clients & self.connections[&id].family as u8 == 0
             || game.kicked.contains(&address) || self.matchmaking_shadowbans.contains(address) || self.shadowbanned_member(game);
         let result = if hidden {
             play_now::NO_MATCH
@@ -1277,7 +1294,7 @@ impl ServerCore {
         let mut lobbies: Vec<(&Game, GameAttributes)> = self
             .games
             .values()
-            .filter(|game| game.clients & self.connections[&id].family as u8 != 0)
+            .filter(|game| (!game.city() || self.connections[&id].city) && game.clients & self.connections[&id].family as u8 != 0)
             .filter_map(|game| Some((game, self.listed(game, &user.version, address, catalog, tournaments)?)))
             .collect();
         lobbies.sort_by_key(|(game, attr)| {
@@ -1300,7 +1317,10 @@ impl ServerCore {
                     members.into_iter().map(|m| {
                         let family = self.connections[&m.connection].family;
                         let mut label = crate::clients::label(family, game.host() == Some(m.user_id), &m.name);
-                        if family == crate::clients::Family::Unlimited && m.effects {
+                        if game.watcher(m.user_id) {
+                            label = format!("[TV] {}", m.name);
+                            while label.len() > crate::protocol::MAX_NAME { label.pop(); }
+                        } else if family == crate::clients::Family::Unlimited && m.effects {
                             label.insert(4, '+');
                             while label.len() > crate::protocol::MAX_NAME { label.pop(); }
                         }
@@ -1318,7 +1338,7 @@ impl ServerCore {
             return;
         }
         // Reject a stale or filtered selection before dropping the previous room.
-        if self.games.get(&game_id).is_none_or(|g| g.clients & self.connections[&id].family as u8 == 0) {
+        if self.games.get(&game_id).is_none_or(|g| (g.city() && !self.connections[&id].city) || g.clients & self.connections[&id].family as u8 == 0) {
             self.send(id, &ServerMessage::PlayNowResult { result: play_now::NO_MATCH });
             return;
         }
@@ -1483,6 +1503,17 @@ impl ServerCore {
         for member in &mut game.members {
             member.holds.remove(&user_id);
         }
+        if game.city() && !game.members.is_empty() && game.next_host().is_none() {
+            // No skater remains to follow. End the wait for every viewer.
+            let viewers: Vec<_> = game.members.iter().map(|m| m.connection).collect();
+            self.games.remove(&game_id);
+            for connection in viewers {
+                self.items_leave(connection);
+                if let Some(u) = self.connections.get_mut(&connection).and_then(|c| c.user.as_mut()) { u.game = None; }
+                self.send(connection, &ServerMessage::Kicked { reason: leave::QUIT });
+            }
+            return;
+        }
         if game.members.is_empty() {
             self.games.remove(&game_id);
             (self.log)(&format!("{name} left game {game_id}, which closed"));
@@ -1522,6 +1553,11 @@ impl ServerCore {
     }
 
     fn game_message(&mut self, game_id: u32, user_id: u64, message: ClientMessage, now: Instant) {
+        if self.games.get(&game_id).is_some_and(Game::city)
+            && matches!(&message, ClientMessage::RequestChange { .. } | ClientMessage::GameProposal { .. }
+                | ClientMessage::ChallengeProposal { .. } | ClientMessage::GameRequest { request: request::START_GAME, .. }) {
+            return;
+        }
         match message {
             // The game sends its skater as it enters the world, and again as the player leaves the
             // pre-game Edit Skater (PC port addition): the new one replaces it for every member
@@ -1834,6 +1870,18 @@ impl ServerCore {
     }
 
     fn game_request(&mut self, game_id: u32, user_id: u64, kind: u8, value: u64, now: Instant) {
+        if kind == request::TAKE_CITY_SEAT {
+            let Some(game) = self.games.get_mut(&game_id) else { return };
+            if !game.watcher(user_id) { return; }
+            let Some(slot) = game.free_slot().filter(|&s| s < crate::clients::CITY_SKATERS) else { return };
+            let Some(m) = game.member_mut(user_id) else { return };
+            m.slot = slot;
+            let name = m.name.clone();
+            // Reliable slot reassignment. No leave, map reload or change of host.
+            self.broadcast(game_id, &ServerMessage::PlayerJoin(PlayerInfo { user_id, slot, name }), None);
+            (self.log)(&format!("game {game_id}: spectator took slot {slot}"));
+            return;
+        }
         if !self.is_host(game_id, user_id) {
             return;
         }
@@ -1992,7 +2040,7 @@ impl ServerCore {
             // stopped acting as the host when it asked.
             request::MAKE_HOST => {
                 let Some(game) = self.games.get_mut(&game_id) else { return };
-                let target = game.member(value).filter(|_| value != user_id).map(|member| member.name.clone());
+                let target = game.member(value).filter(|_| value != user_id && !game.watcher(value)).map(|member| member.name.clone());
                 let Some(name) = target else {
                     if let Some(connection) = game.member(user_id).map(|member| member.connection) {
                         self.send(connection, &ServerMessage::HostChanged { user_id });
@@ -2494,6 +2542,10 @@ impl ServerCore {
     fn relay_frames(&mut self, id: u32, user_id: u64, run: &crate::frames::EncodedRun, now: Instant) {
         let Some(game_id) = self.game_of(id) else { return };
         let Some(game) = self.games.get_mut(&game_id) else { return };
+        if game.watcher(user_id) {
+            if let Some(member) = game.member_mut(user_id) { member.alive = now; }
+            return;
+        }
         let Some(source) = game.members.iter().position(|member| member.user_id == user_id && member.recipe.is_some()) else { return };
         let decoded = match game.members[source].frames.decode(run) {
             Ok(Some(decoded)) => decoded,

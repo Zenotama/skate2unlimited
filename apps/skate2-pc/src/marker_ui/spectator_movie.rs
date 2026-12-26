@@ -36,14 +36,14 @@ impl SpectatorMovie {
 
     /// `SetState(kStateActive)` as the console starts watching `name`, a new name as `Refresh`
     /// reads it every `kUpdateCycles` frames, and `SetState(kStateHide)` as it stops.
-    pub fn update(&mut self, assets: &Assets, name: Option<&str>) -> RenderResult<()> {
+    pub fn update(&mut self, assets: &Assets, name: Option<&str>, city_viewer: bool) -> RenderResult<()> {
         if name == self.shown.as_deref() {
             return Ok(());
         }
         match name {
             Some(name) => {
                 if self.shown.is_none() {
-                    self.show(assets)?;
+                    self.show(assets, city_viewer)?;
                 }
                 let line = self.root.named(&["mcTextLeftJustified", "mcTextName", "labelText"])?;
                 line.text = Some(assets.initial_text(&format!("#{name}")));
@@ -57,10 +57,10 @@ impl SpectatorMovie {
     /// `Show(true)`: `intro`, the title and `Watching:` labels, `Mission.GetIsLocalPlayerObserver`
     /// false (the D-pad and camera line off), the next two lines' players off as there is no other
     /// to step to, and the first line B's Stop Spectating.
-    fn show(&mut self, assets: &Assets) -> RenderResult<()> {
+    fn show(&mut self, assets: &Assets, city_viewer: bool) -> RenderResult<()> {
         self.root.goto(assets, "intro")?;
         let group = self.root.named(&["mcTextLeftJustified"])?;
-        for (name, text) in [("mcTextSpecMode", "ID_SPECTATOR_MODE_TITLE"), ("mcTextViewing", "ID_SPECTATOR_MODE_VIEWING"), ("mcTextControls1", STOP)] {
+        for (name, text) in [("mcTextSpecMode", "ID_SPECTATOR_MODE_TITLE"), ("mcTextViewing", "ID_SPECTATOR_MODE_VIEWING"), ("mcTextControls1", if city_viewer { "#Pause > Join Freeskate" } else { STOP })] {
             let line = group.named(&[name])?;
             line.visible = true;
             line.named(&["labelText"])?.text = Some(assets.initial_text(text));
@@ -81,6 +81,7 @@ impl SpectatorMovie {
             let matrix = Matrix { a: BUTTON_SCALE, d: BUTTON_SCALE, tx: BUTTON_X, ty: BUTTON_Y, ..IDENTITY };
             group.children.insert(BUTTON_DEPTH, super::online_hub_movie::placed(button, character, "mcStopButton", matrix));
         }
+        group.named(&["mcStopButton"])?.visible = !city_viewer;
         Ok(())
     }
 }

@@ -60,6 +60,7 @@ impl<T, C> SelectedLiveSession<T, C> {
         let in_round = self.online.round.is_some();
         Some(Lobby {
             kind: HubKind::Online,
+            city: game.city(),
             nickname: self.online.nickname.clone(),
             host: game.host() == Some(local),
             ranked: game.attributes.ranked,
@@ -75,7 +76,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             spectatable: game.remotes.keys().copied().filter(|&user_id| self.online_can_spectate(user_id)).collect(),
             activities: self.online_hub_activities(),
             proposal: self.online_proposal_pending(),
-            proposals: self.online.proposals.allowed,
+            proposals: self.online.proposals.allowed.filter(|_| !game.city()),
             challenge_proposal: self.online_challenge_vote().is_some(),
             spot_battle: game.attributes.challenge_type == challenge::OWN_THE_SPOT,
             infinite_rounds: game.infinite_rounds,
@@ -677,7 +678,8 @@ impl<T, C> SelectedLiveSession<T, C> {
         if let Some((id, name, slot, target)) = menu.outfit_request()
             && let Some(game) = &self.online.game {
             snapshot.outfit = Some(crate::custom_graphics::outfit_preview::View::new(
-                name, game.families.get(&id).copied(), game.outfit.clone(), slot, target));
+                game.players.iter().find(|p| p.user_id == id).map_or(name, |p| p.name.clone()),
+                game.families.get(&id).copied(), game.outfit.clone(), slot, target));
         }
         Some(snapshot)
     }

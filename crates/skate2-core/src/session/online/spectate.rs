@@ -56,6 +56,12 @@ impl<T, C> SelectedLiveSession<T, C> {
         self.online.spectate.is_some()
     }
 
+    /// A spectator seat has no skater to return to until the server assigns one.
+    #[must_use]
+    pub fn online_city_viewer(&self) -> bool {
+        self.online.game.as_ref().is_some_and(|game| game.watching_city())
+    }
+
     /// The player the view shows while it watches them, for the skate.TV overlay; none on the way
     /// back.
     #[must_use]
@@ -159,6 +165,9 @@ impl<T, C> SelectedLiveSession<T, C> {
             self.online.hub.play(FeSoundRequest::Play("FE_SOUND_CORE_B_BUTTON"));
             return self.online_cycle_spectate();
         }
+        if self.online.game.as_ref().is_some_and(|g| g.watching_city()) {
+            return Ok(());
+        }
         if !input.cancel || self.online.spectate.as_ref().is_none_or(|spectate| spectate.target.is_none()) {
             return Ok(());
         }
@@ -194,6 +203,12 @@ impl<T, C> SelectedLiveSession<T, C> {
     /// made once it covers and ended once the presentation streams there. A travel of the local
     /// skater, a round of its own or the game ending takes the fade with the view.
     pub(super) fn update_online_spectate(&mut self) -> Result<(), SelectedLiveError> {
+        if let Some(game) = self.online.game.as_ref().filter(|g| g.watching_city())
+            && self.online.spectate.is_none()
+            && let Some(id) = game.players.iter().filter(|p| p.slot < skate2_net::clients::CITY_SKATERS)
+                .map(|p| p.user_id).find(|&id| self.online_can_spectate(id)) {
+            self.online_start_spectating(id)?;
+        }
         let Some(target) = self.online.spectate.as_ref().map(|spectate| spectate.target) else { return Ok(()) };
         let entered = self.online.game.as_ref().is_some_and(|game| game.entered);
         if !entered || self.map_travel.is_some() || self.online.round.is_some() || self.online.start.is_some() {
@@ -239,7 +254,7 @@ impl<T, C> SelectedLiveSession<T, C> {
 
     /// The console watches no one any more: the local skater is free again. The fade is left to
     /// whatever holds it.
-    pub(super) fn online_end_spectate(&mut self) -> Result<(), SelectedLiveError> {
+    pub(in super::super) fn online_end_spectate(&mut self) -> Result<(), SelectedLiveError> {
         if self.online.spectate.take().is_none() {
             return Ok(());
         }

@@ -650,9 +650,9 @@ pub(in crate::marker_ui) fn front(
     } else if let Some(s) = &frame.lobby_browser {
         for entry in &s.lobbies {
             let host = super::super::lobby_browser_movie::host_client(entry);
-            let mode = if entry.missing { "Missing".to_owned() } else { loc(entry.mode) };
+            let mode = if entry.missing { "Missing".to_owned() } else if entry.watch_only() { "Watch".into() } else { loc(entry.mode) };
             rows.push(Line::link(format!(
-                "{host}   {mode}   {}/{}   {}", entry.players, entry.max_players, loc(&entry.title)
+                "{host}   {mode}   {}   {}", entry.seats(), loc(&entry.title)
             )));
         }
         use skate2_core::ui::lobby_browser::State;
@@ -727,6 +727,8 @@ pub(in crate::marker_ui) fn front(
             let room = s.lobbies.get(s.selected.saturating_sub(s.first));
             if room.is_some_and(|r| r.missing) {
                 &[("A","Details"), ("X","Refresh"), ("B","Back")][..]
+            } else if room.is_some_and(|r| r.watch_only()) {
+                &[("A","Watch"), ("Y","Details"), ("X","Refresh"), ("B","Back")][..]
             } else if room.is_some() {
                 &[("A","Join"), ("Y","Details"), ("X","Refresh"), ("B","Back")][..]
             } else {

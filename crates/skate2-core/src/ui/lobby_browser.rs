@@ -34,6 +34,25 @@ pub struct Lobby {
     pub names: Vec<String>,
 }
 
+impl Lobby {
+    pub fn city_counts(&self) -> Option<(usize, usize)> {
+        if self.max_players != skate2_net::clients::CITY_CAPACITY { return None; }
+        let watching = self.names.iter().filter(|s| s.starts_with("[TV] ")).count();
+        Some((usize::from(self.players).saturating_sub(watching), watching))
+    }
+
+    pub fn watch_only(&self) -> bool {
+        self.city_counts().is_some_and(|(active, _)| active >= usize::from(skate2_net::clients::CITY_SKATERS))
+    }
+
+    pub fn seats(&self) -> String {
+        match self.city_counts() {
+            Some((n,w)) => format!("{n}/16   TV {w}/4"),
+            None => format!("{}/{}", self.players, self.max_players),
+        }
+    }
+}
+
 /// A challenge game's phase on its card.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LobbyPhase {
@@ -239,7 +258,13 @@ impl LobbyBrowser {
                 info.push(format!("Mounted {}   Filters {}", lobby.mounts, if lobby.filters { "on" } else { "off" }));
                 let fx = lobby.names.iter().filter(|s| s.starts_with("[S2U+")).count();
                 info.push(format!("Effects confirmed {fx}/{}    * Host", lobby.players));
-                info.extend(lobby.names.iter().cloned());
+                if lobby.city_counts().is_some() {
+                    info.push(lobby.seats());
+                    info.push(if lobby.watch_only() { "Watch, then Pause > Join Freeskate" } else { "City freeskate with map travel" }.into());
+                    info.extend(lobby.names.iter().filter(|s| s.contains("*] ")).cloned());
+                } else {
+                    info.extend(lobby.names.iter().cloned());
+                }
                 info
             }),
         }

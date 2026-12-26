@@ -2678,6 +2678,7 @@ impl<T, C> SelectedLiveSession<T, C> {
         let online_loading_screen = self.online_loading_screen();
         let nis_on_round_ticks = self.online_round_ticking();
         let browsing_map = self.map_menu.state.visible;
+        let city_map = self.online.game.as_ref().is_some_and(|g| g.city() && !g.watching_city());
         'map_input: {
         if self.map_menu.state.visible && policy.has_focus
             && let Some(cursor) = self.map_menu.state.cursor.as_mut()
@@ -2711,7 +2712,7 @@ impl<T, C> SelectedLiveSession<T, C> {
                 && self.career.as_ref().and_then(|c|c.challenge_map_view()).is_none_or(|v|v.popup.is_none()){
                 if !policy.has_focus{return Ok(SelectedQueuedFrameOutcome::Frontend)}
                 match atlas.update(frontend_input){
-                    Action::Stay if unpaused => break 'map_input,
+                    Action::Stay if unpaused || city_map => break 'map_input,
                     Action::Stay=>return Ok(SelectedQueuedFrameOutcome::Frontend),
                     Action::Browse => {}
                     Action::Switch(game) => {
@@ -2854,13 +2855,21 @@ impl<T, C> SelectedLiveSession<T, C> {
                 let action = picked.map_or_else(||self.map_menu.update(frontend_input,locations),
                     |p|crate::ui::map_menu::MapMenuAction::Teleport(p.key));
                 match action {
-                    crate::ui::map_menu::MapMenuAction::None if unpaused => break 'map_input,
+                    crate::ui::map_menu::MapMenuAction::None if unpaused || city_map => break 'map_input,
                     crate::ui::map_menu::MapMenuAction::None => {},
                     crate::ui::map_menu::MapMenuAction::Close => {
                         self.map_menu.close();
                         self.pause_menu.reenter();
                     }
                     crate::ui::map_menu::MapMenuAction::Teleport(key) => {
+                        if city_map {
+                            if let Some(transform) = assets.map_catalog.transform(key) {
+                                self.online_end_spectate()?;
+                                self.start_world_travel(Default::default(), transform, false);
+                                self.map_flight = true;
+                            }
+                            return Ok(SelectedQueuedFrameOutcome::Frontend);
+                        }
                         // PC port: a linked Skate 3 district's teleport travels into its district
                         // at the spot's global locator, lit by its render location, as the
                         // career's map's does.
@@ -3100,6 +3109,12 @@ impl<T, C> SelectedLiveSession<T, C> {
         self.pause_menu.set_edit_skater(edit_skater_offered);
         self.pause_menu.set_end_challenge(end_challenge_offered);
         self.pause_menu.set_enter_challenge(enter_challenge_offered);
+        let city = self.online.game.as_ref().filter(|g| g.city() && g.entered);
+        let watcher = city.filter(|g| g.watching_city()).map(|g| {
+            let seats = skate2_net::clients::CITY_SKATERS;
+            g.players.iter().filter(|p| p.slot < seats).count() < usize::from(seats)
+        });
+        self.pause_menu.set_city(city.is_some() && watcher.is_none(), watcher);
         // StateManagerFrontEnd::ReceiveInput 0x82656af8: nothing reaches the StartHub before its
         // screen's IntroComplete, and a front-end state over the game takes the input itself.
         let frontend_input = if self.pause_menu.awaiting_intro() || career_overlay_open {
@@ -3111,9 +3126,16 @@ impl<T, C> SelectedLiveSession<T, C> {
         // CheckForOptions.
         // A profile free skate's teleporter popup counts as the career's does.
         let popup_open = self.career.as_ref().or(self.freeskate.challenges.as_ref()).is_some_and(career::CareerSession::popup_open);
-        let pause = self.pause_menu.update(frontend_input,
+        let mut pause = self.pause_menu.update(frontend_input,
             policy.has_focus && self.completed_frames != 0 && self.map_travel.is_none() && !map_challenge_loading
                 && (was_paused || (can_open && player_registered && !popup_open && !hub_open)));
+        if was_paused && pause.visible && !pause.jacked && policy.has_focus && frontend_input.select
+            && watcher == Some(true) && self.pause_menu.selected_option() == crate::ui::pause_menu::PauseMenuOption::JoinCity {
+            self.take_city_seat();
+            self.pause_menu.close();
+            // Use the normal pause exit so the input owner resumes too.
+            pause = self.pause_menu.snapshot();
+        }
         if was_paused && pause.visible && !pause.jacked && policy.has_focus && frontend_input.select
             && self.pause_menu.selected_option() == crate::ui::pause_menu::PauseMenuOption::Map {
             self.map_menu.open();
@@ -3523,7 +3545,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             || hub_open || online_popup || career_overlay_open
             || self.main_menu.is_some() || self.main_menu_pending || self.editor_enter_pending;
         let mut boundary_teleport = false;
-        let spectating = self.online_spectating();
+        let spectating = self.online_spectating() || self.online.game.as_ref().is_some_and(|g| g.watching_city());
         let turn_wait = self.online_turn_wait_state();
         let input = self.inner.bound_input.as_mut().expect("ready input");
         let selected = &self.inner.player.as_ref().expect("ready player").selected;

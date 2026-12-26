@@ -26,6 +26,7 @@ pub enum PauseMenuOption {
     /// lobby (PC port addition).
     EnterChallenge = 16,
     PartyPlay = 17,
+    JoinCity = 18,
 }
 
 // Crossbar categories, row order and core_menu icon labels. Keep the host
@@ -39,7 +40,7 @@ impl PauseMenuOption {
             Self::QuitChallenge => (0, 2, "quitsession"),
             Self::Profile => (0, 3, "profile"),
             Self::Blog => (0, 4, "skatefeed"),
-            Self::PartyPlay | Self::EnterChallenge => (1, 0, "start"),
+            Self::PartyPlay | Self::EnterChallenge | Self::JoinCity => (1, 0, "start"),
             Self::LeaveChallenge | Self::EndChallenge => (1, 1, "quitsession"),
             Self::Replay => (2, 0, "replay"),
             Self::SaveReplay => (2, 1, "replay"),
@@ -318,6 +319,21 @@ mod quit_tests {
         assert!(!menu.options().contains(&O::EnterChallenge));
     }
     #[test]
+    fn city_uses_the_map_or_a_vacant_skate_seat() {
+        let mut menu = PauseMenuController::default();
+        menu.set_hub(StartHub::OnlineFreeSkate);
+        menu.set_city(true,None);
+        assert!(menu.options().contains(&PauseMenuOption::Map));
+        menu.set_city(false,Some(false));
+        assert!(!menu.options().contains(&PauseMenuOption::Map));
+        assert!(!menu.snapshot().item_enabled(PauseMenuOption::JoinCity));
+        menu.set_city(false,Some(true));
+        assert!(menu.snapshot().item_enabled(PauseMenuOption::JoinCity));
+        menu.set_city(false,None);
+        assert_eq!(menu.options(), ONLINE_FREESKATE_OPTIONS);
+    }
+
+    #[test]
     fn edit_skater_sits_above_game_settings_while_the_online_game_offers_it() {
         let mut menu=PauseMenuController::default();
         menu.set_hub(StartHub::OnlineFreeSkate);
@@ -364,6 +380,7 @@ impl PauseMenuOption {
             Self::LeaveChallenge => "#Leave Challenge",
             Self::EndChallenge => "#End Challenge",
             Self::EnterChallenge => "#Enter Challenge",
+            Self::JoinCity => "#Join Freeskate",
         }
     }
 
@@ -664,6 +681,9 @@ pub struct PauseMenuSnapshot {
     /// Enter Challenge is offered: the local player left the Spot Battle that plays and waits in
     /// its pre-game lobby (PC port addition).
     pub enter_challenge: bool,
+    pub city_map: bool,
+    /// Some if spectating in a city seat, with the current vacancy flag.
+    pub city_watch: Option<bool>,
 }
 
 impl PauseMenuSnapshot {
@@ -717,6 +737,10 @@ impl PauseMenuSnapshot {
             StartHub::OnlineFreeSkate if self.enter_challenge => &ONLINE_FREESKATE_ENTER_OPTIONS,
             StartHub::OnlineFreeSkate if self.end_challenge => &ONLINE_FREESKATE_END_OPTIONS,
             StartHub::OnlineChallenge if self.end_challenge => &ONLINE_CHALLENGE_END_OPTIONS,
+            StartHub::OnlineFreeSkate if self.city_watch.is_some() =>
+                &[PauseMenuOption::JoinCity, PauseMenuOption::Settings, PauseMenuOption::Quit],
+            StartHub::OnlineFreeSkate if self.city_map =>
+                &[PauseMenuOption::Map, PauseMenuOption::SaveReplay, PauseMenuOption::EditSkater, PauseMenuOption::Settings, PauseMenuOption::Quit],
             StartHub::OnlineFreeSkate => &ONLINE_FREESKATE_OPTIONS,
             StartHub::OnlineChallenge => &ONLINE_CHALLENGE_OPTIONS,
         }
@@ -736,6 +760,9 @@ impl PauseMenuSnapshot {
         use PauseMenuOption as O;
         if option == O::EndChallenge {
             return self.end_challenge && matches!(self.hub, StartHub::OnlineFreeSkate | StartHub::OnlineChallenge);
+        }
+        if option == O::JoinCity {
+            return self.city_watch == Some(true) && self.hub == StartHub::OnlineFreeSkate;
         }
         if option == O::EnterChallenge {
             return self.enter_challenge && matches!(self.hub, StartHub::OnlineFreeSkate);
@@ -858,6 +885,15 @@ impl PauseMenuController {
     /// Whether the online game offers Edit Skater (PC port addition).
     pub fn set_edit_skater(&mut self, offered: bool) {
         self.state.edit_skater = offered;
+    }
+
+    pub fn set_city(&mut self, map: bool, watch: Option<bool>) {
+        if (self.state.city_map, self.state.city_watch) == (map, watch) { return; }
+        let was = self.selected_option();
+        self.state.city_map = map;
+        self.state.city_watch = watch;
+        self.state.selected = self.options().iter().position(|&o| o == was && self.state.item_enabled(o))
+            .unwrap_or_else(|| self.state.first_enabled());
     }
 
     /// Leave Challenge's yes, which also pops the hub: the runtime leaves the round for the

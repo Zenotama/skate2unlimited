@@ -97,6 +97,7 @@ pub enum HubKind {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Lobby {
     pub kind: HubKind,
+    pub city: bool,
     /// `GetLocalUser()->GetUsername()`.
     pub nickname: String,
     /// `GetGameHostPeerID() == GetLocalUser()->GetUserId()`.
@@ -594,7 +595,7 @@ impl Controller {
         let friends = Self::friends();
         // OnEvent(OE_PlayersSkatingWith): "#Player List (n/7)", enabled with anyone to list.
         let player_list = Item {
-            title: Title::Count { label: "ID_ONLINE_HUB_PLAYER_LIST", count: players, total: PLAYER_LIST_TOTAL },
+            title: Title::Count { label: "ID_ONLINE_HUB_PLAYER_LIST", count: players, total: if lobby.city { usize::from(skate2_net::clients::CITY_CAPACITY) - 1 } else { PLAYER_LIST_TOTAL } },
             enabled: players > 0,
             target: Target::Menu(PLAYER_LIST),
         };
@@ -615,7 +616,7 @@ impl Controller {
         // PC port: nor while a challenge is proposed, which the server keeps apart from an
         // activity's proposal.
         let activities_enabled =
-            lobby.free_skate_type && !lobby.challenge_in_progress && players > 0 && !lobby.proposal && !lobby.challenge_proposal && !lobby.changing_location;
+            !lobby.city && lobby.free_skate_type && !lobby.challenge_in_progress && players > 0 && !lobby.proposal && !lobby.challenge_proposal && !lobby.changing_location;
         let activities = Item {
             title: Title::Hal("ID_ONLINE_HUB_FREESTYLE_ACTIVITES"),
             enabled: activities_enabled,
@@ -676,7 +677,7 @@ impl Controller {
         // Match Setup and Change Location wait for lobby skate with no activity proposed (the
         // original's Host Options waited for both) while Session Access stays open (PC port
         // addition); the selection stays on an item still enabled.
-        let setup = !lobby.challenge_in_progress && !lobby.proposal;
+        let setup = !lobby.city && !lobby.challenge_in_progress && !lobby.proposal;
         let mut items = vec![
             Item { title: Title::Hal("ID_ONLINE_HUB_NEW_CHALLENGE"), enabled: setup, target: Target::MatchSetup },
             Item { title: Title::Hal("ID_ONLINE_HUB_CHANGE_LOCATION"), enabled: setup, target: Target::ChangeLocation },
@@ -804,7 +805,8 @@ impl Controller {
             Item { title: Title::Literal(SPECTATE.to_owned()), enabled: spectate, target: Target::Spectate },
         ];
         if self.lobby.host && !self.lobby.ranked && name.is_some() {
-            items.push(Item { title: Title::Literal(MAKE_HOST.to_owned()), enabled: true, target: Target::MakeHost });
+            let skater = !self.lobby.city || !name.as_deref().is_some_and(|n| n.starts_with("[TV]"));
+            items.push(Item { title: Title::Literal(MAKE_HOST.to_owned()), enabled: skater, target: Target::MakeHost });
             items.push(Item { title: Title::Hal("ID_ONLINE_HUB_KICK_PLAYER"), enabled: true, target: Target::KickPlayer });
         }
         if name.is_some() {

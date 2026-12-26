@@ -26,7 +26,7 @@ impl Upload {
     pub fn request(&self, packet: &mut Vec<u8>) {
         if self.enabled {
             let mut w = crate::codec::Writer::new();
-            ce::write_extension(&mut w, ce::FEATURE_ITEMS | crate::clients::FEATURE);
+            ce::write_extension(&mut w, ce::FEATURE_ITEMS | crate::clients::FEATURE | crate::clients::CITY_FEATURE);
             packet.extend_from_slice(w.as_slice());
         }
     }

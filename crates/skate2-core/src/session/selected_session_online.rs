@@ -260,7 +260,20 @@ pub(super) struct OnlineGame {
 }
 
 impl OnlineGame {
+    pub(super) fn city(&self) -> bool {
+        self.attributes.max_players == skate2_net::clients::CITY_CAPACITY
+            && self.attributes.challenge_type == challenge::ONLINE_FREE_SKATE
+            && self.attributes.challenge_key == skate2_net::clients::CITY_KEY
+    }
+
+    pub(super) fn watching_city(&self) -> bool {
+        self.city() && self.local_slot >= skate2_net::clients::CITY_SKATERS
+    }
+
     fn display_name(&self, player: &OnlinePlayer) -> String {
+        if self.city() && player.slot >= skate2_net::clients::CITY_SKATERS {
+            return format!("[TV] {}", player.name);
+        }
         let tag = self.families.get(&player.user_id).map_or("?", |f| f.tag());
         let host = if self.host() == Some(player.user_id) { "*" } else { "" };
         format!("[{tag}{host}] {}", player.name)
@@ -816,11 +829,22 @@ impl<T, C> SelectedLiveSession<T, C> {
             && std::mem::take(&mut self.online.lobby_hud_dirty)
             && let Some(game) = self.online.game.as_ref()
         {
-            let rows: Vec<lobby_hud::LobbyRow> = game
+            let mut rows: Vec<lobby_hud::LobbyRow> = game
                 .players
                 .iter()
                 .map(|player| lobby_hud::LobbyRow { name: game.display_name(player), local: Some(player.user_id) == self.online.user_id })
                 .collect();
+            // The original corner HUD has room for one small group. Keep the
+            // full roster in Player List, and keep the local entry visible.
+            if game.city() && rows.len() > 6 {
+                let active = game.players.iter().filter(|p| p.slot < skate2_net::clients::CITY_SKATERS).count();
+                let watching = rows.len() - active;
+                if let Some(i) = rows.iter().position(|r| r.local).filter(|&i| i >= 5) {
+                    rows.swap(i, 4);
+                }
+                rows.truncate(5);
+                rows.push(lobby_hud::LobbyRow { name: format!("{active}/16 skating   {watching} TV"), local: false });
+            }
             let in_progress = game.phase != Phase::LobbySkate;
             let freeskate = game.attributes.challenge_type == challenge::ONLINE_FREE_SKATE;
             let variant = lobby_hud::variant(in_progress, freeskate, game.attributes.ranked, rows.len());
@@ -918,6 +942,10 @@ impl<T, C> SelectedLiveSession<T, C> {
             .ok_or_else(|| error(format!("no online challenge of type {challenge_type} {named:x?}")))?;
         trace(format_args!("diagnostic {} of type {challenge_type} at {key:016x}", if create { "create" } else { "join" }));
         self.online.diagnostic_requested = true;
+        if create && challenge_type == challenge::ONLINE_FREE_SKATE && key == skate2_net::clients::CITY_KEY
+            && std::env::var_os("SKATE2_DIAGNOSTIC_CITY").is_some() && self.online.client_filters {
+            self.online.send(ClientMessage::GameRequest { request: request::NEXT_CLIENTS, value: 2 });
+        }
         self.online_play_now(MatchRequest {
             mode: if challenge_type == challenge::ONLINE_FREE_SKATE { PlayNowMode::Freeskate } else { PlayNowMode::Custom },
             ranked: false,
@@ -992,7 +1020,13 @@ impl<T, C> SelectedLiveSession<T, C> {
                     self.online.event_log.add(EventText::named(key, &host));
                 }
             }
-            ServerMessage::PlayerJoin(player) => self.online_player_join(&player),
+            ServerMessage::PlayerJoin(player) => {
+                let watching = self.online.game.as_ref().is_some_and(OnlineGame::watching_city);
+                self.online_player_join(&player);
+                if watching && Some(player.user_id) == self.online.user_id {
+                    self.online_stop_spectating()?;
+                }
+            }
             ServerMessage::PlayerLeave { user_id, reason } => self.online_player_leave(user_id, reason),
             ServerMessage::Recipe { user_id, data } => self.online_recipe(user_id, data)?,
             // `OnlineBackEnd::ShowErrorDialog(eOnlineErrorCode)` (0x8257d068) has a dialog for each
@@ -1429,6 +1463,19 @@ impl<T, C> SelectedLiveSession<T, C> {
     /// port addition).
     fn online_player_join(&mut self, player: &PlayerInfo) {
         trace(format_args!("{} joined in slot {}", player.name, player.slot));
+        if let Some(game) = self.online.game.as_mut()
+            && game.city() && player.slot < skate2_net::clients::CITY_SKATERS
+            && let Some(old) = game.players.iter_mut().find(|p| p.user_id == player.user_id && p.slot >= skate2_net::clients::CITY_SKATERS) {
+            old.slot = player.slot;
+            if Some(player.user_id) == self.online.user_id {
+                game.local_slot = player.slot;
+                self.online.event_log.add(EventText::literal("Joined city freeskate".to_owned()));
+            } else if let Some(remote) = game.remotes.get_mut(&player.user_id) {
+                remote.slot = player.slot;
+            }
+            self.online.lobby_hud_dirty = true;
+            return;
+        }
         let apart = self.online_apart_from_round(player.user_id);
         let Some(game) = self.online.game.as_mut() else { return };
         game.players.retain(|known| known.user_id != player.user_id);
@@ -1664,6 +1711,12 @@ impl<T, C> SelectedLiveSession<T, C> {
         trace(format_args!("entering the challenge again at its next turn"));
         self.online.event_log.add(EventText::literal(online_challenge::ENTERING_CHALLENGE.to_owned()));
         self.online.send(ClientMessage::EnterChallenge);
+    }
+
+    pub(super) fn take_city_seat(&mut self) {
+        if self.online.game.as_ref().is_some_and(OnlineGame::watching_city) {
+            self.online.send(ClientMessage::GameRequest { request: request::TAKE_CITY_SEAT, value: 0 });
+        }
     }
 
     pub(super) fn online_game_request(&mut self, kind: u8, value: u64) {

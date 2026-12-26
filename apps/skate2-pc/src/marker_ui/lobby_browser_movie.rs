@@ -249,7 +249,8 @@ impl LobbyBrowserMovie {
                 if snapshot.lobbies.get(snapshot.selected.saturating_sub(snapshot.first)).is_some_and(|room| room.missing) {
                     items.push(("A", "#Details"));
                 } else {
-                    items.extend([("A", "#Join"), ("Y", "#Details")]);
+                    let watch = snapshot.lobbies.get(snapshot.selected.saturating_sub(snapshot.first)).is_some_and(|r| r.watch_only());
+                    items.extend([("A", if watch { "#Watch" } else { "#Join" }), ("Y", "#Details")]);
                 }
             }
             items.push(("X", "#Refresh"));
@@ -314,7 +315,7 @@ fn card(assets: &Assets, lobby: &Lobby, selected: bool, texture: Option<&str>) -
     let mut mode = label(assets, TEXT, &assets.localize(lobby.mode)?, TITLE_HEIGHT, colour, MODE_WIDTH, 1)?;
     let scale = fit(assets, &mut mode, TITLE_HEIGHT, MODE_WIDTH)?;
     children.push(at(mode, "txtMode", TEXT_RIGHT - MODE_WIDTH, LINE_TOP, scale));
-    let players = format!("({}/{})", lobby.players, lobby.max_players);
+    let players = lobby.seats();
     let status = match lobby.phase {
         _ if lobby.missing => "Unavailable".to_owned(),
         Some(phase) => {

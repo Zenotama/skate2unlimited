@@ -71,6 +71,7 @@ pub mod request {
     pub const KICK_PLAYER: u8 = 4;
     /// Negotiated, reliable, applies only to the next explicit create.
     pub const NEXT_CLIENTS: u8 = 0x70;
+    pub const TAKE_CITY_SEAT: u8 = 0x71;
     pub const PAUSE: u8 = 5;
     pub const HEARTBEAT: u8 = 7;
     /// PC port addition: the host hands the game to the member whose user id is the value, who is

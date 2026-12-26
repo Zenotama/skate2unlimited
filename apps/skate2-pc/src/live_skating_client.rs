@@ -4229,7 +4229,7 @@ impl LiveSkatingClient {
         view.update_online_event_log(self.session.online_hud_active(), self.session.take_online_event_log())?;
         view.update_online_chat(self.session.online_chat_prompt().as_ref(), self.session.online_nickname_prompt().as_ref(),
             self.session.custom_song_prompt().as_ref())?;
-        view.update_online_spectator(self.session.online_spectated_name().as_deref())?;
+        view.update_online_spectator(self.session.online_spectated_name().as_deref(), self.session.online_city_viewer())?;
         let overlay = self.session.online_activity_overlay();
         let sign_up = self.session.online_activity_signup();
         if view.update_online_activities(renderer, overlay.as_ref(), sign_up.as_ref(), self.session.online_event_log_hidden())? {

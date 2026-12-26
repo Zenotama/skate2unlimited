@@ -499,8 +499,8 @@ impl MarkerUi {
 
     /// The skate.TV overlay naming the player a free skate's Spectate watches, while it does (PC
     /// port addition).
-    pub(crate) fn update_online_spectator(&mut self, name: Option<&str>) -> RenderResult<()> {
-        self.spectator.update(&self.assets, name)
+    pub(crate) fn update_online_spectator(&mut self, name: Option<&str>, city_viewer: bool) -> RenderResult<()> {
+        self.spectator.update(&self.assets, name, city_viewer)
     }
 
     /// The freeskate activity overlay while a proposal shows it, with its type's icon loaded; FE

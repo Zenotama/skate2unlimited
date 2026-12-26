@@ -221,8 +221,8 @@ impl LiveSkatingView {
         song: Option<&skate2_core::ui::custom_songs::SongPrompt>) -> RenderResult<()> {
         self.marker_ui.as_mut().ok_or("frontend UI absent")?.update_online_chat(prompt, nickname, song)
     }
-    pub(crate) fn update_online_spectator(&mut self, name: Option<&str>) -> RenderResult<()> {
-        self.marker_ui.as_mut().ok_or("frontend UI absent")?.update_online_spectator(name)
+    pub(crate) fn update_online_spectator(&mut self, name: Option<&str>, city_viewer: bool) -> RenderResult<()> {
+        self.marker_ui.as_mut().ok_or("frontend UI absent")?.update_online_spectator(name, city_viewer)
     }
     pub(crate) fn update_online_activities(
         &mut self,

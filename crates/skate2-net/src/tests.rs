@@ -91,7 +91,7 @@ impl Net {
                 for mut datagram in core.take_outgoing() {
                     if self.unlimited.contains(&index) && transport::read_header(&datagram).is_some_and(|(header, _)| header.kind == kind::CONNECT) {
                         let mut extension = Writer::new();
-                        ce_items::write_extension(&mut extension, crate::clients::FEATURE | ce_items::FEATURE_ITEMS);
+                        ce_items::write_extension(&mut extension, crate::clients::FEATURE | crate::clients::CITY_FEATURE | ce_items::FEATURE_ITEMS);
                         datagram.extend_from_slice(extension.as_slice());
                     }
                     if self.tournaments.contains(&index) && transport::read_header(&datagram).is_some_and(|(header, _)| header.kind == kind::CONNECT) {
@@ -2208,6 +2208,86 @@ fn a_game_at_a_challenge_the_build_lacks_is_never_offered() {
     net.send(player, &play(PlayNowMode::Quick, false, None));
     net.run(100);
     assert_eq!(joined_game(&net.messages(player)).map(|(id, _)| id), Some(game.game));
+}
+
+#[test]
+fn city_skaters_and_watchers_have_separate_seats() {
+    use crate::clients::{CITY_CAPACITY, CITY_KEY, CITY_SKATERS};
+    let mut net = Net::new();
+    let ids: Vec<_> = (0..=CITY_CAPACITY).map(|i| net.add(&format!("City{i}"))).collect();
+    net.unlimited.extend(ids.iter().copied());
+    let stock = net.add("Stock");
+    net.run(150);
+    let host = ids[0];
+    net.send(host, &ClientMessage::GameRequest { request: request::NEXT_CLIENTS, value: 2 });
+    net.send(host, &free_skate(true, Some(CITY_KEY)));
+    net.run(150);
+    let game = joined_game(&net.messages(host)).unwrap().0;
+    net.send(stock, &ClientMessage::JoinLobby { game });
+    for &id in &ids[1..] {
+        net.send(id, &ClientMessage::JoinLobby { game });
+        net.run(100);
+    }
+    assert!(joined_game(&net.messages(stock)).is_none());
+    let mut watcher_id = 0;
+    for (i, &id) in ids.iter().enumerate().skip(1) {
+        let messages = net.messages(id);
+        if i == CITY_CAPACITY as usize {
+            assert_eq!(play_now_results(&messages), [play_now::FULL]);
+        } else {
+            assert!(messages.iter().any(|m| matches!(m, ServerMessage::GameJoined { slot, attributes, .. }
+                if *slot == i as u8 && attributes.max_players == CITY_CAPACITY)), "seat {i}");
+            if i == CITY_SKATERS as usize {
+                watcher_id = messages.iter().find_map(|m| match m {
+                    ServerMessage::GameJoined { players, .. } => players.iter().find(|p| p.slot == CITY_SKATERS).map(|p| p.user_id),
+                    _ => None
+                }).unwrap();
+            }
+        }
+    }
+    let watch = ids[usize::from(CITY_SKATERS)];
+    let skater = ids[usize::from(CITY_SKATERS) - 1];
+    // Even with a recipe and continuous input, a TV seat is invisible to the
+    // skaters. The last skating slot must still stream to the viewer.
+    enter(&mut net, watch);
+    for tick in 1..10 {
+        net.clients[watch].1.send_frames(&[frame(tick)]);
+        net.run(20);
+    }
+    assert_eq!(frames_heard(&mut net, skater), 0);
+    enter(&mut net, skater);
+    for tick in 1..10 {
+        net.clients[skater].1.send_frames(&[frame(tick)]);
+        net.run(20);
+    }
+    assert!(frames_heard(&mut net, watch) > 0);
+    let claim = ClientMessage::GameRequest { request: request::TAKE_CITY_SEAT, value: 0 };
+    net.send(watch, &claim);
+    net.send(host, &ClientMessage::GameRequest { request: request::MAKE_HOST, value: watcher_id });
+    net.send(host, &ClientMessage::RequestChange { challenge_type: challenge::SKATE, challenge_key: 123 });
+    net.run(150);
+    assert!(!net.messages(watch).iter().any(|m|matches!(m,ServerMessage::PlayerJoin(_) | ServerMessage::GameChange { .. }) || matches!(m, ServerMessage::HostChanged { user_id } if *user_id == watcher_id)));
+    net.send(host, &ClientMessage::LeaveGame);
+    net.run(150);
+    assert!(net.messages(watch).iter().any(|m|matches!(m, ServerMessage::HostChanged { user_id } if *user_id != watcher_id)));
+    net.send(watch, &claim);
+    net.send(ids[usize::from(CITY_SKATERS) + 1], &claim);
+    net.run(150);
+    let results = net.messages(watch);
+    assert_eq!(results.iter().filter(|m| matches!(m, ServerMessage::PlayerJoin(p) if p.slot == 0)).count(), 1);
+    assert!(results.iter().any(|m| matches!(m, ServerMessage::PlayerJoin(p) if p.user_id == watcher_id && p.slot == 0)));
+    for tick in 10..20 {
+        net.clients[watch].1.send_frames(&[frame(tick)]);
+        net.run(20);
+    }
+    assert!(frames_heard(&mut net, skater) > 0, "promotion must resume the same client's stream");
+    for &id in &ids[1..=usize::from(CITY_SKATERS)] {
+        net.send(id, &ClientMessage::LeaveGame);
+        net.run(30);
+    }
+    net.run(200);
+    let remaining = ids[usize::from(CITY_SKATERS) + 1];
+    assert!(net.messages(remaining).iter().any(|m| matches!(m, ServerMessage::Kicked { reason: leave::QUIT })));
 }
 
 #[test]

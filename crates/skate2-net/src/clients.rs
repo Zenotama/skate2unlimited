@@ -50,6 +50,12 @@ impl Family {
 }
 
 pub const FEATURE: u32 = 1 << 24;
+/// An extended free skate is never turned into an eight-player challenge.
+/// Fixed slots 0..16 skate and 16..20 watch. No change to the score table.
+pub const CITY_FEATURE: u32 = 1 << 25;
+pub const CITY_KEY: u64 = 0x709b_11f7_05ce_25de;
+pub const CITY_SKATERS: u8 = 16;
+pub const CITY_CAPACITY: u8 = CITY_SKATERS + 4;
 pub const AUDIENCES: [(&str, u8); 7] = [
     ("Everyone", 7),
     ("S2R + S2U", 3),
