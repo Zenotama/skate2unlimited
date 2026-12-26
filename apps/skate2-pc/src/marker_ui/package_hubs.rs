@@ -186,12 +186,14 @@ fn street(c: &mut Canvas<'_>, items: &[Line], selected: usize) -> Option<()> {
     let scene = Entrance::new(c.assets, "s1-main", "from_mainintro")?;
     c.assets.package_motion.destination(
         "s1-main",
-        match selected {
-            1 => Some("s1-phone"),
-            2 => Some("s1-free"),
-            3 => Some("s1-party"),
-            6 => Some("s1-settings"),
-            7 => Some("s1-extras"),
+        match (items.len(), selected) {
+            (2, 0) => Some("s1-phone"),
+            (5, 3) => Some("s1-settings"),
+            (9, 1) => Some("s1-phone"),
+            (9, 2) => Some("s1-free"),
+            (9, 3) => Some("s1-party"),
+            (9, 6) => Some("s1-settings"),
+            (9, 7) => Some("s1-extras"),
             _ => None,
         },
     );
@@ -230,7 +232,11 @@ fn street(c: &mut Canvas<'_>, items: &[Line], selected: usize) -> Option<()> {
     let start = begin(c);
     picker(c, items, selected, [x, y, 485., 42.], 8, false)?;
     holder.carry(c, start);
-    letterbox(c, "Main Menu", &[("A", "Proceed"), ("B", "Change Skater")]);
+    if items.len() == 2 {
+        letterbox(c, "Play", &[("A", "Proceed"), ("B", "Back")]);
+    } else {
+        letterbox(c, "Main Menu", &[("A", "Proceed"), ("B", "Change Skater")]);
+    }
     Some(())
 }
 
@@ -506,7 +512,12 @@ pub(in crate::marker_ui::studio::menus) fn core_menu(
             }
         }
     } else {
-        for (column, group) in columns.iter_mut().zip(CORE_CATEGORIES) {
+        let groups: [&[usize]; 5] = match items.len() {
+            5 => [&[0], &[], &[1, 2], &[], &[3, 4]],
+            2 => [&[0, 1], &[], &[], &[], &[]],
+            _ => CORE_CATEGORIES,
+        };
+        for (column, group) in columns.iter_mut().zip(groups) {
             column.extend_from_slice(group);
         }
     }
@@ -558,6 +569,8 @@ pub(in crate::marker_ui::studio::menus) fn core_menu(
         let item = items.get(index)?;
         let icon = match pause {
             Some(bindings) => bindings[index].2,
+            None if items.len() == 5 => ["start", "uploadpark", "parkeditor", "settings", "quit"][index],
+            None if items.len() == 2 => ["players", "start"][index],
             None => *front.get(index)?,
         };
         let holder = anchor.at(d)?;

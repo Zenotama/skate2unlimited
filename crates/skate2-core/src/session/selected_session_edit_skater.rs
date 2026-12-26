@@ -37,7 +37,7 @@ impl<T, C> SelectedLiveSession<T, C> {
         let mut menu=crate::ui::main_menu::Controller::new(true);
         menu.new_profile=Self::profile_is_new()?;
         let path=crate::edit_skater_profile::EditSkaterProfileStore::default_path().map_err(error)?;
-        if !path.try_exists().map_err(error)? {
+        if !crate::hud_theme::current().simplified() && !path.try_exists().map_err(error)? {
             menu.name_prompt=Some(Default::default());
         }
         self.main_menu=Some(menu);

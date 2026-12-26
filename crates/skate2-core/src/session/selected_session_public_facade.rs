@@ -572,6 +572,7 @@ pub struct SelectedLiveSession<T, C> {
     main_menu: Option<crate::ui::main_menu::Controller>,
     stereoscopy: bool,
     main_menu_pending: bool,
+    party_from_pause: bool,
     /// PC: Exit to Desktop was selected; the window closes once the fade covers.
     exit_to_desktop: bool,
     /// PC: what the main menu asked of the app's updater, not yet taken.
@@ -761,6 +762,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             main_menu: None,
             stereoscopy: false,
             main_menu_pending: false,
+            party_from_pause: false,
             exit_to_desktop: false,
             update_request: None,
             linked_dlc: Vec::new(),
@@ -2361,7 +2363,10 @@ impl<T, C> SelectedLiveSession<T, C> {
                 self.game_unload()?;
                 let mut menu=crate::ui::main_menu::Controller::new(false);
                 menu.new_profile=Self::profile_is_new()?;
+                let party = std::mem::take(&mut self.party_from_pause);
+                if party { menu.open_party_from_pause(); }
                 self.main_menu=Some(menu);
+                if party { self.open_party_play()?; }
                 self.main_menu_pending=false;
                 self.pause_menu.close();
                 self.frontend_reveal_pending=true;
@@ -2375,7 +2380,7 @@ impl<T, C> SelectedLiveSession<T, C> {
                 menu.input_paused=true;
             }
             if menu.leaving && self.frontend_fade.covered() && !self.exit_to_desktop {
-                let new_career = menu.new_profile;
+                let new_career = menu.new_profile && !crate::hud_theme::current().simplified();
                 self.main_menu=None;
                 self.try_leave_frontend_world()?;
                 let input = self.inner.bound_input.as_mut().expect("ready input");
@@ -2444,6 +2449,9 @@ impl<T, C> SelectedLiveSession<T, C> {
                     crate::ui::main_menu::Selection::Extras(action) => self.update_extras_action(action)?,
                     crate::ui::main_menu::Selection::ContinueCareer => {
                         menu.leaving=true;
+                        if crate::hud_theme::current().simplified() {
+                            self.max_out_save(true)?;
+                        }
                         self.start_single_player_census()?;
                         self.frontend_fade.cover();
                     }
@@ -3173,6 +3181,15 @@ impl<T, C> SelectedLiveSession<T, C> {
                 crate::ui::options::VideoScreen::Game
             };
             self.options_menu.open(true, video, &self.audio.settings);
+        }
+        if was_paused && pause.visible && !pause.jacked && policy.has_focus && frontend_input.select
+            && !self.pause_menu.awaiting_intro()
+            && self.pause_menu.selected_option() == crate::ui::pause_menu::PauseMenuOption::PartyPlay
+        {
+            // Finish the career save and unload as for Quit before opening the party picker.
+            self.party_from_pause = true;
+            self.start_hub_quit(pause.hub)?;
+            return Ok(SelectedQueuedFrameOutcome::Frontend);
         }
         if was_paused && pause.visible && !pause.jacked && policy.has_focus && frontend_input.select
             && self.pause_menu.selected_option() == crate::ui::pause_menu::PauseMenuOption::Blog

@@ -354,19 +354,27 @@ impl EditSkaterSession {
     }
 
     pub fn gameplay_record(&mut self) -> Result<CacRecord> {
-        let mut record = self.frontend.record.clone();
+        Self::prepare_gameplay_record(self.frontend.record.clone(), &self.db, &self.vault, &self.cvars)
+    }
+
+    pub(crate) fn prepare_gameplay_record(
+        mut record: CacRecord,
+        db: &CacPartDb,
+        vault: &Arc<AttributeRuntimeVault>,
+        cvars: &InputCvarReferences,
+    ) -> Result<CacRecord> {
         let parts = edit_skater_record::assemble_parts(
             &mut record,
-            &self.db,
-            &self.vault,
+            db,
+            vault,
             true,
-            self.cvars
+            cvars
                 .try_cas_correct_rostral()
                 .map_err(|e| e.to_string())?,
         )?;
-        let parts = crate::edit_skater_character::wearable_parts(&self.db, parts, record.data.is_male);
+        let parts = crate::edit_skater_character::wearable_parts(db, parts, record.data.is_male);
         let custom = CharacterCustomizations::parse_prefix(record.customizations_bytes()?)?.0;
-        let mut recipe = crate::edit_skater_character::compose_recipe(&self.db, &parts, custom)?;
+        let mut recipe = crate::edit_skater_character::compose_recipe(db, &parts, custom)?;
         recipe.clone_type = 3;
         record.data.recipe = recipe.encode()?;
         // SKATE2_DIAGNOSTIC_COLOUR_FILTER: the recipe's size, which the record keeps within 8192.

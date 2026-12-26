@@ -96,7 +96,7 @@ impl<T, C> SelectedLiveSession<T, C> {
     /// (`GetChallengeEndPoint`, `GetSpawnLocation(name, GetLocalPlayerID())`) becomes the
     /// progression orientation (`QuittingOverride`), and `DoQuit` (`0x8266b1a0`) fades the
     /// background in, after which `FadeToExit` runs ([`Self::start_hub_fade_to_exit`]).
-    fn start_hub_quit(&mut self, hub: StartHub) -> Result<(), SelectedLiveError> {
+    pub(crate) fn start_hub_quit(&mut self, hub: StartHub) -> Result<(), SelectedLiveError> {
         let main = self.career.as_ref().is_some_and(|career| career.system.world().activities.main.is_some());
         if !main && matches!(hub, StartHub::SinglePlayer | StartHub::OfflineFreeSkate) {
             trace(format_args!("start hub quit saves the profile"));

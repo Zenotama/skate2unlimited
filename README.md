@@ -10,13 +10,17 @@ Skate 2 Unlimited is based on the [Skate 2 Rust Port](https://github.com/skate67
 
 ## What's Different
 
-Open **Online** from the main menu to sign in or access Skate.Reel. [Multiplayer setup](docs/online/unlimited.md) covers server selection, troubleshooting and the offline shortcut. Public servers decide which builds they accept.
+The home menu offers **Play**, **DLC**, **Mods**, **Options** and **Exit**. Choose **Play → Offline** to skate in the career world with the unlocks from Max Out Save, including Big Black. Each entry uses a random city spawn. A new save starts with the default skater and skips the intro. Existing skaters keep their outfits. Open **Party Play** from the offline pause menu outside a challenge. This saves and leaves the city before opening the party setup screen.
+
+**Before selecting Offline**, turn on **Options → Unlimited Settings → Vanilla Menus** if you want to play through the original career. This restores the original menu choices, including Slappy’s Blog and Skate Profile. It leaves your current save progress in place. Before automatically maxing an existing profile, Unlimited keeps its first backup beside the save as `SKATER.P.before-unlimited-offline`. To restore it, close the game, keep a copy of the newer save, copy the backup over `SKATER.P` and enable Vanilla Menus before starting a career.
+
+Open **Play → Online** to sign in or access Skate.Reel. [Multiplayer setup](docs/online/unlimited.md) covers server selection, troubleshooting and the offline shortcut. Public servers decide which builds they accept.
 
 Hold **LB** in gameplay to pull out a T-Mobile Sidekick 3 and release it to put the phone away. The skater glances down and uses both free hands, or the free hand when carrying the deck. Unlimited includes a handset model with built-in artwork and swivel sounds. Install the optional local `custom/Sidekick Skate 1.big` companion beside the executable to use Skate 1's handset textures and swivel sounds.
 
 ### Link Skate 1
 
-Open **Downloadable Content → Link Skate 1 Data** and select your Xbox 360 Skate 1 ISO or an XEX in its extracted game folder. Unlimited indexes the city once and streams it directly from the disc or folder. Skate 1 clothing is disabled. Keep the disc image or folder in place for subsequent launches. [Import and troubleshooting details](docs/evidence/skate1-link.md).
+Open **DLC → Link Skate 1 Data** and select your Xbox 360 Skate 1 ISO or an XEX in its extracted game folder. Unlimited indexes the city once and streams it directly from the disc or folder. Skate 1 clothing is disabled. Keep the disc image or folder in place for subsequent launches. [Import and troubleshooting details](docs/evidence/skate1-link.md).
 
 ### Mods from my previous build
 
@@ -85,7 +89,7 @@ PC. Requires your own legally obtained Xbox 360 copy of Skate 2 to run, you will
   play, driven by the game's own physics and animation graphs.
 - **San Vanelona, alive.** The whole city streams in as you skate, with pedestrians, traffic,
   AI skaters, the original audio and the Music Player.
-- **Free skate** anywhere in the city, straight from the main menu.
+- **Free skate** anywhere in the city from the original menu with Vanilla Menus enabled.
 - **Career** (in progress). New Career, missions, challenges, cutscenes and saves. It can't be
   played start to finish yet.
 - **Party Play.** S.K.A.T.E., Spot Battle and Hall of Meat for two to four players.
@@ -181,7 +185,7 @@ What the build needs, and the parts of the game macOS does not have yet, are in
 
 ### Online
 
-Choose **Online** on the main menu and pick a nickname. Releases connect to the project's
+Choose **Play → Online** and pick a nickname. Releases connect to the project's
 server. To play on another one, set `"server": "host:port"` in `online-config.json` beside the
 game.
 

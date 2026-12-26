@@ -2163,7 +2163,25 @@ impl<T, C> SelectedLiveSession<T, C> {
         let career = self.career.as_ref().ok_or_else(|| error("career absent"))?;
         let world = career.system.world();
         let (valid, rows) = world.signpost.progress.orientation;
-        let transform = if valid {
+        // Use authored free-skate spawn orientations in the base city only. Never use
+        // a DLC or imported district's coordinate system in the career stream.
+        let mut starts = Vec::new();
+        if crate::hud_theme::current().simplified() {
+            for key in world.db.leaf_collections(class::FE_LOCATIONS) {
+                let Some(raw) = crate::ui::freeskate_option::location_world(&world.db, key) else { continue };
+                if crate::challenge::sponsors::world_file_name(&raw).eq_ignore_ascii_case("BAM")
+                    && let Some(name) = world.db.layout_text(class::FE_LOCATIONS, key, 1)
+                    && let Some(&spawn) = career.location_transforms.get(&hash_value32(name))
+                    && !starts.contains(&spawn)
+                {
+                    starts.push(spawn);
+                }
+            }
+        }
+        let transform = if !starts.is_empty() {
+            let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+            Some(starts[seed.as_nanos() as usize % starts.len()])
+        } else if valid {
             let mut transform = [0.0; 16];
             for (i, row) in rows.iter().enumerate() {
                 transform[i * 4..i * 4 + 3].copy_from_slice(row);

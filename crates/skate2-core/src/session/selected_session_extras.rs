@@ -57,7 +57,7 @@ impl<T, C> SelectedLiveSession<T, C> {
                 }
             }
             Action::MaxOut => {
-                let saved = self.max_out_save();
+                let saved = self.max_out_save(false);
                 if let Some(extras) = self.main_menu.as_mut().and_then(|m| m.extras.as_mut()) {
                     extras.state.page = match saved {
                         Ok(()) => Page::MaxedOut,
@@ -73,13 +73,25 @@ impl<T, C> SelectedLiveSession<T, C> {
     /// piece the shop sells; the career's savables and the record are written to SKATER.P in one
     /// save. The profile's other savables, its new-profile flag and its story choices stay as
     /// they are.
-    fn max_out_save(&mut self) -> Result<(), SelectedLiveError> {
+    pub(super) fn max_out_save(&mut self, offline: bool) -> Result<(), SelectedLiveError> {
         use crate::challenge::{dynamic_hull, max_out, signpost_progress};
         let db = self.movie_attrib_db()?;
         let mounts = std::sync::Arc::clone(&self.inner.assets.as_ref().ok_or_else(|| error("assets absent"))?.mounts);
         let mut system = career::profile_challenge_system(db, &mounts).map_err(error)?;
         let path = EditSkaterProfileStore::default_path().map_err(error)?;
-        let mut store = EditSkaterProfileStore::open(path).map_err(error)?;
+        let mut store = EditSkaterProfileStore::open(path.clone()).map_err(error)?;
+        let mut record = store.load_record().map_err(error)?;
+        if offline && !store.is_new_profile().map_err(error)?
+            && record.as_ref().is_some_and(|r| !r.data.recipe.is_empty())
+            && [(unlockables::category::CHARACTERS, "all_characters_unlock"),
+                (unlockables::category::CHARACTERS, "big_black"),
+                (unlockables::category::LOCATIONS, "all_locations_unlock")].into_iter()
+                .all(|(category, name)| system.world().unlockables.is_unlocked(category, unlockables::string_hash(name), false))
+        {
+            // Already maxed. Keep subsequent earnings, scores and world changes.
+            self.audio.new_profile = false;
+            return Ok(());
+        }
         // Sk8ChallengeSystem::LoadData 0x825a2ed8, as the career's start reads it.
         let hulls = store.load_leaf(dynamic_hull::SAVABLE, dynamic_hull::DATA).map_err(error)?;
         system.world_mut().dynamic_hulls.load(career::leaf_tuples(&hulls));
@@ -89,7 +101,16 @@ impl<T, C> SelectedLiveSession<T, C> {
         let catalog = skate3.unwrap_or(catalog);
         let (unlocks, sponsors) = crate::edit_skater_shop::clothing_unlocks(&catalog).map_err(error)?;
         max_out::max_out(system.world_mut(), &max_out::Clothing { unlocks, sponsors });
-        let mut record = store.load_record().map_err(error)?;
+        if offline && record.as_ref().is_none_or(|r| r.data.recipe.is_empty()) {
+            let assets = self.inner.assets.as_ref().ok_or_else(|| error("assets absent"))?;
+            let skater = match record.take() {
+                Some(existing) => existing,
+                None => crate::edit_skater_record::fresh_record(&catalog, &assets.vault, true).map_err(error)?,
+            };
+            record = Some(crate::edit_skater_session::EditSkaterSession::prepare_gameplay_record(
+                skater, &catalog, &assets.vault, &assets.cvars,
+            ).map_err(error)?);
+        }
         let (owned, missed) = match record.as_mut() {
             Some(record) => crate::edit_skater_shop::own_everything(&catalog, record).map_err(error)?,
             None => (0, 0),
@@ -98,13 +119,24 @@ impl<T, C> SelectedLiveSession<T, C> {
         let leaves = signpost_progress::save(world);
         let unlock_data = world.unlockables.save();
         let hull_data = world.dynamic_hulls.save();
-        let data = match store.load_profile_data().map_err(error)? {
+        let mut data = match store.load_profile_data().map_err(error)? {
             Some(data) => data,
             None => ProfileData::reset(
                 &career::localized(&mounts, "ID_DEFAULT_PLAYER_NAME")?,
                 &career::localized(&mounts, "ID_DEFAULT_PLAYER_NICKNAME")?,
             ),
         };
+        if offline {
+            data.new_profile = false;
+            // Never replace the player's first pre-Unlimited backup. Publish only a
+            // complete copy, and fail before writing SKATER.P on any backup error.
+            let backup = path.with_extension("P.before-unlimited-offline");
+            if path.try_exists().map_err(error)? && !backup.try_exists().map_err(error)? {
+                let tmp = backup.with_extension("before-unlimited-offline.tmp");
+                std::fs::copy(&path, &tmp).map_err(error)?;
+                std::fs::rename(tmp, backup).map_err(error)?;
+            }
+        }
         let audio = AudioProfile {
             settings: &self.audio.settings,
             music_player: self.audio.manager.as_ref().map(|m| (&m.profile, m.catalogue())),
@@ -121,6 +153,7 @@ impl<T, C> SelectedLiveSession<T, C> {
                 record.as_ref(),
             )
             .map_err(error)?;
+        if offline { self.audio.new_profile = false; }
         eprintln!(
             "Extras: savegame maxed out (cash {}, {} challenges completed, {} of {} unlock slots, {owned} parts joined the inventory, {missed} did not fit)",
             signpost_progress::cash(world),

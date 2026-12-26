@@ -1,6 +1,6 @@
 # Unlimited multiplayer
 
-Open **Online** from the main menu. Selecting it starts sign-in when a nickname is available. Local footage is under **Online → Skate.Reel**. Launching the game alone does not start a multiplayer session.
+Open **Play → Online** or choose **Online** directly with Vanilla Menus enabled. Selecting it starts sign-in when a nickname is available. Local footage is under **Online → Skate.Reel**. Launching the game alone does not start a multiplayer session.
 
 On sign-in, protocol 20 sends the nickname and stable, game-specific hardware ID digests to the chosen server for moderation. These can link repeated logins from the same machine. See [hardware identifiers](../../crates/skate2-net/src/hardware.rs). Use a trusted server. Check the existing server field in `online-config.json` first. With no override in a local development build the destination is loopback on UDP port 32082.
 
@@ -28,7 +28,7 @@ Start the game normally, or run this in a second PowerShell window in the game f
 .\skate2-pc.exe
 ```
 
-Select **Online** in the main menu and enter a nickname if asked. Create a Freeskate lobby. Quit the game and stop the server with Ctrl+C when done.
+Select **Play → Online** and enter a nickname if asked. Create a Freeskate lobby. Quit the game and stop the server with Ctrl+C when done.
 
 Use the same executable for server and client. Independent development builds can have different build identities, even when built from the same commit. To connect to another private host with the same build, set the server field to its host and port, preserving the rest of the file. The game reads this file from the game working directory or from `SKATE2_SAVE_ROOT` when set. The server uses the directory containing its server-config.json for moderation data. It checks beside the executable first and then the working directory. Keep the moderation panel private.
 

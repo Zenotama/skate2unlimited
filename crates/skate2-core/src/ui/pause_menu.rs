@@ -25,6 +25,7 @@ pub enum PauseMenuOption {
     /// Enter Challenge, a member's who left the Spot Battle in play and waits in its pre-game
     /// lobby (PC port addition).
     EnterChallenge = 16,
+    PartyPlay = 17,
 }
 
 // Crossbar categories, row order and core_menu icon labels. Keep the host
@@ -38,7 +39,7 @@ impl PauseMenuOption {
             Self::QuitChallenge => (0, 2, "quitsession"),
             Self::Profile => (0, 3, "profile"),
             Self::Blog => (0, 4, "skatefeed"),
-            Self::EnterChallenge => (1, 0, "start"),
+            Self::PartyPlay | Self::EnterChallenge => (1, 0, "start"),
             Self::LeaveChallenge | Self::EndChallenge => (1, 1, "quitsession"),
             Self::Replay => (2, 0, "replay"),
             Self::SaveReplay => (2, 1, "replay"),
@@ -84,7 +85,9 @@ mod quit_tests {
             state.replay_available = replay;
             state.selected = state.crossbar_move(0, 0);
             assert_eq!(state.options()[state.selected], PauseMenuOption::Map);
-            let create = state.crossbar_move(1, 0);
+            let party = state.crossbar_move(1, 0);
+            assert_eq!(state.options()[party], PauseMenuOption::PartyPlay);
+            let create = PauseMenuSnapshot { selected: party, ..state }.crossbar_move(1, 0);
             assert_eq!(state.options()[create], if replay { PauseMenuOption::Replay } else { PauseMenuOption::EditSkater });
             assert_eq!(state.options()[state.crossbar_move(-1, 0)], PauseMenuOption::Settings);
             let mut visited = Vec::new();
@@ -134,7 +137,7 @@ mod quit_tests {
         menu.update(PauseMenuInput{start:true,..Default::default()},true);
         menu.acknowledge_intro();
         assert_eq!(menu.take_sounds(),["FE_SOUND_PAUSE_MENU_PRESS"]);
-        // Map -> Profile, then back up to Map.
+        // Map -> Party Play, then back up to Map.
         menu.update(PauseMenuInput{down:true,..Default::default()},true);
         menu.update(PauseMenuInput{up:true,..Default::default()},true);
         assert_eq!(menu.take_sounds(),["FE_SOUND_CORE_NAV_DOWN","FE_SOUND_CORE_NAV_UP"]);
@@ -168,7 +171,7 @@ mod quit_tests {
         // Own the Spot (9) has no Restart Challenge; without its flag no Quit Challenge either.
         menu.set_main_challenge(Some(MainChallenge{challenge_type:9,quit_enabled:false}));
         menu.update(PauseMenuInput{start:true,..Default::default()},true);
-        assert_eq!(menu.selected_option(),PauseMenuOption::Profile);
+        assert_eq!(menu.selected_option(),PauseMenuOption::TrickGuide);
         menu.close();
         menu.set_main_challenge(Some(MainChallenge{challenge_type:35,quit_enabled:true}));
         let state=menu.update(PauseMenuInput{start:true,..Default::default()},true);
@@ -347,6 +350,7 @@ impl PauseMenuOption {
             Self::Replay => "ID_START_HUB_SKATE_REPLAY_EDITOR",
             Self::Map => "ID_START_HUB_CHALLENGE_MAP",
             Self::Blog => "ID_START_HUB_SLAPPYS_BLOG",
+            Self::PartyPlay => "ID_SCREEN_GAME_MODE_PARTY_PLAY",
             Self::Profile => "ID_START_HUB_PLAYER_PROFILE",
             Self::EditSkater => "ID_START_HUB_EDIT_SKATER",
             Self::TrickGuide => "ID_START_HUB_TRICK_GUIDE",
@@ -690,8 +694,18 @@ impl PauseMenuSnapshot {
 
     /// The hub's `m_eMenuOptions`.
     #[must_use]
-    pub const fn options(self) -> &'static [PauseMenuOption] {
+    pub fn options(self) -> &'static [PauseMenuOption] {
         match self.hub {
+            StartHub::SinglePlayer if crate::hud_theme::current().simplified() => &[
+                PauseMenuOption::Replay, PauseMenuOption::Map, PauseMenuOption::PartyPlay,
+                PauseMenuOption::EditSkater, PauseMenuOption::TrickGuide, PauseMenuOption::Settings,
+                PauseMenuOption::Quit,
+            ],
+            StartHub::SinglePlayerChallenge if crate::hud_theme::current().simplified() => &[
+                PauseMenuOption::RestartChallenge, PauseMenuOption::QuitChallenge,
+                PauseMenuOption::Replay, PauseMenuOption::TrickGuide, PauseMenuOption::Settings,
+                PauseMenuOption::Quit,
+            ],
             StartHub::SinglePlayer => &SINGLE_PLAYER_OPTIONS,
             StartHub::SinglePlayerChallenge => &SINGLE_PLAYER_CHALLENGE_OPTIONS,
             StartHub::OfflineFreeSkate => &OFFLINE_FREESKATE_OPTIONS,
@@ -810,11 +824,11 @@ impl PauseMenuController {
     pub fn request_jacked(&mut self) { self.pending_jacked=true; }
     #[must_use]
     pub fn selected_option(&self) -> PauseMenuOption {
-        self.options()[self.state.selected]
+        self.options().get(self.state.selected).copied().unwrap_or(PauseMenuOption::Settings)
     }
 
     #[must_use]
-    pub const fn options(&self) -> &'static [PauseMenuOption] {
+    pub fn options(&self) -> &'static [PauseMenuOption] {
         self.state.options()
     }
 

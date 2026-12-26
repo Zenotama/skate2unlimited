@@ -18,6 +18,8 @@ pub(super) struct MainMovie {
     outro_complete: bool,
     selected: usize,
     new_profile: bool,
+    play: bool,
+    simple: bool,
 }
 impl MainMovie {
     pub fn new(assets: &Assets) -> RenderResult<Self> {
@@ -35,6 +37,8 @@ impl MainMovie {
             outro_complete: false,
             selected: 0,
             new_profile: false,
+            play: false,
+            simple: false,
         })
     }
     /// OnGainFocus8264a018 after Options pops: SetState4 retitles the
@@ -48,10 +52,13 @@ impl MainMovie {
     pub fn take_outro_complete(&mut self) -> bool {
         std::mem::take(&mut self.outro_complete)
     }
-    pub fn update(&mut self, assets: &Assets, visible: bool, selected: usize, new_profile: bool) -> RenderResult<()> {
-        let changed = self.selected != selected || self.new_profile != new_profile;
+    pub fn update(&mut self, assets: &Assets, visible: bool, selected: usize, new_profile: bool, play: bool) -> RenderResult<()> {
+        let simple = skate2_core::hud_theme::current().simplified();
+        let changed = self.play != play || self.simple != simple || self.selected != selected || self.new_profile != new_profile;
         self.selected = selected;
         self.new_profile = new_profile;
+        self.play = play;
+        self.simple = simple;
         let studio=skate2_core::hud_theme::current().menus();
         if visible && self.visible && studio != self.studio && !self.pending {
             self.pending=true;
@@ -104,10 +111,9 @@ impl MainMovie {
         self.callbacks(assets)
     }
     fn update_picker(&mut self, assets: &Assets) -> RenderResult<()> {
-        let text = skate2_core::ui::main_menu::labels(self.new_profile)
+        let text = skate2_core::ui::main_menu::visible_labels(self.new_profile, self.play).into_iter()
             .map(|key| if key == "ID_SCREEN_GAME_MODE_ONLINE" { Ok(ONLINE_TITLE.to_string()) }
                 else { assets.localize(key) })
-            .into_iter()
             .collect::<RenderResult<Vec<_>>>()?;
         let rows = text.iter().map(|s| (s.as_str(), true)).collect::<Vec<_>>();
         map_movie::update_picker(
@@ -116,7 +122,7 @@ impl MainMovie {
             &rows,
             self.selected,
             0,
-            skate2_core::ui::main_menu::LABELS.len(),
+            rows.len(),
             false,
         )?;
         Ok(())

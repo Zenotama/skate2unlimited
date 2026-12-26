@@ -49,13 +49,13 @@ pub(in crate::marker_ui) fn main(
     if hud_theme::current().menu_game() == 1 {
         assets.package_motion.focus("skater", frame.skater_request as usize);
     }
-    let lines = main_menu::labels(frame.new_profile).map(|key| {
+    let lines = main_menu::visible_labels(frame.new_profile, frame.play).into_iter().map(|key| {
         Line::link(if key == "ID_SCREEN_GAME_MODE_ONLINE" {
             main_movie::ONLINE_TITLE.to_owned()
         } else {
             localized(assets, key)
         })
-    });
+    }).collect::<Vec<_>>();
     if let Some(folder) = frame.reel_folder && hud_theme::current().menu_game() == 3 {
         use screens::movies::{attempt, specialized::hubs};
         if let Some(font) = font(assets) {
@@ -216,6 +216,7 @@ pub(in crate::marker_ui) fn settings(
         Some(Row::Theme(Setting::HudScale)) => "Adjust gameplay widgets independently of menus.",
         Some(Row::Theme(Setting::NewMap)) => "Studio map with game tabs. LB and RB switch games.",
         Some(Row::Theme(Setting::SpotReplay)) => "Off keeps you skating while the spot award appears.",
+        Some(Row::Theme(Setting::VanillaMenus)) => "Restore Career, Freeskate, Party Play, Extras and the original pause menus. Saved progress stays as it is.",
         Some(Row::Theme(Setting::LiveMenus)) => "Keep skating physics, traffic and challenge timers running while browsing menus.",
         Some(Row::Theme(Setting::CityLife)) => "Local Hours varies passing traffic and pedestrians by city and time of day.",
         Some(Row::Theme(Setting::TrailStyle)) => "Change the arrows and paths drawn in the world.",

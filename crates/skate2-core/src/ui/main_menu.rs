@@ -60,6 +60,29 @@ pub fn labels(new_profile: bool) -> [&'static str; LABELS.len()] {
     labels
 }
 
+// Keep original action numbers for NIS and settings. Only visible rows change.
+const HOME: &[usize] = &[0, 4, MODS_ROW, OPTIONS_ROW, 8];
+const PLAY: &[usize] = &[1, 0];
+
+fn rows(play: bool) -> &'static [usize] {
+    if play { PLAY } else { HOME }
+}
+
+pub fn visible_labels(new_profile: bool, play: bool) -> Vec<&'static str> {
+    if !crate::hud_theme::current().simplified() {
+        return labels(new_profile).to_vec();
+    }
+    rows(play).iter().map(|&id| match id {
+        0 if play => "#Offline",
+        0 => "#Play",
+        1 => "#Online",
+        4 => "#DLC",
+        OPTIONS_ROW => "#Options",
+        8 => "#Exit",
+        _ => LABELS[id],
+    }).collect()
+}
+
 // core_menu's five public categories. Keep the host action IDs stable for
 // callbacks, diagnostics and returning from a sub-screen.
 pub const CORE_CATEGORIES: [&[usize]; 5] = [&[0, 2], &[3], &[1, 4, 5], &[], &[6, 7, 8]];
@@ -177,6 +200,7 @@ pub struct Frame {
     /// `AptRenderingIntegration`'s secondary quad and scale, which draws `mpSecondaryTextureAsset`.
     pub secondary: ([[f32; 4]; 4], f32),
     pub selected: usize,
+    pub play: bool,
     pub menu_visible: bool,
     /// The frontend scene's ICE user channels, applied to `PostfxPresentation` as a NIS take's.
     pub ice_postfx: crate::nis::manager::IcePostfx,
@@ -323,7 +347,10 @@ impl Presentation {
             wall,
             scale,
             secondary,
-            selected: state.selected,
+            selected: if crate::hud_theme::current().simplified() {
+                rows(state.play).iter().position(|&id| id == state.selected).unwrap_or(0)
+            } else { state.selected },
+            play: state.play,
             menu_visible: (state.settled || direct) && state.screen == Screen::MainMenu && state.extras.is_none() && state.dlc.is_none(),
             ice_postfx,
             planes: [near, self.far],
@@ -356,6 +383,7 @@ pub struct Controller {
     pub track: u32,
     pub time: f32,
     pub selected: usize,
+    pub play: bool,
     pub settled: bool,
     pub intro_complete: bool,
     pub leaving: bool,
@@ -407,6 +435,7 @@ impl Controller {
             track: if startup { ENTER } else { RETURN },
             time: if startup { STARTUP_ALLEY_TIME } else { 0. },
             selected: 0,
+            play: false,
             settled: false,
             intro_complete: false,
             leaving: false,
@@ -516,6 +545,9 @@ impl Controller {
         self.freeskate.as_mut().map(freeskate_option::Controller::take_screen_states).unwrap_or_default()
     }
     /// `RunNIS`: the sequence's camera take from its start; the screen it leaves closes.
+    pub fn open_party_from_pause(&mut self) {
+        self.run_nis(TO_PARTY_PLAY, Screen::ToPartyPlay);
+    }
     fn run_nis(&mut self, track: u32, screen: Screen) {
         self.track = track;
         self.time = 0.;
@@ -561,7 +593,9 @@ impl Controller {
                             Screen::Online
                         }
                         Screen::FromFreeSkate | Screen::FromPartyPlay | Screen::FromOnline => {
-                            if crate::hud_theme::current().menu_game() != 3 {
+                            if self.play && crate::hud_theme::current().simplified() {
+                                self.selected = 1;
+                            } else if crate::hud_theme::current().menu_game() != 3 {
                                 self.selected = 0;
                             }
                             Screen::MainMenu
@@ -750,6 +784,14 @@ impl Controller {
         } else {
             self.reel_folder = None;
         }
+        let simple = crate::hud_theme::current().simplified();
+        if simple && self.play && input.cancel {
+            self.play = false;
+            self.selected = 0;
+            self.sounds.push("FE_SOUND_CORE_B_BUTTON");
+            return Selection::None;
+        }
+        if !simple { self.play = false; }
         // Skate 1 mainmenu's Change Skater cycles the background movie only.
         if input.cancel && crate::hud_theme::current().menu_game() == 1 {
             self.skater_request = self.skater_request.wrapping_add(1);
@@ -757,7 +799,20 @@ impl Controller {
         }
         // Existing PRES repeat events; menu_picker Prev/Next wraps and sounds the move,
         // and OnMenuSelect sounds A before Game.OnMenuSelect.
-        if crate::hud_theme::current().menu_game() == 3 {
+        if simple {
+            let choices = rows(self.play);
+            let index = choices.iter().position(|&id| id == self.selected).unwrap_or(0);
+            let vertical = i32::from(input.down) - i32::from(input.up);
+            let horizontal = i32::from(input.right || input.right_shift) - i32::from(input.left || input.left_shift);
+            let direction = if crate::hud_theme::current().menu_game() == 3 && horizontal != 0 {
+                horizontal
+            } else { vertical };
+            let next = (index as i32 + direction).rem_euclid(choices.len() as i32) as usize;
+            self.selected = choices[next];
+            if index != next {
+                self.sounds.push(if direction < 0 { "FE_SOUND_CORE_NAV_UP" } else { "FE_SOUND_CORE_NAV_DOWN" });
+            }
+        } else if crate::hud_theme::current().menu_game() == 3 {
             let horizontal = i32::from(input.right || input.right_shift) - i32::from(input.left || input.left_shift);
             let vertical = i32::from(input.down) - i32::from(input.up);
             if horizontal != 0 || vertical != 0 {
@@ -784,6 +839,11 @@ impl Controller {
         // OnMenuSelectGame82681338: row 0 StartSinglePlayer; rows 2 and 3
         // RunNIS(eFENIS_FromMainMenuToFreeSkate / ToPartyPlay) and PopState.
         match self.selected {
+            0 if simple && !self.play => {
+                self.play = true;
+                self.selected = 1;
+                Selection::None
+            }
             0 => Selection::ContinueCareer,
             1 => {
                 if crate::hud_theme::current().menu_game() == 3 && !skate2_net::online_play_enabled() {
@@ -859,7 +919,7 @@ mod tests {
     fn exit_to_desktop_is_the_last_row_and_the_rows_wrap_through_it() {
         let mut menu = settled_menu();
         let last = LABELS.len() - 1;
-        for _ in 0..last {
+        for _ in 1..visible_labels(false, false).len() {
             press(&mut menu, down());
         }
         assert_eq!((menu.selected, LABELS[menu.selected]), (last, "#Exit to Desktop"));
@@ -871,9 +931,25 @@ mod tests {
     }
 
     #[test]
+    fn play_opens_online_and_offline_without_starting_a_new_career() {
+        let mut menu = settled_menu();
+        menu.new_profile = true;
+        assert_eq!(visible_labels(true, false), ["#Play", "#DLC", LABELS[MODS_ROW], "#Options", "#Exit"]);
+        assert_eq!(press(&mut menu, select()), Selection::None);
+        assert!(menu.play);
+        assert_eq!(visible_labels(true, menu.play), ["#Online", "#Offline"]);
+        assert_eq!(menu.selected, 1);
+        press(&mut menu, cancel());
+        assert!(!menu.play);
+        press(&mut menu, select());
+        press(&mut menu, down());
+        assert_eq!(press(&mut menu, select()), Selection::ContinueCareer);
+    }
+
+    #[test]
     fn mods_route_follows_downloadable_content() {
         let mut menu = settled_menu();
-        for _ in 0..MODS_ROW {
+        for _ in 0..HOME.iter().position(|&id| id == MODS_ROW).unwrap() {
             press(&mut menu, down());
         }
         assert_eq!(LABELS[MODS_ROW - 1], "ID_MAIN_MENU_DOWNLOADABLE_CONTENT");

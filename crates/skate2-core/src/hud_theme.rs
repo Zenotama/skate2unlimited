@@ -67,6 +67,7 @@ pub enum Setting {
     CityLife,
     SpotReplay,
     LiveMenus,
+    VanillaMenus,
     // Derived from the persisted fields above. Keep this sentinel last.
     Preset,
 }
@@ -121,6 +122,7 @@ impl Setting {
             Self::TrailStyle => "Challenge Markers",
             Self::CityLife => "City Activity",
             Self::LiveMenus => "Unpaused Menus",
+            Self::VanillaMenus => "Vanilla Menus",
             Self::SpotReplay => "Owned / Killed Replay",
             Self::OwnedStyle => "Owned Banner",
             Self::KilledStyle => "Killed Banner",
@@ -155,7 +157,7 @@ impl Setting {
             Self::IdleDelay => &[("30","30 seconds"),("60","1 minute"),("120","2 minutes"),("10","10 seconds")],
             Self::PhoneZoom => &[("off","Off"),("on","On")],
             Self::MenuSounds => &[("original","Skate 2"),("skate1","Skate 1"),("skate3","Skate 3"),("silent","Silent")],
-            Self::MuteReda | Self::LiveMenus | Self::SpotReplay => &[("off","Off"),("on","On")],
+            Self::MuteReda | Self::VanillaMenus | Self::LiveMenus | Self::SpotReplay => &[("off","Off"),("on","On")],
             Self::Preset => &[("custom","Custom"),("skate1","Skate 1"),("skate2","Skate 2"),("skate3","Skate 3"),("studio","Studio"),("broadcast","Broadcast"),("sideline","Sideline")],
             Self::BarLayout => &[("default","By style"),("single","Single Bar")],
             Self::PanelPalette => &[("studio","Studio"),("skate1","Skate 1"),("skate2","Skate 2"),("skate3","Skate 3")],
@@ -234,6 +236,7 @@ impl Setting {
             Self::TrailStyle => "skate2-challenge-markers.txt",
             Self::CityLife => "skate2-city-activity.txt",
             Self::LiveMenus => "skate2-live-menus.txt",
+            Self::VanillaMenus => "skate2-vanilla-menus.txt",
             Self::SpotReplay => "skate2-spot-replay.txt",
             Self::RoundFade => "skate2-menu-round.txt",
             Self::RowStyle => "skate2-menu-dividers.txt",
@@ -317,6 +320,7 @@ impl Preferences {
         }
     }
     pub fn studio_sidekick(self) -> bool { self.index(Setting::Sidekick) == 1 }
+    pub fn simplified(self) -> bool { self.index(Setting::VanillaMenus) == 0 }
     pub fn menus(self)->bool{self.index(Setting::Menus)!=1}
     pub fn menu_game(self) -> usize {
         match self.index(Setting::Menus) { 2 => 1, 3 => 3, _ => 0 }
@@ -384,7 +388,7 @@ fn preferences() -> &'static RwLock<Preferences> {
         let root = save_root();
         let settings = [Setting::ScreenEdges, Setting::RevertPop, Setting::Studio, Setting::Menus, Setting::Backdrop, Setting::Palette, Setting::Type, Setting::Symbols, Setting::Anchor, Setting::Opacity, Setting::Scale, Setting::MapIcons, Setting::MinimapStyle, Setting::SongOrder, Setting::Sidekick, Setting::ClockFormat, Setting::CompassStyle,
             Setting::Location, Setting::Case, Setting::AutoCenter, Setting::LookOnly, Setting::IdleView, Setting::IdleDelay, Setting::PhoneZoom,
-            Setting::TrickPosition, Setting::GoalPosition, Setting::PulsePosition, Setting::BailScorePosition, Setting::RadarPosition, Setting::PhonePosition, Setting::BarPosition, Setting::HelperPosition, Setting::EventsPosition, Setting::ClockPosition, Setting::WindowsMusic, Setting::Windows, Setting::WindowWidth, Setting::HudScale, Setting::TrickStyle, Setting::Animation, Setting::MotionSpeed, Setting::RoundFade, Setting::RowStyle, Setting::TimerPosition, Setting::MenuSounds, Setting::MuteReda, Setting::TrickAccent, Setting::ChallengeStyle, Setting::TimerStyle, Setting::PhoneStyle, Setting::MeatStyle, Setting::BarStyle, Setting::ClockStyle, Setting::EventsStyle, Setting::HelperStyle, Setting::PanelPalette, Setting::BarLayout, Setting::OwnedStyle, Setting::KilledStyle, Setting::NewMap, Setting::TrailStyle, Setting::CityLife, Setting::SpotReplay, Setting::LiveMenus];
+            Setting::TrickPosition, Setting::GoalPosition, Setting::PulsePosition, Setting::BailScorePosition, Setting::RadarPosition, Setting::PhonePosition, Setting::BarPosition, Setting::HelperPosition, Setting::EventsPosition, Setting::ClockPosition, Setting::WindowsMusic, Setting::Windows, Setting::WindowWidth, Setting::HudScale, Setting::TrickStyle, Setting::Animation, Setting::MotionSpeed, Setting::RoundFade, Setting::RowStyle, Setting::TimerPosition, Setting::MenuSounds, Setting::MuteReda, Setting::TrickAccent, Setting::ChallengeStyle, Setting::TimerStyle, Setting::PhoneStyle, Setting::MeatStyle, Setting::BarStyle, Setting::ClockStyle, Setting::EventsStyle, Setting::HelperStyle, Setting::PanelPalette, Setting::BarLayout, Setting::OwnedStyle, Setting::KilledStyle, Setting::NewMap, Setting::TrailStyle, Setting::CityLife, Setting::SpotReplay, Setting::LiveMenus, Setting::VanillaMenus];
         debug_assert!(settings.iter().enumerate().all(|(i, &key)| key as usize == i));
         RwLock::new(Preferences(settings.map(|setting| {
             std::fs::read_to_string(root.join(setting.file())).ok()

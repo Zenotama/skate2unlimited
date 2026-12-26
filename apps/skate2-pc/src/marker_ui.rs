@@ -800,7 +800,7 @@ impl MarkerUi {
         self.sync_dimmer()?;
         let main=self.main.as_mut().expect("main movie created");
         let pending=main.pending();
-        main.update(&self.assets,frame.menu_visible,frame.selected,frame.new_profile)?;
+        main.update(&self.assets,frame.menu_visible,frame.selected,frame.new_profile,frame.play)?;
         self.screens.track(Screen::MainMenu,pending,main.pending());
         let pending=self.extras.pending();
         self.extras.update(&self.assets,frame.extras.as_ref(),&mut main.letterbox)?;
