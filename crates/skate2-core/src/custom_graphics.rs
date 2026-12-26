@@ -19,6 +19,10 @@ mod canvas;
 pub(crate) mod garment;
 pub(crate) mod placement;
 mod sharing;
+pub(crate) mod online_motion;
+pub mod ce_picture;
+pub(crate) mod ce_profile;
+mod ce_fit;
 
 const RETAIL:usize=4;
 pub const COUNT: usize = 8;
@@ -106,7 +110,7 @@ pub(crate) type Slots = [Option<Arc<Image>>; COUNT];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Image {
-    /// Optional local animation. Sharing and legacy readers only see the poster.
+    /// Local animation or a bounded online preview. Legacy readers see the poster.
     pub gif: Option<Arc<[u8]>>,
     pub width: usize,
     pub height: usize,
@@ -266,6 +270,7 @@ pub(crate) fn references_slot(stamp: &skate2_formats::recipe::customizations::Te
 
 pub(crate) fn keep_shared_path(stamp: &skate2_formats::recipe::customizations::TextureStamp) -> bool {
     texture_slot(stamp).is_some() || sharing::canvas_marker(stamp) || garment::packed(stamp)
+        || online_motion::is_preview(stamp)
         || placement::Placement::read(&stamp.path).is_some() || skate3_logo(&stamp.path).is_some()
         || crate::unlimited_tattoos::is_placement_stamp(stamp)
 }
@@ -282,12 +287,15 @@ pub(crate) fn shared_artwork(custom: &CharacterCustomizations, index: usize) -> 
 
 pub(crate) fn tattoo_artwork(custom: &CharacterCustomizations, index: usize) -> Option<Image> {
     let slots = loaded_slots();
-    if let Some(image) = slots.get(index)?.as_deref()
+    if !online_motion::remote(custom)
+        && let Some(image) = slots.get(index)?.as_deref()
         && sharing::matches_local(custom, index, image)
     {
         return Some(image.clone());
     }
-    shared_artwork(custom, index)
+    let mut poster = shared_artwork(custom, index)?;
+    poster.gif = online_motion::preview(custom, index);
+    Some(poster)
 }
 
 pub(crate) fn pack_artwork(custom: &mut CharacterCustomizations, index: usize, image: &Image) {
@@ -353,7 +361,7 @@ pub(crate) fn apply_to_scene(scene: &mut crate::character::CharacterScene) {
         return;
     }
     for (index, image) in loaded_slots().iter().enumerate() {
-        if references[index] && shared_artwork(custom, index).is_none() && let Some(image) = image {
+        if references[index] && !online_motion::remote(custom) && shared_artwork(custom, index).is_none() && let Some(image) = image {
             pack_artwork(custom, index, image);
         }
     }

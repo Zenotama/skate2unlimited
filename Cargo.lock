@@ -3115,6 +3115,7 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "glam 0.30.10",
+ "image",
  "serde",
  "serde_json",
  "sha2",

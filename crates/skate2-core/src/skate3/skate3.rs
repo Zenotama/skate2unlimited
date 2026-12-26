@@ -578,7 +578,7 @@ pub struct Skate3Data {
     /// The global locators' transforms by `GetHashValue32(name)`.
     locators: HashMap<u32, [f32; 16]>,
     /// Skate 3's clothing database.
-    clothing: Option<Arc<CacPartDb>>,
+    pub(crate) clothing: Option<Arc<CacPartDb>>,
     female_morph_vault: std::sync::OnceLock<Result<Arc<crate::attribute_runtime::AttributeRuntimeVault>, String>>,
     beta_wardrobe: beta_wardrobe::Wardrobe,
     /// The local data's shared records ([`LOCAL_DATA_FRAMEWORK`] and the packs' frameworks),

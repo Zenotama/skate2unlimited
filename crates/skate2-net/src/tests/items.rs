@@ -428,6 +428,47 @@ fn a_custom_items_shadowban_written_by_hand_applies_within_a_second() {
     assert_eq!(world.items(peers[1]), vec![ItemServerMessage::Manifest { user_id, items }]);
 }
 
+/// Use a picture produced by the ce_picture example. Exercise the actual
+/// reliable channel and a third client without item support, entirely in memory.
+#[test]
+#[ignore = "set SKATE2_TEST_CE_PICTURE to a local S3CI moving picture"]
+fn moving_picture_reaches_only_item_peers() {
+    let bytes = std::fs::read(std::env::var_os("SKATE2_TEST_CE_PICTURE").unwrap()).unwrap();
+    crate::ce_items::check_item(&bytes).unwrap();
+    let mut offset = 8;
+    for field in 0..5 {
+        let len = usize::from(bytes[offset]);
+        let value = &bytes[offset+1..offset+1+len];
+        match field {
+            0 => assert_eq!(value, b"custom-pictures"),
+            3 => assert_eq!(value, b"CustomPicture"),
+            4 => assert_eq!(value, b"moving"),
+            _ => {}
+        }
+        offset += 1 + len;
+    }
+    let id = u64::from_le_bytes(bytes[offset..offset+8].try_into().unwrap());
+    assert_eq!(id >> 48, 0xce63);
+    let item = reference(id, &bytes);
+    let mut world = World::new();
+    let peers = world.game(&[true, true, false]);
+    let (owner, peer, plain) = (peers[0], peers[1], peers[2]);
+    world.item(owner, &ItemClientMessage::Manifest(vec![item]));
+    world.run(100);
+    world.item(peer, &ItemClientMessage::Request { hash: item.hash });
+    world.run(100);
+    assert_eq!(world.items(owner), vec![ItemServerMessage::Upload { hash: item.hash }]);
+    for (index, data) in bytes.chunks(CHUNK).enumerate() {
+        world.item(owner, &ItemClientMessage::Chunk {
+            hash: item.hash, offset: u32::try_from(index * CHUNK).unwrap(), data: data.to_vec(),
+        });
+        world.run(20);
+    }
+    world.run(12_000);
+    assert!(World::reassemble(&world.items(peer), item.hash).as_deref() == Some(&bytes[..]));
+    assert_eq!(world.peers[plain].item_tagged, 0);
+}
+
 #[test]
 fn an_item_is_uploaded_once_checked_and_sent_in_chunks_to_whoever_asks() {
     let mut world = World::new();

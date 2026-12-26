@@ -129,10 +129,16 @@ pub(super) fn encode_character(frame: &SkaterFrame, mounts: &MountSet, hierarchy
     catalog.palette(&frame.palette);
     catalog.rig(&frame.rig);
     let mut writer = Writer(vec![CHARACTER_VERSION]);
-    catalog.put_online(&mut writer, mounts, hierarchy, true)?;
-    if writer.0.len() > skate2_net::protocol::MAX_RECIPE {
+    // Keep static tattoos and extended models ahead of optional motion.
+    for detail in [2, 1, 0] {
         writer.0.truncate(1);
-        catalog.put_online(&mut writer, mounts, hierarchy, false)?;
+        catalog.put_online(&mut writer, mounts, hierarchy, detail)?;
+        if writer.0.len() <= skate2_net::protocol::MAX_RECIPE {
+            if std::env::var_os("SKATE2_TRACE_ONLINE").is_some() {
+                eprintln!("online: sending character {} bytes, detail {detail}", writer.0.len());
+            }
+            break;
+        }
     }
     if writer.0.len() > skate2_net::protocol::MAX_RECIPE {
         return Err(format!("{} bytes, past the server's limit", writer.0.len()));

@@ -80,7 +80,14 @@ Unlimited checks the namespace, slot names, model limits and local asset availab
 using it, strips the stamp and builds skinning against the local hierarchy. A missing pack
 falls back to the portable selection. A remote base recipe with missing components uses
 local per-slot defaults. The existing 128 KiB message limit applies to the entire catalog.
-If necessary the sender retries without the extension and custom image thumbnails.
+A worn tattoo whose saved poster matches the local GIF can include a bounded
+`ULTAT1:` preview. Each preview has at most 12 frames, 48 pixels on the longest side
+and 16 KiB before base64. The combined budget is 30 KiB before base64. Skipped
+frames contribute to the preceding sample's delay. These previews are visible to
+players in the same game. They carry no filenames or other unused slots.
+If the catalog exceeds the cap, first retry without motion, then without the
+model extension and thumbnails. Invalid or missing previews leave the poster
+alone. Never substitute the receiving player's art for missing remote artwork.
 
 Gestures travel as sampled bone poses in the regular frame stream. No animation files,
 wardrobe archives or local filenames are needed for the extension. Receivers that ignore

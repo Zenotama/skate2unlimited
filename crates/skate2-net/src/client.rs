@@ -59,6 +59,7 @@ enum State {
 /// The client's logic over datagrams.
 #[derive(Debug)]
 pub struct ClientCore {
+    wardrobe: wardrobe::Upload,
     state: State,
     build: Build,
     hello: ClientMessage,
@@ -94,6 +95,7 @@ impl ClientCore {
             slots: HashMap::new(),
             acks_sent: HashMap::new(),
             epoch: now,
+            wardrobe: wardrobe::Upload::default(),
             last_ping: None,
             rtt: None,
             signed_in: false,
@@ -175,6 +177,7 @@ impl ClientCore {
                 }
                 let Some(session) = Session::client(self.build, handshake, &server, answer, connection) else { return };
                 let mut endpoint = Box::new(Endpoint::new(connection, session, now));
+                self.wardrobe.accept(reader.raw(reader.remaining()).unwrap_or_default());
                 endpoint.send_reliable(&self.hello.encode());
                 self.state = State::Connected { endpoint };
             }
@@ -213,6 +216,9 @@ impl ClientCore {
             } else {
                 return;
             };
+            if reliable && self.wardrobe.receive(&bytes) {
+                continue;
+            }
             let Ok(message) = ServerMessage::decode(&bytes) else {
                 if reliable {
                     self.close(Disconnect::Closed(crate::protocol::leave::LOST_CONNECTION));
@@ -255,6 +261,7 @@ impl ClientCore {
             message => {
                 match &message {
                     ServerMessage::GameJoined { players, .. } => {
+                        self.wardrobe.clear();
                         self.slots = players.iter().map(|player| (player.user_id, player.slot)).collect();
                         self.remote_frames.clear();
                         self.acks_sent.clear();
@@ -285,7 +292,9 @@ impl ClientCore {
                 } else if now >= *next_attempt {
                     *next_attempt = now + CONNECT_RETRY;
                     let key = handshake.public();
-                    self.outgoing.push(transport::connect_datagram(*nonce, &key, &self.build.connect_proof(*nonce, &key)));
+                    let mut packet = transport::connect_datagram(*nonce, &key, &self.build.connect_proof(*nonce, &key));
+                    self.wardrobe.request(&mut packet);
+                    self.outgoing.push(packet);
                 }
             }
             State::Connected { endpoint } => {
@@ -293,6 +302,7 @@ impl ClientCore {
                     self.close(Disconnect::TimedOut);
                     return;
                 }
+                self.wardrobe.tick(endpoint, now);
                 let mut acks = Vec::new();
                 for (user_id, receiver) in &self.remote_frames {
                     let (Some(ack), Some(&slot)) = (receiver.ack(), self.slots.get(user_id)) else { continue };
@@ -316,7 +326,10 @@ impl ClientCore {
     }
 }
 
+mod wardrobe;
+
 enum Command {
+    Wear(Vec<u8>, Vec<u8>, Vec<(u64, Vec<u8>)>),
     Send(ClientMessage),
     /// Messages and a run of replay frames, handed over together so they share a datagram.
     Tick(Vec<ClientMessage>, Vec<NetFrame>),
@@ -334,6 +347,11 @@ pub struct Client {
 }
 
 impl Client {
+    /// Publish the annotated look only when the server supports its items.
+    pub fn wear(&self, plain: Vec<u8>, annotated: Vec<u8>, items: Vec<(u64, Vec<u8>)>) {
+        let _ = self.commands.send(Command::Wear(plain, annotated, items));
+    }
+
     /// Starts connecting to `server` (`host:port`) as `nickname`.
     #[must_use]
     pub fn connect(server: &str, nickname: &str, game_version: &str) -> Self {
@@ -468,6 +486,7 @@ fn run_client(server: &str, nickname: &str, game_version: &str, commands: &Recei
         .map_or(0x5eed, |time| u64::from(time.subsec_nanos()) ^ time.as_secs().rotate_left(32))
         | 1;
     let mut core = ClientCore::new(nonce, nickname, game_version, hardware::local(), Build::current(), Instant::now());
+    core.wardrobe.enabled = std::env::var_os("SKATE2_NO_CE_ITEMS").is_none();
     let mut impairment = Impairment::from_env(nonce);
     let mut buffer = [0_u8; 2048];
     let mut loading: Option<Instant> = None;
@@ -476,7 +495,15 @@ fn run_client(server: &str, nickname: &str, game_version: &str, commands: &Recei
         let mut busy = false;
         loop {
             match commands.try_recv() {
+                Ok(Command::Wear(plain, annotated, items)) => {
+                    busy = true;
+                    let use_ce = core.wardrobe.wear(items);
+                    core.send(&ClientMessage::Recipe(if use_ce { annotated } else { plain }));
+                }
                 Ok(Command::Send(message)) => {
+                    if matches!(message, ClientMessage::LeaveGame) {
+                        core.wardrobe.clear();
+                    }
                     busy = true;
                     if matches!(message, ClientMessage::Busy) {
                         alive_sent = Instant::now();

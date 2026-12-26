@@ -112,4 +112,71 @@ The checker compares the first finished match up to its scoreboard, including ea
 
 The recipe message uses the shared Skate 2 disc models and textures. The original receivers support at most four models in a component. A missing model can remove a whole component and invalidate the later palette indices. Unlimited filters the outgoing copy, remaps surviving bone palettes, and leaves the saved skater and local replays intact. The extra waistband and generated piercing meshes use different skin palettes even when they share a disc asset path. They stay local. Standalone boxers use their original shorts mesh on the wire.
 
-This is a common appearance for the lobby. Peers may see fewer accessories, including other Unlimited clients. It does not prove visual identity, every DLC combination, public matchmaking, latency tolerance, voting, larger lobbies, disconnect recovery or host migration.
+A successful recipe transfer does not prove visual identity, full DLC coverage, public matchmaking, latency tolerance, voting, larger lobbies, disconnect recovery or host migration.
+
+### Sharing an Unlimited skater with Community Edition
+
+S3CE's [remote look reader](https://github.com/l-S4M-l/Skate-3-Community-Edition/blob/5d05895e3575598c2ee30361011c200c6b675ab0/online/src/remote_look.cpp)
+can select an embedded created skater in a Skate 2 recipe. That selection
+replaces the whole outfit. Unlimited builds a matching body and wardrobe
+from the linked Skate 3 catalog, includes Skate 2 part references and
+provides a second set of choices for receivers without Skate 2. Those
+substitutes, particularly hair, skin and clothing, can look different.
+
+When an [item-enabled server](ce-items.md) grants the extension,
+a compatible outfit with supported customizations carries this extra
+profile. A worn animated tattoo has a picture reference, placement and
+a bounded BC3 animation atlas. A lowered waistband uses a custom wear
+style with reshaped pants geometry and the fitted liner in one mesh.
+The receiver binds one pants material to both surfaces and supplies the
+skinning. Expect differences in skin placement, resolution, frame timing
+and fit. The separate underwear design and belt accessories stay local.
+This path does not translate every custom item.
+
+The server requests worn items by hash and may cache and relay them to
+other players. Only equip artwork you are willing to share. Set
+`SKATE2_NO_CE_ITEMS=1` before launching to disable the CE extension.
+The regular Skate 2 recipe still includes Unlimited tattoo previews.
+If the extension is unavailable, the local Skate 3 catalog is missing,
+or the extra profile cannot be built within the recipe limit, the
+ordinary recipe remains usable. Item delivery can finish after joining.
+A server granting the extension does not guarantee a particular client
+supports the embedded look or every item kind.
+
+### Checking CE picture compatibility offline
+
+Run `cargo run --release -p skate2-core --example ce_picture -- input.gif output.s3ci`
+with a new destination, then set `SKATE2_TEST_CE_PICTURE` to its absolute path and run
+`cargo test --release -p skate2-net --lib moving_picture_reaches -- --ignored`.
+The example writes an S3CI v1 moving picture, using a generated reference
+`local-png:<printed name>` and revision `1`. It samples the loop onto 128-pixel
+tiles on up to six BC3 pages. The test checks byte-for-byte delivery through
+the server and that a peer without item support receives no item messages.
+This is an in-memory interoperability test. It sends nothing to a live lobby.
+Keep the generated picture out of source control.
+
+On 26 December 2026, two Campus S.K.A.T.E. loopback tests alternated
+hosting between Unlimited and CE v0.5.2 with a 64 MiB server item cache.
+With the receiver cache empty the server checked three uploads. CE built
+a created skater, reported two pictures drawn with zero left out, played
+both pictures (81 and 11 frames), and equipped a 4,235-vertex pants mesh
+including its liner. These counts describe the test outfit. For another
+outfit, compare the sender's item count with the receiver's final look
+after transfer. Check the waistband from behind while pushing. An earlier
+mesh without the liner left a visible gap even though CE accepted the file.
+
+In a separate two-Unlimited run the receiver had no AnimatedGraphics
+directory. It restored 11 slots and played four- and five-frame previews.
+These checks exercise joining and several turns on a private server.
+They do not verify the public server's cache configuration, exact skin UV
+alignment, or completion of a full match.
+
+### Campus S.K.A.T.E.
+
+In an already linked lobby, observe both clients during the start barrier.
+The lobby view should remain until the overview. A real area change still
+uses the loading cover. With online tracing on, check `cover false` at the
+initial streamer wait and `online stream ready` after the readiness checks.
+During a copy turn compare the set and attempted stick diagrams with the
+original HUD. Themed layouts use the same two gesture clips, including
+stance mirroring. Voting and spectator prompts use the original movies.

@@ -12,6 +12,7 @@ skate3-runtime = ["skate3-source"]
 skate3-source = []
 
 [dependencies]
+image = { version = "=0.25.10", default-features = false, features = ["gif"] }
 glam = "=0.30.10"
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.154"

@@ -210,6 +210,8 @@ pub struct Endpoint {
 }
 
 impl Endpoint {
+    pub(crate) fn queued_fragments(&self) -> usize { self.pending.len() }
+
     #[must_use]
     pub fn new(connection: u32, session: Session, now: Instant) -> Self {
         Self {

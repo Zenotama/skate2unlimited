@@ -176,10 +176,10 @@ impl Catalog {
     pub fn put(&self,w:&mut Writer)->Result<()> {
         self.write_catalog(w,None)
     }
-    pub fn put_online(&self,w:&mut Writer,mounts:&MountSet,hierarchy:Option<&CharacterHierarchy>,detail:bool)->Result<()> {
+    pub fn put_online(&self,w:&mut Writer,mounts:&MountSet,hierarchy:Option<&CharacterHierarchy>,detail:u8)->Result<()> {
         self.write_catalog(w,Some((mounts,hierarchy,detail)))
     }
-    fn write_catalog(&self,w:&mut Writer,online:Option<(&MountSet,Option<&CharacterHierarchy>,bool)>)->Result<()> {
+    fn write_catalog(&self,w:&mut Writer,online:Option<(&MountSet,Option<&CharacterHierarchy>,u8)>)->Result<()> {
         let mut maps=Vec::new();
         self.scenes.len().put(w);
         for scene in &self.scenes {
@@ -195,7 +195,10 @@ impl Catalog {
                         material_instances:lod.material_instances.clone()}).collect()}).collect()}).collect(),
                 has_customizations:scene.customizations.is_some(),customizations:scene.customizations.clone().map(shared),packed_size:0};
             if let Some((mounts,_,detail))=online {
-                maps.push(online_look::send(&mut recipe,category,mounts,detail)?);
+                if detail==2 && category=="createacharacter" && let Some(custom)=recipe.customizations.as_mut() {
+                    crate::custom_graphics::online_motion::attach(custom);
+                }
+                maps.push(online_look::send(&mut recipe,category,mounts,detail!=0)?);
             }
             recipe.encode().map_err(|e|e.to_string())?.put(w);
         }
@@ -245,6 +248,9 @@ impl Catalog {
                 admissible(&recipe)?;
             }
             if category=="createacharacter" {
+                if hierarchy.is_some() && let Some(custom)=recipe.customizations.as_mut() {
+                    crate::custom_graphics::online_motion::mark_remote(custom);
+                }
                 if hierarchy.is_some() && let Some(scene)=online_look::receive(mounts,&recipe) {
                     result.scenes.push(scene);
                     result.parts_replaced=true;

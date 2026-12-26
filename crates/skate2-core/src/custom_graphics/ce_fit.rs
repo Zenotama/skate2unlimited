@@ -1,0 +1,172 @@
+//! Convert the selected jeans' non-default waist setting into a CE wear style.
+//! CE takes skin weights and morphs from its own base garment by proximity.
+use crate::{character::CharacterScene, pants_fit::Fit};
+use sha2::{Digest, Sha256};
+use skate2_formats::render::{NativeVertexAttributeValues as Values, VertexSemantic as Sem};
+use skate2_net::{ce_items, codec::Writer};
+
+fn smooth(a: f32, b: f32, x: f32) -> f32 {
+    let t = ((x - a) / (b - a)).clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
+
+// garment_fit.wgsl denim_travel, with the standard uncuffed hem.
+fn fit(p: [f32; 3], delta: f32) -> [f32; 3] {
+    let [x, y, z] = [p[0] * 2., p[1] * 2. + 0.8, p[2] * 2.];
+    let start = 0.107;
+    let span = 0.698 - start;
+    let ease = 0.061;
+    let t = (y - start).clamp(0., span);
+    let lo = (ease - t).max(0.);
+    let hi = (t - span + ease).max(0.);
+    let travel =
+        ((t - 0.5 * ease + (lo * lo - hi * hi) / (2. * ease)) / (span - ease)).clamp(0., 1.);
+    let lowered = y + delta * travel;
+    let axis = smooth(0.36, 0.589, lowered) - smooth(0.36, 0.589, y);
+    [x - x.signum() * 0.012 * axis, lowered, z + 0.057 * axis]
+}
+
+// A CE wear style replaces the entire Pants slot. Include the same
+// separate boxer shell as the local renderer, or lowering the jeans
+// would expose empty space below the torso. Tuck the top inside the
+// torso across a range of poses and bury the legs inside the jeans.
+fn lining(p: [f32; 3], edge: f32) -> [f32; 3] {
+    let [x, y, z] = [2. * p[0], 2. * p[1] + 0.8, 2. * p[2]];
+    let tuck = smooth(0.995, 1.036, y);
+    let hidden = smooth(0.01, 0.065, edge - y);
+    let scale = (1. - 0.13 * tuck) * (1. - 0.18 * hidden);
+    [x * scale, y + 0.036 * tuck, 0.011 + (z - 0.011) * scale]
+}
+
+pub fn waist(scene: &CharacterScene) -> Option<(u64, f32)> {
+    let custom = scene.customizations.as_ref()?;
+    let pants = scene.components.iter().find(|p| p.name == "Pants")?;
+    pants.models.iter().find_map(|model| {
+        let id = model.asset_id;
+        let delta = Fit::of(id)?.shader(&custom.colours, custom.is_male, id)[0][0];
+        (delta < -0.001).then_some((id, delta))
+    })
+}
+
+pub fn build(scene: &CharacterScene, base: u64) -> Option<(u64, Vec<u8>)> {
+    let (id, delta) = waist(scene)?;
+    let models = &scene.components.iter().find(|p| p.name == "Pants")?.models;
+    let edge = Fit::of(id)?.waist() + delta;
+    let mut points = Vec::new();
+    let mut uv = Vec::new();
+    let mut indices = Vec::new();
+    for part in [id, crate::underwear::MODEL] {
+        let model = models.iter().find(|m| m.asset_id == part)?;
+        let lod = model.lods.iter().min_by_key(|l| l.level)?;
+        let first = indices.len();
+        for mesh in &lod.arena.meshes {
+            let g = &mesh.geometry;
+            let Some(coords) =
+                g.attributes
+                    .iter()
+                    .find_map(|attr| match (&attr.semantic, &attr.values) {
+                        (Sem::TextureCoordinate(0), Values::Float2(uv)) => Some(uv),
+                        _ => None,
+                    })
+            else {
+                continue;
+            };
+            if g.positions.len() != coords.len() {
+                return None;
+            }
+            let offset = u32::try_from(points.len()).ok()?;
+            for draw in &g.draws {
+                let start = draw.start_index as usize;
+                for &index in g.indices.get(start..start + draw.index_count as usize)? {
+                    let at =
+                        u32::try_from(i64::from(index) + i64::from(draw.base_vertex_index)).ok()?;
+                    if at as usize >= coords.len() {
+                        return None;
+                    }
+                    indices.push(offset.checked_add(at)?);
+                }
+            }
+            if part == id {
+                points.extend(g.positions.iter().map(|&p| fit(p, delta)));
+                uv.extend_from_slice(coords);
+            } else {
+                points.extend(g.positions.iter().map(|&p| lining(p, edge)));
+                // CE binds one pants material. Sample a swatch, keeping its
+                // pocket and buckle artwork off the exposed fabric.
+                uv.extend(
+                    coords
+                        .iter()
+                        .map(|[u, v]| [0.23 + 0.09 * u, 0.61 + 0.14 * v]),
+                );
+            }
+        }
+        if indices.len() == first {
+            return None;
+        }
+    }
+    if indices.is_empty() || points.len() > 65535 || indices.len() > 196608 {
+        return None;
+    }
+    let mut normals = vec![[0f32; 3]; points.len()];
+    for triangle in indices.chunks_exact(3) {
+        let [a, b, c] = [0, 1, 2].map(|i| points[triangle[i] as usize]);
+        let u = [0, 1, 2].map(|i| b[i] - a[i]);
+        let v = [0, 1, 2].map(|i| c[i] - a[i]);
+        for &i in triangle {
+            for j in 0..3 {
+                let (k, l) = ((j + 1) % 3, (j + 2) % 3);
+                normals[i as usize][j] += u[k] * v[l] - u[l] * v[k];
+            }
+        }
+    }
+    for n in &mut normals {
+        let length = n.iter().map(|v| v * v).sum::<f32>().sqrt();
+        *n = if length > 1e-9 {
+            n.map(|v| v / length)
+        } else {
+            [0., 1., 0.]
+        };
+    }
+    let mut mesh = Writer::new();
+    mesh.u8(0); // primary mesh
+    mesh.u8(0); // CE transfers the base garment's joint weights
+    mesh.u32(points.len() as u32);
+    mesh.u32(indices.len() as u32);
+    for v in points
+        .into_iter()
+        .flatten()
+        .chain(normals.into_iter().flatten())
+        .chain(uv.into_iter().flatten())
+    {
+        mesh.f32(v);
+    }
+    for i in indices {
+        mesh.u32(i);
+    }
+    let key = format!("fit-{:x}", Sha256::digest(mesh.as_slice()));
+    let pack = "unlimited-fit";
+    let name = format!("{pack}\n{key}\n{base:016x}");
+    let id = name.bytes().fold(0xcbf29ce484222325u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
+    });
+    let mut out = Writer::new();
+    out.raw(b"S3CI");
+    out.u16(1);
+    out.u16(8);
+    for s in [pack, &key, "Low waist", "Pants", ""] {
+        out.u8(s.len() as u8);
+        out.raw(s.as_bytes());
+    }
+    out.u64(base);
+    out.u64(0);
+    out.u64(0);
+    out.f32(0.);
+    out.u8(0);
+    out.u8(1);
+    out.raw(mesh.as_slice());
+    ce_items::check_item(out.as_slice()).ok()?;
+    Some((
+        0xce5e_0000_0000_0000 | (id & 0xffff_ffff_ffff),
+        out.into_vec(),
+    ))
+}

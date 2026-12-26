@@ -1740,7 +1740,12 @@ impl<T, C> SelectedLiveSession<T, C> {
                         }
                         game.own_rig = Some((Arc::clone(&frame.rig), frame.palette.skinning().lod_level));
                         if let Some(client) = &self.online.client {
-                            client.send(ClientMessage::Recipe(data));
+                            if let Some(ce) = crate::custom_graphics::ce_profile::annotate(&data, &mounts, frame.palette.scene()) {
+                                trace(format_args!("CE character {} bytes, {} items", ce.recipe.len(), ce.items.len()));
+                                client.wear(data, ce.recipe, ce.items);
+                            } else {
+                                client.wear(data, Vec::new(), Vec::new());
+                            }
                         }
                         game.character_sent = true;
                         game.character_sent_at = Some(std::time::Instant::now());
