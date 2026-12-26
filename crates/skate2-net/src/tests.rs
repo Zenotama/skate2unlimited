@@ -2211,6 +2211,82 @@ fn a_game_at_a_challenge_the_build_lacks_is_never_offered() {
 }
 
 #[test]
+fn every_room_audience_matches_the_browser_and_private_codes() {
+    for (label, mask) in crate::clients::AUDIENCES {
+        for private in [false, true] {
+            let mut net = Net::new();
+            let host = net.add("Host");
+            let rust = net.add("Rust");
+            let unlimited = net.add("Unlimited");
+            let ce = net.add("Community");
+            net.unlimited.extend([host, unlimited]);
+            net.tournaments.push(ce);
+            net.run(100);
+            net.send(host, &ClientMessage::GameRequest {
+                request: request::NEXT_CLIENTS,
+                value: u64::from(mask),
+            });
+            let mut create = play(PlayNowMode::Custom, true, Some(0xabc));
+            if let ClientMessage::PlayNow(options) = &mut create {
+                options.private = private;
+            }
+            net.send(host, &create);
+            net.run(100);
+            let messages = net.messages(host);
+            let game = joined_game(&messages).unwrap().0;
+            for (guest, bit) in [(rust, 1), (unlimited, 2), (ce, 4)] {
+                let admitted = mask & bit != 0;
+                net.send(guest, &ClientMessage::ListLobbies);
+                net.run(60);
+                let rooms = listing(&net.messages(guest)).unwrap();
+                assert_eq!(!rooms.is_empty(), admitted && !private, "{label} browser {bit}");
+                let join = if private {
+                    ClientMessage::JoinByCode { code: lobby_code_heard(&messages).unwrap() }
+                } else {
+                    ClientMessage::JoinLobby { game }
+                };
+                net.send(guest, &join);
+                net.run(100);
+                let reply = net.messages(guest);
+                assert_eq!(joined_game(&reply).is_some(), admitted, "{label} join {bit}");
+                if !admitted {
+                    assert_eq!(play_now_results(&reply), [play_now::NO_MATCH]);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn restricted_stale_joins_preserve_the_guests_existing_game() {
+    let mut net = Net::new();
+    let host = net.add("Host");
+    let guest = net.add("Guest");
+    let observer = net.add("Observer");
+    net.unlimited.push(host);
+    net.run(100);
+    net.send(host, &ClientMessage::GameRequest { request: request::NEXT_CLIENTS, value: 2 });
+    net.send(host, &play(PlayNowMode::Custom, true, Some(0xabc)));
+    net.run(100);
+    let messages = net.messages(host);
+    let game = joined_game(&messages).unwrap().0;
+    let code = lobby_code_heard(&messages).unwrap();
+    net.send(guest, &play(PlayNowMode::Custom, true, Some(0xdef)));
+    net.run(100);
+    assert!(joined_game(&net.messages(guest)).is_some());
+    for attempt in [ClientMessage::JoinLobby { game }, ClientMessage::JoinByCode { code }] {
+        net.send(guest, &attempt);
+        net.run(100);
+        assert_eq!(play_now_results(&net.messages(guest)), [play_now::NO_MATCH]);
+        net.send(observer, &ClientMessage::ListLobbies);
+        net.run(100);
+        let rooms = listing(&net.messages(observer)).unwrap();
+        assert_eq!(rooms.len(), 1);
+        assert_eq!(rooms[0].names, ["Guest"]);
+    }
+}
+
+#[test]
 fn client_groups_gate_admission_and_only_opted_in_browsers_get_badges() {
     let mut net = Net::new();
     let host = net.add("Host");

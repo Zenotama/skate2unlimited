@@ -541,9 +541,36 @@ fn code_sample(channel: &mut impl Channel, sample: &mut Sample, tick: u32, chain
 }
 
 /// A run's ticks in order, each coded against the chain before it.
-fn code_run(channel: &mut impl Channel, frames: &mut [QuantFrame], baselines: &Baselines<'_>) -> DecodeResult<()> {
+/// UFX1 preserves the 37 original audio words, including two packed flag
+/// words. Repeat the flags at the end for readers counting from either end.
+pub const AUDIO_WORDS: usize = 37;
+const FX: u32 = u32::from_be_bytes(*b"UFX1");
+
+pub fn append_effects(words: &mut Vec<u32>, payload: &[u32]) {
+    if words.len() == AUDIO_WORDS && !payload.is_empty() && AUDIO_WORDS + 3 + payload.len() <= MAX_VALUES {
+        words.push(FX);
+        words.extend_from_slice(payload);
+        words.extend_from_within(AUDIO_WORDS - 2..AUDIO_WORDS);
+    }
+}
+
+pub fn effects(words: &[u32]) -> Option<&[u32]> {
+    if words.get(AUDIO_WORDS) != Some(&FX) { return None; }
+    words.get(AUDIO_WORDS + 1..words.len() - 2)
+}
+
+fn code_run(channel: &mut impl Channel, frames: &mut [QuantFrame], baselines: &Baselines<'_>, portable: bool) -> DecodeResult<()> {
     let mut models = Box::<Models>::default();
     let mut chain = Chain::new(baselines);
+    if portable {
+        // Project both the run and its acknowledged baselines. The source
+        // ring remains intact for other Unlimited players in this room.
+        for frame in frames.iter_mut().chain(&mut chain.last).chain(&mut chain.before) {
+            if effects(&frame.audio_words).is_some() {
+                frame.audio_words.truncate(AUDIO_WORDS);
+            }
+        }
+    }
     for index in 0..frames.len() {
         if index > 0 {
             let previous = frames[index - 1].tick;
@@ -583,6 +610,10 @@ pub struct Baselines<'a> {
 /// frames, more than [`MAX_RUN`], ticks out of order or lists too long to code.
 #[must_use]
 pub fn encode(run: &[QuantFrame], baselines: &Baselines<'_>) -> Option<EncodedRun> {
+    encode_view(run, baselines, false)
+}
+
+fn encode_view(run: &[QuantFrame], baselines: &Baselines<'_>, portable: bool) -> Option<EncodedRun> {
     let first = run.first()?.tick;
     let count = u8::try_from(run.len()).ok().filter(|&count| usize::from(count) <= MAX_RUN)?;
     if !run.windows(2).all(|pair| tick_before(pair[0].tick, pair[1].tick)) {
@@ -590,7 +621,7 @@ pub fn encode(run: &[QuantFrame], baselines: &Baselines<'_>) -> Option<EncodedRu
     }
     let mut frames = run.to_vec();
     let mut encoder = RangeEncoder::new();
-    code_run(&mut encoder, &mut frames, baselines).ok()?;
+    code_run(&mut encoder, &mut frames, baselines, portable).ok()?;
     Some(EncodedRun {
         tick: first,
         count,
@@ -613,7 +644,7 @@ pub fn decode(encoded: &EncodedRun, baselines: &Baselines<'_>) -> DecodeResult<V
     }
     let mut frames = vec![QuantFrame::empty(); count];
     frames[0].tick = encoded.tick;
-    code_run(&mut RangeDecoder::new(&encoded.payload), &mut frames, baselines)?;
+    code_run(&mut RangeDecoder::new(&encoded.payload), &mut frames, baselines, false)?;
     Ok(frames)
 }
 
@@ -868,6 +899,10 @@ pub fn encode_for(run: &[QuantFrame], ring: &FrameRing, acks: &AckState) -> Opti
     encode(run, &acks.baselines(ring, run.first()?.tick))
 }
 
+pub(crate) fn encode_portable(run: &[QuantFrame], ring: &FrameRing, acks: &AckState) -> Option<EncodedRun> {
+    encode_view(run, &acks.baselines(ring, run.first()?.tick), true)
+}
+
 /// The receiving side of one skater's frames.
 #[derive(Clone, Debug, Default)]
 pub struct FrameReceiver {
@@ -1017,6 +1052,31 @@ mod tests {
             }
         } else {
             assert!(restored.camera.is_empty(), "the camera rides on samples");
+        }
+    }
+
+    #[test]
+    fn mixed_room_has_independent_effects_and_portable_baselines() {
+        let mut ring = FrameRing::default();
+        let mut plain = FrameReceiver::default();
+        let mut full = FrameReceiver::default();
+        let mut acks = AckState::default();
+        for tick in 1..48 {
+            let mut original = frame(tick, true);
+            original.audio_words.truncate(AUDIO_WORDS);
+            let mut input = original.clone();
+            if tick % 4 != 0 {
+                append_effects(&mut input.audio_words, &[tick, 1, 2, 3]);
+            }
+            let run = [QuantFrame::quantize(&input)];
+            let portable = encode_portable(&run, &ring, &acks).unwrap();
+            let extended = encode_for(&run, &ring, &acks).unwrap();
+            ring.insert(run[0].clone());
+            if tick % 7 == 0 { continue; }
+            assert_eq!(plain.decode(&portable).unwrap().unwrap()[0], QuantFrame::quantize(&original));
+            assert_eq!(full.decode(&extended).unwrap().unwrap()[0], run[0]);
+            let (latest, mask) = plain.ack().unwrap();
+            acks.update(latest, mask);
         }
     }
 

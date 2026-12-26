@@ -1195,7 +1195,9 @@ impl ServerCore {
         }
         let attributes = game.upcoming_attributes();
         let refused = attributes.game_version != version || attributes.ranked || (game.tournament.is_some() && !self.connections[&id].tournaments) || content.is_some_and(|content| !content.contains(&attributes.challenge_key));
-        let hidden = game.kicked.contains(&address) || self.matchmaking_shadowbans.contains(address) || self.shadowbanned_member(game);
+        // A disallowed code must reveal neither the room's state nor its existence.
+        let hidden = game.clients & self.connections[&id].family as u8 == 0
+            || game.kicked.contains(&address) || self.matchmaking_shadowbans.contains(address) || self.shadowbanned_member(game);
         let result = if hidden {
             play_now::NO_MATCH
         } else if refused {
@@ -1295,6 +1297,11 @@ impl ServerCore {
     /// has room; else `PlayNowResult` says why, as matchmaking would.
     fn join_lobby(&mut self, id: u32, user_id: u64, game_id: u32, now: Instant) {
         if self.game_of(id) == Some(game_id) {
+            return;
+        }
+        // Reject a stale or filtered selection before dropping the previous room.
+        if self.games.get(&game_id).is_none_or(|g| g.clients & self.connections[&id].family as u8 == 0) {
+            self.send(id, &ServerMessage::PlayNowResult { result: play_now::NO_MATCH });
             return;
         }
         if self.game_of(id).is_some() {
@@ -2477,7 +2484,11 @@ impl ServerCore {
                 continue;
             }
             let acks = member.holds.get(&user_id).copied().unwrap_or_default();
-            if let Some(run) = encode_for(&decoded, game.members[source].frames.ring(), &acks) {
+            let encode = if self.connections[&id].family == crate::clients::Family::Unlimited
+                && self.connections[&member.connection].family != crate::clients::Family::Unlimited {
+                crate::frames::encode_portable
+            } else { encode_for };
+            if let Some(run) = encode(&decoded, game.members[source].frames.ring(), &acks) {
                 sends.push((member.connection, ServerMessage::RemoteFrames { slot, run }));
             }
         }
