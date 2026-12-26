@@ -175,11 +175,12 @@ fn a_skate1_layer_has_its_own_slot_in_the_tile() {
     layer.try_register(6).unwrap();
     assert_eq!(layer.tile_count(), 1);
     assert_eq!(layer.populated_layer_count(0), 1);
-    assert_eq!(layer.tiles[&100_000].skate1.each_ref().map(Option::is_some), [true, false, false, false]);
+    let slots = &layer.tiles[&100_000].skate1;
+    assert!(slots[0].is_some() && slots[1..].iter().all(Option::is_none));
     assert_eq!(layer.try_skate1_region(0, [1.0, 2.0]), Ok(0), "no node, no region");
     assert_eq!(layer.try_skate1_region(1, [1.0, 2.0]), Ok(0), "no such layer in the tile");
     assert_eq!(layer.try_skate1_region(0, [-1.0, 2.0]), Ok(0), "no tile");
-    assert_eq!(layer.try_skate1_region(4, [1.0, 2.0]), Err(WorldPainterLayerError::LayerIndex(4)));
+    assert_eq!(layer.try_skate1_region(slots.len(), [1.0, 2.0]), Err(WorldPainterLayerError::LayerIndex(slots.len())));
     layer.try_unregister(6).unwrap();
     assert!(layer.tiles[&100_000].skate1.iter().all(Option::is_none));
     assert_eq!(layer.populated_layer_count(0), 1);
