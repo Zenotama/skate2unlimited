@@ -36,6 +36,7 @@ pub(crate) struct Textures {
 }
 impl Textures {
     pub(crate) fn extend(&mut self,other:Self){self.bindings.extend(other.bindings);}
+    pub(crate) fn remove(&mut self, key: &str) { self.bindings.remove(key); }
     pub(crate) fn contains_key(&self, key: &str) -> bool { self.bindings.contains_key(key) }
 }
 // The same bytes remain available to the native capture and movie paths.

@@ -13,6 +13,8 @@ use std::fmt::Write;
 
 pub(crate) struct Look {
     pub recipe: Vec<u8>,
+    pub manifest: String,
+    pub tattoos: Vec<(u8, bool)>,
     pub items: Vec<(u64, Vec<u8>)>,
 }
 
@@ -346,7 +348,8 @@ fn profile(
     recipe: &mut CharacterRecipe,
     mounts: &MountSet,
     scene: &CharacterScene,
-) -> Option<Vec<(u64, Vec<u8>)>> {
+) -> Option<(Items, String, Vec<(u8, bool)>)> {
+    let mut tattoos = Vec::new();
     let custom = recipe.customizations.as_ref()?;
     let slots = loaded_slots();
     let mut decals = String::new();
@@ -404,6 +407,7 @@ fn profile(
         let Some(file) = picture.and_then(|p| include(&mut items, p)) else {
             continue;
         };
+        tattoos.push((stamp.key, file.ends_with(".gif")));
         if let Some(chart) = chart {
             let [scale, x, y] = chart.transform();
             writeln!(
@@ -440,7 +444,7 @@ fn profile(
         user_generated: true,
     });
     custom.stamp_capacity = custom.stamp_capacity.max(custom.stamps.len() as u32);
-    Some(items)
+    Some((items, text, tattoos))
 }
 
 /// Keep the canonical v1 palette and rig untouched. Only the length-delimited
@@ -449,6 +453,17 @@ pub(crate) fn annotate(plain: &[u8], mounts: &MountSet, scene: &CharacterScene) 
     if std::env::var_os("SKATE2_NO_CE_ITEMS").is_some() {
         return None;
     }
+    let (prefix, mut recipe, rest) = local_recipe(plain)?;
+    let (items, manifest, tattoos) = profile(&mut recipe, mounts, scene)?;
+    let body = recipe.encode().ok()?;
+    let mut out = plain[..prefix].to_vec();
+    out.extend_from_slice(&(body.len() as u64).to_be_bytes());
+    out.extend(body);
+    out.extend(rest);
+    Some(Look { recipe: out, items, manifest, tattoos })
+}
+
+pub(super) fn local_recipe(plain: &[u8]) -> Option<(usize, CharacterRecipe, &[u8])> {
     let mut cursor = plain.strip_prefix(&[1u8][..])?;
     fn take_len(buf: &mut &[u8]) -> Option<usize> {
         let (n, b) = buf.split_at_checked(8)?;
@@ -466,17 +481,7 @@ pub(crate) fn annotate(plain: &[u8], mounts: &MountSet, scene: &CharacterScene) 
     let prefix = plain.len() - cursor.len();
     let len = take_len(&mut cursor)?;
     let (body, rest) = cursor.split_at_checked(len)?;
-    let mut recipe = CharacterRecipe::parse(body).ok()?;
-    let items = profile(&mut recipe, mounts, scene)?;
-    let body = recipe.encode().ok()?;
-    let mut out = plain[..prefix].to_vec();
-    out.extend_from_slice(&(body.len() as u64).to_be_bytes());
-    out.extend(body);
-    out.extend(rest);
-    if out.len() > skate2_net::protocol::MAX_RECIPE {
-        return None;
-    }
-    Some(Look { recipe: out, items })
+    Some((prefix, CharacterRecipe::parse(body).ok()?, rest))
 }
 
 #[cfg(test)]

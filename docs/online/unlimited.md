@@ -311,6 +311,30 @@ Quick Match still excludes missing maps. Existing servers may omit these
 rooms or return a generic refusal by code. Updating a client cannot change
 those servers.
 
+### Compare an outfit
+
+Open the online hub with **Back**, choose **Player List**, select a
+player, then **My outfit on their client**. Use up/down for items,
+left/right for Unlimited, Rust Port and both CE mount scenarios, and
+**B** to return. The initial view follows the detected client. Unknown
+clients start on Unlimited. CE starts with Skate 2 mounted because the
+peer does not broadcast that setting.
+
+The reference is the local wearable mesh with its source diffuse or a
+still of the shared graphic. The expected result uses the last outgoing
+recipe and generated CE profile. A fitted download is a custom garment.
+A CE substitute is a different model. A baked print is a flattened
+graphic, even if the local original moves. Animated means the export
+included a motion preview. This is a local comparison, not an
+acknowledgement from another PC. It cannot verify item downloads, exact
+shading, disabled effects, installed DLC or a server's profile support.
+
+For a loopback check, set `SKATE2_DIAGNOSTIC_ONLINE_HUB_OUTFIT=40` on
+one client in a two-player free skate with a custom skater. After both
+players load, the controller visits the first peer, switches views,
+browses items and returns. Enable `SKATE2_TRACE_ONLINE=1` to log the
+selected rows.
+
 ### Other differences and next steps
 
 Chat, proposals and the stock challenge state use separate messages.
@@ -325,10 +349,8 @@ challenge state. Each client draws the HUD and runs local presentation.
 
 Recommended next steps, in order
 
-1. Add a per-peer outfit preview and indicate which board parts, prints
-   and tattoo animations fell back to local substitutes.
-2. Test handshake and item caching through host changes, late joins,
+1. Test handshake and item caching through host changes, late joins,
    packet loss and reconnects on the intended multiplayer service.
-3. Add remote effects to saved replays and interpolate fast-moving pieces
+2. Add remote effects to saved replays and interpolate fast-moving pieces
    between snapshots. Track per-player bandwidth in crowded rooms.
-4. Add CE bracket and spectator controls where the server supports them.
+3. Add CE bracket and spectator controls where the server supports them.

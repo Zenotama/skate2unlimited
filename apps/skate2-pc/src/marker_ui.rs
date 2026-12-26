@@ -639,6 +639,16 @@ impl MarkerUi {
         calls: &[skate2_core::ui::online_hub::ScreenCall], screen: Option<&skate2_core::ui::online_match::Snapshot>,
         popup: Option<&skate2_core::ui::online_hub::Popup>, nickname: &str, central: &[skate2_core::challenge::hud::CentralMessage]) -> RenderResult<()> {
         self.online_hub.update(&self.assets, hub, opened, calls, popup)?;
+        let preview = hub.and_then(|h| h.outfit.as_ref());
+        if preview != self.online_hub.outfit.as_ref() {
+            self.assets.textures.remove("peer_outfit");
+            self.textures.remove("peer_outfit");
+            if let Some(texture) = preview.and_then(|view| view.texture()) {
+                self.textures.extend(renderer.upload_ui_textures(std::iter::once(&texture))?);
+                self.assets.textures.insert(texture.name.clone(), texture);
+            }
+            self.online_hub.outfit = preview.cloned();
+        }
         if self.main.is_none() {
             if update_online_match_movies(&mut self.assets, &mut self.textures, renderer, [&mut self.online_custom, &mut self.online_freeskate], screen, nickname)? {
                 self.online_match_intro = true;
@@ -2813,7 +2823,9 @@ impl MarkerUi {
             flatten(&self.assets, &self.pause.root, hud_matrix, Colour::default(),
                 renderer.dimensions(), &mut batches)?;
         }
-        if studio {
+        if let Some(view) = &self.online_hub.outfit {
+            studio::menus::outfit(&self.assets,renderer.dimensions(),&mut batches,view)?;
+        } else if studio {
             if let Some(menu) = self.online_hub.current_menu() {
                 studio::menus::hub(&self.assets,renderer.dimensions(),&mut batches,menu)?;
             }

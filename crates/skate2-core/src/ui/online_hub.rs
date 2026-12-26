@@ -181,6 +181,7 @@ impl Lobby {
 
 /// The player menu's item in place of View Gamercard (PC port addition).
 pub const SPECTATE: &str = "Spectate";
+pub const OUTFIT: &str = "My outfit on their client";
 /// Host Options' item and menu of the challenge type's settings (PC port addition).
 pub const CHALLENGE_OPTIONS_TITLE: &str = "Challenge Options";
 /// A Spot Battle's setting there, as it reads off and on: selecting it turns it the other way.
@@ -243,6 +244,7 @@ enum Target {
     SendFriendInvite,
     /// The player menu's Spectate (PC port addition).
     Spectate,
+    Outfit,
     /// The host's player menu's Make Host (PC port addition).
     MakeHost,
     /// Challenge Options' Infinite Rounds (PC port addition).
@@ -350,6 +352,7 @@ pub enum Popup {
 pub struct Snapshot {
     /// The hub tree's stack, root first.
     pub stack: Vec<MenuView>,
+    pub outfit: Option<crate::custom_graphics::outfit_preview::View>,
 }
 
 /// What the hub asks of the game.
@@ -417,6 +420,7 @@ pub struct Controller {
     stack: Vec<u32>,
     /// `FrontEndState_SkateProfile::m_rPeerID`: the player whose menu is set up.
     peer: Option<u64>,
+    outfit: Option<(isize, usize)>,
     /// The type whose activities `GoToFreeskateType` last listed in menu 13.
     activity_type: Option<i32>,
     popup: Option<Popup>,
@@ -436,7 +440,7 @@ impl Controller {
     pub fn open(lobby: Lobby) -> Self {
         let root = Self::root(&lobby);
         let mut hub =
-            Self { lobby, menus: BTreeMap::new(), stack: vec![root], peer: None, activity_type: None, popup: None, calls: Vec::new(), sounds: Vec::new(), copied: None, ready: false };
+            Self { lobby, menus: BTreeMap::new(), stack: vec![root], peer: None, outfit: None, activity_type: None, popup: None, calls: Vec::new(), sounds: Vec::new(), copied: None, ready: false };
         hub.setup_menus();
         hub.calls.push(ScreenCall::Initialize);
         hub
@@ -520,6 +524,9 @@ impl Controller {
         }
         if self.stack.first() != Some(&root_id) {
             self.stack = vec![root_id];
+        }
+        if self.stack.last() != Some(&PLAYER) || self.peer.and_then(|id| self.peer_name(id)).is_none() {
+            self.outfit = None;
         }
     }
 
@@ -800,6 +807,9 @@ impl Controller {
             items.push(Item { title: Title::Literal(MAKE_HOST.to_owned()), enabled: true, target: Target::MakeHost });
             items.push(Item { title: Title::Hal("ID_ONLINE_HUB_KICK_PLAYER"), enabled: true, target: Target::KickPlayer });
         }
+        if name.is_some() {
+            items.push(Item { title: Title::Literal(OUTFIT.to_owned()), enabled: true, target: Target::Outfit });
+        }
         let selected = items.iter().position(|item| item.enabled).unwrap_or(0);
         let title = name.map_or(Title::Hal("ID_ONLINE_HUB_PLAYER_LIST"), Title::Literal);
         self.menus.insert(PLAYER, Menu { title: Some(title), items, selected });
@@ -841,6 +851,12 @@ impl Controller {
     }
 
     #[must_use]
+    pub(crate) fn outfit_request(&self) -> Option<(u64, String, isize, usize)> {
+        let (slot, target) = self.outfit?;
+        let id = self.peer?;
+        Some((id, self.peer_name(id)?.to_owned(), slot, target))
+    }
+
     pub fn snapshot(&self) -> Snapshot {
         let stack = self
             .stack
@@ -855,7 +871,7 @@ impl Controller {
                 })
             })
             .collect();
-        Snapshot { stack }
+        Snapshot { stack, outfit: None }
     }
 
     /// `NextValueCalc` and `PrevValueCalc`: the next enabled item past the selection, wrapping;
@@ -887,6 +903,15 @@ impl Controller {
                 return Action::None;
             }
             None => {}
+        }
+        if let Some((slot, target)) = &mut self.outfit {
+            if input.cancel || input.back {
+                self.outfit = None;
+            } else {
+                *slot += input.down as isize - input.up as isize;
+                *target = (*target + 4 + input.right as usize - input.left as usize) % 4;
+            }
+            return Action::None;
         }
         if input.cancel {
             if self.stack.len() == 1 {
@@ -1032,6 +1057,10 @@ impl Controller {
             Target::QuickMatch => Action::QuickMatch,
             Target::CustomMatch => Action::CustomMatch,
             Target::SignIn => Action::SignIn,
+            Target::Outfit => {
+                self.outfit = Some((0, 0));
+                Action::None
+            }
             Target::Spectate => self.peer.filter(|&peer| self.can_spectate(peer)).map_or(Action::None, Action::Spectate),
             // GoToFreeskateType: the type's menu starts at its first activity
             // (`HubMenu::ClearMenuItems` 0x82654050) and opens if it has any.
@@ -1246,6 +1275,23 @@ mod tests {
     }
 
     #[test]
+    fn outfit_is_local_and_closes_when_the_player_leaves() {
+        let mut hub = Controller::open(lobby(false, 1));
+        hub.ready = true;
+        hub.select(Target::Peer(2));
+        assert_eq!(hub.select(Target::Outfit), Action::None);
+        hub.update(press(|i| i.left = true));
+        hub.update(press(|i| i.up = true));
+        assert_eq!(hub.outfit_request(), Some((2, "Skater0".to_owned(), -1, 3)));
+        assert_eq!(hub.update(press(|i| i.cancel = true)), Action::None);
+        assert_eq!(hub.outfit_request(), None);
+        assert_eq!(hub.snapshot().stack.last().unwrap().id, PLAYER);
+        hub.select(Target::Outfit);
+        hub.refresh(lobby(false, 0));
+        assert_eq!(hub.outfit_request(), None);
+    }
+
+    #[test]
     fn session_access_offers_the_other_access() {
         let mut hub = Controller::open(lobby(true, 1));
         hub.ready = true;
@@ -1274,7 +1320,8 @@ mod tests {
         hub.update(press(|input| input.select = true));
         hub.update(press(|input| input.select = true));
         let snapshot = hub.snapshot();
-        assert_eq!(snapshot.stack[2].items.last(), Some(&(Title::Hal("ID_ONLINE_HUB_KICK_PLAYER"), true)));
+        assert_eq!(snapshot.stack[2].items[3], (Title::Hal("ID_ONLINE_HUB_KICK_PLAYER"), true));
+        assert_eq!(snapshot.stack[2].items.last(), Some(&(Title::Literal(OUTFIT.into()), true)));
         let mut hub = Controller::open(playing);
         hub.ready = true;
         hub.update(press(|input| input.down = true));

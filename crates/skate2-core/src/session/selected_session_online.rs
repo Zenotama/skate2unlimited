@@ -197,6 +197,7 @@ pub struct OnlinePlayer {
 /// The game the player is in.
 pub(super) struct OnlineGame {
     families: BTreeMap<u64, skate2_net::clients::Family>,
+    outfit: Option<crate::custom_graphics::outfit_preview::SourceRef>,
     effects_peers: std::collections::BTreeSet<u64>,
     effect_words: Vec<u32>,
     pub(super) id: u32,
@@ -1044,6 +1045,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             .collect();
         let start = self.online_location(&attributes, slot)?;
         self.online.game = Some(OnlineGame {
+            outfit: None,
             effects_peers: Default::default(),
             effect_words: Vec::new(),
             families: local.into_iter().map(|id| (id, skate2_net::clients::Family::Unlimited)).collect(),
@@ -1796,7 +1798,10 @@ impl<T, C> SelectedLiveSession<T, C> {
                         }
                         game.own_rig = Some((Arc::clone(&frame.rig), frame.palette.skinning().lod_level));
                         if let Some(client) = &self.online.client {
-                            if let Some(ce) = crate::custom_graphics::ce_profile::annotate(&data, &mounts, frame.palette.scene()) {
+                            let ce = crate::custom_graphics::ce_profile::annotate(&data, &mounts, frame.palette.scene());
+                            game.outfit = crate::custom_graphics::outfit_preview::SourceRef::new(
+                                &data, Arc::clone(frame.palette.scene()), ce.as_ref());
+                            if let Some(ce) = ce {
                                 trace(format_args!("CE character {} bytes, {} items", ce.recipe.len(), ce.items.len()));
                                 client.wear(data, ce.recipe, ce.items);
                             } else {

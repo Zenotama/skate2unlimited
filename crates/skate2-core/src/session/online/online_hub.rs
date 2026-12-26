@@ -13,7 +13,7 @@ use crate::challenge::invisible_boundary::InvisibleBoundaries;
 use crate::challenge::players::{GM_PROFILE_FREE_SKATE, GM_SINGLE_PLAYER};
 use crate::ui::FeSoundRequest;
 use crate::ui::online_config::OnlineConfig;
-use crate::ui::online_hub::{Action, Controller, HUB_SOUND, HubKind, Lobby, MAKE_HOST, Popup, SPECTATE, ScreenCall, Snapshot, Title};
+use crate::ui::online_hub::{Action, Controller, HUB_SOUND, HubKind, Lobby, MAKE_HOST, OUTFIT, Popup, SPECTATE, ScreenCall, Snapshot, Title};
 use crate::ui::online_match;
 use crate::ui::pause_menu::PauseMenuInput;
 use crate::ui::profile_name::Prompt;
@@ -235,7 +235,8 @@ impl<T, C> SelectedLiveSession<T, C> {
     /// second and a half goes to the Player List, its first player's menu and Make Host. The
     /// confirmation stays up four seconds, then Yes hands the game on. Its presses count as
     /// focused. `SKATE2_DIAGNOSTIC_ONLINE_HUB_SPECTATE=<updates>` walks a host's or a guest's hub
-    /// the same way to the first player's Spectate.
+    /// the same way to the first player's Spectate. SKATE2_DIAGNOSTIC_ONLINE_HUB_OUTFIT
+    /// visits the first player's outfit comparison and cycles clients and slots.
     fn online_diagnostic_hub_input(&mut self, input: PauseMenuInput, focused: bool) -> (PauseMenuInput, bool) {
         use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
         static UPDATES: AtomicU32 = AtomicU32::new(0);
@@ -244,6 +245,7 @@ impl<T, C> SelectedLiveSession<T, C> {
         let updates = |name: &str| std::env::var(name).ok().and_then(|ticks| ticks.parse::<u32>().ok());
         let Some((start, item)) = updates("SKATE2_DIAGNOSTIC_ONLINE_HUB_MAKE_HOST")
             .map(|start| (start, MAKE_HOST))
+            .or_else(|| updates("SKATE2_DIAGNOSTIC_ONLINE_HUB_OUTFIT").map(|start| (start, OUTFIT)))
             .or_else(|| updates("SKATE2_DIAGNOSTIC_ONLINE_HUB_SPECTATE").map(|start| (start, SPECTATE)))
         else {
             return (input, focused);
@@ -253,7 +255,7 @@ impl<T, C> SelectedLiveSession<T, C> {
         }
         let press = |input: PauseMenuInput| (input, true);
         let Some(hub) = self.online.hub.menu.as_ref() else {
-            let ready = (item == SPECTATE || self.online_is_host())
+            let ready = (item != MAKE_HOST || self.online_is_host())
                 && self.online.round.is_none()
                 && self.online.game.as_ref().is_some_and(|game| {
                     game.entered && game.players.len() >= 2 && game.remotes.values().all(super::remote_skater::RemoteSkater::visible)
@@ -278,6 +280,23 @@ impl<T, C> SelectedLiveSession<T, C> {
             DONE.store(true, Ordering::Relaxed);
             trace(format_args!("diagnostic says Yes"));
             return press(PauseMenuInput { select: true, ..Default::default() });
+        }
+        if item == OUTFIT && hub.outfit_request().is_some() {
+            let frame = CONFIRMING.fetch_add(1, Ordering::Relaxed);
+            if frame % 60 != 0 { return press(PauseMenuInput::default()); }
+            if let Some(view) = self.online_hub_snapshot().and_then(|s| s.outfit) {
+                trace(format_args!("diagnostic outfit {} {:?}", view.client, view.rows().nth(view.selected)));
+            }
+            return press(match frame / 60 {
+                0 => PauseMenuInput::default(),
+                1..=3 => PauseMenuInput { right: true, ..Default::default() },
+                4..=6 => PauseMenuInput { down: true, ..Default::default() },
+                7..=11 => PauseMenuInput { up: true, ..Default::default() },
+                _ => {
+                    DONE.store(true, Ordering::Relaxed);
+                    PauseMenuInput { cancel: true, ..Default::default() }
+                }
+            });
         }
         if UPDATES.fetch_add(1, Ordering::Relaxed) % 90 != 0 {
             return press(PauseMenuInput::default());
@@ -653,7 +672,14 @@ impl<T, C> SelectedLiveSession<T, C> {
     /// The hub's menus for its screen, while it is up.
     #[must_use]
     pub fn online_hub_snapshot(&self) -> Option<Snapshot> {
-        self.online.hub.menu.as_ref().map(Controller::snapshot)
+        let menu = self.online.hub.menu.as_ref()?;
+        let mut snapshot = menu.snapshot();
+        if let Some((id, name, slot, target)) = menu.outfit_request()
+            && let Some(game) = &self.online.game {
+            snapshot.outfit = Some(crate::custom_graphics::outfit_preview::View::new(
+                name, game.families.get(&id).copied(), game.outfit.clone(), slot, target));
+        }
+        Some(snapshot)
     }
 
     /// The popup over the game, the hub or a screen over it, for the hub's movie.

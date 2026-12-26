@@ -54,6 +54,7 @@ struct HubMenu {
 
 pub(super) struct OnlineHubMovie {
     pub root: Clip,
+    pub outfit: Option<skate2_core::custom_graphics::outfit_preview::View>,
     open: bool,
     menus: [HubMenu; DEPTH],
     /// `hub_tree.mCurrentMenuIndex`.
@@ -71,7 +72,7 @@ impl OnlineHubMovie {
         root.visible = false;
         let mut calls = Vec::new();
         root.take_calls(&mut calls);
-        Ok(Self { root, open: false, menus: Default::default(), current: None, intro_complete: false, popup: None, popup_shown: None, studio_dialog: None })
+        Ok(Self { root, outfit: None, open: false, menus: Default::default(), current: None, intro_complete: false, popup: None, popup_shown: None, studio_dialog: None })
     }
 
     pub fn current_menu(&self) -> Option<&MenuView> {

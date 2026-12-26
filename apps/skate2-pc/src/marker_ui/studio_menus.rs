@@ -1032,6 +1032,51 @@ pub(in crate::marker_ui) fn services(
     )
 }
 
+pub(in crate::marker_ui) fn outfit(
+    assets: &Assets,
+    size: (u32, u32),
+    out: &mut Vec<Batch>,
+    view: &skate2_core::custom_graphics::outfit_preview::View,
+) -> RenderResult<()> {
+    let Some(font) = font(assets) else { return Ok(()) };
+    let mut c = Canvas { assets, font, size, out, offset: 0. };
+    let accent = super::LIME;
+    let count = view.rows().len();
+    c.rect(114., 61., 1052., 599., [0.018,0.028,0.041,0.97]);
+    c.rect(114., 61., 6., 98., accent);
+    c.text("MY OUTFIT", 150., 83., 17., 270., accent);
+    c.text(&view.peer, 150., 116., 28., 416., WHITE);
+    c.text(&format!("<  {}  >",view.client), 660., 96., 27., 461., WHITE);
+    c.rect(150., 162., 978., 2., super::PANEL);
+    c.text("ITEM", 160., 183., 14., 225., DIM);
+    c.text("EXPECTED RESULT", 398., 183., 14., 244., DIM);
+    if count == 0 {
+        c.text("Waiting for a custom outfit", 160., 246., 21., 462., WHITE);
+    }
+    let start = view.selected.saturating_sub(4).min(count.saturating_sub(8));
+    for (n,(label,result)) in view.rows().enumerate().skip(start).take(8) {
+        let y = 215. + (n-start) as f32 * 43.;
+        let selected = n == view.selected;
+        if selected { c.rect(149., y-8., 510., 39., WHITE); }
+        c.text(label,160.,y,19.,222.,if selected {DARK} else {WHITE});
+        c.text(result,398.,y,17.,246.,if selected {DARK} else {DIM});
+    }
+    c.rect(690., 183., 438., 368., super::PANEL);
+    if let Some(texture) = assets.textures.get("peer_outfit") {
+        let scale = (402. / texture.width as f32).min(296. / texture.height as f32);
+        let (w,h) = (texture.width as f32 * scale,texture.height as f32 * scale);
+        c.image("peer_outfit",909.-w/2.,349.-h/2.,w,h);
+        c.text("WORN REFERENCE",716.,514.,15.,280.,DIM);
+    } else {
+        c.text("No preview available",716.,349.,18.,370.,DIM);
+    }
+    if count > 0 { c.text(&format!("{} / {count}",view.selected+1),1024.,514.,15.,93.,WHITE); }
+    c.text("Based on your last upload. Installed content and downloads can change the result.",150.,568.,16.,970.,DIM);
+    c.rect(150., 604., 978., 2., super::PANEL);
+    c.text("Up / Down   Item           Left / Right   Client           B   Back",150.,620.,18.,956.,accent);
+    Ok(())
+}
+
 pub(in crate::marker_ui) fn hub(
     assets: &Assets,
     size: (u32, u32),
