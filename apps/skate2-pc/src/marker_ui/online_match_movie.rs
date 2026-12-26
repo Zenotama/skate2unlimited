@@ -163,7 +163,13 @@ impl OnlineMatchMovie {
         let previous = self.shown.replace(snapshot.clone());
         let pooled = snapshot.selectors.first().is_some_and(|selector| selector.title == MAP_POOL_TITLE);
         self.show_pool_selector(pooled)?;
+        // The original movie has a fixed number of authored controls.
+        // Scroll the last two choices through the location control.
+        let last = snapshot.selectors.len().saturating_sub(1);
         for (index, selector) in snapshot.selectors.iter().enumerate() {
+            if selector.title == "#Allowed Clients" { continue; }
+            let selector = if index + 1 == last && snapshot.selectors[last].title == "#Allowed Clients"
+                && snapshot.selectors[last].selected { &snapshot.selectors[last] } else { selector };
             let row = EditSkaterRow {
                 kind: "selector".into(),
                 title: assets.localize(&selector.title)?,

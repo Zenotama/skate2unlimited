@@ -19,8 +19,8 @@ use crate::online::catalog::{self, OnlineChallenge};
 use skate2_net::protocol::{PlayNowMode, challenge};
 
 /// `typesArray`: Join or Create.
-pub const MATCH_TYPES: [&str; 2] = ["ID_CUSTOM_UNRANKED_MATCH_JOIN", "ID_CUSTOM_UNRANKED_MATCH_CREATE"];
-pub const FREESKATE_TYPES: [&str; 2] = ["ID_UNRANKEDFREESKATE_TYPE_JOIN", "ID_UNRANKEDFREESKATE_TYPE_CREATE"];
+pub const MATCH_TYPES: [&str; 3] = ["ID_CUSTOM_UNRANKED_MATCH_JOIN", "#Create Private", "#Create Public"];
+pub const FREESKATE_TYPES: [&str; 3] = ["ID_UNRANKEDFREESKATE_TYPE_JOIN", "#Create Private", "#Create Public"];
 /// `mDefaultImage`: the location image of "any location".
 pub const ANY_LOCATION_IMAGE: &str = "fe\\source\\images\\locations\\any_location";
 /// PC port: with Skate 3 or Skate 1 data linked (`crate::skate3`, `crate::skate1`), the first row
@@ -41,8 +41,10 @@ pub struct MatchChoice {
     pub challenge_key: Option<u64>,
     /// Every challenge the choice could be, for a new game to start at.
     pub candidates: Vec<u64>,
-    /// Create (a private session) rather than Join.
+    /// Explicit creation and listing privacy are independent of the client filter.
     pub create: bool,
+    pub private: bool,
+    pub clients: u8,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -90,6 +92,7 @@ pub struct CustomMatch {
     locations: Vec<Vec<OnlineChallenge>>,
     selector: usize,
     type_index: usize,
+    audience: usize,
     challenge_index: usize,
     location_index: usize,
     matchmaking: bool,
@@ -127,7 +130,7 @@ impl CustomMatch {
             types,
             locations,
             selector: 0,
-            type_index: 0,
+            type_index: 0, audience: 0,
             challenge_index: 0,
             location_index: 0,
             matchmaking: false,
@@ -181,6 +184,7 @@ impl CustomMatch {
             rows.push(pool);
         }
         rows.extend([pool + 1, pool + 2]);
+        if self.host.is_none() && self.create() { rows.push(pool + 3); }
         rows
     }
 
@@ -209,7 +213,7 @@ impl CustomMatch {
     }
 
     fn create(&self) -> bool {
-        self.type_index == 1
+        self.type_index != 0
     }
 
     fn challenges(&self) -> &[OnlineChallenge] {
@@ -255,6 +259,7 @@ impl CustomMatch {
                     self.challenge_index = wrap(self.challenge_index, self.types.len());
                     self.location_index = 0;
                 }
+                3 => self.audience = wrap(self.audience, skate2_net::clients::AUDIENCES.len()),
                 _ => self.location_index = wrap(self.location_index, self.location_count()),
             }
         }
@@ -276,6 +281,8 @@ impl CustomMatch {
                 challenge_key: self.location().map(|location| location.key),
                 candidates: self.challenges().iter().map(|location| location.key).collect(),
                 create: self.create(),
+                private: self.type_index == 1,
+                clients: skate2_net::clients::AUDIENCES[self.audience].1,
             });
         }
         Action::None
@@ -313,6 +320,9 @@ impl CustomMatch {
             selector(1, "ID_UNRANKEDCUSTOMMATCH_EVENT", catalog::challenge_title(challenge_type).to_owned()),
             selector(2, "ID_UNRANKEDCUSTOMMATCH_LOCATION", location),
         ]);
+        if self.host.is_none() && self.type_index != 0 {
+            selectors.push(selector(selectors.len() - pool, "#Allowed Clients", format!("#{}", skate2_net::clients::AUDIENCES[self.audience].0)));
+        }
         Snapshot {
             title: if self.host.is_some() { "ID_ONLINE_HUB_NEW_CHALLENGE" } else { "ID_CUSTOM_MATCH_TITLE" },
             selectors,
@@ -331,6 +341,7 @@ pub struct FreeskateMatch {
     locations: Vec<OnlineChallenge>,
     selector: usize,
     type_index: usize,
+    audience: usize,
     location_index: usize,
     matchmaking: bool,
     /// `mHostOptionState`: the session's privacy.
@@ -348,7 +359,7 @@ pub struct FreeskateMatch {
 impl FreeskateMatch {
     #[must_use]
     pub fn new(locations: Vec<OnlineChallenge>) -> Self {
-        Self { locations, selector: 0, type_index: 0, location_index: 0, matchmaking: false, host: None, proposing: false, ready: false, sounds: Vec::new(), pools: Vec::new(), pool: 0 }
+        Self { locations, selector: 0, type_index: 0, audience: 0, location_index: 0, matchmaking: false, host: None, proposing: false, ready: false, sounds: Vec::new(), pools: Vec::new(), pool: 0 }
     }
 
     /// PC port: the Map Pool row over Skate 2's locations and each pool of `more` (named; one
@@ -423,13 +434,15 @@ impl FreeskateMatch {
                 self.show_pool(wrap(self.pool, self.pools.len()));
             } else if self.selector == pool {
                 self.type_index = wrap(self.type_index, FREESKATE_TYPES.len());
+            } else if self.selector == pool + 2 {
+                self.audience = wrap(self.audience, skate2_net::clients::AUDIENCES.len());
             } else {
                 self.location_index = wrap(self.location_index, self.locations.len());
             }
         }
         if input.up || input.down {
             self.sounds.push(if input.up { "FE_SOUND_CORE_NAV_UP" } else { "FE_SOUND_CORE_NAV_DOWN" });
-            let rows: Vec<usize> = (0..self.pool_rows() + 2).collect();
+            let rows: Vec<usize> = (0..self.pool_rows() + 2 + usize::from(self.type_index != 0 && self.host.is_none())).collect();
             self.selector = step_row(&rows, self.selector, input.down);
         }
         if input.select && !self.locations.is_empty() {
@@ -440,7 +453,9 @@ impl FreeskateMatch {
                 challenge_type: challenge::ONLINE_FREE_SKATE,
                 challenge_key: self.locations.get(self.location_index).map(|location| location.key),
                 candidates: self.locations.iter().map(|location| location.key).collect(),
-                create: self.type_index == 1,
+                create: self.type_index != 0,
+                private: self.type_index == 1,
+                clients: skate2_net::clients::AUDIENCES[self.audience].1,
             });
         }
         Action::None
@@ -467,6 +482,9 @@ impl FreeskateMatch {
             first,
             selector(1, "ID_UNRANKEDFREESKATE_LOCATION", location.map_or_else(|| "ID_COMMON_UNKNOWN".to_owned(), |location| location.title.clone())),
         ]);
+        if self.host.is_none() && self.type_index != 0 {
+            selectors.push(selector(selectors.len() - pool, "#Allowed Clients", format!("#{}", skate2_net::clients::AUDIENCES[self.audience].0)));
+        }
         Snapshot {
             title: if self.host.is_some() { "ID_ONLINE_HUB_CHANGE_LOCATION" } else { "ID_CUSTOM_FREESKATE_TITLE" },
             selectors,
@@ -475,7 +493,7 @@ impl FreeskateMatch {
                 |location| format!("fe\\source\\images\\locations\\{}", crate::skate3::small_location_image(&location.image)),
             ),
             description: None,
-            matchmaking: self.matchmaking.then_some(if self.type_index == 1 { "ID_ONLINE_CREATING_SESSION" } else { "ID_RANKED_MATCHMAKING" }),
+            matchmaking: self.matchmaking.then_some(if self.type_index != 0 { "ID_ONLINE_CREATING_SESSION" } else { "ID_RANKED_MATCHMAKING" }),
             freeskate: true,
             accept: if self.proposing { PROPOSE } else { ACCEPT },
         }
@@ -494,6 +512,35 @@ mod tests {
         let mut input = PauseMenuInput::default();
         f(&mut input);
         input
+    }
+
+    #[test]
+    fn public_create_offers_a_filter_and_join_does_not() {
+        let mut screen = CustomMatch::new(vec![(challenge::SKATE, vec![challenge(1)])]);
+        screen.ready = true;
+        assert_eq!(screen.snapshot().selectors.len(), 3);
+        screen.update(press(|i| i.left = true));
+        assert_eq!(screen.snapshot().selectors.len(), 4);
+        screen.update(press(|i| i.up = true));
+        screen.update(press(|i| i.left = true));
+        let Action::Start(choice) = screen.update(press(|i| i.select = true)) else {panic!()};
+        assert_eq!(choice.clients, 5);
+        assert!(choice.create && !choice.private);
+    }
+
+    #[test]
+    fn create_filters_do_not_replace_privacy_or_location() {
+        let mut screen = FreeskateMatch::new(vec![challenge(1)]);
+        screen.ready = true;
+        screen.update(press(|i| i.right = true));
+        screen.update(press(|i| i.up = true));
+        screen.update(press(|i| i.right = true));
+        assert_eq!(screen.snapshot().selectors.last().unwrap().subtitle, "#S2R + S2U");
+        let Action::Start(choice) = screen.update(press(|i| i.select = true)) else {panic!()};
+        assert_eq!(choice.clients, 3);
+        assert!(choice.private);
+        assert!(choice.create);
+        assert_eq!(choice.challenge_key, Some(1));
     }
 
     #[test]

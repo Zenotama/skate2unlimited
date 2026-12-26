@@ -136,7 +136,10 @@ impl<T, C> SelectedLiveSession<T, C> {
                     .then_some(if lobby.phase == Phase::LobbySkate { LobbyPhase::PreGame } else { LobbyPhase::InGame }),
                 players: lobby.players,
                 max_players: lobby.max_players,
-                names: lobby.names.clone(),
+                // Do not interpret an old server's nickname as a host badge.
+                names: if self.online.client_filters { lobby.names.clone() } else {
+                    lobby.names.iter().map(|name| format!("[?] {name}")).collect()
+                },
             });
         }
         trace(format_args!("lobby browser lists {} of {} games", cards.len(), lobbies.len()));

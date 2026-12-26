@@ -40,6 +40,7 @@ pub enum Disconnect {
 /// What the game hears from the client.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ClientEvent {
+    LobbyClients(bool),
     SignedIn { user_id: u64 },
     Disconnected(Disconnect),
     Message(ServerMessage),
@@ -234,6 +235,7 @@ impl ClientCore {
         match message {
             ServerMessage::Welcome { user_id } => {
                 self.signed_in = true;
+                self.events.push(ClientEvent::LobbyClients(self.wardrobe.clients));
                 self.events.push(ClientEvent::SignedIn { user_id });
             }
             ServerMessage::Refused { reason } => self.close(Disconnect::Refused(reason)),

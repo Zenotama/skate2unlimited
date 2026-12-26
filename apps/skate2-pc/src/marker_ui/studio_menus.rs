@@ -649,7 +649,7 @@ pub(in crate::marker_ui) fn front(
     } else if let Some(s) = &frame.lobby_browser {
         for entry in &s.lobbies {
             rows.push(Line::option(
-                &loc(&entry.title),
+                &format!("{}  {}", super::super::lobby_browser_movie::host_client(entry), loc(&entry.title)),
                 format!(
                     "{}    {} / {}",
                     loc(entry.mode),
@@ -662,11 +662,13 @@ pub(in crate::marker_ui) fn front(
         help = match s.state {
             State::Loading => "Finding games".into(),
             State::Joining => "Joining game".into(),
-            State::List => format!(
-                "{} / {}    X   Refresh",
-                (s.selected + 1).min(s.count),
-                s.count
-            ),
+            State::List => s.lobbies.get(s.selected.saturating_sub(s.first)).map_or_else(
+                || "No rooms found    X  Refresh".into(),
+                |room| {
+                    use skate2_core::ui::lobby_browser::LobbyPhase;
+                    let phase = match room.phase {Some(LobbyPhase::PreGame) => "Lobby", Some(_) => "In game", None => "Freeskate"};
+                    format!("{phase}    X  Refresh    Y  Players    * Host\n{}",room.names.join("   "))
+                }),
         };
         ("Lobby Browser".into(), s.selected.saturating_sub(s.first))
     } else if let Some(s) = &frame.online_match {
@@ -677,8 +679,17 @@ pub(in crate::marker_ui) fn front(
         }
         match s.page {
             skate_reel::Page::Online => {
-                rows.extend(skate_reel::ONLINE_LABELS.map(|x| Line::link(loc(x))));
-                help = frame.online_nickname.clone();
+                rows.extend(skate_reel::ONLINE_LABELS.iter().enumerate().map(|(i,x)| Line {
+                    disabled: !s.enabled[i],
+                    ..Line::link(loc(x))
+                }));
+                help = match s.selected {
+                    0 => "Find a room and check its players and host.".into(),
+                    1 => "Enter a lobby code from the host.".into(),
+                    2 => "Join a freeskate or create a public or private room.".into(),
+                    3 => "Quick Match or Custom Match. Choose Custom to host.".into(),
+                    _ => frame.online_nickname.clone()
+                };
                 ("Online".into(), s.selected)
             }
             skate_reel::Page::General => {

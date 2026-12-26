@@ -69,7 +69,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             // A member waiting in the pre-game lobby plays no round while the game's challenge runs.
             challenge_in_progress: in_round || game.phase != Phase::LobbySkate,
             changing_location: self.online.changing_location.is_some(),
-            players: game.players.iter().filter(|player| player.user_id != local).map(|player| (player.user_id, player.name.clone())).collect(),
+            players: game.players.iter().filter(|player| player.user_id != local).map(|player| (player.user_id, game.display_name(player))).collect(),
             participants: game.players.len(),
             min_participants: challenge::min_participants(game.attributes.challenge_type),
             spectatable: game.remotes.keys().copied().filter(|&user_id| self.online_can_spectate(user_id)).collect(),

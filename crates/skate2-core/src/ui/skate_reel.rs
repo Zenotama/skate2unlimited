@@ -1,13 +1,12 @@
 //! MainMenuOnlineOptions23 and the offline path from it to SkateReelGeneral55 and
 //! MyFootage56. Native options82643650/826436b0, selection82674b58,
 //! general826ab510, local media826a5ec0/826a0c80/826a0e38. Signed in to the dedicated server,
-//! Freeskate and Unranked lead to the online matchmaking screens. The port adds Edit Nickname
-//! above the native rows, for the nickname `online-config.json` signs in with, and the Lobby
-//! Browser and Join By Code (a game by its lobby code) below them, and leaves out Ranked, the ranked leaderboard and the Skate profile, which
-//! need ranking and profile services the port's server does not run.
+//! Unlimited groups finding and joining games above matchmaking, identity
+//! and the two local browsers. Ranked and profile services are unavailable.
 use super::{pause_menu::PauseMenuInput,replay_editor::{Footage,FootageItem,Popup}};
-pub const ONLINE_LABELS:[&str;7]=["#Edit Nickname","ID_ONLINEOPTIONS_FREEKSKATE","ID_ONLINEOPTIONS_SKATEREELBROWSER",
-    "ID_ONLINE_HUB_CREATEASPOT_BROWSER","ID_ONLINEOPTIONS_UNRANKEDONLINE","#Lobby Browser","#Join By Code"];
+pub const ONLINE_LABELS:[&str;7]=["#Lobby Browser","#Join By Code","ID_ONLINEOPTIONS_FREEKSKATE",
+    "ID_ONLINEOPTIONS_UNRANKEDONLINE","#Edit Nickname","ID_ONLINEOPTIONS_SKATEREELBROWSER",
+    "ID_ONLINE_HUB_CREATEASPOT_BROWSER"];
 pub const DESCRIPTIONS:[&str;5]=["ID_SKATE_REEL_MY_FOOTAGE_DESC","ID_SKATE_REEL_COMMUNITY_DESC",
     "ID_SKATE_REEL_FRIEND_SHARED_DESC","ID_SKATE_REEL_RECENTLY_SAVED_DESC","ID_SKATE_REEL_RECENTLY_UPLOADED_DESC"];
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
@@ -35,7 +34,7 @@ pub struct Controller {
     online:Option<OnlineAction>,
 }
 impl Controller {
-    pub fn new()->Self {Self {page:Page::Online,ready:false,pending:Action::None,selected:2,online_selected:2,
+    pub fn new()->Self {Self {page:Page::Online,ready:false,pending:Action::None,selected:5,online_selected:5,
         footage:None,popup:None,sounds:Vec::new(),busy:false,rating:false,stars:5,signed_in:false,online:None}}
     pub(super) fn local_media(&self) -> Option<bool> {
         self.footage.as_ref().map(|items| items.replay)
@@ -51,10 +50,20 @@ impl Controller {
     pub fn snapshot(&self)->Snapshot {Snapshot {page:self.page,selected:self.selected,rating:self.rating,stars:self.stars,
         footage:if self.page==Page::Footage {self.footage.clone()} else {None},popup:self.popup.as_ref().map(|(_,p)|p.clone()),
         enabled:std::array::from_fn(|row|self.enabled(row))}}
-    /// OnMenuGetItemEnabled826436b0 on the rows the port keeps, a row down for Edit Nickname
+    /// Local tools remain available without a connection. Edit Nickname
     /// (always on): Skate.Reel and Create-a-Spot always; Freeskate and Unranked only when
     /// connected, as the Lobby Browser and Join By Code.
-    fn enabled(&self,row:usize)->bool {matches!(row,0|2|3)||(self.signed_in&&matches!(row,1|4|5|6))}
+    fn enabled(&self,row:usize)->bool {matches!(row,4..=6)||(self.signed_in && row<4)}
+    pub(crate) fn set_connected(&mut self, connected: bool) {
+        if self.page == Page::Online && self.signed_in != connected {
+            if connected && self.selected == 5 && self.online_selected == 5 {
+                self.selected = 0;
+            } else if !connected && self.selected < 4 {
+                self.selected = 5;
+            }
+        }
+        self.signed_in = connected;
+    }
     /// The online screen the Online options asked for.
     pub fn take_online_action(&mut self)->Option<OnlineAction> {self.online.take()}
     /// A failed sign-in or matchmaking: its notice over the Online options.
@@ -137,18 +146,18 @@ impl Controller {
                     }
                     self.sounds.push(if up {"FE_SOUND_CORE_NAV_UP"} else {"FE_SOUND_CORE_NAV_DOWN"});
                 }}
-                if input.select {self.sounds.push("FE_SOUND_CORE_A_BUTTON");self.online_selected=self.selected;
+                if input.select && self.enabled(self.selected) {self.sounds.push("FE_SOUND_CORE_A_BUTTON");self.online_selected=self.selected;
                     // OnMenuSelect82674b58.
                     match self.selected {
-                        0=>return Action::EditNickname,
-                        1=>self.online=Some(OnlineAction::Freeskate),
-                        2=>{self.selected=0;self.page(Page::General);}
-                        3=>return Action::CreateASpot,
+                        0=>self.online=Some(OnlineAction::LobbyBrowser),
+                        1=>return Action::JoinByCode,
+                        2=>self.online=Some(OnlineAction::Freeskate),
                         // InitOnlineMenuPopup826713e8.
-                        4=>self.popup(Dialog::Match,"ID_ONLINEOPTIONS_UNRANKEDONLINE","ID_ONLINEOPTIONS_CHOOSE_MATCH",
+                        3=>self.popup(Dialog::Match,"ID_ONLINEOPTIONS_UNRANKEDONLINE","ID_ONLINEOPTIONS_CHOOSE_MATCH",
                             &["ID_ONLINEOPTIONS_QUICK_MATCH","ID_ONLINEOPTIONS_CUSTOM_MATCH"],true),
-                        5=>self.online=Some(OnlineAction::LobbyBrowser),
-                        6=>return Action::JoinByCode,
+                        4=>return Action::EditNickname,
+                        5=>{self.selected=0;self.page(Page::General);}
+                        6=>return Action::CreateASpot,
                         _=>{}
                     }}
             }
@@ -186,4 +195,14 @@ impl Controller {
         }
         Action::None
     }
+}
+
+#[test]
+fn connected_picker_starts_at_rooms_and_disconnect_returns_to_local_media() {
+    let mut reel = Controller::new();
+    assert_eq!(reel.snapshot().enabled, [false, false, false, false, true, true, true]);
+    reel.set_connected(true);
+    assert_eq!(ONLINE_LABELS[reel.snapshot().selected], "#Lobby Browser");
+    reel.set_connected(false);
+    assert_eq!(ONLINE_LABELS[reel.snapshot().selected], "ID_ONLINEOPTIONS_SKATEREELBROWSER");
 }

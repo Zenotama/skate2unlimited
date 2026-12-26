@@ -414,14 +414,23 @@ impl LeaderboardMovie {
         self.studio_rows.clear();
         for (i, player) in (0..self.num_players).zip(&data.players) {
             let name = self.names.get(usize::try_from(i).unwrap_or(usize::MAX)).cloned().unwrap_or_default();
+            // Rank/name lobby rows have an internal connected flag (1), not a score.
+            let mut label = String::from_utf16_lossy(&assets.initial_text(&name));
+            let mut client = String::new();
+            if data.menu_type == 11 && let Some((tag, rest)) = label.split_once("] ")
+                && let Some(tag) = tag.strip_prefix('[')
+                && matches!(tag.trim_end_matches('*'), "S2U" | "S2R" | "S3CE" | "?") {
+                client = if let Some(family) = tag.strip_suffix('*') { format!("HOST  {family}") } else { tag.to_owned() };
+                label = rest.to_owned();
+            }
             self.studio_rows.push(Standing {
                 player: i,
                 rank: if throwdown {i+1} else {player.rank},
-                name: String::from_utf16_lossy(&assets.initial_text(&name)),
+                name: label,
                 active: player.is_turn,
                 highlight: player.highlighted,
                 letters: throwdown.then_some(player.int_var.clamp(0,5) as usize),
-                score: if throwdown {String::new()} else if player.int_var<0 {"--".into()}
+                score: if data.menu_type == 11 {client} else if throwdown {String::new()} else if player.int_var<0 {"--".into()}
                     else {String::from_utf16_lossy(&score_text(assets,data,i)?)},
             });
             let row_width = if throwdown {

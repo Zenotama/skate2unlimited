@@ -265,7 +265,7 @@ impl ServerCore {
     /// The features a connect that asked for them gets.
     pub(super) fn grant(&self, features: Option<u32>) -> Option<ce_items::Grant> {
         let asked = features?;
-        let mut granted = asked & ce_items::FEATURE_TOURNAMENT;
+        let mut granted = asked & (ce_items::FEATURE_TOURNAMENT | crate::clients::FEATURE);
         if self.items_enabled() {
             granted |= asked & ce_items::FEATURE_ITEMS;
         }

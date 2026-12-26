@@ -168,6 +168,7 @@ impl LossReason {
 /// What the front end hears of the connection and matchmaking.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OnlineNotice {
+    UnsupportedClients,
     /// Keep transport failures separate from the game's update service.
     SignInFailed { reason: Disconnect, local: bool },
     /// A quick match found nothing (`SER_PLAYNOW_NO_MATCH`).
@@ -195,6 +196,7 @@ pub struct OnlinePlayer {
 
 /// The game the player is in.
 pub(super) struct OnlineGame {
+    families: BTreeMap<u64, skate2_net::clients::Family>,
     pub(super) id: u32,
     pub(super) local_slot: u8,
     pub(super) attributes: GameAttributes,
@@ -255,6 +257,12 @@ pub(super) struct OnlineGame {
 }
 
 impl OnlineGame {
+    fn display_name(&self, player: &OnlinePlayer) -> String {
+        let tag = self.families.get(&player.user_id).map_or("?", |f| f.tag());
+        let host = if self.host() == Some(player.user_id) { "*" } else { "" };
+        format!("[{tag}{host}] {}", player.name)
+    }
+
     /// The game host peer: the server's, or the player this console's hand is going to.
     fn host(&self) -> Option<u64> {
         self.handing_to.or(self.host)
@@ -285,6 +293,7 @@ impl OnlineGame {
 /// The session's online state.
 #[derive(Default)]
 pub(super) struct Online {
+    client_filters: bool,
     client: Option<Client>,
     pub(super) sign_in: SignIn,
     pub(super) user_id: Option<u64>,
@@ -527,6 +536,7 @@ impl<T, C> SelectedLiveSession<T, C> {
         let events = self.online.client.as_ref().map(Client::poll).unwrap_or_default();
         for event in events {
             match event {
+                ClientEvent::LobbyClients(enabled) => self.online.client_filters = enabled,
                 ClientEvent::SignedIn { user_id } => {
                     trace(format_args!("signed in as {user_id:016x}"));
                     self.online.sign_in = SignIn::SignedIn;
@@ -806,7 +816,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             let rows: Vec<lobby_hud::LobbyRow> = game
                 .players
                 .iter()
-                .map(|player| lobby_hud::LobbyRow { name: player.name.clone(), local: Some(player.user_id) == self.online.user_id })
+                .map(|player| lobby_hud::LobbyRow { name: game.display_name(player), local: Some(player.user_id) == self.online.user_id })
                 .collect();
             let in_progress = game.phase != Phase::LobbySkate;
             let freeskate = game.attributes.challenge_type == challenge::ONLINE_FREE_SKATE;
@@ -1032,6 +1042,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             .collect();
         let start = self.online_location(&attributes, slot)?;
         self.online.game = Some(OnlineGame {
+            families: local.into_iter().map(|id| (id, skate2_net::clients::Family::Unlimited)).collect(),
             id,
             local_slot: slot,
             attributes,
@@ -1436,6 +1447,7 @@ impl<T, C> SelectedLiveSession<T, C> {
         trace(format_args!("{name} left (reason {reason})"));
         game.players.retain(|player| player.user_id != user_id);
         game.participants.retain(|&participant| participant != user_id);
+        game.families.remove(&user_id);
         game.remotes.remove(&user_id);
         game.recipes.remove(&user_id);
         game.announced.retain(|&announced| announced != user_id);
@@ -1451,6 +1463,7 @@ impl<T, C> SelectedLiveSession<T, C> {
     fn online_host_changed(&mut self, user_id: u64) {
         let Some(game) = self.online.game.as_mut() else { return };
         let before = game.host;
+        self.online.lobby_hud_dirty = true;
         game.host = Some(user_id);
         game.handing_to = None;
         let name = game.name(user_id);
@@ -1497,6 +1510,11 @@ impl<T, C> SelectedLiveSession<T, C> {
     /// local skater is in the game's world.
     fn online_recipe(&mut self, user_id: u64, data: Vec<u8>) -> Result<(), SelectedLiveError> {
         let Some(game) = self.online.game.as_mut() else { return Ok(()) };
+        if game.players.iter().any(|p| p.user_id == user_id)
+            && let Some(family) = skate2_net::clients::Family::from_look(&data) {
+            trace(format_args!("player client {}", family.tag()));
+            self.online.lobby_hud_dirty |= game.families.insert(user_id, family) != Some(family);
+        }
         if !game.entered {
             game.recipes.insert(user_id, data);
             return Ok(());
@@ -1996,7 +2014,7 @@ impl<T, C> SelectedLiveSession<T, C> {
                 visual.name_tag = game.players.iter().position(|player| player.user_id == remote.user_id).and_then(|row| {
                     let name = &game.players[row].name;
                     let index = round.and_then(|round| round.player_index(remote.user_id)).unwrap_or(row);
-                    (!name.is_empty()).then(|| crate::SkaterNameTag { name: name.clone(), index: u8::try_from(index).unwrap_or(u8::MAX) })
+                    (!name.is_empty()).then(|| crate::SkaterNameTag { name: game.display_name(&game.players[row]), index: u8::try_from(index).unwrap_or(u8::MAX) })
                 });
                 // A challenge's players to a member waiting in its pre-game lobby (who joined
                 // during it, left it or never loaded it).
@@ -2054,7 +2072,9 @@ impl<T, C> SelectedLiveSession<T, C> {
     /// The players of the game in progress, for the hub and HUD.
     #[must_use]
     pub fn online_players(&self) -> Vec<OnlinePlayer> {
-        self.online.game.as_ref().map(|game| game.players.clone()).unwrap_or_default()
+        self.online.game.as_ref().map(|game| game.players.iter().map(|p| OnlinePlayer {
+            name: game.display_name(p), ..p.clone()
+        }).collect()).unwrap_or_default()
     }
 
     /// `OnlineProfileManager::GetUserName`: the nickname signed in with.

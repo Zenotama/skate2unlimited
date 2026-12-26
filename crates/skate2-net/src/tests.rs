@@ -34,6 +34,7 @@ struct Net {
     frozen: Vec<usize>,
     /// The clients that ask for tournaments at connect, as a Skate 3 Community Edition game does.
     tournaments: Vec<usize>,
+    unlimited: Vec<usize>,
 }
 
 impl Net {
@@ -47,6 +48,7 @@ impl Net {
             elapsed: 0,
             frozen: Vec::new(),
             tournaments: Vec::new(),
+            unlimited: Vec::new(),
         }
     }
 
@@ -87,6 +89,11 @@ impl Net {
                 }
                 core.update(self.now);
                 for mut datagram in core.take_outgoing() {
+                    if self.unlimited.contains(&index) && transport::read_header(&datagram).is_some_and(|(header, _)| header.kind == kind::CONNECT) {
+                        let mut extension = Writer::new();
+                        ce_items::write_extension(&mut extension, crate::clients::FEATURE | ce_items::FEATURE_ITEMS);
+                        datagram.extend_from_slice(extension.as_slice());
+                    }
                     if self.tournaments.contains(&index) && transport::read_header(&datagram).is_some_and(|(header, _)| header.kind == kind::CONNECT) {
                         let mut extension = Writer::new();
                         ce_items::write_extension(&mut extension, ce_items::FEATURE_TOURNAMENT);
@@ -2201,6 +2208,36 @@ fn a_game_at_a_challenge_the_build_lacks_is_never_offered() {
     net.send(player, &play(PlayNowMode::Quick, false, None));
     net.run(100);
     assert_eq!(joined_game(&net.messages(player)).map(|(id, _)| id), Some(game.game));
+}
+
+#[test]
+fn client_groups_gate_admission_and_only_opted_in_browsers_get_badges() {
+    let mut net = Net::new();
+    let host = net.add("Host");
+    let unlimited = net.add("Viewer");
+    let rust = net.add("Rust");
+    let ce = net.add("CE");
+    net.unlimited.extend([host, unlimited]);
+    net.tournaments.push(ce);
+    net.run(100);
+    assert!(net.events(host).contains(&ClientEvent::LobbyClients(true)));
+    net.send(host, &ClientMessage::GameRequest {request:request::NEXT_CLIENTS,value:3});
+    net.send(host, &play(PlayNowMode::Custom,true,Some(0xabc)));
+    net.run(100);
+    let id = joined_game(&net.messages(host)).unwrap().0;
+    net.send(rust, &ClientMessage::ListLobbies);
+    net.send(ce, &ClientMessage::ListLobbies);
+    net.run(100);
+    assert_eq!(listing(&net.messages(rust)).unwrap()[0].names, ["Host"]);
+    assert!(listing(&net.messages(ce)).unwrap().is_empty());
+    net.send(ce, &ClientMessage::JoinLobby {game:id});
+    net.send(rust, &ClientMessage::JoinLobby {game:id});
+    net.run(100);
+    assert!(joined_game(&net.messages(ce)).is_none());
+    assert!(joined_game(&net.messages(rust)).is_some());
+    net.send(unlimited, &ClientMessage::ListLobbies);
+    net.run(100);
+    assert_eq!(listing(&net.messages(unlimited)).unwrap()[0].names, ["[S2U*] Host","[S2R] Rust"]);
 }
 
 #[test]

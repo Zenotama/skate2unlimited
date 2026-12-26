@@ -250,6 +250,8 @@ struct Connection {
     /// Its connect asked for tournaments (`ce_items::FEATURE_TOURNAMENT`, PC port addition): only
     /// such a connection is offered or let into a tournament's game.
     tournaments: bool,
+    family: crate::clients::Family,
+    next_clients: u8,
 }
 
 #[derive(Debug)]
@@ -335,6 +337,7 @@ struct Game {
     id: u32,
     attributes: GameAttributes,
     members: Vec<Member>,
+    clients: u8,
     /// The game host peer (PC port: the server keeps it, where the original's was the first
     /// member): the member who made the game, then each member the host hands it to; when the host
     /// leaves, the first member in join order whose skater is in the game's world, else the first
@@ -762,6 +765,8 @@ impl ServerCore {
                 lobby_list: Bucket::full(LOBBY_LIST_RATE, now),
                 tournament_commands: Bucket::full(TOURNAMENT_RATE, now),
                 items: grant.filter(|grant| grant.features & ce_items::FEATURE_ITEMS != 0).map(|_| items::ItemConnection::new(now)),
+                family: crate::clients::Family::from_connect(features),
+                next_clients: 7,
                 skate3: features.is_some(),
                 proposals: false,
                 tournaments: grant.is_some_and(|grant| grant.features & ce_items::FEATURE_TOURNAMENT != 0),
@@ -877,9 +882,15 @@ impl ServerCore {
         }
         match message {
             ClientMessage::Hello { .. } | ClientMessage::CancelPlayNow => {}
+            ClientMessage::GameRequest { request: request::NEXT_CLIENTS, value: mask @ 1..=7 } if reliable => {
+                if let Some(c) = self.connections.get_mut(&id) && c.family == crate::clients::Family::Unlimited {
+                    c.next_clients = mask as u8;
+                }
+            }
             ClientMessage::PlayNow(request) => {
+                let clients = self.connections.get_mut(&id).map_or(7, |c| std::mem::replace(&mut c.next_clients, 7));
                 if self.connections.get_mut(&id).is_some_and(|connection| connection.play_now.take(PLAY_NOW_RATE, now)) {
-                    self.play_now(id, user_id, &request, now);
+                    self.play_now(id, user_id, &request, now, clients);
                 } else {
                     self.send(id, &ServerMessage::PlayNowResult { result: play_now::NO_MATCH });
                 }
@@ -1042,7 +1053,7 @@ impl ServerCore {
     /// a game with no one in it is never offered, nor one whose host kicked a player from the
     /// searcher's address, nor one playing a freeskate activity, nor one a matchmaking-shadowbanned
     /// player is in, and a matchmaking-shadowbanned searcher is offered none (PC port additions).
-    fn play_now(&mut self, id: u32, user_id: u64, play: &PlayNow, now: Instant) {
+    fn play_now(&mut self, id: u32, user_id: u64, play: &PlayNow, now: Instant, clients: u8) {
         let Some((version, name)) = self.connections.get(&id).and_then(|c| c.user.as_ref()).map(|user| (user.version.clone(), user.name.clone())) else { return };
         let Some(address) = self.address(id) else { return };
         let free_skate = play.challenge_type == challenge::ONLINE_FREE_SKATE;
@@ -1076,7 +1087,8 @@ impl ServerCore {
                 .values()
                 .filter(|game| {
                     let attributes = game.upcoming_attributes();
-                    attributes.game_version == version
+                    game.clients & self.connections[&id].family as u8 != 0
+                        && attributes.game_version == version
                         && !attributes.private
                         && attributes.ranked == ranked
                         && !game.members.is_empty()
@@ -1123,6 +1135,7 @@ impl ServerCore {
                             ranked,
                         },
                         members: Vec::new(),
+                        clients: if play.create { clients } else { 7 },
                         host: None,
                         phase: GamePhase::LobbySkate,
                         session,
@@ -1252,6 +1265,7 @@ impl ServerCore {
         let mut lobbies: Vec<(&Game, GameAttributes)> = self
             .games
             .values()
+            .filter(|game| game.clients & self.connections[&id].family as u8 != 0)
             .filter_map(|game| Some((game, self.listed(game, &user.version, address, user.content.as_ref(), tournaments)?)))
             .collect();
         lobbies.sort_by_key(|(game, _)| (game.full(), std::cmp::Reverse(game.members.len()), game.id));
@@ -1265,7 +1279,14 @@ impl ServerCore {
                 players: u8::try_from(game.members.len()).unwrap_or(u8::MAX),
                 max_players: attributes.max_players,
                 phase: game.phase_code(),
-                names: game.names(),
+                names: if self.connections[&id].family == crate::clients::Family::Unlimited {
+                    let mut members: Vec<_> = game.members.iter().collect();
+                    members.sort_by_key(|m| m.slot);
+                    members.into_iter().map(|m| {
+                        let family = self.connections[&m.connection].family;
+                        crate::clients::label(family, game.host() == Some(m.user_id), &m.name)
+                    }).collect()
+                } else { game.names() },
             })
             .collect()
     }
@@ -1297,6 +1318,10 @@ impl ServerCore {
         let Some(address) = self.address(id) else { return };
         let shadowbanned = self.matchmaking_shadowbans.contains(address) || self.games.get(&game_id).is_some_and(|game| self.shadowbanned_member(game));
         let Some(game) = self.games.get_mut(&game_id) else { return };
+        if !game.members.is_empty() && game.clients & self.connections[&id].family as u8 == 0 {
+            self.send(id, &ServerMessage::PlayNowResult { result: play_now::NO_MATCH });
+            return;
+        }
         // A private game takes no one after the player who made it: matchmaking never offers one,
         // and nothing else may put a player in. PC port: but for its lobby code.
         if game.attributes.private && !game.members.is_empty() && !by_code {

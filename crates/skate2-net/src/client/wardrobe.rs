@@ -14,6 +14,7 @@ use std::{
 pub(super) struct Upload {
     pub enabled: bool,
     granted: bool,
+    pub clients: bool,
     items: Vec<(ce::ItemRef, Vec<u8>)>,
     announce: bool,
     last: Option<Instant>,
@@ -25,12 +26,13 @@ impl Upload {
     pub fn request(&self, packet: &mut Vec<u8>) {
         if self.enabled {
             let mut w = crate::codec::Writer::new();
-            ce::write_extension(&mut w, ce::FEATURE_ITEMS);
+            ce::write_extension(&mut w, ce::FEATURE_ITEMS | crate::clients::FEATURE);
             packet.extend_from_slice(w.as_slice());
         }
     }
 
     pub fn accept(&mut self, bytes: &[u8]) {
+        self.clients = ce::Grant::read(bytes).is_some_and(|g| g.features & crate::clients::FEATURE != 0);
         self.granted = self.enabled
             && ce::Grant::read(bytes).is_some_and(|g| {
                 g.features & ce::FEATURE_ITEMS != 0

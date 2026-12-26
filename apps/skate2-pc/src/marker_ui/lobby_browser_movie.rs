@@ -267,13 +267,26 @@ fn players(names: &[String]) -> (String, String, Vec<String>, usize, bool) {
     ("#Players".to_owned(), format!("#{}", names.join("\n")), vec!["ID_COMMON_OK".to_owned()], 0, true)
 }
 
+/// Only the server knows the host after a handoff. Slot zero may be a guest.
+pub(super) fn host_client(lobby: &Lobby) -> &'static str {
+    lobby.names.iter().find_map(|name| {
+        let (prefix, _) = name.split_once("*] ")?;
+        match prefix {
+            "[S2U" => Some("S2U"),
+            "[S2R" => Some("S2R"),
+            "[S3CE" => Some("S3CE"),
+            _ => None,
+        }
+    }).unwrap_or("?")
+}
+
 /// One game's card: its frame, the indicator when selected, the challenge's title and image on
 /// the left, its type and the game's phase and players on the right.
 fn card(assets: &Assets, lobby: &Lobby, selected: bool, texture: Option<&str>) -> RenderResult<Clip> {
     let mut card = Clip::new(assets, SCALER, SHADING)?;
     frame(&mut card, assets, CARD[0], CARD[1])?;
     let colour = if selected { SELECTED } else { DESELECTED };
-    let title = assets.localize(&lobby.title)?;
+    let title = format!("{}  {}", host_client(lobby), assets.localize(&lobby.title)?);
     let mut children = Vec::new();
     if selected {
         let indicator = Clip::new(assets, PICKER, INDICATOR)?;

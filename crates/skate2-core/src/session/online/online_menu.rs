@@ -105,6 +105,7 @@ pub(super) fn notice_text(notice: &OnlineNotice) -> String {
     let with_reason = |text: &str, reason: &str| format!("{text}\n#Reason: {reason}");
     match notice {
         OnlineNotice::SignInFailed { reason, local } => sign_in_failure(reason, *local).to_owned(),
+        OnlineNotice::UnsupportedClients => "#This server cannot filter clients. Choose Everyone or use a server with client filters.".to_owned(),
         OnlineNotice::NoMatch => "ID_SIDEKICK_ONLINE_QUICK_MATCH_NO_MATCH".to_owned(),
         OnlineNotice::MatchFailed => "ID_ONLINE_MATCHMAKING_NOSERVER".to_owned(),
         OnlineNotice::Disconnected(reason) => with_reason("ID_ONLINE_GAME_LEFT", &reason.name()),
@@ -363,7 +364,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             self.online.browser = None;
             return Ok(input);
         };
-        reel.signed_in = signed_in;
+        reel.set_connected(signed_in);
         let action = reel.take_online_action();
         for notice in &notices {
             // A game the browser joined but cannot play fails over the list; a lost connection
@@ -484,12 +485,22 @@ impl<T, C> SelectedLiveSession<T, C> {
             choice.candidates.get(index).copied()
         });
         let Some(fallback_key) = fallback_key else { return };
+        if choice.create && choice.clients != 7 {
+            if !self.online.client_filters {
+                self.online.notices.push(OnlineNotice::UnsupportedClients);
+                return;
+            }
+            self.online.send(skate2_net::protocol::ClientMessage::GameRequest {
+                request: skate2_net::protocol::request::NEXT_CLIENTS,
+                value: u64::from(choice.clients),
+            });
+        }
         self.online_play_now(MatchRequest {
             mode: choice.mode,
             ranked: false,
             challenge_type: choice.challenge_type,
             challenge_key: choice.challenge_key,
-            private: choice.create,
+            private: choice.private,
             create: choice.create,
             fallback_key,
         });

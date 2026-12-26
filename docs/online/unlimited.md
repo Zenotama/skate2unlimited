@@ -110,28 +110,50 @@ The checker compares the first finished match up to its scoreboard, including ea
 
 ### What peers see
 
-The recipe message uses the shared Skate 2 disc models and textures. The original receivers support at most four models in a component. A missing model can remove a whole component and invalidate the later palette indices. Unlimited filters the outgoing copy, remaps surviving bone palettes, and leaves the saved skater and local replays intact. The extra waistband and generated piercing meshes use different skin palettes even when they share a disc asset path. They stay local. Standalone boxers use their original shorts mesh on the wire.
+The recipe message uses the shared Skate 2 disc models and textures. The original receivers support at most four models in a component. A missing model can remove a whole component and invalidate the later palette indices. Unlimited filters the outgoing copy, remaps surviving bone palettes, and leaves the saved skater and local replays intact. The extra waistband and generated piercing meshes use different skin palettes even when they share a disc asset path. They stay out of the stock recipe. Standalone boxers use their original shorts mesh on the wire.
 
 A successful recipe transfer does not prove visual identity, full DLC coverage, public matchmaking, latency tolerance, voting, larger lobbies, disconnect recovery or host migration.
 
 ### Sharing an Unlimited skater with Community Edition
 
-S3CE's [remote look reader](https://github.com/l-S4M-l/Skate-3-Community-Edition/blob/5d05895e3575598c2ee30361011c200c6b675ab0/online/src/remote_look.cpp)
+S3CE's [remote look reader](https://github.com/l-S4M-l/Skate-3-Community-Edition/blob/4e5777d0534031278fde08a9823b986f9c6618eb/online/src/remote_look.cpp)
 can select an embedded created skater in a Skate 2 recipe. That selection
 replaces the whole outfit. Unlimited builds a matching body and wardrobe
 from the linked Skate 3 catalog, includes Skate 2 part references and
 provides a second set of choices for receivers without Skate 2. Those
 substitutes, particularly hair, skin and clothing, can look different.
 
-When an [item-enabled server](ce-items.md) grants the extension,
-a compatible outfit with supported customizations carries this extra
-profile. A worn animated tattoo has a picture reference, placement and
-a bounded BC3 animation atlas. A lowered waistband uses a custom wear
-style with reshaped pants geometry and the fitted liner in one mesh.
-The receiver binds one pants material to both surfaces and supplies the
-skinning. Expect differences in skin placement, resolution, frame timing
-and fit. The separate underwear design and belt accessories stay local.
-This path does not translate every custom item.
+The shared recipe resolves Unlimited's extra decal geometry back to its
+stock arenas before checking installed assets. This keeps a printable
+T-shirt from being replaced with a default hoodie. Unlimited peers can
+still recover the original version when the full detail fits.
+
+When an [item-enabled server](ce-items.md) grants the extension, CE
+chooses a list of installed parts according to its mounts. A printable
+Skate 3 shirt takes priority where the imported shirt loses the print.
+The alternatives match sleeve openings and skin coverage together.
+For unmatched shoes and wheels the lookup uses mean diffuse RGB distance
+with a preference for the same model, brand and wear state. Only the
+material IDs are stored.
+
+The exporter flattens worn shirt layers, hat and deck artwork into
+separate stills where an eligible projected decal exists. Supported
+local tattoos can use stills or animation pages. Tattooed limbs use
+native CE body parts so the two arms have separate UV regions. The
+exporter applies the saved placement to each frame before mapping it
+to those regions. See [the outfit checks](../evidence/ce-outfit.md). Sparse final pages
+are avoided when the complete loop can still run at 9 fps. Fitted
+pants use one textured mesh with separate UV regions for denim,
+underwear, belt and hardware. CE supplies the rig and weights.
+Opaque stills use BC1 and transparent stills use BC3. The receiver
+requests every uncached entry regardless of its mounts, so both
+lists share the same custom content.
+
+Expect differences in lighting, face shape, picture alignment, fabric
+details and fit. Clothing prints are static even when the source moves.
+The exporter does not transport arbitrary mod archives, every piercing
+or all local shader effects. The standard Rust Port uses the portable
+base recipe and does not render CE attachments.
 
 The server requests worn items by hash and may cache and relay them to
 other players. Only equip artwork you are willing to share. Set
@@ -180,3 +202,59 @@ initial streamer wait and `online stream ready` after the readiness checks.
 During a copy turn compare the set and attempted stick diagrams with the
 original HUD. Themed layouts use the same two gesture clips, including
 stance mirroring. Voting and spectator prompts use the original movies.
+
+## Client compatibility and room access
+
+Unlimited puts Lobby Browser and Join By Code first. Freeskate and
+Unranked → Custom Match offer Join, Create Private and Create Public.
+The separate Allowed Clients row applies to new rooms only. Everyone
+is the default. It also offers each of S2U (Unlimited), S2R (Rust Port)
+and S3CE (Community Edition), and each pair. The creator can host a
+room for a different client. The guest rule belongs to the room and
+survives host migration. Changing location does not change the rule.
+
+On a supporting server the browser labels the current host with an
+asterisk, even if that player no longer occupies slot zero. The studio
+list shows phase and players. Native cards keep the Y roster popup.
+In a room the skater's appearance identifies their likely client as it
+arrives. A question mark means the client is unknown. These are
+compatibility hints. Tutorial and pro skaters can have no customization
+block. In that case Unlimited sends an empty block with an identity stamp
+on the wire and removes the block when receiving it. The original save
+and offline replay are unchanged. A legacy build can send a plain Rust
+Port recipe.
+The badges do not verify identity, exact build number or installed maps.
+
+The server and client negotiate bit 24 of the existing optional extension.
+On a negotiated connection the client sends reliable request 0x70 with
+a guest mask immediately before explicit creation. Bits 0, 1 and 2
+denote S2R, S2U and S3CE. The server consumes it once, filters listings
+and searches, and checks admission including lobby codes. The standard
+wire format for a listed room stays intact. Only participating browsers
+get decorated names. Disabling the extension also disables client filters.
+An older server still allows Everyone and ordinary private codes. If the
+server cannot enforce a restricted choice, Unlimited refuses that creation.
+There is no automatic kick on these servers. The old kick action can
+exclude everyone sharing the same network address.
+
+### What peers can render
+
+| Feature | Another Unlimited client | S3CE with item support | Stock Rust Port |
+|---|---|---|---|
+| Worn base pieces | Original selection when installed, otherwise portable components | Mounted pieces or CE substitutes | Portable Skate 2 components |
+| Waist, belt and boxer layer | Local fit and materials from recipe | Single fitted textured pants item when supported | Stock pants fit |
+| Worn tattoos | Placement, poster and bounded motion preview when space permits | Reprojected still or animation, subject to body and UV differences | No Unlimited tattoo decoder |
+| Shirt graphic | Shared preview with matching materials | Flattened artwork on a printable equivalent | No CE item renderer |
+| Deck and hardware | Selection, finish settings and shared print previews | Installed mesh, baked grip finish on supported decks, projected deck art and equivalent hardware | Stock deck and hardware available to that build |
+| Gestures and falls | Sampled body pose | Sampled pose on CE rig | Sampled body pose |
+| Sidekick | Local presentation only | No handset | No handset |
+| Gore and board break effects | Local presentation only | No Unlimited effects | No Unlimited effects |
+
+The Sidekick pose is applied at draw time in the local view. It is
+absent from the transmitted animation palette. The injury masks, blood
+map, separation and deck fracture use local renderer inputs. Wipeout
+motion is shared. Reproducing props or per-impact effects would require
+receiver support, including the viewer's own effects preferences.
+Chat, proposals and the stock challenge state use separate messages.
+CE tournament brackets and commentator controls have no Unlimited
+client screen. A server with tournament code does not add that UI.

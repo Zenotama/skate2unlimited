@@ -601,6 +601,10 @@ pub(in crate::marker_ui) fn board(
     let x = 1240. - w;
     let y = 680. - 40. - rows.len() as f32 * 34.;
     let broadcast=panels::broadcast(Setting::ChallengeStyle);
+    if let Some(variant) = movie.studio_variant.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+        let accent = panels::panel(&mut c,Setting::ChallengeStyle,[x,y-29.,w,27.]);
+        c.text(variant,x+14.,y-22.,13.,w-28.,panels::highlight(accent));
+    }
     let style=panels::panel(&mut c,Setting::ChallengeStyle,[x,y,w,38.]);
     c.text(
         &movie.studio_title,

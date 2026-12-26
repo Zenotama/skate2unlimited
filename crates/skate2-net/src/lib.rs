@@ -14,6 +14,7 @@ pub fn online_play_enabled() -> bool {
 pub const ONLINE_PLAY_DISABLED: &str = "Online play disabled for this launch.";
 
 pub mod ce_items;
+pub mod clients;
 pub mod client;
 pub mod codec;
 pub mod crypto;
