@@ -63,8 +63,42 @@ impl Default for Preferences {
         Self((1 << Overlay as u8) - 1)
     }
 }
+// The player, physics worker and HUD all read preferences independently.
+// Keep the rules on the lifetime of the round, never in the saved flags.
+static ONLINE_MEAT_ROUNDS: AtomicU32 = AtomicU32::new(0);
+
+pub(crate) struct OnlineMeatRound(());
+
+impl OnlineMeatRound {
+    pub(crate) fn begin() -> Self {
+        ONLINE_MEAT_ROUNDS.fetch_add(1, Ordering::AcqRel);
+        Self(())
+    }
+}
+
+impl Drop for OnlineMeatRound {
+    fn drop(&mut self) {
+        ONLINE_MEAT_ROUNDS.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+pub fn online_hall_of_meat() -> bool {
+    ONLINE_MEAT_ROUNDS.load(Ordering::Acquire) != 0
+}
+
+fn match_rule(s: Setting) -> Option<bool> {
+    match s {
+        Passive | Breaks => Some(false),
+        Recovery | Score => Some(true),
+        _ => None,
+    }
+}
+
 impl Preferences {
     pub fn available(self, s: Setting) -> bool {
+        if match_rule(s).is_some() && online_hall_of_meat() {
+            return false;
+        }
         s == Master
             || self.0 & Master.bit() != 0
                 && match s {
@@ -74,12 +108,18 @@ impl Preferences {
                 }
     }
     pub fn on(self, s: Setting) -> bool {
+        if let Some(value) = match_rule(s) && online_hall_of_meat() {
+            return value;
+        }
         if self.0 & Master.bit() == 0 {
             return matches!(s, Overlay | Score | Recovery);
         }
         self.available(s) && self.0 & s.bit() != 0
     }
     pub fn label(self, s: Setting) -> &'static str {
+        if let Some(value) = match_rule(s) && online_hall_of_meat() {
+            return if value { "On (Match)" } else { "Off (Match)" };
+        }
         if !self.available(s) && !self.on(s) {
             "Disabled"
         } else if self.on(s) {
@@ -146,6 +186,17 @@ pub fn adjust(s: Setting) -> io::Result<Preferences> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn match_locks_only_gameplay_and_scoring() {
+        for setting in ALL {
+            match setting {
+                Passive | Breaks => assert_eq!(match_rule(setting), Some(false)),
+                Recovery | Score => assert_eq!(match_rule(setting), Some(true)),
+                _ => assert_eq!(match_rule(setting), None),
+            }
+        }
+    }
+
     #[test]
     fn master_off_restores_original_behaviour_and_preserves_switches() {
         let p = Preferences::parse("Loose Hats=0\nGore=0\n");

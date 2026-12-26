@@ -235,6 +235,7 @@ pub(super) enum OnlineView {
 /// The round in progress.
 pub(super) struct Round {
     pub(super) session: u32,
+    meat_rules: Option<crate::gore::OnlineMeatRound>,
     challenge: u64,
     /// The freeskate activity the round plays (`mActivityKey`), whose objective groups each read
     /// their own player.
@@ -278,7 +279,7 @@ pub(super) struct Round {
     contributors: u8,
     /// S.K.A.T.E., Spot Battle, Hall of Meat and 1-Up: one player plays at a time.
     turn_based: bool,
-    /// S.K.A.T.E. and Spot Battle: the longest a wipeout lasts (`TURN_BAIL_LIMIT`,
+    /// S.K.A.T.E., Hall of Meat and Spot Battle: the longest a wipeout lasts (`TURN_BAIL_LIMIT`,
     /// `SPOT_BATTLE_BAIL_LIMIT`; PC port).
     bail_limit: Option<f32>,
     /// Each player's waiting spot in a turn-based round, by player index (PC port).
@@ -384,6 +385,7 @@ impl Round {
             session,
             challenge,
             activity,
+            meat_rules: None,
             own_graph: false,
             stage: Stage::Loading { sent: false },
             players,
@@ -1292,6 +1294,12 @@ impl<T, C> SelectedLiveSession<T, C> {
             Some(OWN_THE_SPOT) => Some(SPOT_BATTLE_BAIL_LIMIT),
             _ => None,
         };
+        if round.activity.is_none() && net_type == skate2_net::protocol::challenge::HALL_OF_MEAT {
+            round.meat_rules = Some(crate::gore::OnlineMeatRound::begin());
+            round.bail_limit = Some(TURN_BAIL_LIMIT);
+            self.passive_bail = false;
+            trace(format_args!("Hall of Meat match rules: recovery {TURN_BAIL_LIMIT}s, score and HUD on, fatal bails and modified joints off"));
+        }
         round.stall_reports = game_type == Some(SKATE);
         round.own_graph = own_graph;
         round.infinite_rounds = infinite_rounds;
@@ -1371,7 +1379,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             .is_some_and(|spot| spot.hidden)
     }
 
-    /// PC port (user request): in an online round of S.K.A.T.E. or Spot Battle a wipeout lasts at
+    /// PC port (user request): in online S.K.A.T.E., Hall of Meat or Spot Battle a wipeout lasts at
     /// most [`TURN_BAIL_LIMIT`] or [`SPOT_BATTLE_BAIL_LIMIT`] before its respawn, in either physics,
     /// so Hall of Meat moves that keep the body going cannot hold the next player's turn;
     /// Party Play uses these same caps until the local game ends.

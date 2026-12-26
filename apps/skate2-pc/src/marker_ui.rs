@@ -2496,7 +2496,8 @@ impl MarkerUi {
             || self.failed_small.open
             || self.hom_results.open || self.hom_annals.open || self.change_game.open || self.photo_select.open || self.movie_open
             || self.career.as_ref().is_some_and(|career| career.nis.hud_hidden)
-            || self.gameplay_hud_settings.is_some_and(|(hud, _)| !hud)
+            || (self.gameplay_hud_settings.is_some_and(|(hud, _)| !hud)
+                && !skate2_core::gore::online_hall_of_meat())
             // gFEStateInfo[44], [45], [68] and [69]: mShowHUD Hide.
             || self.online_hub.open() || self.skate_profile.open() || (self.main.is_none() && self.online_hub_dim)
     }

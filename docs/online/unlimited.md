@@ -234,6 +234,9 @@ wire format for a listed room stays intact. Only participating browsers
 get decorated names. Disabling the extension also disables client filters.
 An older server still allows Everyone and ordinary private codes. If the
 server cannot enforce a restricted choice, Unlimited refuses that creation.
+A disallowed direct join or code is treated as no match before the
+server leaves the current room. A private room stays unlisted even for
+eligible clients. Its code does not override the audience.
 There is no automatic kick on these servers. The old kick action can
 exclude everyone sharing the same network address.
 
@@ -247,14 +250,69 @@ exclude everyone sharing the same network address.
 | Shirt graphic | Shared preview with matching materials | Flattened artwork on a printable equivalent | No CE item renderer |
 | Deck and hardware | Selection, finish settings and shared print previews | Installed mesh, baked grip finish on supported decks, projected deck art and equivalent hardware | Stock deck and hardware available to that build |
 | Gestures and falls | Sampled body pose | Sampled pose on CE rig | Sampled body pose |
-| Sidekick | Local presentation only | No handset | No handset |
-| Gore and board break effects | Local presentation only | No Unlimited effects | No Unlimited effects |
+| Sidekick | Handset, opening, closing and tapping on FX1 builds | No handset | No handset |
+| Wipeout effects | Visible injuries, detached gear and body parts, spray and recent ground marks on FX1 builds, subject to preferences | Ordinary wipeout pose | Ordinary wipeout pose |
+| Broken deck | Split, wear at break and both moving pieces on FX1 builds | Intact deck | Intact deck |
+| Menus, theme, camera settings and local music | Each viewer's own settings | CE settings | Rust Port settings |
 
-The Sidekick pose is applied at draw time in the local view. It is
-absent from the transmitted animation palette. The injury masks, blood
-map, separation and deck fracture use local renderer inputs. Wipeout
-motion is shared. Reproducing props or per-impact effects would require
-receiver support, including the viewer's own effects preferences.
+### Effects compatibility
+
+The FX1 marker in the online identity stamp advertises the presentation
+decoder. Both players need it. There is no effects upload when the sender
+has no participating peers. A remote who has not advertised support never
+drives these draws. Going idle clears the extra record. A player leaving
+the room also removes their capability. The normal network pose and the
+custom board recipe stay independent of the effects.
+
+Every third simulation tick the sender takes a self-contained snapshot.
+The phone carries only held and tap state. The receiver animates the hand
+and the prop locally. Album covers, menu contents, swivel audio, zoom,
+input bindings and button identities stay on the originating computer.
+The other channels use a nearby world origin and fixed-point transforms
+at 1/256 metre resolution. Up to 12 spray elements and eight recent
+ground marks per skater are shared. Local marks keep priority when the
+scene is full. Both ends apply their own gore settings. These effects
+cannot change another player's physics, damage, score or respawn. Local
+replay capture does not archive remote effects.
+
+The optional record uses spare capacity in the frame's integer list.
+The first 37 audio words stay intact and the final two flag words repeat
+at the end. An updated server removes UFX1 from both current and baseline
+frames for S2R and S3CE. An older relay might forward the unused data
+in a mixed room. It cannot provide client filtering. Installing a new
+game executable does not update a separately operated server.
+
+### Online Hall of Meat
+
+While an online Hall of Meat round owns the match, Fatal Bails and Broken
+Limb Physics are off. Auto-Respawn and Hall of Meat Scoring are on. The
+same five-second wipeout limit as local Hall of Meat prevents an unsettled
+ragdoll from holding the turn indefinitely. Gameplay ignores a hidden HUD
+preference for that match. Pauses, cutscenes and results keep their own
+visibility rules. Visual gore, the screen treatment and the minimap remain
+personal choices. The match overrides never write to the profile and end
+with the round, including on disconnect. They do not apply in lobby skate.
+
+### Other differences and next steps
+
 Chat, proposals and the stock challenge state use separate messages.
 CE tournament brackets and commentator controls have no Unlimited
 client screen. A server with tournament code does not add that UI.
+
+The challenge catalog still depends on each installed game and DLC.
+An accepted lobby invitation cannot install missing maps. A working
+skater preview does not imply that the matching challenge, its camera,
+or its menu exists on that client. The host controls the round and
+challenge state. Each client draws the HUD and runs local presentation.
+
+Recommended next steps, in order
+
+1. Show server filter support, mounted maps, effects support and missing
+   content on the lobby card before a player starts loading.
+2. Add a per-peer outfit preview and indicate which board parts, prints
+   and tattoo animations fell back to local substitutes.
+3. Test handshake and item caching through host changes, late joins,
+   packet loss and reconnects on the intended multiplayer service.
+4. Add remote effects to saved replays and interpolate fast-moving pieces
+   between snapshots. Track per-player bandwidth in crowded rooms.
+5. Add CE bracket and spectator controls where the server supports them.
