@@ -1,8 +1,5 @@
-Added Clean/Sketchy indicators for Skate 3 physics mode
-Added an Enter Challenge button to join back after leaving one
-Added board scraping sounds
-1-Ups can now be joined in progress
-Fixed LOD bugs in Skate 3 Party Play challenges
-LB+B hotkey can be used to instantly restart a Party Play challenge
-Control Settings now has an option to take input without being tabbed into game window
-Pressing Y in Lobby Browser shows players in the lobby
+Added Challenge Proposals into online lobbies
+Added Skate 1 data linking for getting Skate 1 map and online challenges
+More Skate 3 Physics parity fixes
+Fixed Skate 3 revert maps being manual maps, they are now cross compatible with Skate 3 Community Edition
+Fixed dark catches appearing invisible in games of S.K.A.T.E on Skate 3 Physics

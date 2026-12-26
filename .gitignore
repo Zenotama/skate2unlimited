@@ -40,8 +40,12 @@ chat-shadowbans.json
 chat-shadowbans.json.new
 matchmaking-shadowbans.json
 matchmaking-shadowbans.json.new
+custom-items-shadowbans.json
+custom-items-shadowbans.json.new
 ip-bans.json
 ip-bans.json.new
+hwid-bans.json
+hwid-bans.json.new
 
 # Local working notes, saves and game files: never published.
 /private-notes/

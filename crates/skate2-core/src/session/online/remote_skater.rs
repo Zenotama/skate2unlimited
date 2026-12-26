@@ -124,12 +124,16 @@ const STALE_TICKS: u32 = 180;
 /// # Errors
 /// A palette the catalog cannot describe, or a message past the server's limit (the server
 /// drops a connection that sends one).
-pub(super) fn encode_character(frame: &SkaterFrame, mounts: &MountSet) -> Result<Vec<u8>, String> {
+pub(super) fn encode_character(frame: &SkaterFrame, mounts: &MountSet, hierarchy: Option<&CharacterHierarchy>) -> Result<Vec<u8>, String> {
     let mut catalog = Catalog::default();
     catalog.palette(&frame.palette);
     catalog.rig(&frame.rig);
     let mut writer = Writer(vec![CHARACTER_VERSION]);
-    catalog.put_online(&mut writer, mounts)?;
+    catalog.put_online(&mut writer, mounts, hierarchy, true)?;
+    if writer.0.len() > skate2_net::protocol::MAX_RECIPE {
+        writer.0.truncate(1);
+        catalog.put_online(&mut writer, mounts, hierarchy, false)?;
+    }
     if writer.0.len() > skate2_net::protocol::MAX_RECIPE {
         return Err(format!("{} bytes, past the server's limit", writer.0.len()));
     }
@@ -177,7 +181,7 @@ impl Character {
     ///
     /// # Errors
     /// A malformed message or a recipe the assets cannot build.
-    fn decode(data: &[u8], mounts: &MountSet, vault: &Arc<AttributeRuntimeVault>) -> Result<Self, String> {
+    fn decode(data: &[u8], mounts: &MountSet, vault: &Arc<AttributeRuntimeVault>, hierarchy: Option<&CharacterHierarchy>) -> Result<Self, String> {
         let (&version, body) = data.split_first().ok_or("empty character")?;
         if version != CHARACTER_VERSION {
             return Err(format!("character format {version}"));
@@ -185,9 +189,8 @@ impl Character {
         let mut reader = Reader::new(body);
         // `encode_character` sends one look, palette and rig; a message with more is refused
         // before any of them loads.
-        let catalog = Catalog::get_at_most(&mut reader, mounts, vault, [1, 1, 1])?;
-        // The message's skinning belongs to the parts it names, not to their slots' defaults.
-        if catalog.parts_replaced {
+        let catalog = Catalog::get_at_most(&mut reader, mounts, vault, [1, 1, 1], hierarchy)?;
+        if catalog.parts_replaced && hierarchy.is_none() {
             return Err("parts this console lacks".into());
         }
         if reader.offset != body.len() {
@@ -247,8 +250,8 @@ impl Character {
     /// The recipe message's skater with its entity's materials, which `UpdatePresEntity` constructs
     /// from the first header: their only header inputs are the frame's peer, the remote
     /// player's, and its locality, never this console's, so the build need not wait for a frame.
-    pub(super) fn build(data: &[u8], user_id: u64, mounts: &MountSet, vault: &Arc<AttributeRuntimeVault>, cvars: &InputCvarReferences) -> Result<Self, String> {
-        let mut character = Self::decode(data, mounts, vault)?;
+    pub(super) fn build(data: &[u8], user_id: u64, mounts: &MountSet, vault: &Arc<AttributeRuntimeVault>, cvars: &InputCvarReferences, hierarchy: Option<&CharacterHierarchy>) -> Result<Self, String> {
+        let mut character = Self::decode(data, mounts, vault, hierarchy)?;
         character.first_materials(user_id, vault, cvars)?;
         Ok(character)
     }
@@ -637,13 +640,13 @@ impl RemoteSkater {
     ///
     /// # Errors
     /// The thread could not start.
-    pub(super) fn build_character(&mut self, data: Vec<u8>, mounts: Arc<MountSet>, vault: Arc<AttributeRuntimeVault>, cvars: InputCvarReferences) -> Result<(), String> {
+    pub(super) fn build_character(&mut self, data: Vec<u8>, hierarchy: Option<CharacterHierarchy>, mounts: Arc<MountSet>, vault: Arc<AttributeRuntimeVault>, cvars: InputCvarReferences) -> Result<(), String> {
         let user_id = self.user_id;
         let thread = std::thread::Builder::new()
             .name("sk8 remote character".into())
             .spawn(move || {
                 let start = std::time::Instant::now();
-                (Character::build(&data, user_id, &mounts, &vault, &cvars), start.elapsed())
+                (Character::build(&data, user_id, &mounts, &vault, &cvars, hierarchy.as_ref()), start.elapsed())
             })
             .map_err(|e| format!("remote character thread: {e}"))?;
         self.building = Some(thread);

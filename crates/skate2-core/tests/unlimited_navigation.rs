@@ -92,22 +92,27 @@ fn expanding_the_map_preserves_navigation_and_reopens_compact() {
 }
 
 #[test]
-#[ignore = "requires SKATE3_DATA with the three Port Carverton districts"]
-fn city_transit_follows_mounted_districts_and_connects_both_ports() {
-    use skate2_core::{skate3, ui::region::{FIRST, routes}};
-    let root = std::path::PathBuf::from(std::env::var_os("SKATE3_DATA").unwrap());
-    let data = skate3::Skate3Data::open(&root).unwrap();
-    let previous = skate3::linked();
-    skate3::set_linked(Some(std::sync::Arc::new(data)));
-    let destinations = |n| routes(FIRST + n).map(|(_, s)| s.name).collect::<Vec<_>>();
-    let outward = destinations(0);
-    let return_trip = destinations(1);
-    let campus = destinations(4);
-    skate3::set_linked(None);
-    let local = destinations(0);
-    skate3::set_linked(previous);
-    assert_eq!(outward, ["Loading Docks", "Matrix Plaza", "San Van Dam"]);
-    assert_eq!(return_trip, ["Waterfront", "Campus Entrance", "Plaza of Solitude"]);
-    assert_eq!(campus, ["Loading Docks", "Plaza of Solitude"]);
-    assert_eq!(local, ["Matrix Plaza", "San Van Dam"]);
+#[ignore = "requires SKATE1_DATA and SKATE3_DATA"]
+fn linked_city_and_port_carverton_keep_independent_map_entries() {
+    use skate2_core::{skate1, skate3};
+    use std::{path::PathBuf, sync::Arc};
+    let source = |name| PathBuf::from(std::env::var_os(name).unwrap());
+    let san_van = Arc::new(skate1::Skate1Data::open(&source("SKATE1_DATA"), None).unwrap());
+    let port = Arc::new(skate3::Skate3Data::open(&source("SKATE3_DATA")).unwrap());
+    let before = (skate1::linked(), skate3::linked());
+    skate3::set_linked(Some(Arc::clone(&port)));
+    skate1::set_linked(Some(Arc::clone(&san_van)));
+    assert_eq!(skate3::linked_areas().len(), port.districts.len() + 1);
+    for district in port.districts.iter().chain([&san_van.district]) {
+        for spot in &district.spots {
+            let (stream, _, resolved) = skate3::linked_teleport(spot.key).unwrap();
+            assert_eq!(stream, district.spec.stream);
+            assert_eq!(resolved.locator, spot.locator);
+        }
+    }
+    skate1::set_linked(None);
+    assert_eq!(skate3::linked_areas().len(), port.districts.len());
+    assert!(skate3::linked_teleport(san_van.district.spots[0].key).is_none());
+    skate3::set_linked(before.1);
+    skate1::set_linked(before.0);
 }

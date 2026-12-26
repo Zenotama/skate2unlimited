@@ -48,6 +48,8 @@ pub const NAV_MESH_2_DATA_TYPE_ID: u32 = 0x00eb_0022;
 /// Skate 3's `RWOBJECTTYPE_NAVPOWERDATA`, which its Sim tiles carry in place of NavMesh2: a
 /// linked Skate 3 data folder's pedestrian navigation (see `living_world_nav_power`).
 pub const NAV_POWER_DATA_TYPE_ID: u32 = 0x00eb_0027;
+/// Skate 1's navigation mesh, in a linked Skate 1's Sim arenas (see `living_world_nav_skate1`).
+pub const SKATE1_NAV_MESH_DATA_TYPE_ID: u32 = skate2_formats::skate1_stream::NAV_MESH;
 
 /// One owned arena and its currently reconstructed normal `RegArena` slice.
 ///
@@ -410,6 +412,30 @@ impl SimulationRecordHandle {
             *value = (lane(0x40 + index * 4)? + lane(0x50 + index * 4)?) * 0.5;
         }
         Ok(centre)
+    }
+
+    /// `tTriggerInstance::m_Name`: an offset into the list the record is in, which the fixup at
+    /// `0x829c6b20` makes a pointer. Empty for a trigger without one.
+    pub(crate) fn trigger_name(&self) -> Result<&[u8], String> {
+        if self.kind != SimulationRecordSourceKind::TriggerInstance {
+            return Err("trigger name requires a trigger record".into());
+        }
+        let word = self.bytes().get(224..228).ok_or("truncated trigger record")?;
+        let offset = u32::from_be_bytes(word.try_into().unwrap()) as usize;
+        if offset == 0 {
+            return Ok(&[]);
+        }
+        let decoded = &self.owner.asset().decoded;
+        let list = decoded.arena.dictionary.iter()
+            .find(|entry| entry.type_id == TRIGGER_INSTANCE_DATA_TYPE_ID
+                && entry.resource_index == self.locator.resource_index
+                && entry.object_range.contains(&self.locator.record_start))
+            .ok_or("trigger list is not in its arena")?;
+        let text = decoded.resources.resources[list.resource_index].get(list.object_range.clone())
+            .and_then(|list| list.get(offset..))
+            .ok_or("trigger name is outside its list")?;
+        let length = text.iter().position(|byte| *byte == 0).ok_or("unterminated trigger name")?;
+        Ok(&text[..length])
     }
 
     /// `tTriggerInstance::m_uiGuid` and `m_uiGuidLocal`.
@@ -951,8 +977,8 @@ const fn registry_kind(raw_object_type: u32) -> Option<SimulationRegistryAssetKi
         | WORLD_PAINTER_DATA_TYPE_ID_10
         | WORLD_PAINTER_DATA_TYPE_ID_11 => SimulationRegistryAssetKind::WorldPainter,
         // PC port: Skate 3's own RegArena hands a NavPower graph to its NavPower runtime; here it
-        // joins the MeshStore like a NavMesh2 tile.
-        NAV_MESH_2_DATA_TYPE_ID | NAV_POWER_DATA_TYPE_ID => SimulationRegistryAssetKind::NavMesh,
+        // joins the MeshStore like a NavMesh2 tile, as Skate 1's mesh does.
+        NAV_MESH_2_DATA_TYPE_ID | NAV_POWER_DATA_TYPE_ID | SKATE1_NAV_MESH_DATA_TYPE_ID => SimulationRegistryAssetKind::NavMesh,
         RAIN_DATA_TYPE_ID => SimulationRegistryAssetKind::Rain,
         AI_PATH_DATA_TYPE_ID => SimulationRegistryAssetKind::AiPath,
         WAYPOINT_DATA_TYPE_ID => SimulationRegistryAssetKind::Waypoint,
@@ -1409,6 +1435,53 @@ mod tests {
             SimulationRecordSourceKind::TriggerInstance
         );
         assert_eq!(first.record_source(3).unwrap().bytes().len(), 240);
+    }
+
+    #[test]
+    fn a_camera_volume_answers_to_the_start_of_its_name() {
+        use crate::{
+            grind_data_octree::OctreeBounds, selected_simulation_asset_services::SelectedSimulationAssetServices,
+            skeleton_root_transforms::SkeletonRootVector, trigger_camera_group::CameraTriggerGroup,
+        };
+        const CAMERA: u32 = 2;
+        let mut data = trigger_data(&[(1, 11), (2, 12), (3, 13)]);
+        for (index, (kind, name)) in [(CAMERA, "gamecam_01_0x1"), (0, "icecam_01_0x2"), (CAMERA, "")].into_iter().enumerate() {
+            let start = 20 + index * 240;
+            for axis in 0..3 {
+                put_u32(&mut data, start + 64 + axis * 4, (-1.0_f32).to_bits());
+                put_u32(&mut data, start + 80 + axis * 4, 1.0_f32.to_bits());
+            }
+            put_u32(&mut data, start + 216, kind);
+            if !name.is_empty() {
+                let offset = u32::try_from(data.len()).unwrap();
+                put_u32(&mut data, start + 224, offset);
+                data.extend_from_slice(name.as_bytes());
+                data.push(0);
+            }
+        }
+        let mut fixture = ArenaFixture::new();
+        fixture.push(RAIN_DATA_TYPE_ID, &[1, 2, 3]);
+        let trigger = fixture.push(TRIGGER_INSTANCE_DATA_TYPE_ID, &data);
+        fixture.push(TABLE_OF_CONTENTS_TYPE_ID, &toc(&[(9, TRIGGER_INSTANCE_DATA_TYPE_ID, trigger)]));
+        let plan = Arc::new(SimulationNormalArenaPlan::from_static_plan(fixture.finish(Vec::new())).unwrap());
+        let records: Vec<_> = (0..3).map(|index| plan.record_handle(index).unwrap()).collect();
+        assert_eq!(records.iter().map(|record| record.trigger_name().unwrap()).collect::<Vec<_>>(), [&b"gamecam_01_0x1"[..], b"icecam_01_0x2", b""]);
+
+        let mut group = CameraTriggerGroup::construct();
+        let bounds = OctreeBounds { minimum: [-50.0, -50.0, -50.0, 0.0], maximum: [50.0, 50.0, 50.0, 0.0] };
+        group.try_initialize(SelectedSimulationAssetServices::construct(), bounds).unwrap();
+        for record in &records {
+            group.try_register(record).unwrap();
+        }
+        group.try_finish_admission(&[plan]).unwrap();
+        let at = |x: f32, name: &str| group.try_subject_in_volume(SkeletonRootVector { xyz: [x, 0.0, 0.0], w: None }, name).unwrap();
+        assert!(at(0.0, "gamecam_01"));
+        assert!(at(1.1, "GameCam_01"));
+        assert!(!at(1.3, "gamecam_01"));
+        assert!(!at(0.0, "MyVolumeName"));
+        assert!(!at(0.0, "gamecam_01_0x1_longer"));
+        // A volume of another group is not the camera's.
+        assert!(!at(0.0, "icecam_01"));
     }
 
     #[test]

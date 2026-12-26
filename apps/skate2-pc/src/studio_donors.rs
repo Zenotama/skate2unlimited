@@ -11,7 +11,7 @@ fn roots(root: &Path, game: u8) -> impl Iterator<Item = PathBuf> {
     let linked = if game == 3 {
         skate2_core::skate3::linked().map(|d| d.root.clone())
     } else {
-        skate2_core::skate1_import::source()
+        skate2_core::skate1_city::source()
     };
     let sibling = |p: &Path| Some(p.parent()?.parent()?.join(iso));
     [

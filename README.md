@@ -16,7 +16,7 @@ Hold **LB** in gameplay to pull out a T-Mobile Sidekick 3 and release it to put 
 
 ### Link Skate 1
 
-Open **Downloadable Content → Link Skate 1 Data** and select your Xbox 360 Skate 1 ISO or an XEX in its extracted game folder. Keep the game open during the first import and allow 6 GB of free space. Unlimited builds San Vanelona and the men's shoes, bottoms and tops together. Keep the disc image or folder in place for subsequent launches. [Import and troubleshooting details](docs/evidence/skate1-link.md).
+Open **Downloadable Content → Link Skate 1 Data** and select your Xbox 360 Skate 1 ISO or an XEX in its extracted game folder. Unlimited indexes the city once and streams it directly from the disc or folder. Skate 1 clothing is disabled. Keep the disc image or folder in place for subsequent launches. [Import and troubleshooting details](docs/evidence/skate1-link.md).
 
 ### Mods from my previous build
 
@@ -26,7 +26,7 @@ Some mods require companion `.big` files that I can’t host directly on GitHub.
 
 | Mod | What it adds |
 | --- | --- |
-| **Skate 1 San Vanelona** | The first game's city with its Own the Spot challenges, Party Play, map settings and selectable Skate 1, Skate 2 or mixed pedestrians and traffic. In supported areas, **Time Travel** in the cell phone swaps cities without a loading screen and keeps you on or off the board. |
+| **Skate 1 San Vanelona** | The linked city supports Free Skate, subway travel and online map pools. The older standalone city pack has separate challenges and Time Travel support. |
 | **Studio menus** | Choose Studio or Original and set UI Scale in Unlimited Settings → Theme Settings. Studio adds left or right panels, a replay timeline and an overhead Challenge Map. Press Y to expand the map. Choose Square, Compass or Original under Minimap Style. Hold LB to see the song and session stats. [Guide](docs/evidence/unlimited-studio.md) |
 | **HUD** | Optional widescreen HUD placement at the edges of the display. |
 | **Graphics Mod** | Switches on Remastered lighting, Lighting Settings and Advanced Graphics. Choose Performance, Balanced or Quality, or customize individual effects. Vanilla restores the game's PostFX controls. Turn on the PostFX master to edit or apply custom effects. |
@@ -188,8 +188,8 @@ game.
 **Hosting:** `skate2-pc --server <ip:port>` runs the game in dedicated server mode, on Windows,
 Linux or macOS. The Linux zip also holds `skate2-server`, the server alone, for a VPS or any machine
 without a display. Players join only a server of the same release; `--update` on either program
-puts the newest release in place. A server can also run a barebones moderation panel, with chat and
-matchmaking shadowbans and IP bans: see [the server's documentation](docs/online/implementation.md#the-server).
+puts the newest release in place. A server can also run a barebones moderation panel, with chat,
+matchmaking and custom items shadowbans, IP bans and hardware (HWID) bans: see [the server's documentation](docs/online/implementation.md#the-server).
 
 ### Updates
 

@@ -104,7 +104,7 @@ impl<T, C> SelectedLiveSession<T, C> {
         if self.online.dmos.challenge != area.as_ref().map(|&(challenge, _)| challenge) {
             let wanted: Vec<(u32, String)> = match &area {
                 // PC port: a linked Skate 3 data's game holds none of its own hulls' static
-                // objects, whose recipes are Skate 3's.
+                // objects, whose recipes are Skate 3's; Skate 1's games have no hulls.
                 Some((challenge, _)) if crate::skate3::linked_game_type(*challenge).is_some() => Vec::new(),
                 Some((challenge, name)) => {
                     let (db, _) = self.freeskate.data.as_ref().ok_or_else(|| error("online data absent"))?;

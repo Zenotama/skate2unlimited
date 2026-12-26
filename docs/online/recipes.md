@@ -64,9 +64,29 @@ fetch per player, cache six, default when missing) fits any transport, and the p
 reads and writes the same record: `skate2_formats::skater_profile::RecipeData`
 (`crates/skate2-formats/src/skater_profile.rs`, after `RecipeData::Pack` 0x82b657b0).
 
-A look this console cannot build whole, such as one with parts of a linked Skate 3 data folder
-it lacks, shows as the default skater: the marquee `0x2275B90050166969` that
-`StartLoadingDefaultRecipe` 0x82748fa0 loads for a player without a recipe, which is also the
-skater of a save with no created skater. The look is the marquee's and the pose stays the
-remote player's; the skeleton comes from the local skater, as every skater's is alike
-(`Character::default_skater`, `crates/skate2-core/src/session/online/remote_skater.rs`).
+## Unlimited appearance compatibility
+
+The PC client sends the v1 catalog with a version 7 recipe, one skinning palette and one rig.
+For a created skater the portable recipe accepts retail Skate 2 assets and the linked Skate 3
+archives. When a slot needs a local archive the sender tries the appropriate gender's default
+for that slot and rebuilds the palette from the resulting meshes. This prevents an omitted
+component from shifting the bone mappings for the rest of the outfit. Peers need the game
+data for the items they render. A client that cannot load the resulting look can still fall
+back to the default marquee skater.
+
+When the portable selection differs, one optional user-generated stamp carries the original
+component selections under `ULLOOK1:` in base64. The nested recipe omits customizations.
+Unlimited checks the namespace, slot names, model limits and local asset availability before
+using it, strips the stamp and builds skinning against the local hierarchy. A missing pack
+falls back to the portable selection. A remote base recipe with missing components uses
+local per-slot defaults. The existing 128 KiB message limit applies to the entire catalog.
+If necessary the sender retries without the extension and custom image thumbnails.
+
+Gestures travel as sampled bone poses in the regular frame stream. No animation files,
+wardrobe archives or local filenames are needed for the extension. Receivers that ignore
+the stamp only see what their own asset libraries and renderers support.
+
+To inspect a local test, set `SKATE2_TRACE_ONLINE=1` and point
+`SKATE2_DIAGNOSTIC_ONLINE_LOOK_DUMP` to a scratch file for each process. The dump is
+the outgoing recipe message body and can include the player's custom artwork. Compare the
+slot counts and replaced names with the receiving log after both players enter the world.

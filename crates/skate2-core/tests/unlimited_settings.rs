@@ -43,7 +43,10 @@ fn unlimited_pages_return_to_their_parent() {
                 assert!(s.rows().contains(&Row::HdrCalibration));
                 assert!(s.rows().contains(&Row::GraphicsGroup(Group::Improvements)));
                 assert!(s.rows().contains(&Row::TravelStyle));
-                assert_eq!(s.rows().last(), Some(&Row::GoreSettings));
+                assert!(s.rows().ends_with(&[
+                    Row::GoreSettings,
+                    Row::Theme(skate2_core::hud_theme::Setting::LiveMenus),
+                ]));
             }
         }
         let mut p = ProfileSettings::default();
@@ -307,11 +310,10 @@ fn theme_visibility_and_scale_follow_menu_style() {
             assert_eq!(prefs.label(Setting::OwnedStyle), "Skate 1");
             assert_eq!(prefs.label(Setting::KilledStyle), "Skate 3");
             assert_eq!(prefs.label(Setting::NewMap), "On");
-            assert_eq!(prefs.label(Setting::Transit), "Off");
             for key in [
                 Setting::SongOrder, Setting::Sidekick, Setting::ClockFormat,
                 Setting::RoundFade, Setting::OwnedStyle, Setting::KilledStyle,
-                Setting::NewMap, Setting::Transit,
+                Setting::NewMap,
             ] {
                 assert_eq!(theme.rows().iter().filter(|&&row| row == Row::Theme(key)).count(), 1);
             }
@@ -342,7 +344,6 @@ fn theme_visibility_and_scale_follow_menu_style() {
     for (name, value) in [
         ("round", "static"),
         ("atlas", "on"),
-        ("transit", "off"),
         ("owned", "skate1"),
         ("killed", "skate3"),
         ("anchor", "right"),

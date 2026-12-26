@@ -15,7 +15,7 @@ use skate2_core::{
     player::selected_spawn_location,
     presentation::{PresentationMaterial, PresentationMaterialValue, PresentationScene},
     render::{NativeRenderQueue, RenderScopeRegistry},
-    shader_texture_table::ShaderTextureTable,
+    shader_texture_table::{ShaderTextureTable, TextureIds},
     texture::{ResidentTextureHandle, TextureScene},
 };
 use skate2_formats::mount::MountSet;
@@ -372,9 +372,21 @@ impl Inspection {
         let skate3_location = |key: Option<u64>| {
             key.and_then(|key| skate2_core::skate3::linked().filter(|data| data.districts.iter().any(|district| district.render_location == key)))
         };
+        let skate1_location = |key: Option<u64>| {
+            key.and_then(|key| skate2_core::skate1::linked().filter(|data| data.district.render_location == key))
+        };
         // PC port: a linked Skate 3 district's environment names its collections as Skate 2's
-        // do, so the blends take its values afresh on the way in and out.
-        let skate3_transition = skate3_location(self.render_location).is_some() || skate3_location(location).is_some();
+        // do, so the blends take its values afresh on the way in and out. So do Skate 1's city's.
+        let linked_transition = skate3_location(self.render_location).is_some()
+            || skate3_location(location).is_some()
+            || skate1_location(self.render_location).is_some();
+        if skate1_location(location).is_some() {
+            eprintln!("render location: skate 1");
+            self.environment = Arc::new(loaded.with_skate1_city());
+            self.render_location = location;
+            self.painter.retarget(&self.environment);
+            return Ok(());
+        }
         // PC port: a linked Skate 3 district's location is in Skate 3's database.
         if let Some(key) = location
             && let Some(data) = skate3_location(location)
@@ -401,7 +413,7 @@ impl Inspection {
             "{key:016x}{}", if located.is_some() { "" } else { " (no render_locations collection: the default)" })));
         self.environment = located.unwrap_or(base);
         self.render_location = location;
-        if skate3_transition {
+        if linked_transition {
             self.painter.retarget(&self.environment);
         }
         Ok(())
@@ -800,6 +812,11 @@ impl RenderWindowClient for Inspection {
         let light_direction = if self.frontend_csm.is_none() {
             crate::weather::daylight(light_direction)
         } else { light_direction };
+        let light_direction = if skate2_core::skate1::active() {
+            skate2_core::skate1::materials::SUN
+        } else {
+            light_direction
+        };
         // `RenderShadows_CSM` 0x82855888 runs right after `UpdateRenderParams`.
         let shadows = self
             .shadow_inputs
@@ -1161,8 +1178,8 @@ struct TextureResolver<'a> {
     pane_layouts: BTreeMap<(u64, bool), Option<[f32; 2]>>,
     absent: BTreeMap<&'static str, GpuTexture>,
     cubes: BTreeMap<TextureSource, (TextureIdentity, GpuTexture)>,
-    /// PC port: the draw being bound is a linked Skate 3 district's.
-    skate3: bool,
+    /// PC port: whose draw is being bound.
+    game: TextureIds,
 }
 
 impl TextureResolver<'_> {
@@ -1185,23 +1202,15 @@ impl TextureResolver<'_> {
     /// The table's slot for a material's texture: a linked Skate 3 district's draw looks among
     /// its own game's textures first, then among Skate 2's (the boot inventory's).
     fn find(&self, guid: u64) -> Option<(usize, skate2_core::shader_texture_table::ShaderTextureSlot<TextureSource>)> {
-        self.skate3
-            .then(|| self.table.find_from(guid, true))
-            .flatten()
-            .or_else(|| self.table.find(guid))
+        self.table.find_from(guid, self.game).or_else(|| self.table.find(guid))
     }
 
-    /// A sampled channel the material leaves out (some downloadable content world and city
-    /// surfaces have no normal or specular map). The original binds nothing for it
-    /// (`DispatchParamsHelper` skips a null `cTextureParam`), so the sampler keeps whatever
-    /// texture an earlier draw left there and the surface is still lit and shadowed. The port
-    /// stands in a flat normal map or an unlit specular mask (PC); any other absent channel
-    /// keeps the diagnostic path.
     /// A 2D texture where the effect samples a cube. Some downloadable content materials bind a
     /// plain texture to `environment` (DLC_School's `Suburbs_roadway_crosswalk`: the 64x64
-    /// `arrow` texture). The original has no type check: its cube fetch reads the 2D fetch
-    /// constant, the same image for every face, and the surface stays lit and shadowed. The
-    /// port uploads the square image as all six faces (PC); a non-square one stays refused.
+    /// `arrow` texture; Skate 1's Mega Park: a 1024x256 `megapark_cubemap`). The original has no
+    /// type check: its cube fetch reads the 2D fetch constant, the same image for every face, and
+    /// the surface stays lit and shadowed. The port uploads the image as all six faces (PC), one
+    /// that is not square at the size of its shorter side.
     fn as_cube(&mut self, guid: u64) -> RenderResult<Result<(TextureIdentity, GpuTexture), String>> {
         let Some(source) = self
             .find(guid)
@@ -1231,9 +1240,14 @@ impl TextureResolver<'_> {
                 .and_then(|a| a.textures.get(handle.texture_index))
         }
         .ok_or("bound texture handle lost its retained owner")?;
-        if texture.width != texture.height {
-            return Ok(Err(format!("{}x{} texture bound as a cube", texture.width, texture.height)));
-        }
+        let face = if texture.width == texture.height {
+            texture.clone()
+        } else {
+            match crate::gpu_renderer::square_texture(texture) {
+                Ok(face) => face,
+                Err(error) => return Ok(Err(format!("{}x{} texture bound as a cube: {error}", texture.width, texture.height))),
+            }
+        };
         let collection_id = if high {
             self.textures.collections[handle.collection_index].id
         } else {
@@ -1242,9 +1256,9 @@ impl TextureResolver<'_> {
                 .ok_or("texture collection owner absent")?
                 .id
         };
-        let mut cube = texture.clone();
+        let mut cube = face.clone();
         cube.texture_type = skate2_formats::material::TextureType::Cube;
-        cube.linear_levels = texture
+        cube.linear_levels = face
             .linear_levels
             .iter()
             .flat_map(|level| {
@@ -1263,16 +1277,28 @@ impl TextureResolver<'_> {
         Ok(result)
     }
 
+    /// A sampled channel the material leaves out (some downloadable content world and city
+    /// surfaces have no normal or specular map). The original binds nothing for it
+    /// (`DispatchParamsHelper` skips a null `cTextureParam`), so the sampler keeps whatever
+    /// texture an earlier draw left there and the surface is still lit and shadowed. The port
+    /// stands in a flat normal map or an unlit specular mask (PC); any other absent channel
+    /// keeps the diagnostic path.
     fn absent(&mut self, name: &str) -> RenderResult<Option<(TextureIdentity, GpuTexture)>> {
+        let [skate1, skate3] = [TextureIds::Skate1, TextureIds::Skate3].map(|game| self.game == game);
         let (key, bgra): (&'static str, [u8; 4]) = match name {
+            // PC port: one bind group serves all of Skate 1's effects.
+            "diffuse" | "lightmap" | "transparent" if skate1 => ("white", [255, 255, 255, 255]),
+            "detail" if skate1 => ("normal", [255, 128, 128, 255]),
+            "decal" | "diffuse2" if skate1 => ("clear", [0, 0, 0, 0]),
+            "environment" if skate1 => ("environment", [0, 0, 0, 255]),
             "normal" | "normal2" => ("normal", [255, 128, 128, 255]),
             "specular" | "specular2" => ("specular", [0, 0, 0, 255]),
             // PC port: a linked Skate 3 data folder's materials omit inputs their programs read:
             // white chromaticity and lightmap, a flat detail normal.
-            "chromaticity" | "lightmap" if self.skate3 => ("white", [255, 255, 255, 255]),
-            "detail" if self.skate3 => ("normal", [255, 128, 128, 255]),
+            "chromaticity" | "lightmap" if skate3 => ("white", [255, 255, 255, 255]),
+            "detail" if skate3 => ("normal", [255, 128, 128, 255]),
             // And a black environment cube.
-            "environment" if self.skate3 => ("environment", [0, 0, 0, 255]),
+            "environment" if skate3 => ("environment", [0, 0, 0, 255]),
             _ => return Ok(None),
         };
         if !self.absent.contains_key(key) {
@@ -1475,26 +1501,35 @@ fn environment_material(
                 continue;
             }
         };
-        match resolver.resolve(guid)? {
-            Ok((identity, texture)) => {
-                let (identity, texture) = if name == "environment" && !texture.is_cube() {
-                    match resolver.as_cube(guid)? {
-                        Ok(cube) => cube,
-                        Err(reason) => return Ok(Err(format!("{effect:?}: {name} {reason}"))),
-                    }
-                } else {
-                    (identity, texture)
-                };
-                identities.push(identity);
-                textures.push(texture);
-            }
-            Err(reason) => return Ok(Err(format!("{effect:?}: {name} {reason}"))),
-        }
+        let bound = match resolver.resolve(guid)? {
+            Ok((_, texture)) if name == "environment" && !texture.is_cube() => resolver.as_cube(guid)?,
+            bound => bound,
+        };
+        let (identity, texture) = match bound {
+            Ok(bound) => bound,
+            // PC port: Skate 2 has no technique for a Skate 1 surface, which would not be drawn at
+            // all: it goes without an input that cannot be read.
+            Err(reason) => match resolver.absent(name)?.filter(|_| matches!(effect, EnvironmentEffect::Skate1(_))) {
+                Some(stand_in) => stand_in,
+                None => return Ok(Err(format!("{effect:?}: {name} {reason}"))),
+            },
+        };
+        identities.push(identity);
+        textures.push(texture);
     }
     let class_variant = material
         .effect
         .as_ref()
         .and_then(|e| e.attribute_class_id.zip(e.material_variant_id));
+    if matches!(effect, EnvironmentEffect::Skate1(_)) {
+        let constants = class_variant.and_then(|(_, variant)| skate2_core::skate1::linked()?.material(variant).cloned());
+        let Some(constants) = constants else {
+            return Ok(Err(format!("{effect:?}: no material constants")));
+        };
+        let selector = find("lightmap").map_or([0.0; 4], |channel| LIGHTMAP_DOT[usize::from(channel.image_channel & 3)]);
+        let instance = InstanceMaterial::skate1(selector, &constants);
+        return Ok(material_binding(effect, identities, &textures, bindings)?.map(|binding| (binding, instance)));
+    }
     if matches!(effect, EnvironmentEffect::Sky | EnvironmentEffect::S3Sky) {
         if find("skate1SkyDiffuse").is_some() {
             let params = [[-1.0, 0.09603061, 0.1156928, 0.1217949], [3., 0.6, 1., 0.]];
@@ -1881,6 +1916,16 @@ impl MapBuild {
         // native Presentation registration or its retained arena lifetime.
         // PC port: each texture under its own game's IDs and low-resolution bit
         // (`shader_texture_table::low_resolution_bit`), by where it was loaded: a linked Skate 3
+        // district's proxy, Pres or Tex collections, or a linked Skate 1 disc's.
+        let game = |id: u64, name: &str| {
+            if skate2_core::skate1::is_collection(name) {
+                TextureIds::Skate1
+            } else if self.skate3_collections.contains(&id) {
+                TextureIds::Skate3
+            } else {
+                TextureIds::Skate2
+            }
+        };
         // district's proxy, Pres or Tex collections.
         // Count the actual retained generation, including any proxy and
         // additional-world overlap during travel. Each registration can
@@ -1895,11 +1940,15 @@ impl MapBuild {
         );
         for guid in self.proxy_textures.keys() {
             texture_table
-                .add_texture_from(*guid, TextureSource::Proxy(*guid), self.skate3_proxy_textures.contains(guid))
+                .add_texture_from(
+                    *guid,
+                    TextureSource::Proxy(*guid),
+                    if self.skate3_proxy_textures.contains(guid) { TextureIds::Skate3 } else { TextureIds::Skate2 },
+                )
                 .map_err(|e| format!("PROXY shader texture table: {e:?}"))?;
         }
         for (collection_index, collection) in scene.resident_collections().enumerate() {
-            let skate3 = self.skate3_collections.contains(&collection.id);
+            let ids = game(collection.id, &collection.name);
             for (arena_index, arena) in collection.arenas.iter().enumerate() {
                 for (texture_index, texture) in arena.textures.iter().enumerate() {
                     let handle = ResidentTextureHandle {
@@ -1908,15 +1957,15 @@ impl MapBuild {
                         texture_index,
                     };
                     texture_table
-                        .add_texture_from(texture.guid, TextureSource::Presentation(handle), skate3)
+                        .add_texture_from(texture.guid, TextureSource::Presentation(handle), ids)
                         .map_err(|e| format!("presentation shader texture table: {e:?}"))?;
                 }
             }
         }
         for (guid, handle) in high {
-            let skate3 = textures.collections.get(handle.collection_index).is_some_and(|collection| self.skate3_collections.contains(&collection.id));
+            let ids = textures.collections.get(handle.collection_index).map_or(TextureIds::Skate2, |collection| game(collection.id, &collection.name));
             texture_table
-                .add_texture_from(guid, TextureSource::High(handle), skate3)
+                .add_texture_from(guid, TextureSource::High(handle), ids)
                 .map_err(|error| format!("resident shader texture table: {error:?}"))?;
         }
         let mut resolver = TextureResolver {
@@ -1932,7 +1981,7 @@ impl MapBuild {
             pane_layouts: BTreeMap::new(),
             absent: BTreeMap::new(),
             cubes: BTreeMap::new(),
-            skate3: false,
+            game: TextureIds::Skate2,
         };
         let mut bindings = MaterialBindings {
             probe:None,
@@ -1963,7 +2012,20 @@ impl MapBuild {
                 .resident_collection(source.collection)
                 .ok_or("draw collection owner absent")?;
             let skate3 = self.skate3_collections.contains(&collection.id);
-            resolver.skate3 = skate3;
+            // PC port: a linked Skate 1 disc's materials are bound under names of their own.
+            let skate1 = submission.manifest_name.starts_with(skate2_core::skate1::materials::MANIFEST);
+            resolver.game = match (skate1, skate3) {
+                (true, _) => TextureIds::Skate1,
+                (false, true) => TextureIds::Skate3,
+                (false, false) => TextureIds::Skate2,
+            };
+            let skate1_effect = match EnvironmentEffect::from_skate1_manifest(&submission.manifest_name) {
+                Some(EnvironmentEffect::Skate1(effect)) => Some(effect),
+                _ => None,
+            };
+            if skate1 && skate1_effect.is_none() {
+                continue;
+            }
             let arena = &collection.arenas[source.arena];
             // `WorldPresentation::AddRenderInstance` 0x827e4f00: a new-format
             // instance (`GetRenderInstanceType` 0x827d0a28: first mesh-table
@@ -1988,8 +2050,8 @@ impl MapBuild {
             let mesh_key = (collection.id, source.arena, source.mesh);
             used_meshes.insert(mesh_key);
             if !self.mesh_cache.contains_key(&mesh_key) {
-                self.mesh_cache
-                    .insert(mesh_key, renderer.upload_world_mesh(&mesh.geometry)?);
+                let uploaded = if skate1 { renderer.upload_skate1_mesh(&mesh.geometry)? } else { renderer.upload_world_mesh(&mesh.geometry)? };
+                self.mesh_cache.insert(mesh_key, uploaded);
                 mesh_uploads += 1;
             }
             let gpu = &self.mesh_cache[&mesh_key];
@@ -2009,8 +2071,9 @@ impl MapBuild {
             // as shadowed. PC port: a linked Skate 3 district's proxies take Skate 3's own pass
             // order, which Skate 2's misses, and are known by their first mesh's effect.
             let first_manifest = first_binding.map(|binding| binding.manifest_name.as_str());
-            let sky_effect = first_manifest == Some("sky");
-            let skate3_proxy = skate3 && first_manifest == Some("proxyworld");
+            let sky_effect = first_manifest == Some("sky") || skate1_effect.is_some_and(|effect| effect.is_sky());
+            let linked_proxy = skate3 && first_manifest == Some("proxyworld") || skate1_effect.is_some_and(|effect| effect.is_far_city());
+            let proxy_order = !skate1 && first_order == Some(self.environment.proxy_draw_order);
             let is_sky = new_format
                 && model
                     .bone_names
@@ -2018,15 +2081,22 @@ impl MapBuild {
                     .is_some_and(|name| name.starts_with("skybox"));
             if gather_rain
                 && !is_sky
-                && first_order != Some(self.environment.proxy_draw_order)
+                && !proxy_order
+                && !(skate1 && (sky_effect || linked_proxy))
                 && !matches!(submission.manifest_name.as_str(), "sky" | "skybox" | "proxyworld")
                 && rain_seen.insert((collection.id, source.arena, source.instance, source.mesh))
             {
                 let name = submission.manifest_name.as_str();
-                let decal = name.starts_with("decal") || name.starts_with("zbias");
-                let cutout = name.starts_with("transparent") || name.starts_with("alphatest") || name.starts_with("tree");
-                let blended = name.starts_with("transparent") || matches!(name, "glare" | "godrayspotlight");
-                let wettable = !decal && !cutout && !blended && !matches!(name, "water" | "flowingwater" | "ocean");
+                let decal = name.starts_with("decal") || name.starts_with("zbias") || skate1_effect.is_some_and(|effect| effect.is_overlay());
+                let cutout = name.starts_with("transparent")
+                    || name.starts_with("alphatest")
+                    || name.starts_with("tree")
+                    || skate1_effect.is_some_and(|effect| effect.is_cutout());
+                let blended = name.starts_with("transparent")
+                    || matches!(name, "glare" | "godrayspotlight")
+                    || skate1_effect.is_some_and(|effect| effect.is_blended());
+                let water = matches!(name, "water" | "flowingwater" | "ocean") || skate1_effect.is_some_and(|effect| effect.is_water());
+                let wettable = !decal && !cutout && !blended && !water;
                 if !decal && !blended {
                     let id = rain_seen.len() as u64;
                     // A map instance's transform never changes, so its identity alone keys it.
@@ -2045,7 +2115,7 @@ impl MapBuild {
                     }
                 }
             }
-            let shadow = if first_order == Some(self.environment.proxy_draw_order) || skate3_proxy {
+            let shadow = if proxy_order || linked_proxy {
                 None
             } else {
                 let key = (collection.id, source.arena, source.model);
@@ -2072,7 +2142,10 @@ impl MapBuild {
                     offset += arena.meshes[entry.mesh_index].geometry.draws.len();
                 }
                 let end = offset + mesh.geometry.draws.len();
-                if !found || (new_format && !is_sky && end > islands.len()) {
+                // PC port: a linked Skate 1 disc's models may list no bounds for their islands.
+                let bounded = end <= islands.len() && end <= areas.len();
+                let cull_islands = new_format && !is_sky && (bounded || !skate1);
+                if !found || (cull_islands && end > islands.len()) {
                     return Err("world shadow RModel island range absent".into());
                 }
                 Some(WorldShadowGeometry {
@@ -2080,7 +2153,7 @@ impl MapBuild {
                     islands: Arc::clone(islands),
                     areas: Arc::clone(areas),
                     range: offset..end,
-                    cull_islands: new_format && !is_sky,
+                    cull_islands,
                     casts: !is_sky && !sky_effect,
                 })
             };
@@ -2089,7 +2162,9 @@ impl MapBuild {
             // they read; anything else keeps the diagnostic path below.
             // PC port: a linked Skate 3 data folder's district draws Skate 3's world programs
             // (`skate2_core::skate3`).
-            let family = if skate3 {
+            let family = if let Some(effect) = skate1_effect {
+                Some(EnvironmentEffect::Skate1(effect))
+            } else if skate3 {
                 EnvironmentEffect::from_skate3_manifest(&submission.manifest_name)
             } else {
                 EnvironmentEffect::from_manifest(&submission.manifest_name)
@@ -2136,7 +2211,7 @@ impl MapBuild {
                     &mut resolver,
                     &mut bindings,
                 )? {
-                    Ok((binding, instance)) if matches!(effect, EnvironmentEffect::Sky | EnvironmentEffect::S3Sky) => map
+                    Ok((binding, instance)) if matches!(effect, EnvironmentEffect::Sky | EnvironmentEffect::S3Sky) || skate1 && sky_effect => map
                         .push_sky(gpu, effect, binding, instance)
                         .map_err(|error| format!("{effect:?}: {error}")),
                     Ok((binding, instance)) if effect == EnvironmentEffect::GodraySpotlight => map

@@ -113,6 +113,7 @@ impl<T, C> SelectedLiveSession<T, C> {
         self.try_ensure_session_ai()?;
         self.try_unload_frontend_additional_world()?;
         // PC port: the front end's world is San Vanelona's whatever district a game left held.
+        crate::skate1::set_active(false);
         let terrain = self.inner.terrain.as_ref();
         let city = terrain.is_some_and(|terrain| terrain.additional_world_loaded()
             && terrain.additional_world().is_some_and(crate::skate1_city::is_world));

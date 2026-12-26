@@ -49,8 +49,8 @@ pub mod category {
     pub const SPAWN_POINTS: i32 = 23;
     pub const DLC_SPAWN_POINTS: i32 = 24;
     pub const DLC_CAREER: i32 = 25;
-    /// PC port: linked Skate 3 data's areas under the downloaded content (its districts, then
-    /// its downloadable content's maps, `crate::skate3::Skate3Data::districts` in order), each
+    /// PC port: the linked areas under the downloaded content (Skate 3's districts, its
+    /// downloadable content's maps, then Skate 1's city, `crate::skate3::linked_areas`), each
     /// listing its challenge map teleports: `crate::skate3::AREA_SLOTS` categories from this one.
     pub const SKATE3_FIRST_AREA: i32 = 26;
     /// `eFEStuffMenuCategory_Max`, past the port's Skate 3 areas.
@@ -70,7 +70,7 @@ pub mod category {
 }
 use category as cat;
 
-/// The linked Skate 3 areas' categories, in `crate::skate3::Skate3Data::districts` order.
+/// The linked areas' categories, in `crate::skate3::linked_areas` order.
 const SKATE3_DISTRICTS: [i32; crate::skate3::AREA_SLOTS] = [
     cat::SKATE3_FIRST_AREA,
     cat::SKATE3_FIRST_AREA + 1,
@@ -136,7 +136,7 @@ const SUB_CATEGORIES: [&[i32]; cat::SKATE1_DOWNLOADS as usize] = [
 
 /// Keep the ASI's game groups when an imported city is available.
 fn grouped_downloads() -> bool {
-    crate::skate1_city::installed()
+    crate::skate1_city::installed() || crate::skate1::is_linked()
 }
 
 fn sub_categories(category: i32) -> &'static [i32] {
@@ -567,7 +567,7 @@ impl StuffMenu {
                 .collect();
         }
         self.clear(cat::SKATE1);
-        for spot in crate::skate1_city::destinations() {
+        for spot in crate::skate1_city::map_destinations() {
             self.push(cat::SKATE1, spot.label.clone(), spot.key);
         }
         self.clear(cat::SKATE1_SPOTS);
@@ -725,14 +725,14 @@ impl StuffMenu {
         }
     }
 
-    /// PC port: each linked Skate 3 area's teleports (`crate::skate3`: its districts', then its
-    /// downloadable content maps'), named by Skate 3's English strings; none without linked Skate
-    /// 3 data.
+    /// PC port: each linked area's teleports (`crate::skate3::linked_areas`), named by its game's
+    /// English strings; none without linked data.
     fn populate_skate3_districts(&mut self) {
-        let linked = crate::skate3::linked();
+        let areas = crate::skate3::linked_areas();
         for (index, category) in SKATE3_DISTRICTS.into_iter().enumerate() {
             self.clear(category);
-            let Some(district) = linked.as_ref().and_then(|data| data.districts.get(index)) else { continue };
+            let Some(district) = areas.get(index) else { continue };
+            if crate::skate1::is_world(district.spec.stream) {continue;}
             for spot in &district.spots {
                 self.push(category, spot.title.clone(), spot.key);
             }
@@ -941,7 +941,7 @@ impl StuffMenu {
         }
         if let Some(index) = SKATE3_DISTRICTS.iter().position(|&district| district == category) {
             let count = self.num_sub_menu_items(world, category);
-            let title = crate::skate3::linked().and_then(|data| data.districts.get(index).map(|district| district.spec.title)).unwrap_or_default();
+            let title = crate::skate3::linked_areas().get(index).map(|district| district.spec.title).unwrap_or_default();
             return MenuText::Copied(format!("{title} ({count})"));
         }
         match slot(category) {
@@ -1087,6 +1087,7 @@ impl StuffMenu {
                 | cat::SPAWN_POINTS
                 | cat::DLC_SPAWN_POINTS => Selection::Location(key),
                 cat::CREATE_A_SPOTS => Selection::Unported,
+                cat::SKATE1 if crate::skate1::is_linked() => Selection::Skate3Location(key),
                 cat::SKATE1 => Selection::ImportedLocation(key),
                 cat::SKATE3_DOWNLOADS => Selection::Skate3Location(key),
                 level if SKATE3_DISTRICTS.contains(&level) => Selection::Skate3Location(key),
@@ -1709,9 +1710,7 @@ impl ChallengeMap {
             Info::ImportedLocation(key) => crate::skate1_city::destination(key)
                 .map(|spot| spot.label.trim_start_matches('#').to_owned())
                 .map_or(MenuText::Empty, MenuText::Copied),
-            Info::Skate3Location(key) => crate::skate3::linked()
-                .and_then(|data| data.spot(key).map(|(_, spot)| spot.title.clone()))
-                .map_or(MenuText::Empty, MenuText::Copied),
+            Info::Skate3Location(key) => crate::skate3::linked_teleport(key).map_or(MenuText::Empty, |(_, _, spot)| MenuText::Copied(spot.title)),
             Info::Challenge(key) | Info::Property(key) => match world
                 .db
                 .attribute(class::CHALLENGES, key, field::TITLE)
@@ -1739,7 +1738,7 @@ impl ChallengeMap {
             _ => None,
         };
         let preview_world = match category {
-            cat::SKATE1_DOWNLOADS | cat::SKATE1 | cat::SKATE1_SPOTS => Some(crate::skate1_city::WORLD.to_owned()),
+            cat::SKATE1_DOWNLOADS | cat::SKATE1 | cat::SKATE1_SPOTS => Some(if crate::skate1::is_linked() {crate::skate1::SPEC.stream} else {crate::skate1_city::WORLD}.to_owned()),
             cat::SKATE2_DOWNLOADS | cat::LOCATIONS | cat::LANDMARKS | cat::PLAZAS | cat::SKATEPARKS | cat::SPAWN_POINTS => Some("BAM".into()),
             cat::DLC_SPAWN_POINTS => preview_key.and_then(|key| crate::ui::freeskate_option::location_world(&world.db,key))
                 .map(|w|crate::challenge::sponsors::world_file_name(&w).into_owned()),

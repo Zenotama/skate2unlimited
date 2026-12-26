@@ -5,6 +5,10 @@ use crate::{character::{CharacterScene,CharacterSkinningState,palette::Character
     presentation_restore::skater::SkaterRig,attribute_runtime::AttributeRuntimeVault,input_cvar_runtime::InputCvarReferences};
 use skate2_formats::{recipe::{CharacterRecipe,CharacterComponent,CharacterModel,CharacterLod,CharacterCustomizations},mount::MountSet};
 use std::sync::{Arc,Mutex};
+use crate::character::CharacterHierarchy;
+
+#[path="online_look.rs"]
+mod online_look;
 
 /// A look as it leaves or enters this console (a recipe message, a replay file). Stamps keep no
 /// texture path: the original's user-generated stamps were custom graphics a console downloaded
@@ -133,7 +137,14 @@ fn check_look(recipe:&CharacterRecipe,recorded_cac:bool)->Result<()> {
         || lods().count()>MOST_LODS_IN_ALL+2*extra || textures>MOST_TEXTURES+24*extra {
         return Err("replay character larger than any original look".into());
     }
+    // These names are folders of the parts' paths: none leads out of the game's own.
+    if std::iter::once(&recipe.schema_name).chain(recipe.components.iter().map(|part|&part.name)).any(|name|leaves_its_folder(name)) {
+        return Err("replay character name outside the game's folders".into());
+    }
     Ok(())
+}
+fn leaves_its_folder(name:&str)->bool {
+    name.split(['\\','/']).any(|folder|folder.trim_end_matches(['.',' ']).is_empty()&&folder.contains(".."))
 }
 
 /// The most scenes, palettes and rigs a replay file's catalog holds.
@@ -165,10 +176,10 @@ impl Catalog {
     pub fn put(&self,w:&mut Writer)->Result<()> {
         self.write_catalog(w,None)
     }
-    pub fn put_online(&self,w:&mut Writer,mounts:&MountSet)->Result<()> {
-        self.write_catalog(w,Some(mounts))
+    pub fn put_online(&self,w:&mut Writer,mounts:&MountSet,hierarchy:Option<&CharacterHierarchy>,detail:bool)->Result<()> {
+        self.write_catalog(w,Some((mounts,hierarchy,detail)))
     }
-    fn write_catalog(&self,w:&mut Writer,online:Option<&MountSet>)->Result<()> {
+    fn write_catalog(&self,w:&mut Writer,online:Option<(&MountSet,Option<&CharacterHierarchy>,bool)>)->Result<()> {
         let mut maps=Vec::new();
         self.scenes.len().put(w);
         for scene in &self.scenes {
@@ -183,9 +194,8 @@ impl Catalog {
                     asset_id:model.asset_id,lods:model.lods.iter().map(|lod|CharacterLod {level:lod.level,asset_id:lod.asset_id,arena_asset_id:lod.arena_asset_id,
                         material_instances:lod.material_instances.clone()}).collect()}).collect()}).collect(),
                 has_customizations:scene.customizations.is_some(),customizations:scene.customizations.clone().map(shared),packed_size:0};
-            if let Some(mounts)=online {
-                maps.push(OnlineParts::project(&mut recipe,category,|path|
-                    mounts.archives().iter().any(|archive|archive.archive().find_path(path).is_some()))?);
+            if let Some((mounts,_,detail))=online {
+                maps.push(online_look::send(&mut recipe,category,mounts,detail)?);
             }
             recipe.encode().map_err(|e|e.to_string())?.put(w);
         }
@@ -194,11 +204,17 @@ impl Catalog {
             let index=self.scenes.iter().position(|s|Arc::ptr_eq(s,palette.scene())).ok_or("replay palette scene absent")?;
             index.put(w);
             let state=palette.skinning();
-            if let Some(mounts)=online {
-                let mut projected=state.clone();
-                OnlineParts::restore_shorts(palette.scene(),&mut projected,mounts)?;
-                maps[index].remap(&mut projected);
-                projected.put(w);
+            if let Some((mounts,hierarchy,_))=online {
+                let (map,rebuilt)=&maps[index];
+                if let Some(scene)=rebuilt {
+                    scene.build_skinning_state(state.lod_level,hierarchy.ok_or("no player hierarchy")?,"Hips")
+                        .map_err(|e|e.to_string())?.put(w);
+                } else {
+                    let mut projected=state.clone();
+                    OnlineParts::restore_shorts(palette.scene(),&mut projected,mounts)?;
+                    map.remap(&mut projected);
+                    projected.put(w);
+                }
             } else {
                 state.put(w);
             }
@@ -211,12 +227,12 @@ impl Catalog {
         Ok(())
     }
     pub fn get(r:&mut Reader<'_>,mounts:&MountSet,vault:&Arc<AttributeRuntimeVault>)->Result<Self> {
-        Self::get_at_most(r,mounts,vault,REPLAY_LIMITS)
+        Self::get_at_most(r,mounts,vault,REPLAY_LIMITS,None)
     }
     /// A catalog of at most `scenes` looks, `palettes` palettes and `rigs` rigs, each count
     /// checked before the first of its entries is built.
     pub fn get_at_most(r:&mut Reader<'_>,mounts:&MountSet,vault:&Arc<AttributeRuntimeVault>,
-        [scenes,palettes,rigs]:[usize;3])->Result<Self> {
+        [scenes,palettes,rigs]:[usize;3],hierarchy:Option<&CharacterHierarchy>)->Result<Self> {
         let mut result=Self::default();
         let count=usize::get(r)?;if count>scenes {return Err("replay character count".into());}
         for _ in 0..count {
@@ -229,8 +245,16 @@ impl Catalog {
                 admissible(&recipe)?;
             }
             if category=="createacharacter" {
+                if hierarchy.is_some() && let Some(scene)=online_look::receive(mounts,&recipe) {
+                    result.scenes.push(scene);
+                    result.parts_replaced=true;
+                    continue;
+                }
                 let male=recipe.customizations.as_ref().is_none_or(|c|c.is_male);
                 let replaced=crate::edit_skater_character::fill_missing_parts(mounts,&mut recipe,male,&category).map_err(|e|e.to_string())?;
+                if hierarchy.is_some() && std::env::var_os("SKATE2_TRACE_ONLINE").is_some() {
+                    eprintln!("online: received look {} slots, defaults {:?}",recipe.components.len(),replaced);
+                }
                 result.parts_replaced|=!replaced.is_empty();
             }
             recipe.customizations=recipe.customizations.map(shared);
@@ -239,7 +263,12 @@ impl Catalog {
         let count=usize::get(r)?;if count>palettes {return Err("replay palette count".into());}
         for _ in 0..count {
             let scene=Arc::clone(result.scenes.get(usize::get(r)?).ok_or("replay scene reference")?);
-            let skinning=CharacterSkinningState::get(r)?;
+            let mut skinning=CharacterSkinningState::get(r)?;
+            // Network catalogs have exactly one scene. Substitutions change
+            // component indices and bind counts, so rebuild from local meshes.
+            if result.parts_replaced && let Some(hierarchy)=hierarchy {
+                skinning=scene.build_skinning_state(skinning.lod_level,hierarchy,"Hips").map_err(|e|e.to_string())?;
+            }
             for part in &skinning.parts {
                 let lod=scene.components.get(part.component_index).and_then(|p|p.models.get(part.model_index))
                     .and_then(|m|m.lods.get(part.lod_index)).ok_or("replay skinning part outside recipe")?;
@@ -301,6 +330,29 @@ mod tests {
             components:(0..components).map(|part|CharacterComponent {name:format!("part{part}"),models:vec![CharacterModel {asset_id:part as u64,
                 lods:(0..lods).map(|level|CharacterLod {level:level as u8,asset_id:level as u64,arena_asset_id:(part*8+level) as u64,material_instances:vec![]}).collect()}]}).collect(),
             has_customizations:false,customizations:None,packed_size:0}
+    }
+
+    #[test]
+    fn extended_look_round_trip_leaves_a_stock_recipe_and_no_nested_stamp() {
+        let mut base=recipe(1,1);
+        base.components[0].name="Feet".into();
+        base.has_customizations=true;
+        base.customizations=Some(CharacterCustomizations::default());
+        let mut exact=base.clone();
+        exact.components[0].models[0].asset_id=42;
+        online_look::attach(&mut base,exact.clone());
+        let mut wire=CharacterRecipe::parse(&base.encode().unwrap()).unwrap();
+        assert_eq!(wire.components[0].models[0].asset_id,0);
+        let restored=online_look::selections(&wire).unwrap();
+        assert_eq!(restored.components,exact.components);
+        assert!(restored.customizations.is_none());
+        assert!(shared(wire.customizations.clone().unwrap()).stamps.is_empty());
+        wire.customizations.as_mut().unwrap().stamps[0].path.push('!');
+        assert!(online_look::selections(&wire).is_none());
+        wire.customizations.as_mut().unwrap().stamps.clear();
+        exact.components[0].name="../bad".into();
+        online_look::attach(&mut wire,exact);
+        assert!(online_look::selections(&wire).is_none());
     }
 
     #[test]
@@ -375,5 +427,23 @@ mod tests {
         assert!(admissible(&recipe(MOST_COMPONENTS+1,1)).is_err());
         assert!(admissible(&recipe(4,MOST_LODS+1)).is_err());
         assert!(admissible(&recipe(MOST_COMPONENTS,3)).is_err());
+    }
+
+    #[test]
+    fn a_look_whose_names_lead_out_of_the_game_s_folders_is_refused() {
+        for name in ["..","..\\..\\saves","../x","a\\..\\b","a/.. /b","x\\..."] {
+            let mut look=recipe(2,1);
+            look.schema_name=name.into();
+            assert!(admissible(&look).is_err(),"schema {name:?}");
+            let mut look=recipe(2,1);
+            look.components[1].name=name.into();
+            assert!(admissible(&look).is_err(),"part {name:?}");
+        }
+        for name in ["","test_skater","a.b","v1..2","Upper Body","part\\left"] {
+            let mut look=recipe(2,1);
+            look.schema_name=name.into();
+            look.components[1].name=name.into();
+            assert!(admissible(&look).is_ok(),"{name:?}");
+        }
     }
 }

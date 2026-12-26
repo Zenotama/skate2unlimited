@@ -148,6 +148,7 @@ pub enum Selection {
     LinkDlc,
     /// PC: its Link Skate 3 Data; the owner opens the file picker for Skate 3's `default.xex`.
     LinkSkate3,
+    /// The same row for Skate 1's data.
     LinkSkate1,
     /// PC: X on a linked pack; the owner unlinks the pack at this row.
     UnlinkDlc(usize),

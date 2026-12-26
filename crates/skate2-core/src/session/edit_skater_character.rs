@@ -194,10 +194,16 @@ pub(crate) fn supply_bail_layers(
 /// the original parts. A slot with no loadable default is left empty. Returns the slots replaced.
 pub(crate) fn fill_missing_parts(mounts:&skate2_formats::mount::MountSet,recipe:&mut CharacterRecipe,
     is_male:bool,category:&str)->EditSkaterCharacterResult<Vec<String>> {
-    let template=CharacterRecipe{components:Vec::new(),..recipe.clone()};
+    fill_missing_parts_by(mounts,recipe,is_male,category,|path| mounts.contains_path(path))
+}
+
+/// The sending console may have a wider wardrobe than a vanilla peer.
+pub(crate) fn fill_missing_parts_by(mounts:&skate2_formats::mount::MountSet,recipe:&mut CharacterRecipe,
+    is_male:bool,category:&str,available:impl Fn(&str)->bool)->EditSkaterCharacterResult<Vec<String>> {
+    let template=CharacterRecipe{components:Vec::new(),customizations:None,..recipe.clone()};
     let present=|component:&skate2_formats::recipe::CharacterComponent| {
         let single=CharacterRecipe{components:vec![component.clone()],..template.clone()};
-        single.asset_requests(category).iter().all(|request|mounts.contains_path(&request.entry_path))
+        single.asset_requests(category).iter().all(|request|available(&request.entry_path))
     };
     if recipe.components.iter().all(|component|present(component)) {return Ok(Vec::new());}
     static DB:std::sync::OnceLock<Arc<CacPartDb>>=std::sync::OnceLock::new();

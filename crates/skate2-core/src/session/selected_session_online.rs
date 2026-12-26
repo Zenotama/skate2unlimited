@@ -41,6 +41,11 @@ use skate2_net::protocol::{
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+fn online_hierarchy<T,C>(session: &super::SelectedSession<T,C>) -> Option<crate::character::CharacterHierarchy> {
+    let bone_names = session.player.as_ref()?.selected.owners.presentation.as_ref()?.animation.bone_names()?;
+    Some(crate::character::CharacterHierarchy { bone_names })
+}
+
 fn error(e: impl std::fmt::Display) -> SelectedLiveError {
     SelectedLiveError::failed(SelectedLiveStage::Visual, format!("online: {e}"))
 }
@@ -325,6 +330,8 @@ pub(super) struct Online {
     pub(super) locations: Option<Arc<super::career::locations::LocationManager>>,
     /// PC port: the same over the linked Skate 3 data's global locators, for a Skate 3 game's.
     pub(super) skate3_locations: Option<Arc<super::career::locations::LocationManager>>,
+    /// PC port: the compiled locations of a Skate 1 game's cells, by its key.
+    pub(super) skate1_locations: Option<(u64, Arc<super::career::locations::LocationManager>)>,
     /// The wipeout limit last given to the physics (`sync_turn_bail_limit`).
     turn_bail_limit: Option<f32>,
     /// The lobby skate HUD, and whether `SetupLobbyHUD` runs again.
@@ -649,7 +656,11 @@ impl<T, C> SelectedLiveSession<T, C> {
             .map(|online| online.key)
             .collect();
         challenges.extend(whole_maps.iter().map(|map| map.listed.key));
-        // Advertise only the linked maps this build can actually load.
+        // PC port: the linked Skate 1 and Skate 3 data's games, which only consoles that have it
+        // are offered.
+        if let Some(data) = crate::skate1::linked() {
+            challenges.extend(data.online.iter().map(|spot| spot.key));
+        }
         if let Some(data) = crate::skate3::linked() {
             challenges.extend(data.online.iter().map(|spot| spot.key));
         }
@@ -1074,7 +1085,7 @@ impl<T, C> SelectedLiveSession<T, C> {
     /// activity's own location for its players (`GetStreamerPosition` with the activity key).
     pub(super) fn online_spawn(&mut self, challenge: u64, player: u8) -> Result<[f32; 16], SelectedLiveError> {
         if let Some(spot) = Self::linked_online_spot(challenge) {
-            return self.skate3_online_spawn(&spot, player);
+            return self.linked_online_spawn(&spot, player);
         }
         let challenge = self.online_data_challenge(challenge)?;
         let location = self.online_key_location_name(challenge)?;
@@ -1095,8 +1106,32 @@ impl<T, C> SelectedLiveSession<T, C> {
         self.online_key_location(attributes.challenge_key)
     }
 
+    /// PC port: the linked Skate 3 or Skate 1 data's online game with this key (`crate::skate3`,
+    /// `crate::skate1`).
     fn linked_online_spot(challenge: u64) -> Option<crate::skate3::OnlineSpot> {
         crate::skate3::linked_online_spot(challenge)
+    }
+
+    /// A linked game's start for a player.
+    fn linked_online_spawn(&mut self, spot: &crate::skate3::OnlineSpot, player: u8) -> Result<[f32; 16], SelectedLiveError> {
+        if crate::skate1::is_world(spot.stream) { self.skate1_online_spawn(spot, player) } else { self.skate3_online_spawn(spot, player) }
+    }
+
+    /// A Skate 1 battle's players start at their spawn points of its observers' locator, as the
+    /// round places them; a free skate's, whose locators have none, round theirs.
+    fn skate1_online_spawn(&mut self, spot: &crate::skate3::OnlineSpot, player: u8) -> Result<[f32; 16], SelectedLiveError> {
+        if self.online.skate1_locations.as_ref().is_none_or(|(key, _)| *key != spot.key) {
+            let data = crate::skate1::linked().ok_or_else(|| error("skate 1 data unlinked"))?;
+            let locations = super::career::locations::LocationManager::with_compiled_locations(&data.locations_of([spot.key]));
+            self.online.skate1_locations = Some((spot.key, Arc::new(locations)));
+        }
+        let hash = crate::challenge::keys::hash_value32(&spot.location);
+        Ok(self
+            .online
+            .skate1_locations
+            .as_ref()
+            .and_then(|(_, locations)| locations.online_spawn_location(hash, i32::from(player)))
+            .unwrap_or_else(|| crate::skate1::Skate1Data::grid_spawn(spot.transform, player)))
     }
 
     fn skate3_online_spawn(&mut self, spot: &crate::skate3::OnlineSpot, player: u8) -> Result<[f32; 16], SelectedLiveError> {
@@ -1175,7 +1210,8 @@ impl<T, C> SelectedLiveSession<T, C> {
         }
         let (location, transform) = self.online_challenge_location(&attributes)?;
         // A Skate 3 game's area is named by its challenge in Skate 3's bank; the game has no
-        // stream XML or boundary of that name, so the district's focus and edges stand.
+        // stream XML or boundary of that name, so the district's focus and edges stand. Skate 1's
+        // has no stream XML either.
         let name = match Self::linked_online_spot(attributes.challenge_key) {
             Some(spot) => spot.name,
             None => {
@@ -1186,7 +1222,14 @@ impl<T, C> SelectedLiveSession<T, C> {
                     .to_owned()
             }
         };
-        let boundaries = {
+        // A Skate 3 game's boundary is Skate 3's (`data\boundary\<name>.xml`, the same format), a
+        // Skate 1 battle's Skate 1's.
+        let skate1 = crate::skate1::linked().filter(|data| data.online_spot(attributes.challenge_key).is_some());
+        let boundaries = if let Some(data) = skate1 {
+            data.boundary(attributes.challenge_key)
+                .map(|file| crate::challenge::invisible_boundary::InvisibleBoundaries::load(&data.mounts, file))
+                .unwrap_or_default()
+        } else {
             let mounts = match crate::skate3::linked().filter(|data| data.online_spot(attributes.challenge_key).is_some()) {
                 Some(data) => Arc::clone(&data.mounts),
                 None => Arc::clone(&self.inner.assets.as_ref().ok_or_else(|| error("assets absent"))?.mounts),
@@ -1462,7 +1505,8 @@ impl<T, C> SelectedLiveSession<T, C> {
         let assets = self.inner.assets.as_ref().ok_or_else(|| error("assets absent"))?;
         trace(format_args!("{user_id:016x}'s character building ({} bytes)", data.len()));
         remote.received_recipe();
-        remote.build_character(data, Arc::clone(&assets.mounts), Arc::clone(&assets.vault), assets.cvars.clone()).map_err(error)
+        let hierarchy = online_hierarchy(&self.inner);
+        remote.build_character(data, hierarchy, Arc::clone(&assets.mounts), Arc::clone(&assets.vault), assets.cvars.clone()).map_err(error)
     }
 
     /// The game ended under the player (lost connection, kicked): back to the main menu with
@@ -1688,9 +1732,12 @@ impl<T, C> SelectedLiveSession<T, C> {
         }
         if let Some(frame) = local {
             if !game.character_sent && character_loaded && game.character_sent_at.is_none_or(|at| at.elapsed() >= RECIPE_SPACING) {
-                match remote_skater::encode_character(&frame, &mounts) {
+                match remote_skater::encode_character(&frame, &mounts, online_hierarchy(&self.inner).as_ref()) {
                     Ok(data) => {
                         trace(format_args!("sending our character ({} bytes)", data.len()));
+                        if let Some(path) = std::env::var_os("SKATE2_DIAGNOSTIC_ONLINE_LOOK_DUMP") {
+                            let _ = std::fs::write(path, &data);
+                        }
                         game.own_rig = Some((Arc::clone(&frame.rig), frame.palette.skinning().lod_level));
                         if let Some(client) = &self.online.client {
                             client.send(ClientMessage::Recipe(data));

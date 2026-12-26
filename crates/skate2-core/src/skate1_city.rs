@@ -43,9 +43,15 @@ pub(crate) struct Destination {
 
 static DESTINATIONS: OnceLock<Vec<Destination>> = OnceLock::new();
 
-pub fn mount(mounts: &Arc<MountSet>, custom: &Path, cache: Option<&Path>) {
+/// The configured disc can supply menu media before the stream is mounted.
+pub fn source() -> Option<std::path::PathBuf> {
+    let path = crate::ui::game_config::GameConfig::load().skate1_data;
+    (!path.is_empty()).then(|| path.into())
+}
+
+pub fn mount(mounts: &Arc<MountSet>, custom: &Path) {
     if installed() { return; }
-    let path = cache.map_or_else(|| custom.join("Skate 1 San Vanelona.big"), |dir| dir.join(crate::skate1_import::CITY));
+    let path = custom.join("Skate 1 San Vanelona.big");
     if !path.is_file() {
         return;
     }
@@ -82,6 +88,22 @@ pub fn mount(mounts: &Arc<MountSet>, custom: &Path, cache: Option<&Path>) {
 
 pub(crate) fn destinations() -> &'static [Destination] {
     DESTINATIONS.get().map_or(&[], Vec::as_slice)
+}
+
+/// The Unlimited map and subway use the same locator keys as the native
+/// linked area. Legacy collision, painter and mission tables stay separate.
+pub(crate) fn map_destinations() -> &'static [Destination] {
+    let Some(data) = crate::skate1::linked() else { return destinations() };
+    static NATIVE: OnceLock<Vec<Destination>> = OnceLock::new();
+    NATIVE.get_or_init(|| data.district.spots.iter().map(|spot| {
+        let t = spot.transform;
+        let stop = STATIONS.iter().position(|(prefix,_,_)|
+            spot.locator.eq_ignore_ascii_case(&format!("{prefix}_spawn")));
+        Destination {
+            key: spot.key, label: format!("#{}",spot.title), spawn: spot.locator.clone(),
+            image: GENERIC_LOCATION_IMAGE.into(), transform: t, map: [t[12],t[13],t[14]], stop,
+        }
+    }).collect())
 }
 
 pub(crate) fn destination(key: u64) -> Option<&'static Destination> {
@@ -193,7 +215,7 @@ const STATIONS: &[(&str, &str, [u32; 3])] = &[
 /// The automatic overlay and the phone selector share the mounted stops.
 pub fn subway_stops() -> impl Iterator<Item = (usize, &'static str)> {
     (0..STATIONS.len()).filter_map(|index| {
-        let stop = destinations().iter().find(|d| d.stop == Some(index))?;
+        let stop = map_destinations().iter().find(|d| d.stop == Some(index))?;
         Some((index, stop.label.trim_start_matches('#').trim_start_matches("Subway - ")))
     })
 }
@@ -205,7 +227,7 @@ pub(crate) fn station_region(guid: u64) -> Option<usize> {
 
 pub(crate) fn nearby_station([x, y, z]: [f32; 3]) -> Option<usize> {
     // Free Skate has no career volume tester. Also cover the arrival apron.
-    destinations().iter().find_map(|s| {
+    map_destinations().iter().find_map(|s| {
         let stop = s.stop?;
         [s.map, [s.transform[12], s.transform[13], s.transform[14]]].iter()
             .any(|&[a,b,c]| (y-b).abs() < 4. && (x-a).hypot(z-c) < 12.).then_some(stop)
@@ -216,7 +238,7 @@ pub(crate) fn subway(from: usize, selected: Option<usize>, step: i32) -> Option<
     let mut next = selected.unwrap_or(from);
     for _ in 0..STATIONS.len() {
         next = (next + if step < 0 { STATIONS.len()-1 } else { 1 }) % STATIONS.len();
-        if next != from && let Some(exit) = destinations().iter().find(|d| d.stop == Some(next)) {
+        if next != from && let Some(exit) = map_destinations().iter().find(|d| d.stop == Some(next)) {
             return Some(exit);
         }
     }

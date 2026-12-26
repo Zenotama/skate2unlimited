@@ -1,7 +1,7 @@
 """Exercise a fresh English Skate 1 disc import and a Free Skate city switch.
 
 Run against the release output with no legacy Skate 1 packs. Supply a new
-scratch directory for the logs, copied profile, converted data and captures.
+scratch directory for the logs, copied profile, stream index and captures.
 """
 import argparse
 import json
@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import time
 
 
 def main():
@@ -26,8 +27,8 @@ def main():
             parser.error("Use a build directory without the old city or wardrobe")
     work.mkdir()
     save = work / "save"
-    (save / "saves").mkdir(parents=True)
-    shutil.copyfile(profile, save / "saves" / "SKATER.P")
+    save.mkdir()
+    shutil.copyfile(profile, save / "SKATER.P")
     config = save / "config.json"
     config.write_text(json.dumps({"game_root": str(stock), "changelog_seen": "0.3.7"}))
     env = {k: v for k, v in os.environ.items() if not k.startswith(("SKATE1_", "SKATE2_", "SKATE3_"))}
@@ -37,12 +38,14 @@ def main():
     def run(name, *command, reject=False):
         log = work / (name + ".log")
         print(name, flush=True)
+        start = time.monotonic()
         with log.open("wb") as output:
             process = subprocess.run(
                 [exe, *command], cwd=exe.parent, env=env, timeout=1800,
                 stdout=output, stderr=subprocess.STDOUT,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
+        print(f"{name} took {time.monotonic() - start:.2f} s", flush=True)
         if (process.returncode == 0) == reject:
             raise RuntimeError(f"Unexpected exit {process.returncode}, see {log}")
         return log.read_text(encoding="utf-8", errors="replace")
@@ -51,32 +54,36 @@ def main():
         if message not in text:
             raise RuntimeError(f"Missing {message!r} in {work}")
 
-    catalog = "Skate 1 clothing: 1358 model/material pairs"
-    city = "Skate 1 San Vanelona: 29 destinations"
-    cold = run("convert", "--import-skate1", source)
-    for expected in ("Skate 1 import 100%", catalog, city):
-        require(cold, expected)
+    city = "Skate 1 native San Van: 34 destinations"
+    cold = run("link", "--import-skate1", source)
+    require(cold, city)
     linked = config.read_bytes()
     if not source.samefile(json.loads(linked)["skate1_data"]):
         raise RuntimeError("Disc link was not saved")
     wrong = run("wrong", "--import-skate1", stock, reject=True)
-    require(wrong, "Skate 1 disc is missing")
+    require(wrong, "not a Skate 1 game folder")
     if linked != config.read_bytes():
         raise RuntimeError("An invalid disc changed the saved link")
 
-    def timestamps():
-        return {p: p.stat().st_mtime_ns for p in (save / "cache").glob("skate1-v1/*/*.bin")}
+    def index_time():
+        if any((save / "cache").glob("skate1*")):
+            raise RuntimeError("Unexpected Skate 1 archive conversion")
+        index = (save / "skate1_index.bin").stat()
+        if not index.st_size:
+            raise RuntimeError("Empty native stream index")
+        return index.st_mtime_ns
 
-    before = timestamps()
+    before = index_time()
     warm = run("relink", "--import-skate1", source)
-    if len(before) != 2 or before != timestamps() or "Skate 1 import 100%" in warm:
-        raise RuntimeError("Relink did not reuse the city and wardrobe")
+    require(warm, city)
+    if before != index_time():
+        raise RuntimeError("Relink did not reuse the stream index")
 
     # Load the school from native Free Skate. No Skate 3 link should be
     # necessary to register more than 2,048 collections in the stream catalog.
     env.update(
-        SKATE2_DIAGNOSTIC_WORLD_TRAVEL_TICK="2250",
-        SKATE2_DIAGNOSTIC_WORLD_TRAVEL="74d49655825d54b5:s1_city_school",
+        SKATE2_DIAGNOSTIC_SKATE3_SPOT_TICK="2250",
+        SKATE2_DIAGNOSTIC_SKATE3_SPOT="z_school",
         SKATE2_DIAGNOSTIC_BACKGROUND_WINDOW="primary",
         SKATE2_DIAGNOSTIC_FRAME_RATE_CAP="90",
         SKATE2_DIAGNOSTIC_VSYNC="0",
@@ -87,9 +94,11 @@ def main():
     )
     game = run("city", "--live-skating", "--live-controls-demo", "main-menu-freeskate",
                "--live-completions", "650", "--live-capture", work / "city.png")
-    for expected in (catalog, city, "world travel to S1_BAM", "world travel at 2250: true"):
+    for expected in ("skate 1 data:", "teleport to z_school at 2250: true"):
         require(game, expected)
-    print(f"Disc import, rejection, relink and city travel passed. Inspect captures in {work}")
+    if index_time() != before or "Skate 1 clothing" in game or "Skate 1 import " in cold + warm:
+        raise RuntimeError("Unexpected archive import, clothing mount or index rebuild")
+    print(f"Native link, rejection, relink and city travel passed. Inspect captures in {work}")
 
 
 if __name__ == "__main__":

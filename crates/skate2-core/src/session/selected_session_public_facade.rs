@@ -580,6 +580,7 @@ pub struct SelectedLiveSession<T, C> {
     dlc_link_request: bool,
     /// The screen's Link Skate 3 Data, not yet taken by the host.
     skate3_link_request: bool,
+    /// PC port: Link Skate 1 Data was selected (`take_skate1_link_request`).
     skate1_link_request: bool,
     /// X on the Downloadable Content screen: the row of the pack the host unlinks.
     dlc_unlink_request: Option<usize>,
@@ -2660,7 +2661,9 @@ impl<T, C> SelectedLiveSession<T, C> {
         let city = terrain.is_some_and(|terrain| terrain.additional_world_loaded()
             && terrain.additional_world().is_some_and(crate::skate1_city::is_world));
         crate::skate1_city::set_active(city);
-        crate::skate3::set_district_active(!city && terrain.is_some_and(|terrain| terrain.exclusive_world_loaded()));
+        let exclusive = self.inner.terrain.as_ref().filter(|terrain| terrain.exclusive_world_loaded());
+        crate::skate1::set_active(exclusive.and_then(|terrain| terrain.additional_world()).is_some_and(crate::skate1::is_world));
+        crate::skate3::set_district_active(!city && exclusive.is_some());
         let round_syncing = self.online_round_syncing();
         let online_loading_screen = self.online_loading_screen();
         let nis_on_round_ticks = self.online_round_ticking();
@@ -2743,7 +2746,7 @@ impl<T, C> SelectedLiveSession<T, C> {
                     self.apply_career_living_world()?;
                 }
                 let career = self.career.as_mut().expect("career map owner");
-                // PC port: a linked Skate 3 district's teleport travels into the district (an
+                // PC port: a linked area's teleport travels into the area (a Skate 3 district or Skate 1's city, an
                 // additional world standing in San Vanelona's place) at the spot's global locator;
                 // its world location is the district's `render_locations` key in Skate 3's
                 // database, which the presentation lights the district with.
@@ -2760,10 +2763,9 @@ impl<T, C> SelectedLiveSession<T, C> {
                     return Ok(SelectedQueuedFrameOutcome::Frontend);
                 }
                 if let MapAction::TeleportSkate3(key) = action {
-                    let target = crate::skate3::linked()
-                        .and_then(|data| data.spot(key).map(|(district, spot)| (district.spec.stream, district.render_location, spot.transform)));
-                    if let Some((stream, location, transform)) = target {
-                        eprintln!("travel: skate 3 teleport into {stream}");
+                    if let Some((stream, location, spot)) = crate::skate3::linked_teleport(key) {
+                        let transform = spot.transform;
+                        eprintln!("travel: linked teleport into {stream}");
                         let world = self.world_operation(location, Some(stream)).unwrap_or_default();
                         self.start_world_travel(world, transform, false);
                         self.map_flight = true;
@@ -2852,14 +2854,12 @@ impl<T, C> SelectedLiveSession<T, C> {
                         // PC port: a linked Skate 3 district's teleport travels into its district
                         // at the spot's global locator, lit by its render location, as the
                         // career's map's does.
-                        let skate3 = crate::skate3::linked()
-                            .and_then(|data| data.spot(key).map(|(district, spot)| (district.spec.stream, district.render_location, spot.transform)));
                         let (world, transform) = if let Some(d)=crate::skate1_city::destination(key) {
                             (self.world_operation(key,Some(crate::skate1_city::WORLD)).unwrap_or_default(),d.transform)
-                        } else { match skate3 {
-                            Some((stream, location, transform)) => {
-                                eprintln!("travel: skate 3 teleport into {stream}");
-                                (self.world_operation(location, Some(stream)).unwrap_or_default(), transform)
+                        } else { match crate::skate3::linked_teleport(key) {
+                            Some((stream, location, spot)) => {
+                                eprintln!("travel: linked teleport into {stream}");
+                                (self.world_operation(location, Some(stream)).unwrap_or_default(), spot.transform)
                             }
                             None => {
                                 let transform = assets.map_catalog.transform(key).ok_or_else(||
@@ -4682,18 +4682,19 @@ impl<T, C> SelectedLiveSession<T, C> {
             || self.career.as_ref().is_some_and(career::CareerSession::main_challenge_active)
         { return None; }
         let held=self.inner.terrain.as_ref()?.additional_world();
-        if !held.is_some_and(crate::skate1_city::is_world) { return None; }
+        let native = held.is_some_and(crate::skate1::is_world);
+        if !native && !held.is_some_and(crate::skate1_city::is_world) { return None; }
         self.career.as_ref().and_then(career::CareerSession::train_station).or_else(|| {
             // With a live trigger tester the automatic list uses only original
             // regions. The PC phone shortcut also works on the station apron.
-            if !phone && self.career.is_some() { return None; }
+            if !native && !phone && self.career.is_some() { return None; }
             crate::skate1_city::nearby_station(self.inner.local_index_presentation().ok().flatten()?.published_root_position()?)
         })
     }
 
     fn subway_exit(&self) -> Option<&'static crate::skate1_city::Destination> {
         let (_, to) = self.subway_choice?;
-        crate::skate1_city::destinations().iter().find(|d| d.stop == Some(to))
+        crate::skate1_city::map_destinations().iter().find(|d| d.stop == Some(to))
     }
 
     fn time_travel_target(&self) -> Option<(world_travel::TravelWorld, [f32; 16], bool, u32)> {
@@ -4771,15 +4772,10 @@ impl<T, C> SelectedLiveSession<T, C> {
         Some(hz)
     }
 
-    /// Online Speed applies to this game: picked in Gameplay Settings and not online.
+    /// Online Speed applies to this game: picked in Gameplay Settings, offline or online.
     #[must_use]
     pub fn online_speed_pacing(&self) -> bool {
-        let pacing = || -> Option<bool> {
-            let world = self.inner.world_handle()?.lock().ok()?;
-            let pacing = world.sim_rate.lock().ok()?.online_speed_pacing();
-            Some(pacing)
-        };
-        pacing().unwrap_or(false)
+        self.inner.world_handle().is_some() && crate::ui::gameplay_modes::online_speed()
     }
 
     /// Read the current generated Action and Motion states and raw PhysOut
@@ -5902,7 +5898,7 @@ impl<T, C> SelectedLiveSession<T, C> {
         let position = [camera[0], camera[2]];
         // PC port: inside a linked Skate 3 district its own painted layers name Skate 3's
         // collections by key (TU3 0x82c0eac0).
-        let district = crate::skate3::district_active();
+        let district = crate::skate3::skate3_district_active();
         let key = |layer: usize| {
             if district {
                 layers.try_skate3_key(layer, position)

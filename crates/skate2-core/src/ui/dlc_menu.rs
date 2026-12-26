@@ -38,7 +38,6 @@ pub enum Page {
     Unlinking,
     /// `ID_DLC_REGISTERING`: no options, not cancellable.
     Registering,
-    Importing(u8),
     /// sk8popup's description; A closes it.
     Result(String),
 }
@@ -84,7 +83,7 @@ impl Snapshot {
         match self.selected_pack().map(|pack| &self.packs[pack]) {
             Some(pack) => (Some(pack.description.as_str()), (!self.mods).then_some(true)),
             None if !self.mods && self.selected == 2 => (
-                Some("Select your Skate 1 ISO or XEX to import San Vanelona and clothing. Allow 6 GB of free space and several minutes."), None,
+                Some("Select your Skate 1 ISO or default.xex to stream San Van directly. Keep the game data in place."), None,
             ),
             None => (None, None),
         }
@@ -170,7 +169,7 @@ impl Controller {
             return Action::None;
         }
         match self.state.page {
-            Page::Picking | Page::Registering | Page::Importing(_) | Page::Unlinking => return Action::None,
+            Page::Picking | Page::Registering | Page::Unlinking => return Action::None,
             // sk8popup's one option: A closes it (`FrontEndState_Popup::OnMenuSelect` 0x82658598).
             Page::Result(_) => {
                 if input.select {

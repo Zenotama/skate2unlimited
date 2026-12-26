@@ -7,7 +7,7 @@
 use super::{LossReason, MatchRequest, OnlineNotice, SelectedLiveError, SelectedLiveSession, error, trace};
 use crate::online::catalog::{self, OnlineChallenge};
 use crate::ui::lobby_browser::Notice;
-use crate::ui::online_match::{Action, CustomMatch, FreeskateMatch, MatchChoice, SKATE2_POOL, SKATE3_DLC_POOL, SKATE3_POOL, Snapshot};
+use crate::ui::online_match::{Action, CustomMatch, FreeskateMatch, MatchChoice, SKATE1_POOL, SKATE2_POOL, SKATE3_DLC_POOL, SKATE3_POOL, Snapshot};
 use crate::ui::pause_menu::PauseMenuInput;
 use crate::ui::skate_reel::OnlineAction;
 use skate2_formats::localization::{Histogram, LanguageCategory, string_hash};
@@ -20,7 +20,9 @@ const SKATE3_IMAGE: &str = crate::skate3::LOCATION_IMAGE;
 
 /// The Map Pool of a linked world's games.
 fn pool_of(stream: &str) -> &'static str {
-    if crate::skate3::is_district_stream(stream) {
+    if crate::skate1::is_world(stream) {
+        SKATE1_POOL
+    } else if crate::skate3::is_district_stream(stream) {
         SKATE3_POOL
     } else {
         SKATE3_DLC_POOL
@@ -259,11 +261,13 @@ impl<T, C> SelectedLiveSession<T, C> {
 
     /// PC port: the linked data's online games of a type (`crate::skate3::OnlineSpot`) by their Map
     /// Pool, titled in English (literal text, `#`): those at Skate 3's districts, those at its
-    /// downloadable content's maps.
-    fn online_linked_lists(net_type: u8) -> [(&'static str, Vec<OnlineChallenge>); 2] {
-        let mut lists = [(SKATE3_POOL, Vec::new()), (SKATE3_DLC_POOL, Vec::new())];
-        let skate3 = crate::skate3::linked();
-        for spot in skate3.iter().flat_map(|data| data.online_spots(net_type)) {
+    /// downloadable content's maps, then those in Skate 1's city.
+    fn online_linked_lists(net_type: u8) -> [(&'static str, Vec<OnlineChallenge>); 3] {
+        let mut lists = [(SKATE3_POOL, Vec::new()), (SKATE3_DLC_POOL, Vec::new()), (SKATE1_POOL, Vec::new())];
+        let (skate3, skate1) = (crate::skate3::linked(), crate::skate1::linked());
+        let of_skate3 = skate3.iter().flat_map(|data| data.online_spots(net_type));
+        let of_skate1 = skate1.iter().flat_map(|data| data.online_spots(net_type));
+        for spot in of_skate3.chain(of_skate1) {
             let challenge = OnlineChallenge { key: spot.key, title: format!("#{}", spot.title), image: SKATE3_IMAGE.to_owned(), location: spot.location.clone() };
             let pool = pool_of(spot.stream);
             lists.iter_mut().find(|(name, _)| *name == pool).expect("a linked pool").1.push(challenge);
@@ -278,7 +282,7 @@ impl<T, C> SelectedLiveSession<T, C> {
         Ok(list)
     }
 
-    /// The online free skate screen, with the Map Pool row while Skate 3 data is linked
+    /// The online free skate screen, with the Map Pool row while Skate 3 or Skate 1 data is linked
     /// and has online maps; in its host state, or a
     /// proposing member's, the pool of the game's own location shown.
     pub(super) fn online_freeskate_screen(&mut self, state: ScreenState) -> Result<FreeskateMatch, SelectedLiveError> {
@@ -291,11 +295,11 @@ impl<T, C> SelectedLiveSession<T, C> {
         Ok(screen.with_pools(Self::online_linked_lists(challenge::ONLINE_FREE_SKATE).into(), self.online_game_pool()))
     }
 
-    /// The unranked custom match screen, with the Map Pool row while Skate 3 data is
+    /// The unranked custom match screen, with the Map Pool row while Skate 3 or Skate 1 data is
     /// linked and has online games of its types, in the state it opens in.
     pub(super) fn online_custom_screen(&mut self, state: ScreenState) -> Result<CustomMatch, SelectedLiveError> {
         let mut lists = self.online_match_lists()?;
-        let mut pools = [SKATE3_POOL, SKATE3_DLC_POOL].map(|name| (name, Vec::new()));
+        let mut pools = [SKATE3_POOL, SKATE3_DLC_POOL, SKATE1_POOL].map(|name| (name, Vec::new()));
         for &(net_type, _) in &lists {
             for ((_, pool), (_, challenges)) in pools.iter_mut().zip(Self::online_linked_lists(net_type)) {
                 if !challenges.is_empty() {
@@ -314,7 +318,7 @@ impl<T, C> SelectedLiveSession<T, C> {
         Ok(screen.with_pools(pools.into(), self.online_game_pool()))
     }
 
-    /// Whether the online game's challenge is one of the linked Skate 3 data's.
+    /// Whether the online game's challenge is one of the linked Skate 3 or Skate 1 data's.
     pub(super) fn online_game_is_linked(&self) -> bool {
         self.online.game.as_ref().is_some_and(|game| crate::skate3::linked_game_type(game.attributes.challenge_key).is_some())
     }
