@@ -1,5 +1,6 @@
-//! Convert the selected jeans' non-default waist setting into a CE wear style.
-//! CE takes skin weights and morphs from its own base garment by proximity.
+//! Convert a customized waist and belt into a CE textured garment.
+use super::{ce_fabric, ce_picture};
+// CE takes skin weights and morphs from its own base garment by proximity.
 use crate::{character::CharacterScene, pants_fit::Fit};
 use sha2::{Digest, Sha256};
 use skate2_formats::render::{NativeVertexAttributeValues as Values, VertexSemantic as Sem};
@@ -26,7 +27,7 @@ fn fit(p: [f32; 3], delta: f32) -> [f32; 3] {
     [x - x.signum() * 0.012 * axis, lowered, z + 0.057 * axis]
 }
 
-// A CE wear style replaces the entire Pants slot. Include the same
+// The custom mesh replaces the entire Pants slot. Include the same
 // separate boxer shell as the local renderer, or lowering the jeans
 // would expose empty space below the torso. Tuck the top inside the
 // torso across a range of poses and bury the legs inside the jeans.
@@ -44,7 +45,8 @@ pub fn waist(scene: &CharacterScene) -> Option<(u64, f32)> {
     pants.models.iter().find_map(|model| {
         let id = model.asset_id;
         let delta = Fit::of(id)?.shader(&custom.colours, custom.is_male, id)[0][0];
-        (delta < -0.001).then_some((id, delta))
+        let belt = crate::belts::Belt::read(&custom.colours, custom.is_male);
+        (delta.abs() > 0.001 || belt.strap != 0).then_some((id, delta))
     })
 }
 
@@ -55,9 +57,23 @@ pub fn build(scene: &CharacterScene, base: u64) -> Option<(u64, Vec<u8>)> {
     let mut points = Vec::new();
     let mut uv = Vec::new();
     let mut indices = Vec::new();
+    let mut denim = None;
+    let mut shorts = None;
     for part in [id, crate::underwear::MODEL] {
         let model = models.iter().find(|m| m.asset_id == part)?;
         let lod = model.lods.iter().min_by_key(|l| l.level)?;
+        let diffuse = lod
+            .material_instances
+            .iter()
+            .flat_map(|i| &i.materials)
+            .flat_map(|m| &m.shader_parameters)
+            .find(|p| p.channel_name == "diffuse")
+            .and_then(|p| ce_fabric::texture(scene, p.asset_id));
+        if part == id {
+            denim = diffuse;
+        } else {
+            shorts = diffuse;
+        }
         let first = indices.len();
         for mesh in &lod.arena.meshes {
             let g = &mesh.geometry;
@@ -87,18 +103,18 @@ pub fn build(scene: &CharacterScene, base: u64) -> Option<(u64, Vec<u8>)> {
                 }
             }
             if part == id {
-                points.extend(g.positions.iter().map(|&p| fit(p, delta)));
-                uv.extend_from_slice(coords);
+                points.extend(g.positions.iter().zip(coords).map(|(&p, tex)| {
+                    let mut v = fit(p, delta);
+                    if tex[0] >= 7.99 {
+                        v[0] *= 1.018;
+                        v[2] = 0.011 + (v[2] - 0.011) * 1.018;
+                    }
+                    v
+                }));
             } else {
                 points.extend(g.positions.iter().map(|&p| lining(p, edge)));
-                // CE binds one pants material. Sample a swatch, keeping its
-                // pocket and buckle artwork off the exposed fabric.
-                uv.extend(
-                    coords
-                        .iter()
-                        .map(|[u, v]| [0.23 + 0.09 * u, 0.61 + 0.14 * v]),
-                );
             }
+            uv.extend(coords.iter().map(|&p| ce_fabric::uv(p, part != id)));
         }
         if indices.len() == first {
             return None;
@@ -143,7 +159,24 @@ pub fn build(scene: &CharacterScene, base: u64) -> Option<(u64, Vec<u8>)> {
     for i in indices {
         mesh.u32(i);
     }
-    let key = format!("fit-{:x}", Sha256::digest(mesh.as_slice()));
+    let atlas = ce_fabric::atlas(scene, &denim?, shorts.as_ref())?;
+    let image = ce_picture::texture(&atlas)?;
+    wearable(base, "Fitted pants", &image, mesh.as_slice())
+}
+
+pub(super) fn wearable(
+    base: u64,
+    title: &str,
+    image: &[u8],
+    mesh: &[u8],
+) -> Option<(u64, Vec<u8>)> {
+    let key = format!(
+        "fit-{:x}",
+        Sha256::new()
+            .chain_update(image)
+            .chain_update(mesh)
+            .finalize()
+    );
     let pack = "unlimited-fit";
     let name = format!("{pack}\n{key}\n{base:016x}");
     let id = name.bytes().fold(0xcbf29ce484222325u64, |h, b| {
@@ -152,8 +185,8 @@ pub fn build(scene: &CharacterScene, base: u64) -> Option<(u64, Vec<u8>)> {
     let mut out = Writer::new();
     out.raw(b"S3CI");
     out.u16(1);
-    out.u16(8);
-    for s in [pack, &key, "Low waist", "Pants", ""] {
+    out.u16(0);
+    for s in [pack, &key, title, "", ""] {
         out.u8(s.len() as u8);
         out.raw(s.as_bytes());
     }
@@ -161,12 +194,13 @@ pub fn build(scene: &CharacterScene, base: u64) -> Option<(u64, Vec<u8>)> {
     out.u64(0);
     out.u64(0);
     out.f32(0.);
-    out.u8(0);
     out.u8(1);
-    out.raw(mesh.as_slice());
+    out.raw(image);
+    out.u8(u8::from(!mesh.is_empty()));
+    out.raw(mesh);
     ce_items::check_item(out.as_slice()).ok()?;
     Some((
-        0xce5e_0000_0000_0000 | (id & 0xffff_ffff_ffff),
+        0xce5c_0000_0000_0000 | (id & 0xffff_ffff_ffff),
         out.into_vec(),
     ))
 }

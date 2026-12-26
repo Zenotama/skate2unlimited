@@ -28,6 +28,9 @@ fn alternative<'a>(
     original: &CacPart,
 ) -> Option<&'a CacPart> {
     let gender = if male { "male" } else { "female" };
+    let colourway = matches!(slot, 5 | 13)
+        .then(|| super::ce_palette::colourway(original.material_id))
+        .flatten();
     let mut best = None;
     let mut rank = 0;
     for p in db.parts_in_slot(slot) {
@@ -44,7 +47,28 @@ fn alternative<'a>(
         if slot == 15 && field(22) != attr(source, original, 22) {
             continue;
         }
+        // A matching skin material can appear on wrist-only hands, even
+        // when the actual shirt needs the entire forearm and elbow.
         let mut score = 1 + u32::from(p.default == 1);
+        if slot == 0 && field(2) == attr(source, original, 2) {
+            score += 500;
+        }
+        if slot == 23 && field(1) == attr(source, original, 1) {
+            score += 120;
+        }
+        if slot == 3 {
+            for i in [8, 9, 12, 14, 15] {
+                if !field(i).is_empty() && field(i) == attr(source, original, i) {
+                    score += 6;
+                }
+            }
+            if field(35) == attr(source, original, 35) {
+                score += 50;
+            }
+        }
+        if colourway == Some(p.material_id) {
+            score += 155;
+        }
         if slot == 2
             && attr(source, original, 17) == "straight wavy"
             && field(17) == "straight long"
@@ -122,14 +146,53 @@ fn selects(
         } else {
             continue;
         };
-        let mut style = None;
+        // CE loads the picture for foreign tops but their imported mesh
+        // may not carry a print UV stream. Prefer the installed printable
+        // counterpart of the same cut, even with Skate 2 mounted.
+        if slot == 23
+            && custom
+                .stamps
+                .iter()
+                .any(|s| s.key == 1 && s.model_id == model)
+            && let (Some(src), Some(dst)) = (local, other)
+            && attr(db, dst, 27).contains("stampable")
+            && attr(native, src, 1) == attr(db, dst, 1)
+        {
+            marked = dst.model_id;
+            material = dst.material_id;
+        }
+        // The two foreign arms overlap in the original UV set. Use the
+        // native CE islands on both peers for a tattooed limb.
+        if matches!(slot, 0 | 1)
+            && let Some(dst) = other
+            && custom.stamps.iter().any(|s| {
+                unlimited_tattoos::local_slot(s).is_some()
+                    && matches!(
+                        (slot, (s.key - 0x80) % unlimited_tattoos::LAYER),
+                        (0, 0 | 1) | (1, 4 | 5)
+                    )
+            })
+        {
+            marked = dst.model_id;
+            material = dst.material_id;
+        }
+        let mut fitted = None;
+        if name == "SkateBoard"
+            && let Some(p) = other
+            && let Some((key, bytes)) = super::ce_board::build(scene, p.model_id)
+        {
+            marked = p.model_id;
+            material = key;
+            fitted = Some(key);
+            items.push((key, bytes));
+        }
         if slot == 15
             && let Some(p) = other
             && let Some((key, bytes)) = ce_fit::build(scene, p.model_id)
         {
-            marked = key;
-            material = p.material_id;
-            style = Some(key);
+            marked = p.model_id;
+            material = key;
+            fitted = Some(key);
             items.push((key, bytes));
         }
         writeln!(text, "select\t{name}\t{marked:016x}\t{material:016x}").ok()?;
@@ -140,18 +203,24 @@ fn selects(
             writeln!(
                 fallback,
                 "without\t1\t{name}\t{:016x}\t{:016x}",
-                style.unwrap_or(p.model_id),
-                p.material_id
+                p.model_id,
+                fitted.unwrap_or(p.material_id)
             )
             .ok()?;
         } else if matches!(slot, 0 | 1 | 5 | 9) {
             return None;
         }
-        if let Some(tint) = custom
-            .colours
-            .iter()
-            .find(|c| c.model_id == model && c.key >= 0)
+        if !(name == "SkateBoard" && fitted.is_some())
+            && let Some(tint) = custom
+                .colours
+                .iter()
+                .find(|c| c.model_id == model && c.key >= 0)
         {
+            let name = if slot == 11 && tint.key == crate::character::grip_surface::COLOUR_KEY {
+                "GripColour"
+            } else {
+                name
+            };
             let rgb = |bits: [u32; 3]| {
                 bits.map(|v| format!("{:.5}", f32::from_bits(v).clamp(0., 1.)))
                     .join(",")
@@ -173,14 +242,104 @@ fn selects(
 fn socket(zone: u8, male: bool) -> Option<(&'static str, u8, [f32; 3])> {
     let leg = if male { 0.17 } else { 0.19 };
     Some(match zone % unlimited_tattoos::LAYER {
-        0 => ("Arm", 1, [7., 0.234, -0.15]),
-        1 => ("Arm", 1, [7., -0.234, -0.15]),
+        0 => ("Arm", 1, [5., 0.234, -0.15]),
+        1 => ("Arm", 1, [5., -0.234, -0.15]),
         2 => ("OuterTorso", 1, [5., 0.25, 0.25]),
         3 => ("OuterTorso", 1, [5., -0.25, 0.30]),
         4 => ("Leg", 2, [10., leg, -0.35]),
         5 => ("Leg", 2, [10., -leg, -0.35]),
         _ => return None,
     })
+}
+
+type Items = Vec<(u64, Vec<u8>)>;
+
+fn include(items: &mut Items, (key, file, data): (u64, String, Vec<u8>)) -> Option<String> {
+    if !items.iter().any(|(id, _)| *id == key) {
+        let used = items.iter().map(|(_, b)| b.len()).sum::<usize>();
+        if items.len() >= skate2_net::ce_items::MAX_MANIFEST_ITEMS
+            || used + data.len() > skate2_net::ce_items::MAX_MANIFEST_BYTES as usize
+        {
+            return None;
+        }
+        items.push((key, data));
+    }
+    Some(file)
+}
+
+fn prints(recipe: &CharacterRecipe, mounts: &MountSet, items: &mut Items, decals: &mut String) {
+    let Some(custom) = recipe.customizations.as_ref() else {
+        return;
+    };
+    let mut slots = loaded_slots();
+    // An unselected gallery slot must never get into the outgoing manifest.
+    for (index, slot) in slots.iter_mut().enumerate() {
+        if !custom
+            .stamps
+            .iter()
+            .any(|s| s.key <= 2 && super::references_slot(s, index))
+            || slot
+                .as_ref()
+                .is_some_and(|image| !sharing::matches_local(custom, index, image))
+        {
+            *slot = None;
+        }
+    }
+    let Some((_, prepared)) = super::placement::prepare(recipe, mounts, &slots) else {
+        return;
+    };
+    for decal in prepared {
+        let (name, zone) = match decal.key {
+            0 => ("Hat", 4),
+            1 => ("OuterTorso", 0),
+            2 => ("SkateBoard", 3),
+            _ => continue,
+        };
+        let Some(stamp) = custom.stamps.iter().find(|s| s.key == decal.key) else {
+            continue;
+        };
+        if !recipe
+            .components
+            .iter()
+            .any(|p| p.name == name && p.models.iter().any(|m| m.asset_id == stamp.model_id))
+        {
+            continue;
+        }
+        let mut image = decal.render();
+        if !image.pixels.iter().any(|p| p[3] != 0) {
+            continue;
+        }
+        // Native wide decks use a 2048x1024 paint canvas. CE caps an
+        // individual map at 1024. Keep the same normalized UV coordinates.
+        if image.width == 2048 && image.height == 1024 {
+            let mut pixels = Vec::with_capacity(1024 * 512);
+            for row in image.pixels.chunks_exact(4096) {
+                for x in (0..2048).step_by(2) {
+                    pixels.push(std::array::from_fn(|i| {
+                        ([x, x + 1, x + 2048, x + 2049]
+                            .map(|j| row[j][i] as u16)
+                            .iter()
+                            .sum::<u16>()
+                            / 4) as u8
+                    }));
+                }
+            }
+            image = super::Image {
+                width: 1024,
+                height: 512,
+                pixels,
+                gif: None,
+            };
+        }
+        if let Some(file) = ce_picture::still(&image).and_then(|p| include(items, p)) {
+            // Paint the composite once: rotations, flips, opacity and all
+            // eight shirt layers are already in their target UV quadrants.
+            let _ = writeln!(
+                decals,
+                "stamp_png\t{name}\t0\t0\t1\t0\t0\t{zone}\tlocal-png:{file}\t1"
+            );
+        }
+    }
 }
 
 fn profile(
@@ -192,6 +351,15 @@ fn profile(
     let slots = loaded_slots();
     let mut decals = String::new();
     let mut items = Vec::new();
+    let game = crate::skate3::linked()?;
+    let db = game.clothing.as_deref()?;
+    let native = CacPartDb::parse(&mounts.read_path(DATABASE_PATH).ok()?).ok()?;
+    let mut text = selects(recipe, db, &native, scene, &mut items)?;
+    // Decal preparation can sample a thumbnail when a stamp is material-only.
+    // Expand in a working copy, keeping the transmitted recipe compact.
+    let mut printable = recipe.clone();
+    super::unpack_online(printable.customizations.as_mut()?);
+    prints(&printable, mounts, &mut items, &mut decals);
     for stamp in &custom.stamps {
         let Some(index) = unlimited_tattoos::local_slot(stamp) else {
             continue;
@@ -211,45 +379,54 @@ fn profile(
         let Some(image) = slots[index].as_ref() else {
             continue;
         };
-        let Some(gif) = image.gif.as_deref() else {
-            continue;
-        };
         if !sharing::matches_local(custom, index, image) {
             continue;
         }
-        let Ok((key, file, data)) = ce_picture::picture(gif) else {
+        let pos = Placement::read(&stamp.path);
+        let region = (stamp.key - 0x80) % unlimited_tattoos::LAYER;
+        let chart = matches!((name, region), ("Arm", 0 | 1) | ("Leg", 4 | 5)).then_some(
+            super::ce_ink::Chart {
+                zone: region,
+                pose: pos,
+            },
+        );
+        let picture = image
+            .gif
+            .as_deref()
+            .and_then(|gif| ce_picture::projected(gif, chart).ok())
+            .or_else(|| {
+                if let Some(chart) = chart {
+                    ce_picture::still(&chart.render(image.as_ref().clone(), 256)?)
+                } else {
+                    ce_picture::still(image)
+                }
+            });
+        let Some(file) = picture.and_then(|p| include(&mut items, p)) else {
             continue;
         };
-        if !items.iter().any(|(id, _)| *id == key) {
-            if items
-                .iter()
-                .map(|(_, b): &(u64, Vec<u8>)| b.len())
-                .sum::<usize>()
-                + data.len()
-                > skate2_net::ce_items::MAX_MANIFEST_BYTES as usize
-            {
-                break;
-            }
-            items.push((key, data));
+        if let Some(chart) = chart {
+            let [scale, x, y] = chart.transform();
+            writeln!(
+                decals,
+                "stamp_png\t{name}\t0\t0\t{scale:.6}\t{x:.6}\t{y:.6}\t{zone}\tlocal-png:{file}\t1"
+            )
+            .ok()?;
+            continue;
         }
-        let pos = Placement::read(&stamp.path);
         let rot = f32::from(pos.angle).to_radians();
         let scale = zoom * 100. / f32::from(pos.scale);
         let x = x - f32::from(pos.x) * 0.0004;
         let y = y - f32::from(pos.y) * 0.0004;
         writeln!(decals,"stamp_png\t{name}\t0\t{rot:.5}\t{scale:.5}\t{x:.5}\t{y:.5}\t{zone}\tlocal-png:{file}\t1").ok()?;
     }
-    if items.is_empty() && ce_fit::waist(scene).is_none() {
-        return None;
-    }
-    let game = crate::skate3::linked()?;
-    let db = game.clothing.as_deref()?;
-    let native = CacPartDb::parse(&mounts.read_path(DATABASE_PATH).ok()?).ok()?;
-    let mut text = selects(recipe, db, &native, scene, &mut items)?;
-    if items.is_empty() {
-        return None;
-    }
     text.push_str(&decals);
+    if std::env::var_os("SKATE2_TRACE_ONLINE").is_some() {
+        eprintln!(
+            "online: CE outfit {} items {} bytes\n{text}",
+            items.len(),
+            items.iter().map(|i| i.1.len()).sum::<usize>()
+        );
+    }
     let mut bytes = b"S3\x01\x02".to_vec();
     bytes.extend_from_slice(&u16::try_from(text.len()).ok()?.to_be_bytes());
     bytes.extend_from_slice(text.as_bytes());
@@ -300,4 +477,23 @@ pub(crate) fn annotate(plain: &[u8], mounts: &MountSet, scene: &CharacterScene) 
         return None;
     }
     Some(Look { recipe: out, items })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reuse_content_even_at_the_manifest_limit() {
+        let mut items: Items = (0..skate2_net::ce_items::MAX_MANIFEST_ITEMS)
+            .map(|i| (i as u64, vec![0]))
+            .collect();
+        let len = items.len();
+        assert_eq!(
+            include(&mut items, (1, "same.png".into(), vec![0])).as_deref(),
+            Some("same.png")
+        );
+        assert!(include(&mut items, (u64::MAX, "other.png".into(), vec![1])).is_none());
+        assert_eq!(items.len(), len);
+    }
 }

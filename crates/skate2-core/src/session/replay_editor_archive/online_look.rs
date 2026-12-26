@@ -81,6 +81,7 @@ pub(super) fn send(
         return Ok((map, None));
     }
     let linked = crate::skate3::linked();
+    let restored = crate::custom_graphics::portable_arenas(recipe);
     let present = |path: &str| {
         mounts
             .archives()
@@ -99,7 +100,7 @@ pub(super) fn send(
     )
     .map_err(|e| e.to_string())?;
     admissible(recipe)?;
-    let rebuilt = if replaced.is_empty() {
+    let rebuilt = if replaced.is_empty() && !restored {
         None
     } else {
         let mut scene = crate::mounted_character_scene::own_character_scene_category(mounts, recipe, category)

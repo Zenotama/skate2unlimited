@@ -19,10 +19,15 @@ mod canvas;
 pub(crate) mod garment;
 pub(crate) mod placement;
 mod sharing;
+pub(crate) use sharing::{pack_online, unpack_online};
 pub(crate) mod online_motion;
 pub mod ce_picture;
 pub(crate) mod ce_profile;
 mod ce_fit;
+mod ce_fabric;
+mod ce_board;
+mod ce_ink;
+mod ce_palette;
 
 const RETAIL:usize=4;
 pub const COUNT: usize = 8;
@@ -87,6 +92,20 @@ fn skate3_logo(path: &str) -> Option<&str> {
 
 pub(crate) fn skate3_logo_id(id: u32) -> Option<&'static str> {
     skate3_logos().iter().find(|logo| skate2_formats::big::djb2(logo.as_bytes()) == id).map(String::as_str)
+}
+
+/// Only the local renderer understands the extra decal UV streams in
+/// CustomGraphics.big. Export the stock arenas for the very same garment.
+pub(crate) fn portable_arenas(recipe: &mut skate2_formats::recipe::CharacterRecipe) -> bool {
+    let mut changed = false;
+    let projections = model_projections();
+    for lod in recipe.components.iter_mut().flat_map(|p| &mut p.models).flat_map(|m| &mut m.lods) {
+        if let Some((&stock, _)) = projections.iter().find(|&(_, &id)| id == lod.arena_asset_id) {
+            lod.arena_asset_id = stock;
+            changed = true;
+        }
+    }
+    changed
 }
 
 fn model_projections() -> &'static HashMap<u64, u64> {
@@ -338,7 +357,12 @@ fn add_print(scene: &mut crate::character::CharacterScene, (finish, guid, name):
     let step=finish.read(&custom.colours,custom.is_male).1;
     if step==0{return}
     let slot=(step as usize-1)%COUNT;
-    let Some(image)=loaded_slots()[slot].clone() else{return};
+    let image = if online_motion::remote(custom) {
+        tattoo_artwork(custom, slot).map(Arc::new)
+    } else {
+        loaded_slots()[slot].clone()
+    };
+    let Some(image) = image else {return};
     let mut texture=NativeTexture{
         dictionary_index:0,guid,name:name.into(),
         texture_type:TextureType::TwoDimensional,endian:TextureEndian::None,

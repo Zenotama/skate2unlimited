@@ -1,0 +1,105 @@
+# Worn outfit checks for Community Edition
+
+Use a scratch copy of a skater with a printed short-sleeved top, separate
+moving arm tattoos, a lowered waist, patterned underwear and a studded
+belt. Keep the same profile across runs. Start each comparison on a
+fresh loopback server with custom items enabled. Run CE once with
+Skate 2 data and once without it. Clear only the isolated viewer cache
+between cold runs. For the repeat join retain the viewer cache and
+restart the server. Run a separate stock Rust Port guest.
+
+Check the host trace for missing components and the server log for
+checked uploads. On CE wait for the last profile rebuild. Look for
+a fitted material and count decoded stills and animations. Check
+front, back and side frames in motion. A loaded stamp alone is
+insufficient. In the first pass CE reported a shirt picture drawn
+on imported geometry but the print was absent on screen. In the
+unmounted pass the exact skin material was on wrist-only geometry
+and left a gap above each hand. The fixes use the matching printable
+shirt and prioritize the arm cut over a skin material name.
+
+## Tattoo coordinates
+
+Read the highest-detail secondary UV streams on the average male
+bicep-down arms and thigh-down legs in both local CAC databases.
+Match the meshes at nearby bind-space positions, separating the two
+sides, excluding unmapped vertices and fitting across the wrap seam.
+The original arm U range was approximately 0.043 to 0.973 on **both**
+arms. The two CE regions were approximately 0.124 to 0.388 and 0.612
+to 0.877 with V from 0.676 to 0.992. The CE leg charts were approximately
+0.098 to 0.400 and 0.600 to 0.902 with V from 0.517 to 0.978.
+
+The local brush uses the fitted artwork canvas and a half-span of
+0.34 times the saved scale fraction. CE samples local pictures with
+unit vertical gain and measures placement in inverse chart widths.
+Map CE samples into the local brush before block compression, then
+send the chart centre and inverse width once. This is an approximation
+of curved, nonuniform UV islands. It does not establish exact pixel
+alignment for every body type, seam, tattoo or camera.
+
+## Transfer accounting
+
+Count S3CI payloads separately from the v1 recipe, protocol headers
+and unrelated lobby traffic. A cold client should reuse installed
+parts, a warm one should reuse its item cache, and a stock client
+should not need any CE payloads.
+
+## Custom skateboard
+
+The equipped deck had the same 472 sampled bind positions and UV pairs in
+the two local catalogs. Both decoded 512 × 512 diffuse maps had the same
+pixel checksum. This is high confidence for this deck only. Reuse the CE
+model and export a replacement diffuse when a top-face finish needs one.
+Use the measured grip rectangle, exposed ply and rail regions. Preserve
+the underside. Artwork on the bottom takes the picture path. Equipment
+with different UVs, individual wheel finishes, evolving wear and material
+response can still differ. An animation on the baked grip is a still.
+
+In an isolated A/B test changing only the grip print changed only the
+deck's checked item ID. Both deck payloads were 131,213 bytes. The grip
+used a slot already worn as a tattoo. The two v1 recipes differed in the
+finish selector alone, with no second copy of the picture. Verify this
+separately from the on-screen test. A different request ID proves the
+material changed but does not prove its exact on-screen placement.
+
+## Cross-client observations
+
+In University freeskate with a fresh item cache, CE reported 3,823
+mounted Skate 2 parts in one test and explicitly reported no Skate 2
+data in the other. Both drew three pictures with zero outstanding.
+The two sleeves ran at 11 × 77 ms and 64 × 106 ms. The printed tee,
+lowered belt and diamond grip were visible on both. The unmounted
+viewer used alternate hair, shoes and contrasting colored wheels.
+Shading, fit and the exposed liner still differed between viewers.
+
+| Checked item | Payload in bytes |
+|---|---:|
+| Fitted pants with belt and liner | 286,040 |
+| Deck finish | 131,213 |
+| Printed shirt artwork | 262,297 |
+| Two animated sleeves | 2 × 1,048,733 |
+| Total for a cold CE viewer | 2,777,016 |
+
+On a new server with the five viewer cache entries retained, the CE
+client drew all three pictures with no new uploads. The underlying
+portable recipe measured 66,630 bytes and the CE description carrying
+it measured 69,074 bytes. The two values are alternative representations.
+The stock Rust Port rebuilt a complete skater and board at Clocktower
+without the animated sleeves, printed artwork or custom waist.
+The second Unlimited process had the same optional archives and no
+personal save or gallery. Its log confirmed all 11 slots matched. Its
+view showed the patterned waistband, studs and arm designs. The stock
+and Unlimited guests needed no custom item uploads. These observations
+cover the tested outfit and local server, not arbitrary combinations
+of imports, public service settings or complete game modes.
+
+## Client badge regression
+
+A guest with no save wore the tutorial character from the marquee
+catalog. Initially both clients drew complete skaters, but the Unlimited
+host classified the guest as Rust Port. This character had no CAC block.
+With the temporary network identity, the 31,641-byte tutorial description
+became 31,717 bytes. The second Unlimited process and host both reported
+S2U. In a separate check the Rust Port guest built the marked tutorial
+skater with a hoodie, jeans and board on screen. The same guest identified
+by the Unlimited host as S2R still uses the ordinary 31,641-byte recipe.

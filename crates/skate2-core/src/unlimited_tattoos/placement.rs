@@ -99,7 +99,7 @@ fn half_size(p: Placement, aspect: f32) -> [f32; 2] {
     [scale * aspect.min(1.), scale / aspect.max(1.)]
 }
 
-pub(super) struct Ink {
+pub(crate) struct Ink {
     pub(super) other:Option<(Box<Ink>,Placement,bool)>,
     pub image: Image,
     origin: [usize; 2],

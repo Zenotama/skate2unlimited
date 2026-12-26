@@ -15,7 +15,8 @@ const REMOTE: &str = "ULREMOTE";
 const EDGE: u32 = 48;
 const FRAMES: usize = 12;
 const MAX_BYTES: usize = 16 * 1024;
-const MAX_TOTAL: usize = 30 * 1024;
+// Reserve room for the portable rig, extended selection and CE manifest.
+const MAX_TOTAL: usize = 18 * 1024;
 
 pub(crate) fn is_preview(stamp: &TextureStamp) -> bool {
     stamp.user_generated
@@ -122,27 +123,84 @@ fn preview_bytes(source: &[u8], budget: usize) -> Option<Vec<u8>> {
     None
 }
 
+const EMPTY: &str = "ULCLIENT:empty";
+
+pub(crate) fn identify(custom: &mut CharacterCustomizations, empty: bool) {
+    append(custom, 0, if empty { EMPTY } else { "ULCLIENT" }.into());
+}
+
+pub(crate) fn identity_only(custom: &CharacterCustomizations) -> bool {
+    matches!(custom.stamps.as_slice(), [stamp] if stamp.user_generated && stamp.model_id == 0 && stamp.path == EMPTY)
+        && custom.colours.is_empty()
+        && custom.morph_bits.is_empty()
+        && custom.embedded.is_empty()
+}
+
+#[test]
+fn tutorial_identity_round_trips_without_adding_a_customization() {
+    let mut custom = CharacterCustomizations::default();
+    identify(&mut custom, true);
+    let bytes = custom.encode().unwrap();
+    let (mut decoded, _) = CharacterCustomizations::parse_prefix(&bytes).unwrap();
+    assert!(identity_only(&decoded));
+    decoded.morph_bits.push(0);
+    assert!(!identity_only(&decoded));
+    let mut edited = CharacterCustomizations::default();
+    identify(&mut edited, false);
+    assert!(!identity_only(&edited));
+}
+
 pub(crate) fn attach(custom: &mut CharacterCustomizations) {
     if remote(custom) {
         return;
     }
+
     let slots = loaded_slots();
+    let steps = super::print_steps(custom);
+    let print = |i: usize| {
+        steps
+            .iter()
+            .any(|&v| v != 0 && (v as usize - 1) % COUNT == i)
+    };
+    for (i, image) in slots.iter().enumerate() {
+        if print(i)
+            && let Some(image) = image
+            && sharing::get(custom, i).is_none()
+        {
+            sharing::put(custom, i, image);
+        }
+    }
     let mut available = MAX_TOTAL;
+    let active = |i| {
+        print(i)
+            || custom
+                .stamps
+                .iter()
+                .any(|s| crate::unlimited_tattoos::local_slot(s) == Some(i))
+    };
+    let mut remaining = slots
+        .iter()
+        .enumerate()
+        .filter(|(i, image)| active(*i) && image.as_ref().is_some_and(|p| p.gif.is_some()))
+        .count();
     for (i, slot) in slots.iter().enumerate() {
         let Some(image) = slot else { continue };
         let Some(source) = image.gif.as_deref() else {
             continue;
         };
-        if !custom
-            .stamps
-            .iter()
-            .any(|s| crate::unlimited_tattoos::local_slot(s) == Some(i))
+        if !print(i)
+            && !custom
+                .stamps
+                .iter()
+                .any(|s| crate::unlimited_tattoos::local_slot(s) == Some(i))
             || sharing::get(custom, i).is_none()
             || !sharing::matches_local(custom, i, image)
         {
             continue;
         }
-        if let Some(bytes) = preview_bytes(source, available.min(MAX_BYTES)) {
+        let budget = (available / remaining.max(1)).min(MAX_BYTES);
+        remaining = remaining.saturating_sub(1);
+        if let Some(bytes) = preview_bytes(source, budget) {
             available -= bytes.len();
             if std::env::var_os("SKATE2_TRACE_ONLINE").is_some() {
                 eprintln!(

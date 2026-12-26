@@ -195,8 +195,22 @@ impl Catalog {
                         material_instances:lod.material_instances.clone()}).collect()}).collect()}).collect(),
                 has_customizations:scene.customizations.is_some(),customizations:scene.customizations.clone().map(shared),packed_size:0};
             if let Some((mounts,_,detail))=online {
-                if detail==2 && category=="createacharacter" && let Some(custom)=recipe.customizations.as_mut() {
-                    crate::custom_graphics::online_motion::attach(custom);
+                // Marquee and tutorial skaters normally have no CAC block.
+                // Give the network copy alone a disposable identity stamp.
+                let empty = recipe.customizations.is_none();
+                recipe.has_customizations = true;
+                let custom = recipe.customizations.get_or_insert_with(|| CharacterCustomizations {
+                    is_male: !recipe.schema_name.ends_with("female"),
+                    ..Default::default()
+                });
+                crate::custom_graphics::online_motion::identify(custom, empty);
+                if category=="createacharacter" && !empty {
+                    if detail==2 {
+                        crate::custom_graphics::online_motion::attach(custom);
+                    }
+                    if detail!=0 {
+                        crate::custom_graphics::pack_online(custom);
+                    }
                 }
                 maps.push(online_look::send(&mut recipe,category,mounts,detail!=0)?);
             }
@@ -247,8 +261,13 @@ impl Catalog {
             } else {
                 admissible(&recipe)?;
             }
+            if hierarchy.is_some() && recipe.customizations.as_ref().is_some_and(crate::custom_graphics::online_motion::identity_only) {
+                recipe.has_customizations = false;
+                recipe.customizations = None;
+            }
             if category=="createacharacter" {
                 if hierarchy.is_some() && let Some(custom)=recipe.customizations.as_mut() {
+                    crate::custom_graphics::unpack_online(custom);
                     crate::custom_graphics::online_motion::mark_remote(custom);
                 }
                 if hierarchy.is_some() && let Some(scene)=online_look::receive(mounts,&recipe) {
