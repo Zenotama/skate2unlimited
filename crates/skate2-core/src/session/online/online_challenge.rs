@@ -216,6 +216,7 @@ struct SyncPoint {
 /// puts the loading screen up for: `mWaitForStreamerPos` and `mWaitForStreamerTick`, the updates
 /// the area there has stayed loaded.
 struct StreamerWait {
+    covered: bool,
     position: [f32; 3],
     ticks: u32,
 }
@@ -1582,7 +1583,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             self.online_travel_to_location()?;
         }
         // The lobby's travel takes the round's loading screen over; without one it comes down.
-        if round.streamer.is_some() && self.map_travel.is_none() {
+        if round.streamer.as_ref().is_some_and(|wait| wait.covered) && self.map_travel.is_none() {
             self.frontend_fade.reveal();
         }
         Ok(())
@@ -2079,7 +2080,11 @@ impl<T, C> SelectedLiveSession<T, C> {
         }
         let (challenge, local) = self.online.round.as_ref().map(|round| (round.challenge, round.local)).ok_or_else(|| error("round absent"))?;
         let streamer = self.online_spawn(challenge, u8::try_from(local).unwrap_or(0))?;
-        self.online_wait_for_streamer([streamer[12], streamer[13], streamer[14]]);
+        // Linked lobbies are already in the destination district. Keep their
+        // last view through ChallengeLoaded and the server barrier. Covering it
+        // here also covered the first frames of the overview at challenge tick 2.
+        let cover = !self.online_game_is_linked() || self.frontend_fade.fading();
+        self.online_wait_for_streamer([streamer[12], streamer[13], streamer[14]], cover);
         if let Some(round) = self.online.round.as_mut() {
             round.load_entered = true;
         }
@@ -2091,11 +2096,13 @@ impl<T, C> SelectedLiveSession<T, C> {
     /// while it holds) and the wait starts at `position`. The stream focus stays where the
     /// online game's area holds it, and `CloseAllPopups(false)` closes only popups that take no
     /// input, which an online game has none of.
-    fn online_wait_for_streamer(&mut self, position: [f32; 3]) {
-        trace(format_args!("loading screen up, streamer at {position:?}"));
-        self.frontend_fade.cover_snap();
+    fn online_wait_for_streamer(&mut self, position: [f32; 3], covered: bool) {
+        trace(format_args!("streamer at {position:?}, cover {covered}"));
+        if covered {
+            self.frontend_fade.cover_snap();
+        }
         if let Some(round) = self.online.round.as_mut() {
-            round.streamer = Some(StreamerWait { position, ticks: 0 });
+            round.streamer = Some(StreamerWait { position, ticks: 0, covered });
         }
     }
 
@@ -2120,9 +2127,11 @@ impl<T, C> SelectedLiveSession<T, C> {
             return Ok(true);
         }
         if take_down {
+            if wait.covered {
+                self.frontend_fade.reveal();
+            }
             round.streamer = None;
-            trace(format_args!("loading screen down"));
-            self.frontend_fade.reveal();
+            trace(format_args!("online stream ready"));
         } else {
             wait.ticks = 0;
         }
@@ -2507,7 +2516,7 @@ impl<T, C> SelectedLiveSession<T, C> {
         }
         // The message's transform is the spawn point (`GetSpawnLocation`). A location the
         // manager lacks has none (natively an unset translation): the stream focus decides.
-        self.online_wait_for_streamer(spawn.map_or([0.0; 3], |spawn| [spawn[12], spawn[13], spawn[14]]));
+        self.online_wait_for_streamer(spawn.map_or([0.0; 3], |spawn| [spawn[12], spawn[13], spawn[14]]), true);
         Ok(())
     }
 

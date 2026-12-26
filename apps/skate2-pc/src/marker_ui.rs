@@ -2607,13 +2607,18 @@ impl MarkerUi {
         if custom_challenge {
             let mut right=Vec::new();
             let mut info=vec![&self.objective.root,&self.tutorial.root,
-                &self.voting.root,&self.dpo.root,&self.big_black_timer.root];
+                &self.dpo.root,&self.big_black_timer.root];
 
             if self.distance.visible==Some(true) {info.push(&self.distance.root);}
             if let Some((_, callout)) = &self.beta_callout { info.push(callout); }
             let standings = self.leaderboard.root.visible && !self.leaderboard.studio_rows.is_empty();
             studio_screens::gameplay::captions(&self.assets,size,&mut right,&info,
                 studio_screens::gameplay::Anchor::Objectives { standings })?;
+            // Keep the live button prompts and vote states alongside themed objectives.
+            let start = right.len();
+            flatten_projected(&self.assets, &self.voting.root, hud_matrix, Colour::default(),
+                (1280, 720), &mut right, true, None)?;
+            project_gameplay_hud_right(size, &mut right[start..]);
             batches.extend(right);
         } else {
             let mut layer=Vec::new();
@@ -2709,7 +2714,8 @@ impl MarkerUi {
         // OnlineSpectatorOverlay's skate.TV overlay, in HUD layer 5 as the event log.
         if custom_challenge {
             let mut center=Vec::new();
-            let mut roots=vec![&self.spectator.root,&self.activity_overlay.root,&self.central.root,&self.throwdown_message.root,&self.countdown.root];
+            flatten(&self.assets, &self.spectator.root, hud_matrix, Colour::default(), size, &mut batches)?;
+            let mut roots=vec![&self.activity_overlay.root,&self.central.root,&self.throwdown_message.root,&self.countdown.root];
             if let Some(params) = self.action_overlay.move_objects() {
                 studio_screens::move_objects(&self.assets, size, &mut batches, params)?;
             } else if let Some(action) = self.action_overlay.active_panel() {

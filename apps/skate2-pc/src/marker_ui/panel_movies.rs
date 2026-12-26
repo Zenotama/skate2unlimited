@@ -717,6 +717,7 @@ pub(super) fn history(
     attempt: Option<&str>,
     heading: &str,
     tricks: &[String],
+    gestures: [Option<&ui::Clip>; 2],
 ) -> Option<()> {
     let film = match style(Setting::ChallengeStyle) {
         1 => true,
@@ -774,11 +775,12 @@ pub(super) fn history(
             Some(panels::highlight(if film { 1 } else { 3 })),
         )?;
     }
-    for (v, d) in [
-        (target, if film { 20 } else { 8 }),
-        (attempt, if film { 42 } else { 3 }),
+    for (v, d, gesture) in [
+        (target, if film { 20 } else { 8 }, gestures[0]),
+        (attempt, if film { 42 } else { 3 }, gestures[1]),
     ] {
-        if let Some(text) = v {
+        if v.is_some() || gesture.is_some() {
+            let text = v.unwrap_or_default();
             let row = root.at(d)?.anim("intro")?;
             if film {
                 if let Some(bg) = row.at(1) {
@@ -791,6 +793,12 @@ pub(super) fn history(
                 field.label(c, text, 310., Some([0., 0., 0., 0.9]))?;
                 classic::face(c, "studio-futuraheavy");
                 field.label(c, text, 310., Some(WHITE))?;
+            }
+            if let Some(item) = gesture {
+                let socket = row.entries()?.iter().find(|e| e.gesture)
+                    .map(|e| row.place(e))
+                    .unwrap_or_else(|| row.shift(31., 38.).scale(0.9, 0.9));
+                gameplay::flick(c, item, socket.matrix, socket.colour).ok()?;
             }
         }
     }

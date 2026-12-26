@@ -692,6 +692,11 @@ fn visible_child<'a>(mut clip: &'a ui::Clip, path: &[&str]) -> Option<&'a ui::Cl
     Some(clip)
 }
 
+// Reuse the running gesture item. Its child carries the current stance and timeline.
+pub(super) fn flick(c: &mut Canvas<'_>, gesture: &ui::Clip, matrix: ui::Matrix, colour: ui::Colour) -> RenderResult<()> {
+    ui::flatten_projected(c.assets, gesture, matrix, colour, c.size, c.out, true, None)
+}
+
 pub(in crate::marker_ui) fn history(
     a: &Assets,
     size: (u32, u32),
@@ -729,15 +734,35 @@ pub(in crate::marker_ui) fn history(
     let mut headings=Vec::new();
     if let Some(panel)=visible_child(root,&["mcABD","mPositionHolder"]){collect(panel,&mut headings);}
     let heading=headings.iter().find(|v|!tricks.contains(v) && v.as_str()!="RS").map_or("Already been done",String::as_str);
-    if movies::attempt(&mut c,|c|movies::history(c,phase.as_deref(),target.as_deref(),attempt.as_deref(),heading,&tricks)){return Ok(());}
-    if let Some(title)=phase {
-        let h = 39. + 26. * (usize::from(target.is_some()) + usize::from(attempt.is_some())) as f32;
-        y -= h;
-        panels::panel(&mut c,Setting::ChallengeStyle,[30.,y,w,h]);
-        c.text(&title, 44., y + 10., 16., w - 28., accent());
-        let mut line = y + 36.;
-        for (tag, text) in [("SET", target), ("TRY", attempt)] {
-            if let Some(text) = text {
+    let gestures = [
+        visible_child(root, &["mcTrick_set", "mGestureComp"]),
+        visible_child(root, &["mcTrick_copy", "mGestureCompX"]),
+    ].map(|item| item.filter(|clip| visible_child(clip, &["gestureitem"]).is_some()));
+    if movies::attempt(&mut c, |c| movies::history(c, phase.as_deref(), target.as_deref(),
+        attempt.as_deref(), heading, &tricks, gestures)) {
+        return Ok(());
+    }
+    let rows = [("SET", target, gestures[0]), ("TRY", attempt, gestures[1])];
+    let mut h = if phase.is_some() { 36. } else { 0. };
+    for (_, text, gesture) in &rows {
+        h += if gesture.is_some() { 70. } else if text.is_some() { 26. } else { 0. };
+    }
+    if h > 0. {
+        y -= h + 4.;
+        panels::panel(&mut c, Setting::ChallengeStyle, [30., y, w, h + 4.]);
+        let mut line = y;
+        if let Some(title) = phase {
+            c.text(&title, 44., line + 10., 16., w - 28., accent());
+            line += 36.;
+        }
+        for (tag, text, gesture) in rows {
+            if let Some(item) = gesture {
+                let matrix = ui::Matrix { a: 0.8, d: 0.8, tx: 71., ty: line + 35., ..ui::IDENTITY };
+                flick(&mut c, item, matrix, ui::Colour::default())?;
+                c.text(tag, 115., line + 13., 11., 39., DIM);
+                c.text(text.as_deref().unwrap_or_default(), 115., line + 30., 16., w - 98., WHITE);
+                line += 70.;
+            } else if let Some(text) = text {
                 c.text(tag, 44., line + 1., 11., 39., DIM);
                 c.text(&text, 89., line, 14., w - 70., WHITE);
                 line += 26.;

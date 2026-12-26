@@ -11,6 +11,7 @@ use skate2_formats::{
 pub(super) struct Entry {
     pub depth: i32,
     pub child: usize,
+    pub gesture: bool,
     pub matrix: Matrix,
     pub scale: u32,
     pub bias: u32,
@@ -103,6 +104,7 @@ impl Movie {
                             .map(|(&depth, e)| Entry {
                                 depth,
                                 child: e.identity.character as usize,
+                                gesture: matches!(e.name.as_deref(), Some("mGestureComp" | "mGestureCompX")),
                                 matrix: e.matrix,
                                 scale: e.colour_scale,
                                 bias: e.colour_bias,
