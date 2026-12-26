@@ -263,6 +263,7 @@ struct Member {
     recipe: Option<Arc<Vec<u8>>>,
     /// When the server last took the member's recipe.
     recipe_at: Option<Instant>,
+    effects: bool,
     frames: FrameReceiver,
     /// What this member holds of each other member's frames, by their user id.
     holds: HashMap<u64, AckState>,
@@ -1194,12 +1195,17 @@ impl ServerCore {
             return;
         }
         let attributes = game.upcoming_attributes();
-        let refused = attributes.game_version != version || attributes.ranked || (game.tournament.is_some() && !self.connections[&id].tournaments) || content.is_some_and(|content| !content.contains(&attributes.challenge_key));
+        let refused = attributes.game_version != version || attributes.ranked || (game.tournament.is_some() && !self.connections[&id].tournaments) || content.as_ref().is_some_and(|content| !content.contains(&attributes.challenge_key));
         // A disallowed code must reveal neither the room's state nor its existence.
         let hidden = game.clients & self.connections[&id].family as u8 == 0
             || game.kicked.contains(&address) || self.matchmaking_shadowbans.contains(address) || self.shadowbanned_member(game);
         let result = if hidden {
             play_now::NO_MATCH
+        } else if attributes.game_version == version && !attributes.ranked && game.tournament.is_none()
+            && self.connections[&id].family == crate::clients::Family::Unlimited
+            && content.is_some_and(|keys| !keys.contains(&attributes.challenge_key))
+        {
+            play_now::MISSING_CONTENT
         } else if refused {
             play_now::REFUSED
         } else if game.activity.is_some() {
@@ -1264,13 +1270,20 @@ impl ServerCore {
         let Some(user) = self.connections.get(&id).and_then(|c| c.user.as_ref()) else { return Vec::new() };
         let Some(address) = self.address(id) else { return Vec::new() };
         let tournaments = self.connections[&id].tournaments;
+        // Only Unlimited knows how to explain a missing map. The actual join
+        // and Quick Match always check the caller's original content list.
+        let preview = self.connections[&id].family == crate::clients::Family::Unlimited;
+        let catalog = if preview { None } else { user.content.as_ref() };
         let mut lobbies: Vec<(&Game, GameAttributes)> = self
             .games
             .values()
             .filter(|game| game.clients & self.connections[&id].family as u8 != 0)
-            .filter_map(|game| Some((game, self.listed(game, &user.version, address, user.content.as_ref(), tournaments)?)))
+            .filter_map(|game| Some((game, self.listed(game, &user.version, address, catalog, tournaments)?)))
             .collect();
-        lobbies.sort_by_key(|(game, _)| (game.full(), std::cmp::Reverse(game.members.len()), game.id));
+        lobbies.sort_by_key(|(game, attr)| {
+            let missing = user.content.as_ref().is_some_and(|keys| !keys.contains(&attr.challenge_key));
+            (missing, game.full(), std::cmp::Reverse(game.members.len()), game.id)
+        });
         lobbies
             .into_iter()
             .take(MAX_LOBBIES)
@@ -1286,7 +1299,12 @@ impl ServerCore {
                     members.sort_by_key(|m| m.slot);
                     members.into_iter().map(|m| {
                         let family = self.connections[&m.connection].family;
-                        crate::clients::label(family, game.host() == Some(m.user_id), &m.name)
+                        let mut label = crate::clients::label(family, game.host() == Some(m.user_id), &m.name);
+                        if family == crate::clients::Family::Unlimited && m.effects {
+                            label.insert(4, '+');
+                            while label.len() > crate::protocol::MAX_NAME { label.pop(); }
+                        }
+                        label
                     }).collect()
                 } else { game.names() },
             })
@@ -1304,18 +1322,29 @@ impl ServerCore {
             self.send(id, &ServerMessage::PlayNowResult { result: play_now::NO_MATCH });
             return;
         }
-        if self.game_of(id).is_some() {
-            self.leave_game(id, leave::QUIT, now);
-        }
-        let Some((version, content)) = self.connections.get(&id).and_then(|c| c.user.as_ref()).map(|user| (user.version.clone(), user.content.clone())) else { return };
+        let Some(user) = self.connections[&id].user.as_ref() else { return };
         let Some(address) = self.address(id) else { return };
-        let tournaments = self.connections[&id].tournaments;
-        let full = self.games.get(&game_id).filter(|game| self.listed(game, &version, address, content.as_ref(), tournaments).is_some()).map(Game::full);
-        match full {
-            None => self.send(id, &ServerMessage::PlayNowResult { result: play_now::NO_MATCH }),
-            Some(true) => self.send(id, &ServerMessage::PlayNowResult { result: play_now::FULL }),
-            Some(false) => self.join(id, user_id, game_id, now, false),
-        }
+        let connection = &self.connections[&id];
+        let listed = self.games.get(&game_id).and_then(|game| {
+            Some((game, self.listed(game, &user.version, address, None, connection.tournaments)?))
+        });
+        let refusal = match listed {
+            None => play_now::NO_MATCH,
+            Some((_, attr)) if user.content.as_ref().is_some_and(|keys| !keys.contains(&attr.challenge_key)) => {
+                if connection.family == crate::clients::Family::Unlimited {
+                    play_now::MISSING_CONTENT
+                } else {
+                    play_now::NO_MATCH
+                }
+            }
+            Some((game, _)) if game.full() => play_now::FULL,
+            Some(_) => {
+                if self.game_of(id).is_some() { self.leave_game(id, leave::QUIT, now); }
+                self.join(id, user_id, game_id, now, false);
+                return;
+            }
+        };
+        self.send(id, &ServerMessage::PlayNowResult { result: refusal });
     }
 
     /// Puts the player in the game; `by_code`: through its lobby code, which a private game
@@ -1365,6 +1394,7 @@ impl ServerCore {
             slot,
             recipe: None,
             recipe_at: None,
+            effects: false,
             frames: FrameReceiver::default(),
             holds: HashMap::new(),
             acked_own: None,
@@ -1503,6 +1533,7 @@ impl ServerCore {
                 if member.recipe_at.is_some_and(|at| now.saturating_duration_since(at) < RECIPE_SPACING) {
                     return;
                 }
+                member.effects = data.windows(b"ULCLIENT:FX1".len()).any(|w| w == b"ULCLIENT:FX1");
                 let changed = member.recipe.replace(Arc::clone(&data)).is_some();
                 member.recipe_at = Some(now);
                 let name = member.name.clone();

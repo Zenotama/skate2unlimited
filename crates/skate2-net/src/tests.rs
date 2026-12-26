@@ -2211,6 +2211,26 @@ fn a_game_at_a_challenge_the_build_lacks_is_never_offered() {
 }
 
 #[test]
+fn unlimited_can_inspect_missing_content_without_joining() {
+    let mut net = Net::new();
+    lobby(&mut net, &["Host"]);
+    let guest = net.add("Unlimited");
+    net.unlimited.push(guest);
+    net.run(100);
+    net.events(guest);
+    net.send(guest, &ClientMessage::Content(vec![0x123]));
+    net.send(guest, &ClientMessage::ListLobbies);
+    net.run(100);
+    let game = listing(&net.messages(guest)).unwrap().remove(0);
+    net.send(guest, &play(PlayNowMode::Quick, false, None));
+    net.send(guest, &ClientMessage::JoinLobby { game: game.game });
+    net.run(100);
+    let seen = net.messages(guest);
+    assert_eq!(joined_game(&seen), None);
+    assert_eq!(play_now_results(&seen), [play_now::NO_MATCH, play_now::MISSING_CONTENT]);
+}
+
+#[test]
 fn every_room_audience_matches_the_browser_and_private_codes() {
     for (label, mask) in crate::clients::AUDIENCES {
         for private in [false, true] {

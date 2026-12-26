@@ -246,7 +246,11 @@ impl LobbyBrowserMovie {
         let mut items = vec![("B", "ID_COMMON_BACK")];
         if listing {
             if snapshot.count > 0 {
-                items.extend([("A", "#Join"), ("Y", "#Details")]);
+                if snapshot.lobbies.get(snapshot.selected.saturating_sub(snapshot.first)).is_some_and(|room| room.missing) {
+                    items.push(("A", "#Details"));
+                } else {
+                    items.extend([("A", "#Join"), ("Y", "#Details")]);
+                }
             }
             items.push(("X", "#Refresh"));
         }
@@ -264,7 +268,7 @@ fn notice(notice: Notice) -> (String, String, Vec<String>, usize, bool) {
 /// Y's popup: "Players" over the selected game's nicknames, one a line, with OK; cancellable, so
 /// B closes it too.
 fn players(names: &[String]) -> (String, String, Vec<String>, usize, bool) {
-    ("#Players".to_owned(), format!("#{}", names.join("\n")), vec!["ID_COMMON_OK".to_owned()], 0, true)
+    ("#Lobby details".to_owned(), format!("#{}", names.join("\n")), vec!["ID_COMMON_OK".to_owned()], 0, true)
 }
 
 /// Only the server knows the host after a handoff. Slot zero may be a guest.
@@ -272,7 +276,7 @@ pub(super) fn host_client(lobby: &Lobby) -> &'static str {
     lobby.names.iter().find_map(|name| {
         let (prefix, _) = name.split_once("*] ")?;
         match prefix {
-            "[S2U" => Some("S2U"),
+            "[S2U" | "[S2U+" => Some("S2U"),
             "[S2R" => Some("S2R"),
             "[S3CE" => Some("S3CE"),
             _ => None,
@@ -286,7 +290,7 @@ fn card(assets: &Assets, lobby: &Lobby, selected: bool, texture: Option<&str>) -
     let mut card = Clip::new(assets, SCALER, SHADING)?;
     frame(&mut card, assets, CARD[0], CARD[1])?;
     let colour = if selected { SELECTED } else { DESELECTED };
-    let title = format!("{}  {}", host_client(lobby), assets.localize(&lobby.title)?);
+    let title = format!("{}  {}  {}", host_client(lobby), lobby.source, assets.localize(&lobby.title)?);
     let mut children = Vec::new();
     if selected {
         let indicator = Clip::new(assets, PICKER, INDICATOR)?;
@@ -312,6 +316,7 @@ fn card(assets: &Assets, lobby: &Lobby, selected: bool, texture: Option<&str>) -
     children.push(at(mode, "txtMode", TEXT_RIGHT - MODE_WIDTH, LINE_TOP, scale));
     let players = format!("({}/{})", lobby.players, lobby.max_players);
     let status = match lobby.phase {
+        _ if lobby.missing => "Unavailable".to_owned(),
         Some(phase) => {
             let label = assets.localize(match phase {
                 LobbyPhase::PreGame => "#Pre-Game",

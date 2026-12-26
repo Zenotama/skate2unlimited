@@ -225,6 +225,8 @@ pub mod play_now {
     /// Join By Code: the game plays a freeskate activity, which takes no one in; it does once
     /// the activity ends.
     pub const BUSY: u8 = 7;
+    /// Unlimited-only response for an otherwise accessible game.
+    pub const MISSING_CONTENT: u8 = 8;
 }
 
 /// A game's lobby code (PC port addition): six digits, from the game's making to its end, which

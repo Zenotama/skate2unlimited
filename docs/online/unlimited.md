@@ -293,6 +293,24 @@ visibility rules. Visual gore, the screen treatment and the minimap remain
 personal choices. The match overrides never write to the profile and end
 with the round, including on disconnect. They do not apply in lobby skate.
 
+### Check a lobby before joining
+
+In **Online > Lobby Browser**, press **Y** for details. The games listed
+under Mounted are on your PC. A ready room has a matching challenge in
+your catalog. That check cannot guarantee every file is intact. Filters
+indicates server support for restricting clients, independent of the
+room's current policy. The star marks the host. A plus on an S2U tag
+means the server received that player's effects capability. An unmarked
+player may still be uploading or using a server without that indicator.
+
+The updated Unlimited server lists compatible rooms first, then public
+rooms with unavailable challenges. Pressing **A** on an unavailable room
+opens details without leaving the current session. Check the game's link
+and any required packs in DLC. Unknown keys can also mean another build.
+Quick Match still excludes missing maps. Existing servers may omit these
+rooms or return a generic refusal by code. Updating a client cannot change
+those servers.
+
 ### Other differences and next steps
 
 Chat, proposals and the stock challenge state use separate messages.
@@ -307,12 +325,10 @@ challenge state. Each client draws the HUD and runs local presentation.
 
 Recommended next steps, in order
 
-1. Show server filter support, mounted maps, effects support and missing
-   content on the lobby card before a player starts loading.
-2. Add a per-peer outfit preview and indicate which board parts, prints
+1. Add a per-peer outfit preview and indicate which board parts, prints
    and tattoo animations fell back to local substitutes.
-3. Test handshake and item caching through host changes, late joins,
+2. Test handshake and item caching through host changes, late joins,
    packet loss and reconnects on the intended multiplayer service.
-4. Add remote effects to saved replays and interpolate fast-moving pieces
+3. Add remote effects to saved replays and interpolate fast-moving pieces
    between snapshots. Track per-player bandwidth in crowded rooms.
-5. Add CE bracket and spectator controls where the server supports them.
+4. Add CE bracket and spectator controls where the server supports them.

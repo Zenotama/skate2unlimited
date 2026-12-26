@@ -649,15 +649,11 @@ pub(in crate::marker_ui) fn front(
         ("Party Play".into(), i)
     } else if let Some(s) = &frame.lobby_browser {
         for entry in &s.lobbies {
-            rows.push(Line::option(
-                &format!("{}  {}", super::super::lobby_browser_movie::host_client(entry), loc(&entry.title)),
-                format!(
-                    "{}    {} / {}",
-                    loc(entry.mode),
-                    entry.players,
-                    entry.max_players
-                ),
-            ));
+            let host = super::super::lobby_browser_movie::host_client(entry);
+            let mode = if entry.missing { "Missing".to_owned() } else { loc(entry.mode) };
+            rows.push(Line::link(format!(
+                "{host}   {mode}   {}/{}   {}", entry.players, entry.max_players, loc(&entry.title)
+            )));
         }
         use skate2_core::ui::lobby_browser::State;
         help = match s.state {
@@ -668,7 +664,9 @@ pub(in crate::marker_ui) fn front(
                 |room| {
                     use skate2_core::ui::lobby_browser::LobbyPhase;
                     let phase = match room.phase {Some(LobbyPhase::PreGame) => "Lobby", Some(_) => "In game", None => "Freeskate"};
-                    format!("{phase}    X  Refresh    Y  Players    * Host\n{}",room.names.join("   "))
+                    let filters = if room.filters { "Filters on" } else { "Legacy server" };
+                    let state = if room.missing { "Check DLC" } else { phase };
+                    format!("{}    {state}    {filters}    Mounted {}", room.source, room.mounts)
                 }),
         };
         ("Lobby Browser".into(), s.selected.saturating_sub(s.first))
@@ -725,7 +723,16 @@ pub(in crate::marker_ui) fn front(
         true,
         true,
         image.is_some(),
-        None,
+        frame.lobby_browser.as_ref().map(|s| {
+            let room = s.lobbies.get(s.selected.saturating_sub(s.first));
+            if room.is_some_and(|r| r.missing) {
+                &[("A","Details"), ("X","Refresh"), ("B","Back")][..]
+            } else if room.is_some() {
+                &[("A","Join"), ("Y","Details"), ("X","Refresh"), ("B","Back")][..]
+            } else {
+                &[("X","Refresh"), ("B","Back")][..]
+            }
+        }),
     )?;
     if let Some(key) = image
         && let Some(font) = font(assets)

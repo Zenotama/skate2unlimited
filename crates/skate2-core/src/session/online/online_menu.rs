@@ -19,7 +19,7 @@ use std::sync::Arc;
 const SKATE3_IMAGE: &str = crate::skate3::LOCATION_IMAGE;
 
 /// The Map Pool of a linked world's games.
-fn pool_of(stream: &str) -> &'static str {
+pub(super) fn pool_of(stream: &str) -> &'static str {
     if crate::skate1::is_world(stream) {
         SKATE1_POOL
     } else if crate::skate3::is_district_stream(stream) {
@@ -141,6 +141,7 @@ fn code_join_text(result: u8) -> &'static str {
     match result {
         play_now::NO_MATCH => "#No lobby has that code. Check the code and try again.",
         play_now::FULL => "#That lobby is full.",
+        play_now::MISSING_CONTENT => "#Missing map or DLC. Link the host’s game and DLC in the DLC menu, then retry.",
         play_now::REFUSED => "#That lobby plays another version of the game, or content your game doesn't have.",
         play_now::TOO_MANY_TRIES => "#Too many codes tried. Wait a few seconds, then try again.",
         play_now::BUSY => "#That lobby is in a freeskate activity. Try again once it ends.",

@@ -18,7 +18,7 @@ const CITY: (&str, &str) = ("sanvanelona", "New San Van");
 const CITY_START: &str = "freeskate_waterfront";
 
 /// The downloadable content worlds' streams and titles.
-const CONTENT_WORLDS: [(&str, &str); 5] = [
+pub(super) const CONTENT_WORLDS: [(&str, &str); 5] = [
     ("dlc_community_center", "Community Center"),
     ("dlc_maloofmoneycup", "Maloof Money Cup"),
     ("dlc_school", "Oliver Elementary"),

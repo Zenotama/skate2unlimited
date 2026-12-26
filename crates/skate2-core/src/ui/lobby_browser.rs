@@ -15,6 +15,10 @@ pub const VISIBLE: usize = 3;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Lobby {
     pub game: u32,
+    pub missing: bool,
+    pub source: &'static str,
+    pub filters: bool,
+    pub mounts: &'static str,
     /// The challenge's title (`GetDistrictHALID`), top left.
     pub title: String,
     /// The location's small image under `fe\source\images\locations\`, bottom left.
@@ -46,6 +50,7 @@ pub enum Notice {
     Full,
     /// The game ended or became private (`SER_PLAYNOW_NO_MATCH`).
     Gone,
+    Missing,
     Failed,
 }
 
@@ -56,6 +61,7 @@ impl Notice {
         match self {
             Self::Full => ("ID_JOIN_ONLINE_GAME_FAILED_POPUP_TITLE", "ID_JOIN_ONLINE_GAME_FAILED_POPUP_MESSAGE"),
             Self::Gone => ("ID_EANATION", "ID_ONLINE_GAMESESSION_NOTEXIST"),
+            Self::Missing => ("#Map unavailable", "#Check the required game and DLC in the DLC menu. This build may not support the challenge."),
             Self::Failed => ("ID_EANATION", "ID_SIDEKICK_ONLINE_SESSION_FULL_ERROR"),
         }
     }
@@ -206,6 +212,10 @@ impl LobbyBrowser {
             && let Some(lobby) = self.lobbies.get(self.selected)
         {
             self.sounds.push("FE_SOUND_CORE_A_BUTTON");
+            if lobby.missing {
+                self.details = true;
+                return Action::None;
+            }
             self.state = State::Joining;
             return Action::Join(lobby.game);
         }
@@ -221,7 +231,17 @@ impl LobbyBrowser {
             count: self.lobbies.len(),
             selected: self.selected,
             notice: self.notice,
-            details: self.lobbies.get(self.selected).filter(|_| self.details).map(|lobby| lobby.names.clone()),
+            details: self.lobbies.get(self.selected).filter(|_| self.details).map(|lobby| {
+                let mut info = vec![format!("{}  /  {}", lobby.source, if lobby.missing { "Unavailable" } else { "Ready" })];
+                if lobby.missing {
+                    info.push("Check DLC links or update the game.".to_owned());
+                }
+                info.push(format!("Mounted {}   Filters {}", lobby.mounts, if lobby.filters { "on" } else { "off" }));
+                let fx = lobby.names.iter().filter(|s| s.starts_with("[S2U+")).count();
+                info.push(format!("Effects confirmed {fx}/{}    * Host", lobby.players));
+                info.extend(lobby.names.iter().cloned());
+                info
+            }),
         }
     }
 }
@@ -233,6 +253,7 @@ mod tests {
     fn lobby(game: u32) -> Lobby {
         Lobby {
             game,
+            missing: false, source: "Skate 2", filters: true, mounts: "2",
             title: format!("T{game}"),
             image: format!("i{game}"),
             mode: "M",
@@ -288,6 +309,18 @@ mod tests {
     }
 
     #[test]
+    fn missing_map_opens_details_and_never_enters_joining() {
+        let mut screen = browser(&[5, 7]);
+        screen.lobbies[0].missing = true;
+        assert_eq!(screen.update(press(|i| i.select = true)), Action::None);
+        assert_eq!(screen.state(), State::List);
+        assert!(screen.snapshot().details.unwrap()[0].contains("Unavailable"));
+        screen.update(press(|i| i.cancel = true));
+        screen.update(press(|i| i.down = true));
+        assert_eq!(screen.update(press(|i| i.select = true)), Action::Join(7));
+    }
+
+    #[test]
     fn a_new_list_keeps_the_selected_game() {
         let mut screen = browser(&[1, 2, 3, 4]);
         screen.update(press(|i| i.up = true));
@@ -307,7 +340,7 @@ mod tests {
         let mut screen = browser(&[1, 2]);
         screen.update(press(|i| i.down = true));
         assert_eq!(screen.update(press(|i| i.option = true)), Action::None);
-        assert_eq!(screen.snapshot().details, Some(vec!["Host2".to_owned()]));
+        assert_eq!(screen.snapshot().details.unwrap().last().unwrap(), "Host2");
         assert_eq!(screen.take_sounds().last(), Some(&"FE_SOUND_CORE_POPUP"));
         for pressed in [press(|i| i.down = true), press(|i| i.misc = true), press(|i| i.option = true)] {
             assert_eq!(screen.update(pressed), Action::None);

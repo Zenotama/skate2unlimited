@@ -12,6 +12,17 @@ use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 use std::time::{Duration, Instant};
 
+#[path = "map_hints.rs"]
+mod map_hints;
+
+fn hint(kind: u8, key: u64) -> Option<(&'static str, &'static str)> {
+    map_hints::imported(kind, key).or_else(|| {
+        super::whole_maps::CONTENT_WORLDS.iter().find_map(|&(file, name)| {
+            (catalog::shared_place_key(&format!("whole_{file}")) == key).then_some(("Skate 2 DLC", name))
+        })
+    })
+}
+
 /// The shortest time between two requests for the list.
 const REQUEST_INTERVAL: Duration = Duration::from_secs(1);
 /// A list not received by then is asked for again.
@@ -112,7 +123,7 @@ impl<T, C> SelectedLiveSession<T, C> {
         }
     }
 
-    /// `Lobbies`: a card for each game this build's data has the challenge of, in the server's
+    /// `Lobbies`: a card for each visible game, including unavailable maps, in the server's
     /// order, while the browser waits for the list.
     pub(super) fn online_lobbies(&mut self, lobbies: &[LobbyInfo]) -> Result<(), SelectedLiveError> {
         if !self.online.browser.as_ref().is_some_and(|browser| browser.screen.state() == State::Loading) {
@@ -124,13 +135,29 @@ impl<T, C> SelectedLiveSession<T, C> {
             if let Entry::Vacant(entry) = lists.entry(lobby.challenge_type) {
                 entry.insert(self.online_challenge_list_all(lobby.challenge_type)?);
             }
-            let Some(known) = lists.get(&lobby.challenge_type).and_then(|list| list.iter().find(|known| known.key == lobby.challenge_key)) else {
-                continue;
-            };
+            let known = lists.get(&lobby.challenge_type).and_then(|list| list.iter().find(|known| known.key == lobby.challenge_key));
+            let (source, area) = hint(lobby.challenge_type, lobby.challenge_key).unwrap_or_else(|| {
+                if let Some(spot) = Self::linked_online_spot(lobby.challenge_key) {
+                    (super::online_menu::pool_of(spot.stream), "Linked map")
+                } else if known.is_some() {
+                    let dlc = self.freeskate.data.as_ref()
+                        .and_then(|(db, _)| super::database_world(db, lobby.challenge_key))
+                        .is_some_and(|(_, file)| file.to_ascii_lowercase().contains("dlc"));
+                    (if dlc { "Skate 2 DLC" } else { "Skate 2" }, "City")
+                } else {
+                    ("Unknown map", "Check DLC or version")
+                }
+            });
             cards.push(Lobby {
                 game: lobby.game,
-                title: known.title.clone(),
-                image: crate::skate3::small_location_image(&known.image),
+                missing: known.is_none(),
+                filters: self.online.client_filters,
+                mounts: match (crate::skate1::is_linked(), crate::skate3::is_linked()) {
+                    (true, true) => "1/2/3", (true, false) => "1/2", (false, true) => "2/3", _ => "2",
+                },
+                source,
+                title: known.map_or_else(|| format!("#{area}"), |k| k.title.clone()),
+                image: known.map_or_else(String::new, |k| crate::skate3::small_location_image(&k.image)),
                 mode: catalog::challenge_title(lobby.challenge_type),
                 phase: (lobby.challenge_type != challenge::ONLINE_FREE_SKATE)
                     .then_some(if lobby.phase == Phase::LobbySkate { LobbyPhase::PreGame } else { LobbyPhase::InGame }),
@@ -155,6 +182,7 @@ impl<T, C> SelectedLiveSession<T, C> {
         let Some(browser) = self.online.browser.as_mut().filter(|browser| browser.joining.is_some()) else { return };
         browser.fail(match result {
             play_now::FULL => Notice::Full,
+            play_now::MISSING_CONTENT => Notice::Missing,
             play_now::NO_MATCH => Notice::Gone,
             _ => Notice::Failed,
         });
