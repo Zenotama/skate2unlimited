@@ -65,8 +65,12 @@ To check startup, launch two separate profiles on one empty local
 server, with Online Hub saved and no forced matchmaking commands.
 The first launch should create a public city session and the second
 should join its game ID. Confirm two skating slots, room for 16 skaters
-and four spectators, and the Waterfront walk-up prompt. Repeat with
-Offline and verify there is no sign-in. Also check Back during intro,
+and four spectators. Visit Danny's Megaramp to check the Spot Battle
+and Hall of Meat markers. There should be no Freeskate marker at Mega
+Compound. With Unlimited gestures equipped, press Back and use the D-pad
+to navigate the online menu without triggering a gesture. Repeat with
+Offline and verify there is no sign-in, public prompt or public arrow.
+Also check Back during intro,
 a blank nickname and an unreachable server. Those cases should leave
 the user at the menu, nickname prompt and connection notice respectively.
 The setting is independent of HUD presets. To reset it outside the game,

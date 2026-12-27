@@ -3950,6 +3950,18 @@ impl LiveSkatingClient {
                 sample.left_x = x as i16;
                 sample.left_y = y as i16;
             }
+            // Exercise the real input filter while an online menu keeps the
+            // simulation running. Entries are completed-frame:hex-buttons.
+            if let Ok(script) = std::env::var("SKATE2_DIAGNOSTIC_LIVE_BUTTONS") {
+                for entry in script.split(';') {
+                    if let Some((at, buttons)) = entry.split_once(':')
+                        && at.parse::<u64>().ok() == Some(self.completed_frames)
+                        && let Ok(bits) = u16::from_str_radix(buttons, 16)
+                    {
+                        sample.buttons |= bits;
+                    }
+                }
+            }
             // SKATE2_DIAGNOSTIC_GESTURE_RB=<from>:<period>[:<rb from>[:<rb to>[:<D-pad frames>]]]: from
             // that frame, every period frames, D-pad up for 6 frames (or the given count: a held
             // gesture), then RB from step 40 to 160 (or the given steps).

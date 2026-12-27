@@ -2181,6 +2181,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             .map_err(|e| SelectedLiveError::failed(Stage::PreupdateInput, e))?;
         self.apply_career_fe_background();
         self.frontend_fade.update(fade_speed);
+        let spot_was_open = self.public_spot_open();
         self.online.spots.visible = false;
         self.update_online()?;
         // ChallengeLoadState's kPAUSE_STATE_ONLINE: the round loads with the simulation paused,
@@ -2210,6 +2211,9 @@ impl<T, C> SelectedLiveSession<T, C> {
         let interactive= self.replay_editor.is_none() && self.replay_clock.is_none()
             && self.main_menu.is_none() && !self.pause_menu.snapshot().visible
             && !self.options_menu.visible() && self.editor.is_none()
+            // Online front ends keep skating live. Give PRES the raw D-pad before
+            // the custom gesture filter can consume a single direction.
+            && !self.online_hub_open() && !self.online_popup_open() && !spot_was_open
             && !self.career.as_ref().or(self.freeskate.challenges.as_ref())
                 .is_some_and(|c| c.bail_menu_visible());
         let mut packet=None;

@@ -54,14 +54,16 @@ struct Spot {
     ribbon: LocationRibbon,
 }
 
+// Freeskate destinations remain available through matchmaking and travel.
+// Only events with a challenge belong on the city's walk-up markers.
+fn public_event_types() -> impl Iterator<Item = u8> {
+    (0..challenge::COUNT).filter(|&kind| kind != challenge::ONLINE_FREE_SKATE)
+}
+
 impl Spot {
     fn request(&self, create: bool) -> MatchRequest {
         MatchRequest {
-            mode: if self.kind == challenge::ONLINE_FREE_SKATE {
-                PlayNowMode::Freeskate
-            } else {
-                PlayNowMode::Custom
-            },
+            mode: PlayNowMode::Custom,
             challenge_type: self.kind,
             challenge_key: Some(self.key),
             fallback_key: self.key,
@@ -189,14 +191,11 @@ impl<T, C> SelectedLiveSession<T, C> {
     fn index_public_spots(&mut self) -> Result<Vec<Spot>, SelectedLiveError> {
         let titles = self.online_titles()?;
         let mut spots = Vec::new();
-        for kind in 0..challenge::COUNT {
+        for kind in public_event_types() {
             for entry in self.online_challenge_list_all(kind)? {
                 let key = entry.key;
                 // As in Custom Match, the linked 1-Ups have a working graph, the base ones don't.
                 if kind == challenge::ONE_UP && Self::linked_online_spot(key).is_none() {
-                    continue;
-                }
-                if kind == challenge::ONLINE_FREE_SKATE && self.online_is_whole_map(key)? {
                     continue;
                 }
                 if !self.online_world_here(key)? {
@@ -254,7 +253,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             || self.online.spots.pending.is_some()
             || self.online_chat_open()
             || self.online_spectating()
-            || (!city && self.single_player_hub_lobby()?.is_none())
+            || !city
         {
             self.online.spots.selected = None;
             return Ok(false);
@@ -284,8 +283,7 @@ impl<T, C> SelectedLiveSession<T, C> {
                 ..Default::default()
             };
         }
-        if city
-            && self.online.browser.is_none()
+        if self.online.browser.is_none()
             && self
                 .online
                 .spots
@@ -339,7 +337,7 @@ impl<T, C> SelectedLiveSession<T, C> {
         Ok(())
     }
 
-    /// Offline choices hold the simulation, but the prompt keeps taking front-end input.
+    /// The expanded event picker owns the D-pad while city play continues.
     pub fn public_spot_open(&self) -> bool {
         self.online.spots.visible && self.online.spots.selected.is_some()
     }
@@ -555,17 +553,13 @@ mod tests {
     }
 
     #[test]
-    fn public_match_uses_the_servers_mode_for_each_event_type() {
-        for kind in 0..challenge::COUNT {
+    fn city_markers_offer_competitive_events_only() {
+        let events: Vec<_> = public_event_types().collect();
+        assert!(!events.contains(&challenge::ONLINE_FREE_SKATE));
+        assert_eq!(events.len(), usize::from(challenge::COUNT) - 1);
+        for kind in events {
             let request = spot(kind, 123, [0.; 3]).request(false);
-            assert_eq!(
-                request.mode,
-                if kind == challenge::ONLINE_FREE_SKATE {
-                    PlayNowMode::Freeskate
-                } else {
-                    PlayNowMode::Custom
-                }
-            );
+            assert_eq!(request.mode, PlayNowMode::Custom);
             assert_eq!(request.challenge_type, kind);
             assert_ne!(mode_name(kind), "Online");
         }
