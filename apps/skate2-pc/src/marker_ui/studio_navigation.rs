@@ -95,9 +95,13 @@ pub(in crate::marker_ui) fn radar(
     if show_clock {clock(&mut c,x,y-82.);}
     if hud_theme::current().index(Setting::Location)==0 && let Some(key)=&frame.district_name {
         let label=localized(a,key);
-        let w=c.measure(&label,11.).min(150.);
-        c.rect(x-82.,y+59.,164.,23.,paper());
-        c.text(&label,x-w*0.5,y+65.,11.,150.,WHITE);
+        let limit = 222_f32.min((x.min(1280.-x)-10.)*2.).max(150.);
+        let size = (11.*limit/c.measure(&label,11.).max(1.)).clamp(9.,11.);
+        let label = super::super::super::text_layout::shorten(&label,limit,|s|c.measure(s,size));
+        let w = c.measure(&label,size);
+        let plate = w.max(150.) + 14.;
+        c.rect(x-plate*0.5,y+59.,plate,23.,paper());
+        c.text(&label,x-w*0.5,y+70.5-size*0.5,size,w+1.,WHITE);
     }
     Ok(())
 }

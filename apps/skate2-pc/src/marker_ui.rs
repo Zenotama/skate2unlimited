@@ -2721,7 +2721,7 @@ impl MarkerUi {
             let mut events = Vec::new();
             if studio && prefs.index(Setting::EventsStyle) != 2 {
                 studio_screens::gameplay::captions(&self.assets, size, &mut events,
-                    &[&self.online_event_log.root], studio_screens::gameplay::Anchor::Events)?;
+                    &[&self.online_event_log.root], studio_screens::gameplay::Anchor::Events(&self.online_event_log.locations))?;
             } else {
                 flatten_hud(&self.assets, &self.online_event_log.root, hud_matrix, Colour::default(), renderer.dimensions(), &mut events)?;
                 hud_themes::edge(&mut events, renderer.dimensions(), -1.);

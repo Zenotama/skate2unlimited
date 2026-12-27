@@ -649,7 +649,7 @@ pub(in crate::marker_ui) fn atlas(
         let mut lines = vec![];
         let mut image = None;
         if let Some(p) = &info.property {
-            lines.extend(wrap(&p.description, 36));
+            lines.extend(c.lines(&p.description, 13., 264.));
             lines.push(p.price.clone());
             if let Some(cash) = &p.cash {
                 lines.push(format!("Cash   {cash}"));
@@ -697,8 +697,17 @@ pub(in crate::marker_ui) fn atlas(
                 264.,
                 accent(),
             );
-            for (j, line) in wrap(&p.objective, 34).iter().take(3).enumerate() {
-                c.text(line, x + 24., y + 20. + j as f32 * 18., 13., 264., WHITE);
+            let mut size = 13. * hud_theme::current().menu_text();
+            let mut lines = c.lines(&p.objective,size,264.);
+            while lines.len() > 3 && size > 10. {
+                size -= 0.5;
+                lines = c.lines(&p.objective,size,264.);
+            }
+            if lines.len() > 3 {
+                lines[2] = super::super::text_layout::shorten(&lines[2..].join(" "),264.,|s| c.measure(s,size));
+            }
+            for (j, line) in lines.iter().take(3).enumerate() {
+                c.text(line, x + 24., y + 20. + j as f32 * 18., size, 264., WHITE);
             }
         }
         return Ok(PageKey::Info);
@@ -725,7 +734,7 @@ pub(in crate::marker_ui) fn atlas(
         if focus {
             super::packages::select(&mut c, [x+10.,top,292.,34.]);
         }
-        c.row_text(
+        c.menu_row(
             title,
             x + 24.,
             top + 10.,
@@ -768,7 +777,11 @@ pub(in crate::marker_ui) fn dialog(
     let buttons = [("A", "Select"), ("B", "Back")];
     let begin = usize::from(options.is_empty());
     let end = 1 + usize::from(cancel);
-    let lines = wrap(&localized(a, description).replace('^', "\n"), 62);
+    let message = localized(a, description).replace('^', "\n");
+    let body_size = 14. * hud_theme::current().menu_text();
+    let lines = if hud_theme::current().menu_game() == 0 {
+        c.lines(&message, body_size, 548.)
+    } else { wrap(&message, 62) };
     if movies::attempt(&mut c, |c| movies::modal(c, &localized(a, title), &lines, options, selected, &buttons[begin..end])) {
         return Ok(());
     }
@@ -781,7 +794,7 @@ pub(in crate::marker_ui) fn dialog(
     heading(&mut c, 342., y, 596., h, "UNLIMITED", &localized(a, title));
     let mut top = y + 98.;
     for line in lines {
-        c.text(&line, 366., top, (pitch * 0.8).min(14.), 548., DIM);
+        c.text(&line, 366., top, (pitch * 0.8).min(body_size), 548., DIM);
         top += pitch;
     }
     for (i, opt) in options.iter().skip(start).take(count).enumerate() {
@@ -789,13 +802,13 @@ pub(in crate::marker_ui) fn dialog(
         if active {
             super::packages::select(&mut c, [354.,top,572.,35.]);
         }
-        c.text(
+        c.menu_row(
             &localized(a, opt.as_ref()),
             366.,
             top + 10.,
             15.,
             548.,
-            if active { DARK } else { WHITE },
+            if active { DARK } else { WHITE }, active,
         );
         top += 38.;
     }

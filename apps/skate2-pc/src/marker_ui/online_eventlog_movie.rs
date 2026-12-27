@@ -13,11 +13,12 @@ const LINES: usize = 5;
 
 pub(super) struct OnlineEventLogMovie {
     pub root: Clip,
+    pub locations: Vec<(String, usize)>,
 }
 
 impl OnlineEventLogMovie {
     pub fn new(assets: &Assets) -> RenderResult<Self> {
-        let mut movie = Self { root: Clip::new(assets, ASSET, 0)? };
+        let mut movie = Self { root: Clip::new(assets, ASSET, 0)?, locations: Vec::new() };
         movie.calls(assets)?;
         Ok(movie)
     }
@@ -43,6 +44,7 @@ impl OnlineEventLogMovie {
     /// intro or outro, or stops on `shown`, with its text left auto-sized and shown in both
     /// fields; the lines past the entries hide their text.
     pub fn refresh(&mut self, assets: &Assets, log: &EventLogSnapshot) -> RenderResult<()> {
+        self.locations.clear();
         for index in 0..LINES {
             let line = self.root.named(&["mcEventLog", &format!("mcEventLine{index}")])?;
             let Some((text, state)) = log.lines.get(index) else {
@@ -56,6 +58,7 @@ impl OnlineEventLogMovie {
                 LineState::Outro => line.goto(assets, "outro")?,
                 LineState::Shown => line.goto_and_stop(assets, "shown")?,
             }
+            let mut destination = None;
             let shown = if let Some(line) = &text.literal {
                 line.encode_utf16().collect()
             } else {
@@ -65,9 +68,17 @@ impl OnlineEventLogMovie {
                 } else {
                     text.arguments.clone()
                 };
+                if text.key == "ID_ONLINE_EVENT_LOCATION_CHANGE" {
+                    destination = arguments.get(1).cloned();
+                }
                 localizer::format_string_text(assets, text.key, &arguments)?
             };
             let string = String::from_utf16_lossy(&shown);
+            if let Some(place) = destination.filter(|place| !place.is_empty())
+                && let Some(at) = string.trim().rfind(&place)
+            {
+                self.locations.push((string.trim().to_owned(), at));
+            }
             for field in ["labelEventLine", "labelEventLineGlow"] {
                 let label = line.named(&["mcEventLine", field])?;
                 label.text = Some(shown.clone());

@@ -290,7 +290,7 @@ fn collect(root: &ui::Clip, lines: &mut Vec<String>) {
     }
 }
 pub(in crate::marker_ui) enum Anchor<'a> {
-    Events,
+    Events(&'a [(String, usize)]),
     Center(&'a ui::Clip),
     Objectives { standings: bool },
     Timer,
@@ -345,32 +345,23 @@ pub(in crate::marker_ui) fn captions(
     }
     let mut c = canvas(a, size, out)?;
     let prefs = hud_theme::current();
-    let setting=if matches!(anchor,Anchor::Events){Setting::EventsStyle}else{Setting::ChallengeStyle};
+    let setting=if matches!(anchor,Anchor::Events(_)){Setting::EventsStyle}else{Setting::ChallengeStyle};
     if matches!(anchor, Anchor::Center(_)) && super::movies::attempt(&mut c, |c| super::movies::message(c, &rows)) {return Ok(());}
     if objective && objective_panel(&mut c,&rows){return Ok(());}
     if setting==Setting::EventsStyle && event_panel(&mut c,&rows){return Ok(());}
     let style=panels::face(&mut c,setting);
     let max_width = if paired { standings_width() } else { prefs.window(392., 256., 330., 392.) } - 34.;
     let mut lines = Vec::new();
-    let mut last = String::new();
+    let mut first_notice = 0;
     for row in rows {
-        for word in row.split_whitespace() {
-            let next = if last.is_empty() {
-                word.to_string()
-            } else {
-                format!("{last} {word}")
-            };
-            if c.measure(&next, 16.) > max_width && !last.is_empty() {
-                lines.push(std::mem::take(&mut last));
-                last = word.into()
-            } else {
-                last = next;
-            }
-        }
-        if !last.is_empty() {
-            lines.push(std::mem::take(&mut last));
-        }
+        let split = if let Anchor::Events(locations) = anchor {
+            locations.iter().find(|(text, _)| text == &row).map(|(_, at)| *at)
+        } else { None };
+        let wrapped = super::super::super::text_layout::notice(&row, split, max_width, |s| c.measure(s,16.));
+        if lines.is_empty() { first_notice = wrapped.len(); }
+        lines.extend(wrapped);
     }
+    let events = matches!(anchor, Anchor::Events(_));
     let w = lines
         .iter()
         .map(|s| c.measure(s, 16.))
@@ -380,13 +371,13 @@ pub(in crate::marker_ui) fn captions(
     let w = if paired { standings_width() } else { prefs.window(w, 256., 330., 392.) };
     let h = lines.len().min(16) as f32 * 22. + 22.;
     let (x, y) = match anchor {
-        Anchor::Events => (28., 230.),
+        Anchor::Events(_) => (28., 230.),
         Anchor::Center(_) => (640. - w * 0.5, 180.),
         Anchor::Timer => unreachable!(),
         Anchor::Objectives { .. } => (1252. - w, 692. - h),
     };
     panels::panel(&mut c,setting,[x,y,w,h]);
-    if lines.len()>1 {panels::heading(&mut c,style,[x,y,w,31.]);}
+    if !events && lines.len()>1 {panels::heading(&mut c,style,[x,y,w,31.]);}
     for (i, row) in lines.iter().take(16).enumerate() {
         c.text(
             row,
@@ -396,12 +387,13 @@ pub(in crate::marker_ui) fn captions(
                 x + 16.
             },
             // Center the heading above the divider and the body below it.
-            y + if lines.len() == 1 { (h - 16.) * 0.5 }
+            y + if events { 14. + i as f32 * 22. }
+                else if lines.len() == 1 { (h - 16.) * 0.5 }
                 else if i == 0 { 8. }
                 else { 41. + (i - 1) as f32 * 22. },
             16.,
             w - 30.,
-            if i == 0 { panels::highlight(style) } else { WHITE },
+            if i == 0 || (events && i < first_notice) { panels::highlight(style) } else { WHITE },
         );
     }
     Ok(())

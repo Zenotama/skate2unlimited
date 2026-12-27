@@ -22,6 +22,8 @@ struct Canvas<'a> {
     size: (u32, u32),
     out: &'a mut Vec<Batch>,
 }
+#[path = "studio_text.rs"]
+mod text_layout;
 fn type_width()->f32 {
     match skate2_core::hud_theme::current().index(skate2_core::hud_theme::Setting::Type){
         2=>0.86,3=>1.10,_=>1.
@@ -61,6 +63,20 @@ impl Canvas<'_> {
     }
     fn text(&mut self,s:&str,x:f32,y:f32,h:f32,max:f32,c:Color)->f32 {
         self.row_text(s,x,y,h,max,c,false)
+    }
+    fn menu_row(&mut self, s:&str, x:f32, y:f32, base:f32, max:f32, color:Color, active:bool) {
+        let target = base * skate2_core::hud_theme::current().menu_text();
+        let height = text_layout::fit(target, self.measure(s,target), max);
+        let top = y + (base - height) * 0.5;
+        if !active && self.measure(s,height) > max {
+            let label = text_layout::shorten(s,max,|t| self.measure(t,height));
+            self.text(&label,x,top,height,max,color);
+        } else {
+            self.row_text(s,x,top,height,max,color,active);
+        }
+    }
+    fn lines(&self,s:&str,h:f32,max:f32)->Vec<String> {
+        text_layout::wrap(s,max,|t| self.measure(t,h))
     }
     fn row_text(&mut self,s:&str,x:f32,y:f32,h:f32,max:f32,c:Color,active:bool)->f32 {
         let font=self.font;
@@ -337,18 +353,18 @@ pub(super) fn draw(
                 if let Some(button)=["RS","LS","LB","RB","Y"].get(k) {
                     c.prompt(button,54.,y+12.,WHITE);
                 }
-                c.text(name, 102., y + 11., 15., 285., WHITE);
+                c.menu_row(name, 102., y + 11., 15., 285., WHITE, active);
                 continue;
             }
             if row.status == "disabled" {
                 let muted = if active { DARK } else { DIM };
-                c.text(name, 56., y + 11., 15., 183., muted);
-                c.text(&row.subtitle, 251., y + 12., 13., 142., muted);
+                c.menu_row(name, 56., y + 11., 15., 183., muted, active);
+                c.menu_row(&row.subtitle, 251., y + 12., 13., 142., muted, active);
                 continue;
             }
             let slider = row.kind == "morph" || row.kind == "slider";
             let value = !row.subtitle.is_empty() || !row.colours.is_empty() || slider;
-            c.text(name, 56., y + 11., 15., if value { 183. } else { 332. }, fg);
+            c.menu_row(name, 56., y + 11., 15., if value { 183. } else { 332. }, fg, active);
             if !row.colours.is_empty() {
                 let index = row.value.max(0) as usize;
                 let first = index

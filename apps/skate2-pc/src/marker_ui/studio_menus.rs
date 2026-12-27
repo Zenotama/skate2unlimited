@@ -354,7 +354,8 @@ fn sheet(
     let start = selected.saturating_sub(5).min(rows.len() - n);
     let first=c.out.len();
     let limit=if wide {530.}else{414.};
-    let needed=rows.iter().map(|r|c.measure(&r.text,15.)+if r.value.is_empty(){76.}else{112.+c.measure(&r.value,15.)})
+    let row_height=15.*prefs.menu_text();
+    let needed=rows.iter().map(|r|c.measure(&r.text, row_height)+if r.value.is_empty(){76.}else{112.+c.measure(&r.value, row_height)})
         .fold(c.measure(title,26.)+118.,f32::max);
     let width=needed.max(c.measure(help,12.)+50.).max(prompts.map_or(310.,|p|140.*p.len() as f32+48.)).min(limit);
     let width=if wide {prefs.window(width,350.,438.,limit)} else {prefs.window(width,310.,344.,limit)};
@@ -423,22 +424,22 @@ fn sheet(
         // A short name such as Location leaves more room for a long value.
         // Scroll only the column with overflow so the two clocks never compete.
         let available = width - 66.;
-        let label_width = c.measure(&label, 15.);
+        let label_width = c.measure(&label, row_height);
         let w = if row.value.is_empty() {
             0.
         } else {
-            let desired = c.measure(&row.value, 15.) + c.measure("<  >", 15.) + 10.;
+            let desired = c.measure(&row.value, row_height) + c.measure("<  >", row_height) + 10.;
             desired.max(92.).min((available - label_width - 3.).max(available * 0.48))
         };
         let scroll_value = active && w > 0. && label_width <= available - w;
-        c.row_text(&label, left, line_y + 11., 15., available - w, color, active && !scroll_value);
+        c.menu_row(&label, left, line_y + 11., 15., available - w, color, active && !scroll_value);
         if w > 0. {
             let value = if active && !row.disabled {
                 format!("< {} >", row.value)
             } else {
                 row.value.clone()
             };
-            c.row_text(
+            c.menu_row(
                 &value,
                 right - w + 6.,
                 line_y + 11.,
@@ -465,7 +466,7 @@ fn sheet(
     }
     let base = y + height - 31.;
     if !help.is_empty() {
-        c.text(help, left, base - 31., 12., width - 48., DIM);
+        c.menu_row(help, left, base - 31., 12., width - 48., DIM, false);
     }
     if let Some(buttons) = prompts {
         screens::prompts(&mut c, left, base, width-48., buttons);
