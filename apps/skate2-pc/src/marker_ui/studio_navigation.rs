@@ -79,6 +79,7 @@ pub(in crate::marker_ui) fn radar(
         }
         marker(&mut c, a, size, pin, [x + dx, y + dy], 0.65, alpha);
     }
+    ui::online_names::radar(c.out,size,ui::IDENTITY,[x,y],frame,0.,1.,71.);
     let [vx,_,vz]=frame.velocity;
     let heading=if vx.hypot(vz)>1. {vx.atan2(vz)} else {frame.look[0].atan2(frame.look[1])};
     ui::studio_pins::draw(a,
@@ -157,6 +158,15 @@ pub(in crate::marker_ui) fn compass(
         used.push(x);
         let (y, scale) = if thin { (29., 0.68) } else { (66., 0.78) };
         marker(&mut c, a, size, pin, [x, y], scale, alpha);
+    }
+    for peer in &frame.peers {
+        let delta = [peer.position[0]-frame.position[0], peer.position[1]-frame.position[1]];
+        if let Some((degrees,_,_)) = bearing.marker(delta,0.) {
+            let x = 640. + degrees * pitch;
+            used.push(x);
+            ui::online_names::arrow(c.out,size,ui::IDENTITY,[x,if thin {31.} else {65.}],
+                peer,peer.heading - std::f32::consts::PI,5.,true);
+        }
     }
     for tick in 0..24 {
         let deg = bearing.offset((tick as f32 * 15.).to_radians());

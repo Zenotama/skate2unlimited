@@ -198,6 +198,7 @@ pub struct OnlinePlayer {
 pub(super) struct OnlineGame {
     families: BTreeMap<u64, skate2_net::clients::Family>,
     outfit: Option<crate::custom_graphics::outfit_preview::SourceRef>,
+    colours: std::collections::BTreeMap<u64, [u8;3]>,
     effects_peers: std::collections::BTreeSet<u64>,
     effect_words: Vec<u32>,
     pub(super) id: u32,
@@ -1080,6 +1081,7 @@ impl<T, C> SelectedLiveSession<T, C> {
         let start = self.online_location(&attributes, slot)?;
         self.online.game = Some(OnlineGame {
             outfit: None,
+            colours: Default::default(),
             effects_peers: Default::default(),
             effect_words: Vec::new(),
             families: local.into_iter().map(|id| (id, skate2_net::clients::Family::Unlimited)).collect(),
@@ -1500,6 +1502,7 @@ impl<T, C> SelectedLiveSession<T, C> {
         trace(format_args!("{name} left (reason {reason})"));
         game.players.retain(|player| player.user_id != user_id);
         game.participants.retain(|&participant| participant != user_id);
+        game.colours.remove(&user_id);
         game.families.remove(&user_id);
         game.effects_peers.remove(&user_id);
         game.remotes.remove(&user_id);
@@ -1569,6 +1572,11 @@ impl<T, C> SelectedLiveSession<T, C> {
             const FX: &[u8] = b"ULCLIENT:FX1";
             let supports = Some(user_id) != self.online.user_id && family == skate2_net::clients::Family::Unlimited
                 && data.windows(FX.len()).any(|w| w == FX);
+            game.colours.remove(&user_id);
+            if supports && let Some(rgb) = crate::custom_graphics::online_motion::peer_rgb(&data) {
+                game.colours.insert(user_id, rgb);
+                trace(format_args!("peer name color {rgb:?}"));
+            }
             if supports { game.effects_peers.insert(user_id); } else { game.effects_peers.remove(&user_id); }
             trace(format_args!("player client {} effects={supports}", family.tag()));
             self.online.lobby_hud_dirty |= game.families.insert(user_id, family) != Some(family);
@@ -1874,7 +1882,12 @@ impl<T, C> SelectedLiveSession<T, C> {
                 header[48] |= remote_skater::TURN_WAIT_FLAG;
             }
             let teleport = header[48] & 0x1000 != 0;
-            let ends = tick % interval == 0 || teleport || game.last_teleport;
+            let city = game.city() && round.is_none();
+            let still = city && self.online.run.first()
+                .is_some_and(|first| skate2_net::frames::still_run(&first.header, &header));
+            let ends = teleport || game.last_teleport
+                || (tick % interval == 0 && (!still || tick % (interval * 2) == 0))
+                || (city && !still && self.online.run.len() >= interval as usize);
             let sample = watched || ends;
             game.last_teleport = teleport;
             let root = [header[36], header[37], header[38]].map(f32::from_bits);
@@ -2080,6 +2093,23 @@ impl<T, C> SelectedLiveSession<T, C> {
     /// pregame lobby on; to the players, one of them off their waiting spot through another's turn
     /// shows nothing either, nor does one who skates through it with Skate During Turn Wait on
     /// (its frames say so) (PC port additions).
+    pub(super) fn online_map_peers(&self) -> Vec<crate::ui::minimap::Peer> {
+        let Some(game) = self.online.game.as_ref() else { return Vec::new() };
+        game.remotes.values().filter_map(|remote| {
+            let id = remote.user_id;
+            if self.online_remote_hidden(id) || self.online.user_id == Some(id)
+                || (game.city() && remote.slot >= skate2_net::clients::CITY_SKATERS) {
+                return None;
+            }
+            let row = game.players.iter().position(|p| p.user_id == id)?;
+            let index = self.online.round.as_ref().and_then(|r| r.player_index(id)).unwrap_or(row);
+            let (position, heading) = remote.map_pose()?;
+            Some(crate::ui::minimap::Peer {
+                position, heading, index: u8::try_from(index).ok()?, colour: game.colours.get(&id).copied(),
+            })
+        }).collect()
+    }
+
     fn online_remote_hidden(&self, user_id: u64) -> bool {
         let Some(game) = self.online.game.as_ref() else { return false };
         let playing = game.participants.contains(&user_id);
@@ -2128,7 +2158,7 @@ impl<T, C> SelectedLiveSession<T, C> {
                 visual.name_tag = game.players.iter().position(|player| player.user_id == remote.user_id).and_then(|row| {
                     let name = &game.players[row].name;
                     let index = round.and_then(|round| round.player_index(remote.user_id)).unwrap_or(row);
-                    (!name.is_empty()).then(|| crate::SkaterNameTag { name: game.display_name(&game.players[row]), index: u8::try_from(index).unwrap_or(u8::MAX) })
+                    (!name.is_empty()).then(|| crate::SkaterNameTag { colour: game.colours.get(&remote.user_id).copied(), name: game.display_name(&game.players[row]), index: u8::try_from(index).unwrap_or(u8::MAX) })
                 });
                 // A challenge's players to a member waiting in its pre-game lobby (who joined
                 // during it, left it or never loaded it).

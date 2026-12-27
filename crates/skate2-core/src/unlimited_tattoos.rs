@@ -338,7 +338,10 @@ fn apply_atlas(
         let index = usize::from(zone);
         index != FRONT_TORSO && artwork.get(index).is_some_and(Option::is_some)
     }) {
-        let dims = [atlas.width, atlas.height].map(|side| side.max(2048));
+        // A 1K preview atlas still gives each of the eight cells 256x512 pixels.
+        // Never downsample original game textures or change the local editor.
+        let minimum = if custom_graphics::online_motion::remote(custom) { 1024 } else { 2048 };
+        let dims = [atlas.width, atlas.height].map(|side| side.max(minimum));
         atlas = surface::upscale(atlas, dims);
     }
     let mut motion = surface::Motion::default();

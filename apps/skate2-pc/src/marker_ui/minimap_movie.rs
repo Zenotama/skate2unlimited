@@ -101,6 +101,7 @@ impl super::MarkerUi {
                     vertices:quad(concatenate(transform,icon_matrix),[-half,-half,half,half],
                         [0.,0.,1.,1.],[1.,1.,1.,alpha],(1280,720),true)});
             }
+            super::online_names::radar(batches,(1280,720),transform,[0.;2],&self.minimap_frame,self.minimap_heading,1.,69.);
         }
         super::project_focus_right(size,&mut batches[start..]);
         super::hud_themes::edge(&mut batches[start..], size, 1.);

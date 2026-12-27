@@ -364,6 +364,69 @@ or inherit the host role. A successful claim reassigns the existing
 user to an open slot in one server update. Last-skater departure ends
 the room. Quick Match only admits skaters.
 
+### Name colors and map arrows
+
+Use **Play > Online > Name Color** before joining a room. The wheel uses the
+Edit Skater controls. Move the left stick or tap the D-pad, then use the
+triggers for brightness. A saves, B discards and X restores automatic colors.
+The preference lives in `online-name-color.txt` under the save root. Missing
+or invalid values select the automatic palette.
+
+Unlimited reads the optional six-digit RGB suffix on the outfit identity
+stamp when a look arrives. There is no color traffic on pose ticks. Older
+clients can still use their own palette. The native first eight colors are
+unchanged and slots nine through sixteen have distinct defaults. Colors
+are cosmetic and can coincide. Read the name to distinguish players.
+
+The overhead name, minimap arrow and Challenge Map arrow use the same color.
+Arrows follow the remote presentation sample, including its heading. The
+minimap clamps distant players to its rim. Nearby arrows separate slightly
+when they overlap. City spectators have no marker.
+
+### Full-city performance
+
+In city freeskate the sender can bundle two three-tick intervals while the
+root is stable, the board is still and the state flags agree. The extra
+delay for a stationary pose is at most three simulation ticks. Teleports
+flush immediately. Active challenges use their existing cadence. The relay
+reuses a delta only for matching acknowledgement state and the same effects
+format on the same incoming run. This optimization needs a rebuilt server.
+
+The renderer caches up to twelve painted frames within a 12 MiB budget per
+animated target for small source loops. This includes mip data and source
+pixels. Misses still paint normally. No cache crosses an outfit or an
+animation plan. Remote tattoos use a 512-pixel skin target and 1024-pixel
+atlas minimum, retaining any higher resolution native inputs. This reduces
+extra upscaling for small transmitted graphics. Local art stays full size.
+
+#### Local stress check
+
+One 3840x2160 Unlimited renderer, a loopback dedicated server and fifteen
+protocol clients at Waterfront. Each guest replayed staggered samples from
+a captured skater with a custom board, clothing and two animated tattoos.
+The recording included diagnostic phone, injury and broken-deck states.
+The workload measures concurrent presentation and relay, not sixteen PCs
+or the cost of an internet match.
+
+| Stationary group | Earlier build | Updated |
+| --- | ---: | ---: |
+| Median FPS | 4.33 | 117.16 |
+| Median working set (MiB) | 4120 | 2623 |
+| Guest upload (KiB/s) | 4.26 | 3.00 |
+| Guest download (KiB/s) | 40.30 | 19.96 |
+
+Medians use complete frame-profile windows after 18 seconds. Traffic is
+mean UDP payload at the replay clients from replay second ten onward.
+Initial outfit transfers are excluded. Arrival timing, packet loss,
+animation complexity and camera framing can all change these figures.
+
+A separate moving run used two wardrobe profiles, with animated ink on ten
+of the fifteen guests. The driver added staggered position changes to
+captured samples at the full 20 runs per second. It measured 125.48 median
+FPS and 4.77 KiB/s up and 34.29 KiB/s down per guest. No stationary
+bundles were used in that run. Both tests used synthetic motion and effects,
+so they do not predict bandwidth during independent trick sequences.
+
 ### Other differences and next steps
 
 Chat, proposals and the stock challenge state use separate messages.

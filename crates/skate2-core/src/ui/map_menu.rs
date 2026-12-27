@@ -117,6 +117,7 @@ pub struct MapImage {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MapMenuSnapshot {
+    pub peers: Vec<super::minimap::Peer>,
     pub atlas: Option<super::region::Atlas>,
     pub expanded: bool,
     pub cursor: Option<super::city_map::Cursor>,

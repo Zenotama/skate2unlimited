@@ -15,6 +15,7 @@ pub struct Icon {
 
 #[derive(Clone, Debug, Default)]
 pub struct Frame {
+    pub peers: Vec<Peer>,
     pub position: [f32; 2],
     pub look: [f32; 2],
     pub velocity: [f32; 3],
@@ -115,4 +116,12 @@ pub(crate) fn entity_heading(forward:[f32;3])->Result<f32,String> {
         crate::skeleton_root_transforms::SkeletonRootVector {xyz:forward,w:Some(0.)},
         &mut crate::reckoning_numeric::HostReckoningNumeric)
         .map(|(_,heading)|heading).map_err(|e|format!("{e:?}"))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Peer {
+    pub position: [f32;2],
+    pub heading: f32,
+    pub index: u8,
+    pub colour: Option<[u8;3]>,
 }

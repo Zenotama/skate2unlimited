@@ -56,7 +56,12 @@ impl Stream {
         })
     }
 
+    #[cfg(test)]
     fn advance(&mut self, now: Duration) -> Result<Arc<Image>> {
+        Ok(Arc::new(fit_frame(self.compose(now)?)?))
+    }
+
+    fn compose(&mut self, now: Duration) -> Result<image::RgbaImage> {
         // Compose deltas and disposal in order. Only resize the last due frame.
         for skip in 0..4 {
             let frame = match self.frames.next() {
@@ -75,7 +80,7 @@ impl Stream {
                 if self.due <= now {
                     self.due = now + delay;
                 }
-                return Ok(Arc::new(fit_frame(frame.into_buffer())?));
+                return Ok(frame.into_buffer());
             }
         }
         unreachable!()
@@ -84,7 +89,7 @@ impl Stream {
 
 pub(crate) struct Playback {
     clock: mpsc::SyncSender<Instant>,
-    ready: Mutex<mpsc::Receiver<DecalUpdate>>,
+    ready: Mutex<mpsc::Receiver<Arc<DecalUpdate>>>,
 }
 
 impl Playback {
@@ -97,26 +102,64 @@ impl Playback {
                 .iter()
                 .map(Stream::new)
                 .collect::<Result<Vec<_>>>()?;
-            let mut current = Vec::new();
-            let start = Instant::now();
+            // Short online loops revisit the same small source frames. Reuse the
+            // painted patches and mip chains within this one immutable placement.
+            // The bounded cache never aliases different skaters or texture assets.
+            let mut cache: Vec<(Vec<Arc<image::RgbaImage>>, Arc<DecalUpdate>)> = Vec::new();
+            let mut raw = vec![None; streams.len()];
+            let mut remaining = 12 * 1024 * 1024usize;
+            let mut current: Vec<Option<Arc<Image>>> = vec![None; streams.len()];
+            let mut first_tick = None;
             for tick in ticks {
+                let start = *first_tick.get_or_insert(tick);
                 let elapsed = tick.saturating_duration_since(start);
                 let mut changed = false;
                 for (i, stream) in streams.iter_mut().enumerate() {
                     if elapsed < stream.due {
                         continue;
                     }
-                    let image = stream.advance(elapsed)?;
-                    if i == current.len() {
-                        current.push(image);
+                    // Check the composed source before fit_frame expands even a
+                    // 48px remote preview into a full 1024x512 canvas.
+                    let image = stream.compose(elapsed)?;
+                    if image.len() <= 64 * 1024 {
+                        raw[i] = Some(Arc::new(image));
+                        current[i] = None;
                     } else {
-                        current[i] = image;
+                        raw[i] = None;
+                        current[i] = Some(Arc::new(fit_frame(image)?));
                     }
                     changed = true;
                 }
-                if changed && send.send(plan.paint(&current)).is_err() {
-                    break;
-                }
+                if !changed { continue; }
+                let key = raw.iter().cloned().collect::<Option<Vec<_>>>();
+                let hit = key.as_ref().and_then(|k| cache.iter().find(|(held, _)| k == held));
+                let update = if let Some((_, hit)) = hit {
+                    hit.clone()
+                } else {
+                    let mut inputs = Vec::with_capacity(streams.len());
+                    for (source, fitted) in raw.iter().zip(&mut current) {
+                        if fitted.is_none() {
+                            let pixels = source.as_deref().ok_or("missing animation source")?;
+                            *fitted = Some(Arc::new(fit_frame(pixels.clone())?));
+                        }
+                        inputs.push(fitted.as_ref().ok_or("missing animation frame")?.clone());
+                    }
+                    let update = Arc::new(plan.paint(&inputs));
+                    if cache.is_empty() && std::env::var_os("SKATE2_TRACE_TATTOOS").is_some() {
+                        eprintln!("Graphic playback: {} streams, {} bytes per upload, small={}",
+                            streams.len(), update.levels.iter().map(|l| l.data.len()).sum::<usize>(), key.is_some());
+                    }
+                    if let Some(key) = key && cache.len() < 12 {
+                        let bytes = key.iter().map(|image| image.len()).sum::<usize>()
+                            + update.levels.iter().map(|level| level.data.len()).sum::<usize>();
+                        if bytes <= remaining {
+                            remaining -= bytes;
+                            cache.push((key, update.clone()));
+                        }
+                    }
+                    update
+                };
+                if send.send(update).is_err() { break; }
             }
             Ok(())
         };
@@ -135,7 +178,7 @@ impl Playback {
         }))
     }
 
-    pub(crate) fn poll(&self) -> Option<DecalUpdate> {
+    pub(crate) fn poll(&self) -> Option<Arc<DecalUpdate>> {
         let _ = self.clock.try_send(Instant::now());
         self.ready.lock().ok()?.try_recv().ok()
     }
@@ -161,6 +204,23 @@ mod tests {
             }
         }
         bytes.into()
+    }
+
+    #[test]
+    fn repeated_small_frames_reuse_updates_after_disposal() {
+        let gif = sample(&[[255,0,0,255], [0,255,0,255]]);
+        let playback = Playback::start(Animation::preview(gif)).unwrap();
+        // The first frame is due immediately, even before the worker has started.
+        let tick = Instant::now();
+        let next = |time| {
+            playback.clock.send(time).unwrap();
+            playback.ready.lock().unwrap().recv_timeout(Duration::from_secs(5)).unwrap()
+        };
+        let first = next(tick);
+        let second = next(tick + Duration::from_millis(160));
+        let third = next(tick + Duration::from_millis(320));
+        assert!(!Arc::ptr_eq(&first, &second));
+        assert!(Arc::ptr_eq(&first, &third));
     }
 
     #[test]

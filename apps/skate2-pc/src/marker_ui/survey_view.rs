@@ -73,9 +73,10 @@ impl SurveyView {
     }
     pub fn pin(self, world: [f32; 2]) -> Option<[f32; 2]> {
         let p = std::array::from_fn(|i| self.center[i] + (world[i] - self.focus[i]) * self.scale);
-        (0..2)
-            .all(|i| p[i] >= self.bounds[i] + 14. && p[i] <= self.bounds[i + 2] - 14.)
-            .then_some(p)
+        self.contains_pin(p).then_some(p)
+    }
+    pub fn contains_pin(self, p: [f32;2]) -> bool {
+        (0..2).all(|i| p[i] >= self.bounds[i] + 14. && p[i] <= self.bounds[i + 2] - 14.)
     }
     pub fn crop(self) -> ([f32; 4], [f32; 4]) {
         self.crop_sheet([0.;2],4096.)

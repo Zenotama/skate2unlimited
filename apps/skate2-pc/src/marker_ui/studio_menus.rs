@@ -687,6 +687,7 @@ pub(in crate::marker_ui) fn front(
                     1 => "Enter a lobby code from the host.".into(),
                     2 => "Join a freeskate or create a public or private room.".into(),
                     3 => "Quick Match or Custom Match. Choose Custom to host.".into(),
+                    7 => "Set your name and map arrow color in Unlimited.".into(),
                     _ => frame.online_nickname.clone()
                 };
                 ("Online".into(), s.selected)

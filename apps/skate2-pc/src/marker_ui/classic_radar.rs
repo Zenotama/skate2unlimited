@@ -315,6 +315,7 @@ pub(super) fn draw(
             alpha,
         );
     }
+    crate::marker_ui::online_names::radar(c.out,c.size,crate::marker_ui::IDENTITY,[x,y],frame,angle,scale,if film {59.} else {49.});
     fade(c, first, if film { 9 } else { 11 });
     let first = c.out.len();
     let north = rotate([0., if film { -46. } else { -51. }], angle);

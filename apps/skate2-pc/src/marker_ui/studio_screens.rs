@@ -555,6 +555,7 @@ pub(in crate::marker_ui) fn atlas(
             else {
                 let mut other=facts.clone();
                 other.player=None;
+                other.snapshot.peers.clear();
                 ui::draw_map_icons(a,&other,center,1.,size,c.out,true,Some(view))?;
             }
         } else {
@@ -578,6 +579,10 @@ pub(in crate::marker_ui) fn atlas(
                         ui::studio_pins::draw(a, c.out,size,"mini_landmark.Texture",point,highlight,None,0.85,1.);
                     }
                 }
+            }
+            if here {
+                ui::online_names::map_arrows(c.out, size, true, &facts.snapshot.peers,
+                    facts.player.map(|p| p.0), |world| view.pin(world), |p| view.contains_pin(p));
             }
             if here && let Some((pos,angle))=facts.player && let Some(point)=view.pin(pos){
                 ui::studio_pins::draw(a, c.out,size,&a.local_player_icon,point,false,Some(angle),0.8,1.);

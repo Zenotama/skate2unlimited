@@ -275,35 +275,7 @@ pub(super) fn draw(
         c.text("X", 380., 106., 12., 22., WHITE);
     }
     if let Some(picker) = &v.colour_picker {
-        c.rect(94., 118., 252., 252., ink);
-        let hsv = picker.colour;
-        for n in 0..96 {
-            let mut tri = Vec::new();
-            for i in [None, Some(n), Some(n + 1)] {
-                let a = i.unwrap_or(0) as f32 * std::f32::consts::TAU / 96.;
-                let uv = if i.is_some() {
-                    [a.sin(), -a.cos()]
-                } else {
-                    [0., 0.]
-                };
-                let [r, g, b] = hsv.with_cursor(uv).with_slider(1.).display();
-                tri.push(super::vertex(
-                    IDENTITY,
-                    [220. + uv[0] * 125., 244. + uv[1] * 125.],
-                    [0.; 2],
-                    [r, g, b, 1.],
-                    size,
-                    true,
-                ));
-            }
-            c.out.last_mut().unwrap().vertices.extend(tri);
-        }
-        let [x, y] = hsv.cursor();
-        c.rect(214. + 125. * x, 238. + 125. * y, 12., 12., DARK);
-        c.rect(216. + 125. * x, 240. + 125. * y, 8., 8., WHITE);
-        c.bar(64., 407., 266., hsv.slider());
-        let [r, g, b] = hsv.display();
-        c.rect(352., 391., 40., 32., [r, g, b, 1.]);
+        wheel(&mut c, size, ink, picker.colour);
     } else if count == 0 {
         c.text("No items available", 53., top + 10., 15., 315., DIM);
     } else {
@@ -817,3 +789,54 @@ pub(super) fn clock(m: super::Matrix, size: (u32,u32), out: &mut Vec<Batch>, hou
 
 #[path = "studio_menus.rs"]
 pub(super) mod menus;
+
+fn wheel(c: &mut Canvas<'_>, size: (u32,u32), ink: [f32;4], hsv: skate2_core::ui::colour_picker::Hsv) {
+        c.rect(94., 118., 252., 252., ink);
+
+        for n in 0..96 {
+            let mut tri = Vec::new();
+            for i in [None, Some(n), Some(n + 1)] {
+                let a = i.unwrap_or(0) as f32 * std::f32::consts::TAU / 96.;
+                let uv = if i.is_some() {
+                    [a.sin(), -a.cos()]
+                } else {
+                    [0., 0.]
+                };
+                let [r, g, b] = hsv.with_cursor(uv).with_slider(1.).display();
+                tri.push(super::vertex(
+                    IDENTITY,
+                    [220. + uv[0] * 125., 244. + uv[1] * 125.],
+                    [0.; 2],
+                    [r, g, b, 1.],
+                    size,
+                    true,
+                ));
+            }
+            c.out.last_mut().unwrap().vertices.extend(tri);
+        }
+        let [x, y] = hsv.cursor();
+        c.rect(214. + 125. * x, 238. + 125. * y, 12., 12., DARK);
+        c.rect(216. + 125. * x, 240. + 125. * y, 8., 8., WHITE);
+        c.bar(64., 407., 266., hsv.slider());
+        let [r, g, b] = hsv.display();
+        c.rect(352., 391., 40., 32., [r, g, b, 1.]);
+}
+
+pub(super) fn name_picker(assets: &Assets, font: &Font, size: (u32,u32), out: &mut Vec<Batch>,
+                          bits: [u32;3], nickname: &str) {
+    let [hue,saturation,intensity] = bits.map(f32::from_bits);
+    let hsv = skate2_core::ui::colour_picker::Hsv { hue, saturation, intensity };
+    let mut c = Canvas { offset:0., assets, font, size, out };
+    c.rect(0., 0., 1280., 720., [0.,0.,0.,0.68]);
+    c.rect(32., 42., 620., 430., [0.035,0.048,0.06,0.99]);
+    c.text("Name Color", 64., 66., 26., 500., WHITE);
+    wheel(&mut c, size, INK, hsv);
+    let [r,g,b] = hsv.display();
+    let [red,green,blue] = hsv.display().map(|v| (v*255.).round() as u8);
+    c.rect(369., 141., 257., 52., if r+g+b < 1. { WHITE } else { DARK });
+    c.text(nickname, 379., 153., 21., 237., [r,g,b,1.]);
+    c.text(&format!("RGB   {red}   {green}   {blue}"), 374., 211., 17., 250., WHITE);
+    c.text("LS / D-pad   Color", 374., 267., 16., 246., DIM);
+    c.text("LT / RT   Brightness", 374., 295., 16., 246., DIM);
+    c.text("A   Save      B   Cancel      X   Automatic", 64., 438., 16., 555., WHITE);
+}

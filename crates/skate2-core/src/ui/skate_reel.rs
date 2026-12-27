@@ -4,9 +4,9 @@
 //! Unlimited groups finding and joining games above matchmaking, identity
 //! and the two local browsers. Ranked and profile services are unavailable.
 use super::{pause_menu::PauseMenuInput,replay_editor::{Footage,FootageItem,Popup}};
-pub const ONLINE_LABELS:[&str;7]=["#Lobby Browser","#Join By Code","ID_ONLINEOPTIONS_FREEKSKATE",
+pub const ONLINE_LABELS:[&str;8]=["#Lobby Browser","#Join By Code","ID_ONLINEOPTIONS_FREEKSKATE",
     "ID_ONLINEOPTIONS_UNRANKEDONLINE","#Edit Nickname","ID_ONLINEOPTIONS_SKATEREELBROWSER",
-    "ID_ONLINE_HUB_CREATEASPOT_BROWSER"];
+    "ID_ONLINE_HUB_CREATEASPOT_BROWSER","#Name Color"];
 pub const DESCRIPTIONS:[&str;5]=["ID_SKATE_REEL_MY_FOOTAGE_DESC","ID_SKATE_REEL_COMMUNITY_DESC",
     "ID_SKATE_REEL_FRIEND_SHARED_DESC","ID_SKATE_REEL_RECENTLY_SAVED_DESC","ID_SKATE_REEL_RECENTLY_UPLOADED_DESC"];
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
@@ -21,7 +21,7 @@ pub enum OnlineAction {Freeskate,QuickMatch,CustomMatch,LobbyBrowser}
 #[derive(Clone,Debug,PartialEq,Eq)]
 pub struct Snapshot {pub page:Page,pub selected:usize,pub footage:Option<Footage>,pub popup:Option<Popup>,pub rating:bool,pub stars:u8,
     /// OnMenuGetItemEnabled826436b0 of each Online options row.
-    pub enabled:[bool;7]}
+    pub enabled:[bool;8], pub name_picker:Option<[u32;3]>}
 #[derive(Clone,Copy)]
 enum Dialog {Options(bool,u32),Delete(bool,u32),Notice,Match,Matching}
 pub struct Controller {
@@ -32,10 +32,11 @@ pub struct Controller {
     /// `Fesl::HubSingle` is `CONNECTION_READY`: signed in to the dedicated server.
     pub signed_in:bool,
     online:Option<OnlineAction>,
+    name_picker:Option<super::colour_picker::Hsv>,
 }
 impl Controller {
     pub fn new()->Self {Self {page:Page::Online,ready:false,pending:Action::None,selected:5,online_selected:5,
-        footage:None,popup:None,sounds:Vec::new(),busy:false,rating:false,stars:5,signed_in:false,online:None}}
+        footage:None,popup:None,sounds:Vec::new(),busy:false,rating:false,stars:5,signed_in:false,online:None,name_picker:None}}
     pub(super) fn local_media(&self) -> Option<bool> {
         self.footage.as_ref().map(|items| items.replay)
     }
@@ -49,11 +50,12 @@ impl Controller {
 
     pub fn snapshot(&self)->Snapshot {Snapshot {page:self.page,selected:self.selected,rating:self.rating,stars:self.stars,
         footage:if self.page==Page::Footage {self.footage.clone()} else {None},popup:self.popup.as_ref().map(|(_,p)|p.clone()),
+        name_picker:self.name_picker.map(|v| [v.hue,v.saturation,v.intensity].map(f32::to_bits)),
         enabled:std::array::from_fn(|row|self.enabled(row))}}
     /// Local tools remain available without a connection. Edit Nickname
     /// (always on): Skate.Reel and Create-a-Spot always; Freeskate and Unranked only when
     /// connected, as the Lobby Browser and Join By Code.
-    fn enabled(&self,row:usize)->bool {matches!(row,4..=6)||(self.signed_in && row<4)}
+    fn enabled(&self,row:usize)->bool {matches!(row,4..=7)||(self.signed_in && row<4)}
     pub(crate) fn set_connected(&mut self, connected: bool) {
         if self.page == Page::Online && self.signed_in != connected {
             if connected && self.selected == 5 && self.online_selected == 5 {
@@ -99,6 +101,30 @@ impl Controller {
     pub fn photo_opened(&mut self,slot:u32) {self.busy=false;self.rating=false;self.stars=5;self.page(Page::Photo(slot));}
     pub fn update(&mut self,input:PauseMenuInput,focused:bool)->Action {
         if !focused||!self.ready||self.busy {return Action::None;}
+        if self.popup.is_none() && let Some(hsv) = self.name_picker.as_mut() {
+            use super::colour_picker::{step, PickerInput};
+            if input.cancel {
+                self.name_picker = None;
+                self.sounds.push("FE_SOUND_CORE_B_BUTTON");
+            } else if input.select || input.misc {
+                let rgb = (!input.misc).then(|| hsv.display().map(|v| (255. * v).round() as u8));
+                if save_name_colour(rgb).is_ok() {
+                    self.sounds.push("FE_SOUND_CORE_A_BUTTON");
+                } else {
+                    self.online_notice("#Could not save name color.");
+                }
+                self.name_picker = None;
+            } else {
+                *hsv = step(*hsv, &PickerInput {
+                    stick: [input.morph_axis, input.left_stick_y],
+                    right_stick: input.right_stick,
+                    triggers: input.triggers,
+                    nudge: [i8::from(input.dpad_right) - i8::from(input.dpad_left),
+                            i8::from(input.dpad_down) - i8::from(input.dpad_up)],
+                }, 1. / 60.);
+            }
+            return Action::None;
+        }
         if let Some((kind,popup))=self.popup.as_mut() {
             if input.cancel&&popup.cancellable {self.popup=None;self.sounds.push("FE_SOUND_CORE_B_BUTTON");return Action::None;}
             // A popup without options has no picker items to move between or select.
@@ -158,6 +184,8 @@ impl Controller {
                         4=>return Action::EditNickname,
                         5=>{self.selected=0;self.page(Page::General);}
                         6=>return Action::CreateASpot,
+                        7=>self.name_picker = Some(super::colour_picker::Hsv::from_rgb(
+                            name_colour().unwrap_or([255; 3]).map(|v| f32::from(v) / 255.))),
                         _=>{}
                     }}
             }
@@ -200,9 +228,49 @@ impl Controller {
 #[test]
 fn connected_picker_starts_at_rooms_and_disconnect_returns_to_local_media() {
     let mut reel = Controller::new();
-    assert_eq!(reel.snapshot().enabled, [false, false, false, false, true, true, true]);
+    assert_eq!(reel.snapshot().enabled, [false, false, false, false, true, true, true, true]);
     reel.set_connected(true);
     assert_eq!(ONLINE_LABELS[reel.snapshot().selected], "#Lobby Browser");
     reel.set_connected(false);
     assert_eq!(ONLINE_LABELS[reel.snapshot().selected], "ID_ONLINEOPTIONS_SKATEREELBROWSER");
+}
+
+fn colour_file() -> std::path::PathBuf {
+    std::path::PathBuf::from(std::env::var_os("SKATE2_SAVE_ROOT").unwrap_or_else(|| "saves".into()))
+        .join("online-name-color.txt")
+}
+
+pub(crate) fn name_colour() -> Option<[u8; 3]> {
+    let text = std::fs::read_to_string(colour_file()).ok()?;
+    parse_rgb(text.trim().as_bytes())
+}
+
+pub(crate) fn parse_rgb(bytes: &[u8]) -> Option<[u8; 3]> {
+    if bytes.len() != 6 || !bytes.iter().all(u8::is_ascii_hexdigit) { return None; }
+    let [_, r, g, b] = u32::from_str_radix(std::str::from_utf8(bytes).ok()?, 16).ok()?.to_be_bytes();
+    Some([r, g, b])
+}
+
+fn save_name_colour(rgb: Option<[u8; 3]>) -> std::io::Result<()> {
+    let path = colour_file();
+    if let Some(parent) = path.parent() { std::fs::create_dir_all(parent)?; }
+    let value = rgb.map_or_else(|| "auto".into(), |[r,g,b]| format!("{r:02X}{g:02X}{b:02X}"));
+    std::fs::write(path, value)
+}
+
+#[test]
+fn online_wheel_consumes_navigation_and_cancel() {
+    let mut reel = Controller::new();
+    reel.ready = true;
+    reel.selected = 7;
+    reel.update(PauseMenuInput { select: true, ..Default::default() }, true);
+    let before = reel.snapshot().name_picker.unwrap();
+    reel.update(PauseMenuInput { dpad_right: true, ..Default::default() }, true);
+    assert_ne!(before, reel.snapshot().name_picker.unwrap());
+    assert_eq!(reel.update(PauseMenuInput { cancel: true, ..Default::default() }, true), Action::None);
+    assert!(reel.snapshot().name_picker.is_none());
+    assert_eq!(reel.selected, 7);
+    assert_eq!(parse_rgb(b"00fF24"), Some([0,255,36]));
+    assert_eq!(parse_rgb(b"auto"), None);
+    assert_eq!(parse_rgb(b"+f0033"), None);
 }

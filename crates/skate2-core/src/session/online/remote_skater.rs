@@ -979,6 +979,16 @@ impl RemoteSkater {
     }
 
     /// The root of the skater shown, as `SkaterPresentation::GetSkaterRoot` reads it.
+    pub(super) fn map_pose(&self) -> Option<([f32;2], f32)> {
+        let shown = self.shown()?;
+        let h = super::net_header(&shown.frame.header);
+        // Same +Z basis as the local map icon, sampled at the presentation tick.
+        let [x,y,z,w] = [h[32],h[33],h[34],h[35]].map(f32::from_bits);
+        let heading = (2. * (x*z + w*y)).atan2(1. - 2. * (x*x + y*y));
+        let pos = [shown.root[0], shown.root[2]];
+        (heading.is_finite() && pos.iter().all(|v| v.is_finite())).then_some((pos, heading))
+    }
+
     pub(super) fn root(&self) -> Option<[f32; 3]> {
         self.shown().map(|shown| shown.root)
     }

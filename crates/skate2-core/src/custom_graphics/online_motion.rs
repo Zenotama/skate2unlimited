@@ -25,7 +25,7 @@ pub(crate) fn is_preview(stamp: &TextureStamp) -> bool {
         && (stamp.path == REMOTE || stamp.path.starts_with(PREFIX))
 }
 
-pub(super) fn remote(custom: &CharacterCustomizations) -> bool {
+pub(crate) fn remote(custom: &CharacterCustomizations) -> bool {
     custom
         .stamps
         .iter()
@@ -126,11 +126,32 @@ fn preview_bytes(source: &[u8], budget: usize) -> Option<Vec<u8>> {
 const EMPTY: &str = "ULCLIENT:FX1:empty";
 
 pub(crate) fn identify(custom: &mut CharacterCustomizations, empty: bool) {
-    append(custom, 0, if empty { EMPTY } else { "ULCLIENT:FX1" }.into());
+    let mut tag = String::from(if empty { EMPTY } else { "ULCLIENT:FX1" });
+    if let Some([r,g,b]) = crate::ui::skate_reel::name_colour() {
+        tag.push_str(&format!(":RGB={r:02X}{g:02X}{b:02X}"));
+    }
+    append(custom, 0, tag);
+}
+
+pub(crate) fn peer_rgb(data: &[u8]) -> Option<[u8;3]> {
+    const TAG: &[u8] = b"ULCLIENT:FX1";
+    let start = data.windows(TAG.len()).position(|s| s == TAG)? + TAG.len();
+    let tail = &data[start..];
+    let hex = tail.strip_prefix(b":empty").unwrap_or(tail).strip_prefix(b":RGB=")?;
+    crate::ui::skate_reel::parse_rgb(hex.get(..6)?)
+}
+
+#[test]
+fn name_tint_is_optional_and_bounded() {
+    assert_eq!(peer_rgb(b"ULCLIENT:FX1:empty:RGB=123aFE"), Some([18,58,254]));
+    assert_eq!(peer_rgb(b"ULCLIENT:FX1:RGB=000000"), Some([0;3]));
+    assert_eq!(peer_rgb(b"ULCLIENT:FX1"), None);
+    assert_eq!(peer_rgb(b"ULCLIENT:FX1:RGB=FFFF"), None);
+    assert_eq!(peer_rgb(b"ULCLIENT:FX1:RGB=1234zz"), None);
 }
 
 pub(crate) fn identity_only(custom: &CharacterCustomizations) -> bool {
-    matches!(custom.stamps.as_slice(), [stamp] if stamp.user_generated && stamp.model_id == 0 && matches!(stamp.path.as_str(), EMPTY | "ULCLIENT:empty"))
+    matches!(custom.stamps.as_slice(), [stamp] if stamp.user_generated && stamp.model_id == 0 && matches!(stamp.path.split(":RGB=").next(), Some(EMPTY | "ULCLIENT:empty")))
         && custom.colours.is_empty()
         && custom.morph_bits.is_empty()
         && custom.embedded.is_empty()

@@ -991,6 +991,10 @@ impl MarkerUi {
         if let Some(popup) = &self.update_popup.popup {
             flatten_projected(&self.assets,popup,IDENTITY,Colour::default(),renderer.dimensions(),&mut overlay,true,None)?;
         }
+        if let Some(bits) = frame.skate_reel.as_ref().filter(|s| s.popup.is_none()).and_then(|s| s.name_picker) {
+            studio::name_picker(&self.assets, &self.assets.fonts[&self.fps_font], renderer.dimensions(),
+                &mut overlay, bits, &frame.online_nickname);
+        }
         if settings_studio {
             if self.settings.state.page==skate2_core::ui::options::Page::Theme
                 && !self.textures.contains_key(overhead::IMAGE)
@@ -1898,7 +1902,8 @@ impl MarkerUi {
         // Playback advances even on a stationary selection. Retain the last
         // frame between deadlines and upload the poster on a slot change.
         let frame = self.gallery.as_ref().and_then(|worker| worker.poll())
-            .and_then(|update| update.levels.into_iter().next());
+            .and_then(|update| std::sync::Arc::try_unwrap(update).map_or_else(
+                |shared| shared.levels.first().cloned(), |owned| owned.levels.into_iter().next()));
         if let Some(level) = frame.or_else(|| {
             let image = view.graphic_preview.as_ref().filter(|_| new_slot)?;
             Some(skate2_formats::material::LinearTextureLevel {
@@ -4355,6 +4360,12 @@ fn draw_map_icons(assets: &Assets, facts: &MapRenderFacts, center: [f32; 2], sca
     if custom && let Some((position,heading)) = facts.player {
         icon(&assets.local_player_icon, position, 32., Some(heading), false)?;
     }
+    online_names::map_arrows(out, size, flat, &facts.snapshot.peers, facts.player.map(|p| p.0), |world| {
+        if let Some(view) = overhead { return view.pin(world); }
+        let [x,y] = viewport.screen_offset(world, MapViewport::DEFAULT_ICON_SCALE);
+        if x.abs() > info.pixels[0] as f32 * 0.5 || y.abs() > info.pixels[1] as f32 * 0.5 { return None; }
+        Some([center[0]+scale*x,center[1]+scale*y])
+    }, |point| overhead.is_none_or(|view| view.contains_pin(point)));
     Ok(())
 }
 

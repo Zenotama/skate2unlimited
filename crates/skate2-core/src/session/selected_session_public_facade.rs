@@ -468,6 +468,7 @@ pub struct SelectedSkaterVisual<'a> {
 /// leaderboard HUD is coloured.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SkaterNameTag {
+    pub colour: Option<[u8;3]>,
     pub name: String,
     pub index: u8,
 }
@@ -4630,6 +4631,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             .as_ref()
             .and_then(career::CareerSession::challenge_map_view)
             .map(Arc::new);
+        if snapshot.visible { snapshot.peers = self.online_map_peers(); }
         snapshot.map = self.additional_location_map();
         snapshot
     }

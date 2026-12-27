@@ -315,8 +315,11 @@ fn skin_maps(scene: &Scene, designs: &[Option<Design>; ZONES]) -> TextureMaps {
                     continue;
                 }
                 let texture = &scene.textures[index].texture;
+                // Online motion previews are at most 48px. Keep the native diffuse
+                // resolution, but avoid expanding every remote skin to a 2K canvas.
+                let limit = if crate::custom_graphics::online_motion::remote(custom) { 512 } else { 2048 };
                 let proposed = [texture.width, texture.height]
-                    .map(|v| v.saturating_mul(8).min(v.max(2048)) as usize);
+                    .map(|v| v.saturating_mul(8).min(v.max(limit)) as usize);
                 let (dims, maps) = mapped.entry(index).or_insert_with(|| (proposed, BTreeMap::new()));
                 project(&mesh.geometry, *dims, zones, designs, !custom.is_male, maps);
                 if std::env::var_os("SKATE2_TRACE_TATTOOS").is_some() {

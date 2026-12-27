@@ -1479,7 +1479,7 @@ impl LiveSkatingView {
                     && crate::gpu_renderer::world_box_in_view(&clip_from_world, skater.bounds)
             })
             .filter_map(|skater| {
-                skater.name_tag.map(|tag| crate::marker_ui::online_names::NameTag { name: &tag.name, index: tag.index, hips: skater.hips_position })
+                skater.name_tag.map(|tag| crate::marker_ui::online_names::NameTag { colour: tag.colour, name: &tag.name, index: tag.index, hips: skater.hips_position })
             })
             .collect();
         if let Some(ui) = self.marker_ui.as_ref() {

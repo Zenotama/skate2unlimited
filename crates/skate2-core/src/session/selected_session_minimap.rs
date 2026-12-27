@@ -85,7 +85,7 @@ impl<T,C> SelectedLiveSession<T,C> {
             dynamic_icons.extend(career.challenge_icons(stream, [hips[0], hips[2]]));
         }
         let main_challenge=self.career.as_ref().is_some_and(|career|career.main_challenge_active());
-        Ok(crate::ui::minimap::Frame {position:[hips[0],hips[2]],look:[look[0],look[2]],velocity,
+        Ok(crate::ui::minimap::Frame {peers:self.online_map_peers(),position:[hips[0],hips[2]],look:[look[0],look[2]],velocity,
             wiping_out,district_key,district_name,main_challenge,no_skate_zone,dynamic_icons})
     }
 

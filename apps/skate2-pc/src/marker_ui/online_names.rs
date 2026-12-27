@@ -38,6 +38,7 @@ const FRONT_BUFFER: [f32; 2] = [1280.0, 720.0];
 pub(crate) struct NameTag<'a> {
     pub name: &'a str,
     pub index: u8,
+    pub colour: Option<[u8;3]>,
     pub hips: [f32; 3],
 }
 
@@ -50,6 +51,13 @@ pub(crate) struct NameView {
 
 /// `kOnlineColours`' entry for a player index.
 fn colour(index: u8) -> [f32; 3] {
+    const EXTRA: [[u8;3];8] = [
+        [244,88,161], [68,208,247], [167,230,61], [250,158,84],
+        [92,104,252], [38,217,147], [214,162,255], [245,225,141],
+    ];
+    if let Some(rgb) = index.checked_sub(8).and_then(|i| EXTRA.get(usize::from(i))) {
+        return rgb.map(|v| f32::from(v) / 255.);
+    }
     ONLINE_COLOURS.get(usize::from(index)).map_or([1.0; 3], |rgb| rgb.map(f32::from_bits))
 }
 
@@ -87,7 +95,7 @@ pub(super) fn batches(assets: &Assets, tags: &[NameTag<'_>], view: &NameView, si
         if alpha <= 0.0 {
             continue;
         }
-        let [red, green, blue] = colour(tag.index);
+        let [red, green, blue] = tint(tag.index, tag.colour);
         let tint = [red, green, blue, alpha.min(1.0)];
         // cFont::SetScale: the font's base scale times the size.
         let scale = font.scale.map(|base| base * text_size);
@@ -119,12 +127,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_first_players_take_red_and_green_and_the_rest_past_eight_white() {
+    fn stock_colours_extend_through_sixteen_active_slots() {
         let red = colour(0);
         assert!((red[0] - 159.0 / 255.0).abs() < 1e-3 && (red[1] - 6.0 / 255.0).abs() < 1e-3);
         let green = colour(1);
         assert!((green[0] - 127.0 / 255.0).abs() < 1e-3 && (green[1] - 145.0 / 255.0).abs() < 1e-3);
-        assert_eq!(colour(8), [1.0; 3]);
+        assert_ne!(colour(8), colour(15));
+        assert_eq!(colour(16), [1.0; 3]);
     }
 
     #[test]
@@ -134,5 +143,90 @@ mod tests {
         assert!(alpha(33.5) < 0.0);
         let size = |distance: f32| (FONT_SCALE - 1.0).mul_add(0.1 * distance, 1.0) * FONT_SIZE;
         assert!((size(10.0) - 16.4).abs() < 1e-4);
+    }
+}
+
+fn tint(index: u8, rgb: Option<[u8;3]>) -> [f32;3] {
+    rgb.map_or_else(|| colour(index), |rgb| rgb.map(|v| f32::from(v) / 255.))
+}
+
+use skate2_core::ui::minimap::{Frame, Peer};
+
+pub(super) fn arrow(out: &mut Vec<Batch>, size: (u32,u32), m: super::Matrix,
+                    point: [f32;2], peer: &Peer, angle: f32, radius: f32, flat: bool) {
+    let [r,g,b] = tint(peer.index, peer.colour);
+    let (sin,cos) = (peer.heading - angle).sin_cos();
+    let mut vertices = Vec::with_capacity(18);
+    // Nested silhouettes keep dark and pale player choices readable on aerial imagery.
+    for (k, rgba) in [(1.38,[0.025,0.025,0.025,1.]), (1.14,[1.;4]), (0.94,[r,g,b,1.])] {
+        for [x,y] in [[0.,1.22],[-0.78,-0.92],[0.,-0.49],[0.,1.22],[0.,-0.49],[0.78,-0.92]] {
+            let p = [point[0]+radius*k*(cos*x+sin*y), point[1]+radius*k*(cos*y-sin*x)];
+            vertices.push(super::vertex(m, p, [0.;2], rgba, size, flat));
+        }
+    }
+    out.push(Batch { texture:None, wrapped:false, vertices });
+}
+
+pub(super) fn radar(out: &mut Vec<Batch>, size: (u32,u32), m: super::Matrix,
+                    center: [f32;2], frame: &Frame, angle: f32, scale: f32, radius: f32) {
+    let (s,c) = angle.sin_cos();
+    let mut occupied = Vec::with_capacity(frame.peers.len());
+    for peer in &frame.peers {
+        let dx = peer.position[0]-frame.position[0];
+        let dz = peer.position[1]-frame.position[1];
+        let distance = dx.hypot(dz);
+        if !distance.is_finite() { continue; }
+        let [x,y] = if distance < 0.01 {
+            let a = f32::from(peer.index)*std::f32::consts::TAU/16.;
+            [a.sin()*14., a.cos()*14.]
+        } else {
+            let k = (distance*scale).clamp(14.,radius)/distance;
+            [(c*dx-s*dz)*k, (s*dx+c*dz)*k]
+        };
+        let point = separate([x,y], &mut occupied, 12., |[x,y]| (14.0..=radius).contains(&x.hypot(y)));
+        arrow(out,size,m,[center[0]+point[0],center[1]+point[1]],peer,angle,5.5,true);
+    }
+}
+
+/// Preserve the projected location unless another marker would obscure it.
+/// Search two rings in deterministic order so stationary groups stay stable.
+fn separate(at: [f32;2], used: &mut Vec<[f32;2]>, spacing: f32, inside: impl Fn([f32;2])->bool) -> [f32;2] {
+    let free = |p: [f32;2]| inside(p) && used.iter().all(|v| (p[0]-v[0]).hypot(p[1]-v[1]) >= spacing);
+    let mut point = at;
+    if !free(at) {
+        for i in 0..36 {
+            let (s,c) = (i as f32 * std::f32::consts::TAU / 18.).sin_cos();
+            let r = spacing * if i < 18 { 1.05 } else { 2.1 };
+            let candidate = [at[0]+r*c, at[1]+r*s];
+            if free(candidate) {
+                point = candidate;
+                break;
+            }
+        }
+    }
+    used.push(point);
+    point
+}
+
+pub(super) fn map_arrows(out: &mut Vec<Batch>, size: (u32,u32), flat: bool,
+                         peers: &[Peer], local: Option<[f32;2]>, project: impl Fn([f32;2])->Option<[f32;2]>,
+                         inside: impl Fn([f32;2])->bool) {
+    if peers.is_empty() { return; }
+    let mut used = Vec::with_capacity(peers.len()+1);
+    if let Some(home) = local.and_then(&project) { used.push(home); }
+    for peer in peers {
+        let Some(at) = project(peer.position) else { continue };
+        let point = separate(at, &mut used, 17., &inside);
+        arrow(out,size,super::IDENTITY,point,peer,0.,7.,flat);
+    }
+}
+
+#[test]
+fn common_spawn_leaves_the_player_and_fifteen_guests_distinct() {
+    let mut used = vec![[0.,0.]];
+    for _ in 0..15 {
+        let p = separate([0.,0.], &mut used, 17., |_| true);
+        assert!(p[0].hypot(p[1]) <= 36.);
+        assert!(used[..used.len()-1].iter().all(|v| (p[0]-v[0]).hypot(p[1]-v[1]) >= 17.));
     }
 }
