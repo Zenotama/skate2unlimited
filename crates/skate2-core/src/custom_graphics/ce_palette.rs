@@ -94,8 +94,11 @@ pub(super) fn colourway(id: u64) -> Option<u64> {
         0x5b70 => 0x2c7f381700171d9e,
         0x5b71 => 0x2c7f381700171da1,
         0x5a58 => 0x2c7f381700171da2,
-        0x5b63 => 0x2c7f381700171da3,
-        0x0ed7 | 0x602a | 0x6051 => 0x2c7f381700171dd8,
+        // The average of two contrasting accent colours suggested green
+        // footwear and multicoloured wheels on an unmounted viewer.
+        // Prefer the dark neutral upper and a blue-grey wheel instead.
+        0x3eee | 0x5b63 => 0x2c7f381700171da3,
+        0x0ed7 | 0x602a => 0x2c7f381700171dd8,
         0x0ed8 | 0x6177 | 0x6178 => 0x2c7f381700171dda,
         0x6041 => 0x2c7f381700171ddb,
         0x1330 => 0x2c7f381700171ddd,
@@ -117,7 +120,7 @@ pub(super) fn colourway(id: u64) -> Option<u64> {
         0x3ed7 | 0x3f35 => 0x2c7f38170017333f,
         0x5a61 => 0x2c7f381700173340,
         0x5b69 => 0x2c7f381700173342,
-        0x3eee | 0x5a60 => 0x2c7f381700173344,
+        0x5a60 => 0x2c7f381700173344,
         0x5b62 => 0x2c7f381700173348,
         0x3f0c => 0x2c7f381700173349,
         0x591a => 0x2c7f3817001734a9,
@@ -149,7 +152,7 @@ pub(super) fn colourway(id: u64) -> Option<u64> {
         0x591e => 0x2c7f3817001735f7,
         0x1334 | 0x591f | 0x6049 => 0x2c7f3817001735fc,
         0x5936 | 0x6014 => 0x2c7f3817001735fe,
-        0x6019 => 0x2c7f381700173607,
+        0x6019 | 0x6051 => 0x2c7f381700173607,
         0x0ecf | 0x6191 => 0x2c7f38170017361e,
         0x12af | 0x6029 | 0x6059 => 0x2c7f38170017361f,
         0x133f | 0x1543 | 0x592f | 0x606a => 0x2c7f381700173621,

@@ -93,6 +93,34 @@ and Unlimited guests needed no custom item uploads. These observations
 cover the tested outfit and local server, not arbitrary combinations
 of imports, public service settings or complete game modes.
 
+## Low waist and leg coverage
+
+A full-length jeans export can look correct on the host while the remote
+viewer has skin patches through the waistband and calf. The male leg
+geometry in the test outfit reached about 0.926 m in bind space with
+Skate 2 mounted and 0.923 m without it. The dropped waistband sat at
+0.856 m. Switching to the knee cut fixed the upper intersection but
+still exposed the calf. Check the whole leg in both mount states.
+
+Use the covered ankle or socked leg cut for fitted long trousers. Keep
+the original cut for shorts. In the replacement pants, bake the neutral
+clearance between the underwear, denim, belt and studs from the local
+garment shader. The clearance test samples 48 directions at several
+waist heights. CE applies its own skinning after download, so the
+neutral fit is an approximation. A still image cannot verify motion
+of a cuff during tricks or arbitrary body shapes.
+
+The repeat loopback comparison used CE's spectator camera with 3,823
+mounted Skate 2 parts and with no Skate 2 data. The same side view at
+frame 405 showed exposed skin through the hip in both baseline runs
+and through the lower leg on the unmounted viewer. The new export
+covered both regions. The belt and checked waistband were visible.
+Frames 270, 630 and 765 also showed coverage in that stance. Both
+viewers received the five items above at the same byte counts, with
+zero pictures outstanding. Unmounted CE now chooses a dark low-top
+and less saturated wheel for this combination. Its shoe design, hair
+and wheel colour still differ from the mounted view.
+
 ## Client badge regression
 
 A guest with no save wore the tutorial character from the marquee

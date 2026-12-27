@@ -40,6 +40,10 @@ pub(crate) struct Fit {
     low: f32,
 }
 
+pub(crate) fn is_shorts(model: u64) -> bool {
+    matches!(model, 0x9a9c_dfc0_d551_7af8 | 0xf3f8_a5e0_ff4d_841d | 0xd72e_a250_b9a9_ef34 | 0x88f5_0204_09e2_8677)
+}
+
 impl Fit {
     pub(crate) fn of(model: u64) -> Option<Self> {
         // Highest outer rim in bind space. Do not include the sewn boxer strip.

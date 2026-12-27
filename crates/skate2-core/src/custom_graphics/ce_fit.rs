@@ -27,16 +27,36 @@ fn fit(p: [f32; 3], delta: f32) -> [f32; 3] {
     [x - x.signum() * 0.012 * axis, lowered, z + 0.057 * axis]
 }
 
-// The custom mesh replaces the entire Pants slot. Include the same
-// separate boxer shell as the local renderer, or lowering the jeans
-// would expose empty space below the torso. Tuck the top inside the
-// torso across a range of poses and bury the legs inside the jeans.
-fn lining(p: [f32; 3], edge: f32) -> [f32; 3] {
-    let [x, y, z] = [2. * p[0], 2. * p[1] + 0.8, 2. * p[2]];
-    let tuck = smooth(0.995, 1.036, y);
-    let hidden = smooth(0.01, 0.065, edge - y);
-    let scale = (1. - 0.13 * tuck) * (1. - 0.18 * hidden);
-    [x * scale, y + 0.036 * tuck, 0.011 + (z - 0.011) * scale]
+// Bake the neutral-pose boxer_radius and trouser_radius curves from
+// garment_fit.wgsl. CE transfers its own body morphs after this step.
+fn envelope([x, y, z]: [f32; 3], edge: f32, sag: f32, uv: [f32; 2], liner: bool) -> [f32; 3] {
+    let radial = z - 0.011;
+    let r = x.hypot(radial).max(0.00001);
+    let side = (x / r).powi(2);
+    let back = (-radial / r).max(0.).powi(2);
+    let band = smooth(0.002, 0.043, 1.033 + 0.024 * side - y);
+    let surface = 0.1088 + 0.024 * side
+        + (0.003 + 0.009 * side + 0.008 * back) * band
+        + (0.012 * side + 0.015 * back) * smooth(0., 0.11, 0.973 - y);
+    let below = edge - y;
+    let radius = if liner {
+        let outside = smooth(0.071, 0.105, r);
+        let panel = smooth(0.824, 0.850, y) * (1. - outside) + smooth(0.784, 0.845, y) * outside;
+        (r + (surface - r) * panel) * (1. - 0.10 * smooth(0.022, 0.054, below))
+    } else {
+        let lift = match uv {
+            [u, v] if u >= 7.99 && v >= 9.99 => 0.011,
+            [u, _] if u >= 7.99 => 0.0045,
+            [u, _] if (6.0..7.1).contains(&u) => 0.0085,
+            [u, _] if (4.0..6.0).contains(&u) => 0.001,
+            _ => 0.,
+        };
+        let minimum = surface + 0.0065 + lift;
+        let cinch = (1. - smooth(0.039, 0.075, below)) * smooth(0., 0.065, sag);
+        let fitted = minimum + (r - minimum).max(0.) * (1. - 0.82 * cinch);
+        r + (fitted - r) * (1. - smooth(0.045, 0.092, below))
+    };
+    [x * (radius / r), y, 0.011 + radial * (radius / r)]
 }
 
 pub fn waist(scene: &CharacterScene) -> Option<(u64, f32)> {
@@ -102,18 +122,15 @@ pub fn build(scene: &CharacterScene, base: u64) -> Option<(u64, Vec<u8>)> {
                     indices.push(offset.checked_add(at)?);
                 }
             }
-            if part == id {
-                points.extend(g.positions.iter().zip(coords).map(|(&p, tex)| {
-                    let mut v = fit(p, delta);
-                    if tex[0] >= 7.99 {
-                        v[0] *= 1.018;
-                        v[2] = 0.011 + (v[2] - 0.011) * 1.018;
-                    }
-                    v
-                }));
-            } else {
-                points.extend(g.positions.iter().map(|&p| lining(p, edge)));
-            }
+            points.extend(g.positions.iter().zip(coords).map(|(&p, &tex)| {
+                let liner = part != id;
+                let v = if liner {
+                    [2. * p[0], 2. * p[1] + 0.8, 2. * p[2]]
+                } else {
+                    fit(p, delta)
+                };
+                envelope(v, edge, -delta, tex, liner)
+            }));
             uv.extend(coords.iter().map(|&p| ce_fabric::uv(p, part != id)));
         }
         if indices.len() == first {
@@ -203,4 +220,27 @@ pub(super) fn wearable(
         0xce5c_0000_0000_0000 | (id & 0xffff_ffff_ffff),
         out.into_vec(),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::envelope;
+
+    #[test]
+    fn lowered_belt_clears_denim_and_liner_in_each_direction() {
+        for edge in [0.856, 0.944, 1.0155] {
+            for i in 0..48 {
+                let (x, z) = (i as f32 * std::f32::consts::TAU / 48.).sin_cos();
+                let radius = |r: f32, uv, liner| {
+                    let p = envelope([x * r, edge - 0.02, z * r + 0.011], edge, 1.0155 - edge, uv, liner);
+                    p[0].hypot(p[2] - 0.011)
+                };
+                let cloth = radius(0.11, [0., 0.], false);
+                // The lowest setting blends toward the thigh at this depth.
+                // Measure actual clearance here, below the top seam.
+                assert!(cloth > radius(0.16, [0., 0.], true) + 0.003);
+                assert!(radius(0.11, [8., 8.], false) > cloth + 0.004);
+            }
+        }
+    }
 }

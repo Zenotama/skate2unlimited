@@ -153,8 +153,12 @@ pub(super) fn atlas(
 ) -> Option<Image> {
     let c = scene.customizations.as_ref()?;
     let belt = Belt::read(&c.colours, c.is_male);
-    let style = pants_fit::underwear(&c.colours, c.is_male);
     let swatch = texture(scene, pants_fit::SWATCH_ID);
+    let style = if swatch.is_some() {
+        pants_fit::underwear(&c.colours, c.is_male).max(1)
+    } else {
+        3
+    };
     let mut pixels = Vec::with_capacity(SIDE * SIDE);
     for y in 0..SIDE {
         let v = |start: usize, end: usize| {

@@ -895,7 +895,7 @@ impl CharacterMaterialAdmission {
                         let belt = crate::belts::Belt::read(custom_colours, true);
                         finish[14][..2].copy_from_slice(&waist_joints());
                         finish[9][2] = match recipe_model.asset_id {
-                            0x9a9c_dfc0_d551_7af8 | 0xf3f8_a5e0_ff4d_841d | 0xd72e_a250_b9a9_ef34 | 0x88f5_0204_09e2_8677 => 2.,
+                            id if crate::pants_fit::is_shorts(id) => 2.,
                             0xa73c_86be_25b7_126d | 0xf26a_fa94_bce8_7eb7 | 0xe47d_a438_4aa7_1459 | 0xfbd1_78f2_d716_711a => 1.,
                             _ => 0.,
                         };

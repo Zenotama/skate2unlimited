@@ -105,6 +105,23 @@ fn alternative<'a>(
     best
 }
 
+// The gameplay shader hides the legs under full-length denim. CE draws
+// the entire Leg component even inside a replacement mesh, and transfers
+// its own skin weights. Use the covered cut that leaves just the ankle
+// (or the sock when present). Keep the original if a matching cut is absent.
+fn covered_leg<'a>(db: &'a CacPartDb, source: &CacPartDb, leg: &CacPart) -> Option<&'a CacPart> {
+    let socked = !matches!(attr(source, leg, 33), "" | "none");
+    db.parts_in_slot(1).filter(|p| {
+        attr(db, p, 23) == "legs_tight"
+            && attr(db, p, 35) == attr(source, leg, 35)
+            && if socked {
+                attr(db, p, 27) == "legs_tight_socked"
+            } else {
+                attr(db, p, 13) == attr(source, leg, 13) && matches!(attr(db, p, 33), "" | "none")
+            }
+    }).max_by_key(|p| attr(db, p, 34) == attr(source, leg, 34))
+}
+
 fn selects(
     recipe: &CharacterRecipe,
     db: &CacPartDb,
@@ -118,6 +135,9 @@ fn selects(
     let mut head = false;
     let mut torso = false;
     let mut pants = false;
+    let covers_thigh = ce_fit::waist(scene).is_some_and(|(id, _)| {
+        !crate::pants_fit::is_shorts(id)
+    });
     for part in &recipe.components {
         let slot = SLOT_NAMES.iter().position(|&name| name == part.name)? as u8;
         let m = part.models.first()?;
@@ -147,6 +167,15 @@ fn selects(
             return None;
         } else {
             continue;
+        };
+        let other = if slot == 1 && covers_thigh
+            && let Some(leg) = local.and_then(|p| covered_leg(db, native, p))
+        {
+            marked = leg.model_id;
+            material = leg.material_id;
+            Some(leg)
+        } else {
+            other
         };
         // CE loads the picture for foreign tops but their imported mesh
         // may not carry a print UV stream. Prefer the installed printable
