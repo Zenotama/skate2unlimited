@@ -12,9 +12,19 @@ The original-data probe checked finite primary mesh positions for all 16 paired 
 
 Hold both stick clicks and tap D-pad Down to drop or raise supported pants. A separate boxer model and outer pants are required. The state lives on the active controller path and clears on a model switch or tick rewind. On recovery from each eligible wipeout, the owner rolls once using a random source separate from simulation. Options → Unlimited Settings → Pants Drop Chance defaults to 33%. Off disables automatic drops and keeps the shortcut. The other choices are 1%, 5%, 10%, 15%, 20%, 25%, 50%, 75% and 100%. Eligibility requires 6 to 180 simulation ticks, peak center of mass speed at most 7.5 m/s, and no Hall of Meat bail. The thresholds are a design choice.
 
-The pose borrows the phone rig's arm reach and uses a forward bend for recovery. Feet and board stay on the game trajectory. The cuff bundle uses a separate draw of the original lower garment panels, with the shin joints driving its pose. The render recipe pairs the boxer with the retail thigh-down leg cut for the skater's tone and sock style. The color and shadow passes uncover that geometry as the pants fall. A skater without compatible legs and a separate boxer stays dressed and retains full input.
+The pose borrows the phone rig's arm reach and uses a forward bend for recovery. Feet and board stay on the game trajectory. One pass keeps the entire outer garment connected as it moves from the fitted pose to the ankles. The render recipe pairs the boxer with the retail thigh-down leg cut for the skater's tone and sock style. The color and shadow passes uncover that geometry as the pants fall. A skater without compatible legs and a separate boxer stays dressed and retains full input.
 
 The controller filter consumes the chord and suppresses flicks, grabs, shoulder inputs and the two-button hippy jump while lowered. It leaves the left stick, single pushes, braking and menus available. It does not cancel an existing trick, change scoring rules, or prevent passive contact such as rolling onto a grind. The controller tests cover held clicks, releases, steering, pushes, recovery, mild versus hard falls and unsupported outfits.
+
+## Dropped garment fit
+
+This is an Unlimited rendering effect. The previous ankle draw discarded everything above 0.69 m in the fitted mesh, including the fly, waistband and belt. The color and shadow shaders now use the original cut to gather the legs and compress the rise while preserving the top 65 mm for the belt. Each cuff follows its own shin. The upper panels span the live shin positions and dip in the middle. This keeps the inseam connected and uses the ordinary garment texture coordinates throughout the motion.
+
+The waist slides along the animated thighs and shins through the knee bend. The lining uses the same 72 samples as the belt, including when no belt is equipped. Three double-sided strips fold from the rim under the calves, with the cuff fabric tint and a darker recess. U offsets of 32, 36, 40 and 44 identify the fold rows. All four rows share a position and skin weights at rest. The material and shadow passes unfold them together.
+
+The thigh mask opens just above the boxer seam and reveals more of the legs through the middle of the bend. This accounts for low waist settings at which the moving belt could uncover a gap before the thighs appeared. The fit is a visual approximation. It does not solve cloth collisions when the legs cross.
+
+A mesh probe checked 216 double-sided quads, the wraparound seam, the UV row encoding and coincident rows at rest. Naga validated 15 character and three shadow entry points. Eight silent release runs used the live idle demo with `SKATE2_DIAGNOSTIC_PANTS=1`. Captures checked a low waist and asymmetric cuffs during lowering (169 ticks), at the ankles on and off the board (256), during recovery (369) and back at the selected fit (455). The midpoint views showed continuous thighs and a clear belt. Wide jeans, knee shorts and a beltless outfit also showed a lined waist at tick 256. These fit checks were local.
 
 ## Unlimited peers
 

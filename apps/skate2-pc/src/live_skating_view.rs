@@ -1422,9 +1422,9 @@ impl LiveSkatingView {
                         if trace && drop > 0. {
                             eprintln!("Pants drop {model:x} tick={} depth={drop}", retained.simulation_tick);
                         }
-                        object.set_trouser_motion(motion, drop, model != crate::pants_drop::LINER);
+                        object.set_trouser_motion(motion, drop);
                     } else if matches!(name.as_str(), "Leg" | "Sock") {
-                        object.set_trouser_motion(None, self.tug.drop, false);
+                        object.set_trouser_motion(None, self.tug.drop);
                         if trace && name == "Leg" {
                             let id = local.palette.scene().components[part.component_index].models[part.model_index].asset_id;
                             eprintln!("Leg layer {id:x} tick={} drop={}",retained.simulation_tick,self.tug.drop);
@@ -1944,8 +1944,7 @@ impl LiveSkatingView {
                         trouser_response(&mut objects.trousers, model, simulation_tick,
                             palette, &materials, (part, mesh), true)?
                     } else { None };
-                    object.set_trouser_motion(motion, tug.drop,
-                        name == "Pants" && model != crate::pants_drop::LINER);
+                    object.set_trouser_motion(motion, tug.drop);
                     static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
                     if *TRACE.get_or_init(|| std::env::var_os("SKATE2_TRACE_SOCKS").is_some())
                         && (tug.reach > 0. || simulation_tick % 60 == 0) {

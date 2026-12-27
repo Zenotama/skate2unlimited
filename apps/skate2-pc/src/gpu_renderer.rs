@@ -2781,9 +2781,6 @@ fn draw_object<'a>(pass: &mut wgpu::RenderPass<'a>, object: &'a GpuObject) {
         if c.deck_break.broken {2} else {1+c.injuries.as_ref().map_or(0,|r|r[0][2] as u32)});
     for (range, base) in object.mesh.draws.iter() {
         pass.draw_indexed(range.clone(), *base, 0..count);
-        if object.character.as_ref().is_some_and(|c| c.ankle_bundle) {
-            pass.draw_indexed(range.clone(), *base, 7..8);
-        }
     }
     // The same CAS palette skins an exposed fragment. Reserve instances
     // 0..6 for ordinary geometry and independently detached parts.
@@ -3593,11 +3590,10 @@ fn lighting_stream(
 }
 
 impl GpuObject {
-    pub(crate) fn set_trouser_motion(&mut self, motion: Option<[f32; 6]>, drop: f32, outer: bool) {
+    pub(crate) fn set_trouser_motion(&mut self, motion: Option<[f32; 6]>, drop: f32) {
         if let Some(c) = &mut self.character {
             c.trouser_motion = motion;
             c.drop_fraction = drop;
-            c.ankle_bundle = outer && drop > 0. && c.stamp.as_ref().is_some_and(|s| s.cas);
         }
     }
     pub(crate) fn set_chain_swing(&mut self, motion:[f32;2]) {

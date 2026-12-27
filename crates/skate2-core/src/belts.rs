@@ -79,7 +79,7 @@ pub(crate) fn apply(scene: &mut CharacterScene) {
         .flat_map(|part| &mut part.models)
     {
         let fit = Fit::of(model.asset_id);
-        if belt.strap == 0 || !accepts(model.asset_id) || fit.is_none() {
+        if !accepts(model.asset_id) || fit.is_none() {
             continue;
         }
         for lod in &mut model.lods {
@@ -187,7 +187,7 @@ fn add(mesh: &mut NativeMeshGeometry, fit: Option<Fit>, belt: Belt) {
         ]
     };
     let mut indices = Vec::with_capacity(RING_SAMPLES * 18);
-    {
+    if belt.strap != 0 {
         for (i, &(low, high, angle)) in band.iter().enumerate() {
             let t = i as f32 / RING_SAMPLES as f32;
             let y = belt_y(angle);
@@ -251,6 +251,7 @@ fn add(mesh: &mut NativeMeshGeometry, fit: Option<Fit>, belt: Belt) {
         }
         buckle_mesh(mesh, &mut indices, front, belt_y(0.), belt, half);
     }
+    line_waist(mesh, &mut indices, &band, &rim);
     // The original mesh may have multiple draws with nonzero vertex bases.
     // Use a separate draw so new indices stay absolute.
     let start_index = mesh.indices.len() as u32;
@@ -264,6 +265,34 @@ fn add(mesh: &mut NativeMeshGeometry, fit: Option<Fit>, belt: Belt) {
             base_vertex_index: 0,
             ..original
         });
+}
+
+// Like the rolled cuffs, turn the cloth inward with double-sided strips.
+// All four rows share one position and anchor on the sampled rim. They
+// only unfold during a drop, so the ordinary outfit gains no visible
+// faces. U bands 32/36/40/44 mark rows, preserving the denim coordinates.
+fn line_waist(
+    mesh: &mut NativeMeshGeometry,
+    indices: &mut Vec<u32>,
+    band: &[(Point, Point, f32)],
+    rim: &[f32; RING_SAMPLES],
+) {
+    let mut previous: Option<[u32; 4]> = None;
+    for (i, &(_, p, _)) in band[..RING_SAMPLES].iter().chain(&band[..1]).enumerate() {
+        let position = [p.xz[0], rim[i % RING_SAMPLES] - 0.003, p.xz[1]];
+        let row = std::array::from_fn(|j| {
+            let uv = [32. + 4. * j as f32 + p.uv[0], p.uv[1]];
+            vertex(mesh, p, position, uv)
+        });
+        if let Some(last) = previous {
+            for j in 0..3 {
+                let face = [last[j], row[j], row[j + 1], last[j + 1]];
+                quad(indices, face);
+                quad(indices, [face[0], face[3], face[2], face[1]]);
+            }
+        }
+        previous = Some(row);
+    }
 }
 
 // Intersect edges with radial planes and take the highest visible

@@ -740,16 +740,14 @@ fn surface_vertex(position:vec3<f32>,uv:vec2<f32>,stored_weights:vec4<u32>,store
     let n=vec3<f32>(dot(binormal,a),dot(binormal,b),dot(binormal,c));
     let bind=position*2.+vec3<f32>(0.,.8,0.);
     let fitted=fit_pants(gauge_position(bind),uv);
-    var world=fitted_world(position,bind,fitted,stored_weights,stored_indices);
-    let bundle=piece==7u && drop_amount()>0.;
-    if bundle {world=ankle_bundle(position,bind,fitted,world);}
-    let fragment_pose=deck_piece(world,fitted,uv,select(piece,0u,bundle),stored_weights,stored_indices);
+    var world=fitted_world(position,bind,fitted,uv,stored_weights,stored_indices);
+    let fragment_pose=deck_piece(world,fitted,uv,piece,stored_weights,stored_indices);
     world=fragment_pose.world;
     let fracture=fragment_pose.fracture;
     let k=palette.living_world[2];let amount=pow(clamp(length(world.xyz)*k.x+k.y,0.,1.),k.z);
     var t_world=t;
     var n_world=n;
-    if !bundle && piece>0u && stamp.injuries[0].z>0. {
+    if piece>0u && stamp.injuries[0].z>0. {
         t_world=debris_rotation(26u+5u*(piece-1u))*tangent;
         n_world=debris_rotation(26u+5u*(piece-1u))*binormal;
     }

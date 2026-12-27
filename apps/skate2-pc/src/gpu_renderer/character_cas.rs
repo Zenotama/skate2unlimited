@@ -104,13 +104,13 @@ const CHARACTER_LIGHT_VIEW:u32=0u;
  if piece>=1024u {return jet_vertex(vertex,piece-1024u);}
  if piece>=8u {return fragment_vertex(vertex,piece-8u);}
  var o=surface_vertex(p,uv,w,i,t,b,piece);
- if piece==7u && drop_amount()>0. {
-    o.uv=vec4<f32>(uv.x-select(0.,select(4.,6.,uv.x>=6.),uv.x>=4.),uv.y,0.,7.);
-    return o;
- }
  var atlas=sock_uv(uv);
  if stamp.custom[20].w==1. && uv.x>=4. && uv.x<7.1 {
     atlas.x-=select(4.,6.,uv.x>=6.);
+ }
+ if stamp.custom[20].w==1. && uv.x>30. {
+    let row=lining_row(uv);
+    o.uv=vec4<f32>(uv.x-32.-4.*row,uv.y+.028*row,row,5.);return o;
  }
  if stamp.custom[20].w==1. && uv.x>23. {
     o.uv=vec4<f32>(atlas.x-24.,atlas.y,uv2.x,4.);return o;
@@ -273,7 +273,14 @@ fn cas_colour(input:Output)->vec4<f32>{
     let gain=.76+.24*rim-.15*seam_line;
     sample=vec4<f32>(lining*gain*gain,sample.a);
  }
- let concealed=concealed_layer(p,input.uv.w==7.);
+ if seam.w==1. && input.uv.w>4.5 && input.uv.w<5.5 {
+    let row=input.uv.z;
+    let lining=mix(sample.rgb,vec3<f32>(.4489,.4624,.4761),.24);
+    let crease=1.-smoothstep(.01,.09,abs(row-.82));
+    let gain=mix(.76,.24,smoothstep(.3,2.8,row))-.13*crease;
+    sample=vec4<f32>(lining*gain*gain,0.);
+ }
+ let concealed=concealed_layer(p);
  if replace_underwear {
    var fabric=alpha_sample.xyz;
    if cloth_style>=5. {

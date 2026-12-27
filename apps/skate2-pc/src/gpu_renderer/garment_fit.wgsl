@@ -424,32 +424,83 @@ fn loose_eye(root:vec3<f32>,base:u32)->vec3<f32> {
     if stamp.injuries[base].w==3. {return tip;}
     return root+tip-stamp.injuries[base].xyz;
 }
-// Apply only outward folds in fitted space. The waistband, inseam,
-// knee bend and shoe clearance stay protected during a tuck.
-// Instance seven bunches the lower panels over the native legs. Keep
-// the connected crotch triangles away from the independent ankles.
+// Drop the complete outer garment once. Each leg follows its shin,
+// but the fly, inseam, waistband and belt must span both moving shins.
 fn drop_amount()->f32 {
     return select(0.,stamp.custom[19].x,stamp.custom[19].z == -707.);
 }
-fn drop_edge()->f32 {
-    return mix(1.05,.22,drop_amount());
+
+// Slide along the bent leg. A straight interpolation from hip to
+// ankle takes a shortcut through the front of the thigh and knee.
+struct LegSection { centre:vec3<f32>, up:vec3<f32> }
+fn leg_section(upper:f32,lower:f32,side:f32,y:f32)->LegSection {
+    let i=u32(lower-1.)*3u;
+    let j=u32(max(1.,upper)-1.)*3u;
+    let t=select(0.,smoothstep(.41,.55,y),upper>=1.);
+    let x=mix(palette.rows[i],palette.rows[j],t);
+    let v=mix(palette.rows[i+1u],palette.rows[j+1u],t);
+    let z=mix(palette.rows[i+2u],palette.rows[j+2u],t);
+    let axis=trouser_axis(y,side);
+    let p=vec4<f32>(axis.x,y,axis.y,1.);
+    return LegSection(vec3<f32>(dot(p,x),dot(p,v),dot(p,z)),vec3<f32>(x.y,v.y,z.y));
 }
-fn ankle_bundle(position:vec3<f32>,bind:vec3<f32>,fit:vec3<f32>,world:vec4<f32>)->vec4<f32> {
-    let left=bind.x>0.;
-    let shin=select(stamp.custom[15].w,stamp.custom[15].z,left);
-    if shin<1. || stamp.custom[20].w!=1. {return world;}
-    let side=select(-1.,1.,left);
+
+fn lining_row(uv:vec2<f32>)->f32 {
+    return clamp(round((uv.x-32.)*.25),0.,3.);
+}
+
+fn dropped_garment(bind:vec3<f32>,fit:vec3<f32>,world:vec4<f32>,uv:vec2<f32>)->vec4<f32> {
+    let amount=drop_amount();
+    let joints=stamp.custom[15].zw;
+    if amount<=0. || stamp.custom[20].w!=1. || min(joints.x,joints.y)<1. {return world;}
+
+    // Compress the leg panels into folds above the shoes. Use the
+    // original cut for the vertical parameter so a low waist doesn't
+    // flatten the rise. Keep the last 65 mm at full height for hardware.
+    let side=select(-1.,1.,bind.x>0.);
     let hem=select(max(.085,cuff_height(bind.x)),.395,stamp.custom[16].z==2.);
-    let t=clamp((fit.y-hem)/(.69-hem),0.,1.);
+    let leg=clamp((bind.y-hem)/(.70-hem),0.,1.);
+    let band=stamp.custom[20].y-.065;
+    let rise=clamp((bind.y-.70)/max(.08,band-.70),0.,1.);
+    let join=smoothstep(.55,.79,bind.y);
     let radial=fit.xz-trouser_axis(fit.y,side);
     let dir=radial/max(.001,length(radial));
-    let y=.101+.141*t+.009*side*dir.y;
-    let radius=.084+.017*sin(t*3.14)+.009*sin(25.*t+dir.x*2.+side)+.004*cos(47.*t+dir.y);
-    let axis=trouser_axis(y,side)+dir*radius;
-    let at=vec3<f32>(axis.x,y,axis.y);
-    let ankle=skin_world(position+(at-bind)*.5,vec4<u32>(255u,0u,0u,0u),
-        vec4<u32>(u32(shin-1.),0u,0u,0u));
-    return mix(world,ankle,smoothstep(.25,.96,drop_amount()));
+    let fold=sin(24.*leg+1.65*dir.x+side)+.38*cos(39.*leg+dir.y);
+    let width=.084+.015*sin(leg*3.14159)+.008*fold;
+    let tube=dir*width;
+    let y=.101+.092*leg+.063*rise+max(0.,bind.y-band);
+
+    // Use a common cross section at each height. Spread the centre of
+    // the waist between the ankles, leaving room around both calves.
+    // Bend the band down between the shins, including the buckle.
+    let span=clamp(fit.x/.133,-1.,1.);
+    let sag=.037*(1.-span*span);
+    let height=y+mix(.007*side*dir.y,-sag,join);
+    let at=mix(fit.y,height,amount);
+    let l=leg_section(stamp.custom[15].x,joints.x,1.,at);
+    let r=leg_section(stamp.custom[15].y,joints.y,-1.,at);
+    let across=l.centre-r.centre;
+    let axis=across/max(.0001,length(across));
+    let normal=cross(axis,l.up+r.up);
+    let front=normal/max(.0001,length(normal));
+    let anchor=mix(side,span,join);
+    let centre=mix(r.centre,l.centre,.5+.5*anchor);
+    let panel=vec2<f32>(fit.x-.062*span,(fit.z-.011)*.86);
+    // Allow extra clearance while the waistband travels over the knees.
+    let clearance=1.+.18*smoothstep(.31,.49,at);
+    let offset=mix(tube,panel,join)*clearance;
+    var gathered=centre+axis*offset.x+front*offset.y;
+    if uv.x>30. {
+        // Roll over the lip, descend inside the waist, then close the
+        // recess below the visible edge with a fold under the calves.
+        let row=u32(lining_row(uv));
+        let inset=array<f32,4>(0.,.075,.19,1.)[row];
+        let recess=array<f32,4>(0.,.003,.047,.078)[row];
+        let up=l.up+r.up;
+        gathered=mix(gathered,.5*(l.centre+r.centre),inset)
+            -up*(recess/max(.0001,length(up)));
+    }
+    return mix(world,vec4<f32>(gathered,1.),smoothstep(0.,.32,amount));
 }
 
 fn leg_motion(fit:vec3<f32>,bind:vec3<f32>)->vec3<f32> {
@@ -477,7 +528,13 @@ fn leg_motion(fit:vec3<f32>,bind:vec3<f32>)->vec3<f32> {
     return fit+vec3<f32>(dir.x*lift+slide.x,travel,dir.y*lift+slide.y);
 }
 
-fn fitted_world(position:vec3<f32>,bind:vec3<f32>,fit:vec3<f32>,
+fn fitted_world(position:vec3<f32>,bind:vec3<f32>,fit:vec3<f32>,uv:vec2<f32>,
+        weights:vec4<u32>,indices:vec4<u32>)->vec4<f32> {
+    let world=skinned_garment(position,bind,fit,weights,indices);
+    return dropped_garment(bind,fit,world,uv);
+}
+
+fn skinned_garment(position:vec3<f32>,bind:vec3<f32>,fit:vec3<f32>,
         weights:vec4<u32>,indices:vec4<u32>)->vec4<f32> {
     let local=position+(leg_motion(fit,bind)-bind)*.5;
     let original=skin_world(local,weights,indices);
@@ -811,17 +868,18 @@ fn split_discard(distance_to_split:f32,x:f32)->bool {
     return distance_to_split < fibres;
 }
 
-fn concealed_layer(p:vec3<f32>,bundle:bool)->bool {
+fn concealed_layer(p:vec3<f32>)->bool {
     let waist=stamp.custom[20];
-    if waist.w==1. && drop_amount()>0. {
-        if bundle {return p.y>.69 || drop_amount()<=.28;}
-        return p.y>drop_edge();
-    }
     if waist.w==23. || (waist.w==11. && waist.z==1.) {
         // The No Pants cut meets the boxer shell at .737 m. Reveal from
         // the waist down as the garment falls, retaining cuff overlap.
         let hem=select(waist.y,waist.x,p.x>0.);
-        return p.y>.737 || (p.y>hem && p.y<drop_edge()-.025);
+        // Start the mask just inside the boxer join, below even the
+        // lowest fitted waist (.856). The shin and hip poses diverge
+        // during the bend, so uncover extra skin through mid-travel.
+        let depth=drop_amount();
+        let edge=mix(.775,.195,depth)-.14*depth*(1.-depth);
+        return p.y>.737 || (p.y>hem && p.y<edge);
     }
     // Preserve the tattooed skin inside the placket and collar. The
     // backing uses the full torso mesh, including the covered shoulders.
@@ -842,7 +900,7 @@ fn concealed_layer(p:vec3<f32>,bundle:bool)->bool {
     }
     return (waist.w==9. && (waist.z>0. || (waist.x>0. && waist.y>=1.))) ||
            (waist.w==8. && abs(p.x)<.264) ||
-           (waist.w==2. && p.y < min(waist.z-.055,drop_edge()-.055)) ||
+           (waist.w==2. && p.y < mix(waist.z,.22,drop_amount())-.055) ||
 
            (waist.w==4. && p.y>.737) ||
            (waist.w==7. && waist.z>0. && p.y<waist.z-.001 && abs(p.x)<.20);
