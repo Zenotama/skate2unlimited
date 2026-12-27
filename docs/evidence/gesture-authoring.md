@@ -4,7 +4,7 @@
 
 Open **Edit Skater → Skate Style → Gestures** and cycle **Gesture Set** to
 **Unlimited**. This works with just Skate 2 installed. Pick a preset or
-highlight a direction and use left or right to cycle through all twelve.
+highlight a direction and use left or right to cycle through all twenty.
 The highlighted action loops with a short rest. Continue to save. Tap one
 D-pad direction on its own in free roam or online Freeskate to play it.
 
@@ -13,8 +13,16 @@ D-pad direction on its own in free roam or online Freeskate to play it.
 | Taunts | Cry About It | Slow Clap | Double Bird | Choke Artist |
 | Spot Crew | Count It | Bankroll | That Was Filthy | Film This |
 | Glitches | Disconnected | Rage Quit | Pants Check | Lag Spike |
+| Respect | Thumbs Up | Salute | Chest Bump | Take a Bow |
+| Heckle | Ha Ha! | Middle Finger | You Crazy? | Neck Slice |
 
-The game ships all twelve original actions in the executable. Each set
+Respect and Heckle revisit the names from the retired social set with
+original Blender choreography. The new actions occupy indices 12 through
+19. Existing assignments keep their indices. Earlier twelve-action builds
+cannot load bindings to these newer indices. Choose an earlier preset
+and save before rolling back.
+
+The game ships all twenty original actions in the executable. Each set
 retains its own bindings. The native Skate 2 choices and the previously
 saved Skate 3 choices stay in their existing fields. A separate
 `SK82_PC::UnlimitedGestures` leaf stores activation and the four new
@@ -23,7 +31,9 @@ assignments in up, down, left, right order. Saved skater slots now use
 cannot read a new slot. Switching away from Unlimited restores any loose
 D-pad overrides described below.
 
-These are upper-body performances. Bankroll and Rage Quit mime props,
+These are upper-body performances. Chest Bump is a solo chest tap and
+pop. Take a Bow bends through the spine while the feet stay on the board.
+Bankroll and Rage Quit mime props,
 Pants Check leaves the clothing setting alone, Lag Spike leaves the network
 alone, and the lower body continues skating through Disconnected. Hand
 contact can vary with the skater's build. Online receivers see the animation
@@ -46,7 +56,7 @@ across the palm for the fist, stays clear during claps and changes pressure
 during the controller mime. The hand shapes are authored for the neutral
 rig. There is no runtime collision solver for different hand or arm sizes.
 
-### Edit the twelve actions
+### Edit the twenty actions
 
 Open `Unlimited.blend` in Blender 5.2. Select the Unlimited armature and
 choose an action in the Action Editor. Match the scene end to the selected
@@ -108,7 +118,7 @@ A second Unlimited client with an empty action directory spectated the same acti
 
 ### Bundled action checks
 
-Blender 5.2 reopened all twelve actions and reproduced the embedded files
+For the first pack, Blender 5.2 reopened all twelve actions and reproduced the embedded files
 byte for byte. An Edit Skater diagnostic cycled the Up row through the
 catalog and exercised all three presets and all four direction rows.
 The four assigned actions in a separate probe matched the gameplay pose
@@ -134,3 +144,21 @@ Clap on the receiving side. Spectator captures confirm the arm motion
 and return to skating. They do not resolve individual finger contacts.
 The Edit Skater comparison uses the same camera and 30 fps sampling
 for Double Bird, Slow Clap, Bankroll and Rage Quit in both builds.
+
+### Social action checks
+
+The twenty-action Blender library re-exported every bundled clip byte
+for byte, including the twelve existing clips. The validation script
+checked both shoulder tracks and limited the maximum rotation step on
+each new action to 18 degrees per 60 Hz frame. The two new sets of four
+bindings survived a profile round trip and played the same poses in
+the editor and simulation probes on the neutral rig. The codec check
+above measured under 0.106 degrees of quantization error on all eight
+new actions.
+
+Both presets and all eight actions were captured in Edit Skater. In three
+separate loopback sessions, Thumbs Up was visible on a second Unlimited
+client, the standard Rust Port and S3CE with Skate 2 mounted. The captured
+views show the extended thumb and curled fingers. Only Thumbs Up was
+checked on remote clients. The S3CE view also shows a clothing mismatch
+at the waist, outside the scope of the gesture changes.

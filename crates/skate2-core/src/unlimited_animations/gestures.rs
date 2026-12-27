@@ -7,7 +7,7 @@ use std::{io::Read, path::PathBuf, sync::OnceLock};
 const LIMIT: usize = 1024 * 1024;
 const DIRECTIONS: [&str; 4] = ["up", "down", "left", "right"];
 
-pub(crate) const NAMES: [&str; 12] = [
+pub(crate) const NAMES: [&str; skate2_formats::skater_profile::PcGestureSettings::UNLIMITED_COUNT] = [
     "#Cry About It",
     "#Choke Artist",
     "#Double Bird",
@@ -20,6 +20,14 @@ pub(crate) const NAMES: [&str; 12] = [
     "#Lag Spike",
     "#Pants Check",
     "#Rage Quit",
+    "#Thumbs Up",
+    "#Salute",
+    "#Chest Bump",
+    "#Take a Bow",
+    "#Middle Finger",
+    "#Ha Ha!",
+    "#Neck Slice",
+    "#You Crazy?",
 ];
 
 fn pack() -> &'static [Clip; NAMES.len()] {
@@ -38,6 +46,14 @@ fn pack() -> &'static [Clip; NAMES.len()] {
             include_bytes!("pack/lag_spike.s2g"),
             include_bytes!("pack/pants_check.s2g"),
             include_bytes!("pack/rage_quit.s2g"),
+            include_bytes!("pack/thumbs_up.s2g"),
+            include_bytes!("pack/salute.s2g"),
+            include_bytes!("pack/chest_bump.s2g"),
+            include_bytes!("pack/take_a_bow.s2g"),
+            include_bytes!("pack/middle_finger.s2g"),
+            include_bytes!("pack/ha_ha.s2g"),
+            include_bytes!("pack/neck_slice.s2g"),
+            include_bytes!("pack/you_crazy.s2g"),
         ];
         files.map(|bytes| Clip::parse(bytes).expect("validated bundled gesture"))
     })

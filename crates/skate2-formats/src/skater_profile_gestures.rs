@@ -56,8 +56,11 @@ impl Default for PcGestureSettings {
 }
 
 impl PcGestureSettings {
+    /// Append to the catalog so saved direction indices remain stable.
+    pub const UNLIMITED_COUNT: usize = 20;
+
     pub fn validate(self) -> Result<()> {
-        if self.unlimited.iter().any(|&id| id >= 12) {
+        if self.unlimited.iter().any(|&id| usize::from(id) >= Self::UNLIMITED_COUNT) {
             return Err(ProfileError("invalid Unlimited gesture selection"));
         }
         if self.skate3.iter().any(|&id| id >= 37) {
@@ -159,7 +162,7 @@ mod tests {
         let expected = PcGestureSettings {
             selected: GestureSet::Skate3,
             skate3: [36, 17, 5, 29],
-            unlimited: [11, 6, 8, 3],
+            unlimited: [19, 12, 16, 3],
         };
         profile.set_gesture_settings(expected).unwrap();
         let loaded = SkaterProfile::parse(&profile.encode().unwrap()).unwrap();
@@ -191,7 +194,7 @@ mod tests {
         let mut expected = PcGestureSettings {
             selected: GestureSet::Skate3,
             skate3: [36, 17, 5, 29],
-            unlimited: [11, 6, 8, 3],
+            unlimited: [19, 12, 16, 3],
         };
         for selected in [GestureSet::Skate3, GestureSet::Unlimited, GestureSet::Skate2, GestureSet::Skate3] {
             expected.selected = selected;
@@ -227,6 +230,11 @@ mod tests {
     fn bad_gesture_data_is_rejected_before_replacement() {
         let mut profile = SkaterProfile::new_empty();
         let before = profile.encode().unwrap();
+        assert!(profile.set_gesture_settings(PcGestureSettings {
+            unlimited: [20, 1, 2, 3],
+            ..Default::default()
+        }).is_err());
+        assert_eq!(profile.encode().unwrap(), before);
         assert!(
             profile
                 .set_gesture_settings(PcGestureSettings {

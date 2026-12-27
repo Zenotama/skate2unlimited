@@ -717,12 +717,18 @@ impl EditSkaterFrontend {
     /// GetStringValue 0x826775f0, PlayGestureAnimation 0x82649a98 and
     /// ReceiveInput 0x8268dd2c..0x8268e088 use index zero when the equipped
     /// gesture is absent from the available list, without rewriting the slot.
-    // Stored order is up, down, left, right. Both catalogs use different IDs.
-    fn gesture_presets(&self)->[(&'static str,[u32;4]);3] {
+    // Stored order is up, down, left, right. Each catalog uses different IDs.
+    fn gesture_presets(&self) -> &'static [(&'static str, [u32; 4])] {
         match self.gesture_settings.selected {
-            GestureSet::Unlimited=>[("#Taunts",[0,1,2,3]),("#Spot Crew",[4,5,6,7]),("#Glitches",[8,9,10,11])],
-            GestureSet::Skate2=>[("#Celebrate",[4,8,13,14]),("#Showboat",[16,17,18,15]),("#Reactions",[1,3,7,5])],
-            GestureSet::Skate3=>[("#Celebrate",[18,19,21,24]),("#Showboat",[0,1,10,29]),("#Reactions",[7,34,25,12])],
+            GestureSet::Unlimited => &[
+                ("#Taunts", [0, 1, 2, 3]),
+                ("#Spot Crew", [4, 5, 6, 7]),
+                ("#Glitches", [8, 9, 10, 11]),
+                ("#Respect", [12, 15, 14, 13]),
+                ("#Heckle", [17, 18, 19, 16]),
+            ],
+            GestureSet::Skate2=>&[("#Celebrate",[4,8,13,14]),("#Showboat",[16,17,18,15]),("#Reactions",[1,3,7,5])],
+            GestureSet::Skate3=>&[("#Celebrate",[18,19,21,24]),("#Showboat",[0,1,10,29]),("#Reactions",[7,34,25,12])],
         }
     }
     fn preset_index(&self)->Option<usize>{
