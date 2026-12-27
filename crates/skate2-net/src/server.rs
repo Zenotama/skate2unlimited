@@ -2561,23 +2561,32 @@ impl ServerCore {
         game.members[source].acked_own = game.members[source].frames.ack();
         game.members[source].frames_at = Some(now);
         let slot = game.members[source].slot;
+        // Identical acknowledgements select identical baselines in this source ring.
+        // Never share across senders, runs or the portable effects boundary.
+        let mut cache: Vec<(AckState, bool, Option<crate::frames::EncodedRun>)> = Vec::new();
         let mut sends = Vec::new();
         for member in &game.members {
             if member.user_id == user_id || game.hidden_from(user_id, member.user_id) || game.apart_in_tournament(&game.members[source], member) {
                 continue;
             }
             let acks = member.holds.get(&user_id).copied().unwrap_or_default();
-            let encode = if self.connections[&id].family == crate::clients::Family::Unlimited
-                && self.connections[&member.connection].family != crate::clients::Family::Unlimited {
-                crate::frames::encode_portable
-            } else { encode_for };
-            if let Some(run) = encode(&decoded, game.members[source].frames.ring(), &acks) {
-                sends.push((member.connection, ServerMessage::RemoteFrames { slot, run }));
-            }
+            let portable = self.connections[&id].family == crate::clients::Family::Unlimited
+                && self.connections[&member.connection].family != crate::clients::Family::Unlimited;
+            let index = cache.iter().position(|(ack, legacy, _)| *ack == acks && *legacy == portable)
+                .unwrap_or_else(|| {
+                    let encode = if portable { crate::frames::encode_portable } else { encode_for };
+                    cache.push((acks, portable, encode(&decoded, game.members[source].frames.ring(), &acks)));
+                    cache.len() - 1
+                });
+            sends.push((member.connection, index));
         }
         let ack = game.members[source].acked_own.map(|(latest, mask)| ServerMessage::FrameAck { latest, mask });
-        for (target, message) in sends {
-            self.send_unreliable(target, &message);
+        let messages: Vec<_> = cache.into_iter().map(|(_, _, run)|
+            run.map(|run| ServerMessage::RemoteFrames { slot, run })).collect();
+        for (target, index) in sends {
+            if let Some(message) = &messages[index] {
+                self.send_unreliable(target, message);
+            }
         }
         if let Some(ack) = ack
             && let Some(connection) = self.connections.get_mut(&id)

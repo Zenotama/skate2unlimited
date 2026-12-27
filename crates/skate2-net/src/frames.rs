@@ -37,6 +37,28 @@ pub const BONE_LANES: usize = 12;
 pub const PLAYING_INTERVAL: u32 = 2;
 /// Ticks a run spans otherwise: 20 runs a second.
 pub const INTERVAL: u32 = 3;
+
+/// Full-city freeskate only. Bundle a second interval when the board is stationary
+/// and the presented root is still. Never defer a teleport or a change in stance.
+#[must_use]
+pub fn still_run(first: &[u32; HEADER_WORDS], now: &[u32; HEADER_WORDS]) -> bool {
+    first[48] == now[48]
+        && [first, now].iter().all(|h| f32::from_bits(h[SPEED_WORD]).abs() < 0.08)
+        && (ROOT_WORD..ROOT_WORD + 7).all(|i| {
+            (f32::from_bits(first[i]) - f32::from_bits(now[i])).abs() < 0.008
+        })
+}
+
+#[test]
+fn stationary_city_bundles_exclude_motion_and_state_changes() {
+    let first = [0; HEADER_WORDS];
+    assert!(still_run(&first, &first));
+    for i in [32, 36, 38, SPEED_WORD, 48] {
+        let mut moving = first;
+        moving[i] = 1_f32.to_bits();
+        assert!(!still_run(&first, &moving));
+    }
+}
 /// The fewest ticks between the two acknowledged frames, and between the two acknowledged
 /// samples, a run is predicted on from: a rate over a longer span is steadier against the
 /// quantization's rounding when it is carried across the acknowledgement delay.
