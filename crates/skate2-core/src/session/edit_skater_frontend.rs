@@ -30,6 +30,7 @@ use crate::unlimited_tattoos as tattoos;
 
 #[derive(Default, Debug)]
 pub(crate) struct EditSkaterEffects {
+    pub compare: bool,
     pub recipe_changed: bool,
     pub face_morph_changed: bool,
     pub finish: bool,
@@ -710,6 +711,10 @@ impl EditSkaterFrontend {
             GestureSet::Skate3 => Some(GesturePreview::Skate3(self.available_gestures[self.gesture_index(slot)])),
             GestureSet::Unlimited => Some(GesturePreview::Unlimited(self.gesture_settings.unlimited[slot], slot)),
         }
+    }
+    pub(crate) fn comparison_shot(&self, focus: Option<EditSkaterOption>) -> (u64, u64) {
+        let body = if matches!(focus, Some(EditSkaterOption::Boards)) { SHOP } else { self.body_key() };
+        (body, focus.and_then(EditSkaterOption::camera_key).unwrap_or_else(|| self.camera_key()))
     }
     pub(crate) fn body_key(&self) -> u64 {
         self.body
@@ -1580,6 +1585,7 @@ impl EditSkaterFrontend {
                         self.action(action, e)?;
                     }
                 }
+                O::ClientPreview => e.compare = true,
                 O::Finished => self.action(A::Finish, e)?,
                 O::WearStylesAccept => {
                     for a in self.controller.update(EditSkaterInput {
@@ -3259,6 +3265,7 @@ impl EditSkaterFrontend {
                 None => None,
             },
             tattoo_camera: self.tattoo_camera(),
+            client_preview: None,
             graphic_preview: (menu == EditSkaterMenu::GraphicSlot).then(|| self.graphics[self.graphic_slot].clone()).flatten(),
             colour_picker: self.colour_picker_view(),
             cash_popup: self.shop.not_enough_cash,

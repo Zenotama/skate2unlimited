@@ -66,6 +66,12 @@ fn ce_status(ce: Option<&ce_profile::Look>, name: &str, id: u64, mounted: bool) 
 }
 
 impl SourceRef {
+    pub(crate) fn item_label(&self, index: isize) -> Option<&str> {
+        let rows = &self.0.rows;
+        let at = index.rem_euclid(rows.len().max(1) as isize) as usize;
+        rows.get(at).map(|row| row.label.as_str())
+    }
+
     pub(crate) fn new(
         bytes: &[u8],
         scene: Arc<CharacterScene>,
@@ -210,7 +216,7 @@ pub struct View {
     pub peer: String,
     pub client: &'static str,
     pub selected: usize,
-    target: usize,
+    pub target: usize,
     source: Option<SourceRef>,
 }
 impl View {

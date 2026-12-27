@@ -15,9 +15,12 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 type Worn = ([skate2_formats::skater_profile::CacPartId; 26], CharacterCustomizations);
 
 use crate::mounted_character_scene::PreviewCache;
+#[path = "client_preview.rs"]
+mod compare;
 type PreviewJob = std::thread::JoinHandle<(Worn, PreviewCache, std::result::Result<EditSkaterCharacter,String>)>;
 
 pub(crate) struct EditSkaterSession {
+    pub(crate) comparison: Option<compare::Preview>,
     cache: PreviewCache,
     job: Option<PreviewJob>,
     requested: Option<Worn>,
@@ -109,6 +112,7 @@ impl EditSkaterSession {
         let mut cache = PreviewCache::default();
         let character = Self::build_character(mounts, &db, &vault, &cvars, worn.clone(), hierarchy, None, Some(&mut cache))?;
         Ok(Self {
+            comparison: None,
             cache, job: None, requested: None,
             frontend,
             character,
@@ -211,6 +215,10 @@ impl EditSkaterSession {
         let elapsed_ms=self.elapsed_millisecond_fraction.floor() as u32;
         self.elapsed_millisecond_fraction-=f64::from(elapsed_ms);
         let adjusting = self.frontend.controller.menu() == EditSkaterMenu::GraphicAdjust;
+        if self.comparison.is_some() {
+            self.update_comparison(mounts, input, elapsed_seconds);
+            return Ok(());
+        }
         let effects = self.frontend.update(
             input,
             elapsed_ms,
@@ -218,6 +226,10 @@ impl EditSkaterSession {
                 .try_cas_preview_delay()
                 .map_err(|e| e.to_string())? as u32,
         )?;
+        if effects.compare {
+            self.comparison = Some(compare::Preview::default());
+            return Ok(());
+        }
         if let Some(slot) = self.frontend.graphic_delete.take() {
             self.receive_graphic(mounts, slot, None);
         }

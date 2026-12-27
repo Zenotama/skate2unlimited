@@ -314,6 +314,7 @@ pub enum EditSkaterOption {
     Sideburns = 252,
     ChainLayer = 253,
     ShirtFit = 254,
+    ClientPreview = 255,
     FrontLeftWheel = 208,
     FrontRightWheel = 209,
     RearLeftWheel = 210,
@@ -914,6 +915,9 @@ impl EditSkaterOption {
             },
             Self::Clothes => OptionDefinition {
                 title: "#Clothing", description: "#Browse tops, bottoms, headwear and shoes from all installed collections.", submenu: Some(M::Slappys), kind: "option",
+            },
+            Self::ClientPreview => OptionDefinition {
+                title: "#Online Preview", description: "#Compare the current outfit across clients without signing in. Left and right switch players' views.", submenu: None, kind: "option",
             },
             Self::Outfits => OptionDefinition {
                 title: "#Skater Slots", description: "#Save or load a whole skater, including the model and board.", submenu: Some(M::Outfits), kind: "option",
@@ -1603,7 +1607,7 @@ impl EditSkaterMenu {
             Self::GraphicThumbnails => &[],
             Self::EditSkaterMain => &[
                 O::BackAlleyPete, O::Clothes, O::Board,
-                O::EditSkaterStyle, O::CustomGraphics, O::SlappysMerch, O::Studio, O::Outfits,
+                O::EditSkaterStyle, O::CustomGraphics, O::SlappysMerch, O::Studio, O::ClientPreview, O::Outfits,
             ],
             Self::Outfits => &[O::OutfitSlot, O::OutfitSave, O::OutfitLoad, O::RestoreDefaults],
             Self::CustomGraphics => &[O::Graphic1, O::Graphic2, O::Graphic3, O::Graphic4,O::Graphic5,O::Graphic6,O::Graphic7,O::Graphic8],
@@ -2383,6 +2387,7 @@ pub struct EditSkaterView {
     pub face_preview: bool,
     pub push_preview: Option<usize>,
     pub tattoo_camera: Option<TattooPreviewCamera>,
+    pub client_preview: Option<(crate::custom_graphics::outfit_preview::View, &'static str)>,
     pub graphic_preview: Option<std::sync::Arc<crate::custom_graphics::Image>>,
     /// PC port: the open colour picker.
     pub colour_picker: Option<ColourPickerView>,

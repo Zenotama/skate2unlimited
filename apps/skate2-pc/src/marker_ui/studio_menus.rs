@@ -1036,6 +1036,36 @@ pub(in crate::marker_ui) fn services(
     )
 }
 
+pub(in crate::marker_ui) fn client_preview(
+    assets: &Assets, size: (u32, u32), out: &mut Vec<Batch>,
+    view: &skate2_core::custom_graphics::outfit_preview::View, status: &str,
+) {
+    let Some(font) = font(assets) else { return };
+    let mut c = Canvas { assets, font, size, out, offset: 0. };
+    let lime = super::LIME;
+    let n = view.rows().len();
+    let first = view.selected.saturating_sub(5).min(n.saturating_sub(10));
+    c.rect(24., 36., 472., 638., [0.014,0.021,0.032,0.91]);
+    c.rect(24., 36., 5., 91., lime);
+    c.text("ONLINE PREVIEW", 48., 55., 15., 245., lime);
+    c.text(&format!("{} / 4",view.target+1), 423., 55., 15., 62., DIM);
+    c.text(&format!("<  {}  >",view.client), 46., 83., 26., 436., WHITE);
+    c.text("ITEM",48.,142.,13.,172.,DIM);
+    c.text("EXPECTED RESULT",251.,142.,13.,219.,DIM);
+    for (i,(name,result)) in view.rows().enumerate().skip(first).take(10) {
+        let y=177.+(i-first) as f32*36.;
+        let selected=i==view.selected;
+        if selected {c.rect(39.,y-6.,442.,33.,WHITE);}
+        c.text(name,48.,y,17.,193.,if selected {DARK} else {WHITE});
+        c.text(result,251.,y,16.,223.,if selected {DARK} else {lime});
+    }
+    c.rect(46.,540.,426.,1.,DIM);
+    c.text(status,47.,554.,15.,429.,WHITE);
+    c.text("Local estimate   /   Lighting and fit may differ",47.,580.,14.,421.,DIM);
+    c.text("Left / Right   Client       Up / Down   Items",47.,617.,16.,429.,lime);
+    c.text("LT / RT   Rotate             B   Back",47.,642.,16.,429.,WHITE);
+}
+
 pub(in crate::marker_ui) fn outfit(
     assets: &Assets,
     size: (u32, u32),

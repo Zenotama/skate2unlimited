@@ -1930,7 +1930,9 @@ impl MarkerUi {
         // CaC::Shutdown82659dfc uses ShowScreen(false) before the room fades.
         // Keep ticking the retained outro for cleanup, but hide its drawing.
         if view.visible {
-        if let Some(localized) = self.editor.previous.as_ref() {
+        if let Some((outfit, status)) = &view.client_preview {
+            studio::menus::client_preview(&self.assets, renderer.dimensions(), &mut batches, outfit, status);
+        } else if let Some(localized) = self.editor.previous.as_ref() {
             let font = self.assets.fonts.values().find(|font| font.file.eq_ignore_ascii_case("helvetica_presto"))
                 .unwrap_or(&self.assets.fonts[&self.fps_font]);
             let start=batches.len();

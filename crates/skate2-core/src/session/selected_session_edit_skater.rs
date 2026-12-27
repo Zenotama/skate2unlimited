@@ -121,19 +121,23 @@ impl<T, C> SelectedLiveSession<T, C> {
     pub fn edit_skater_view(&self) -> Result<Option<EditSkaterView>, SelectedLiveError> {
         self.editor
             .as_ref()
-            .map(|e| e.frontend.view().map_err(error))
+            .map(|e| {
+                let mut v = e.frontend.view().map_err(error)?;
+                v.client_preview = e.comparison.as_ref().map(|p| p.view());
+                Ok(v)
+            })
             .transpose()
     }
     pub fn edit_skater_character(&mut self) -> Option<(&mut EditSkaterCharacter, bool, u64, u64, Option<crate::ui::edit_skater_presentation::GesturePreview>, f32)> {
         self.editor.as_mut().map(|e| {
             let male = e.frontend.preview_record().data.is_male;
-            let body = e.frontend.body_key();
-            let camera = e.frontend.camera_key();
+            let (body, camera) = e.frontend.comparison_shot(e.comparison.as_ref().and_then(|p| p.focus()));
             let gesture=e.frontend.gesture_preview();
             let (scales, board) = e.frontend.preview_dimensions();
-            e.character.palette.set_body_scales(scales);
-            e.character.palette.set_board_size_preview(board);
-            (&mut e.character, male, body, camera, gesture, e.turn_angle)
+            let shown = e.comparison.as_mut().and_then(|p| p.character.as_mut()).unwrap_or(&mut e.character);
+            shown.palette.set_body_scales(scales);
+            shown.palette.set_board_size_preview(board);
+            (shown, male, body, camera, gesture, e.turn_angle)
         })
     }
     /// Original APT intro/outro completion messages gate frontend input/exit.
@@ -277,6 +281,22 @@ impl<T, C> SelectedLiveSession<T, C> {
                     dt,
                 )
                 .map_err(error)?;
+            if editor.comparison.is_some() {
+                editor.prepare_comparison(&assets.mounts, |scene, mounts| {
+                    use super::replay_editor_session::archive::{characters::Catalog, codec::Writer};
+                    let mut catalog = Catalog::default();
+                    catalog.scene(scene);
+                    // No skinning or skeleton is needed to inspect a local selection.
+                    for detail in [2,1,0] {
+                        let mut data = Writer(vec![1]);
+                        catalog.put_online(&mut data, mounts, None, detail).ok()?;
+                        if data.0.len() <= skate2_net::protocol::MAX_RECIPE {
+                            return Some(data.0);
+                        }
+                    }
+                    None
+                }).map_err(error)?;
+            }
             if editor.finishing && !was_finishing {
                 // Shutdown82659de8 enters STATE_FADE_CAS_EDITOR and hides
                 // the screen. The fade does not wait for the APT outro.
