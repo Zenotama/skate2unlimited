@@ -8,6 +8,7 @@ use std::{
 use skate2_formats::{andale::{AndaleDatabase, PackedFastString}, mount::MountedBig};
 
 mod banks;
+pub(crate) mod gestures;
 pub(crate) mod trick_styles;
 pub(crate) mod face_preview;
 

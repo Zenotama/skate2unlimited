@@ -10,6 +10,7 @@ mod scenic;
 
 #[derive(Default, Clone, Copy)]
 pub(crate) struct Filter {
+    pub gestures: u16,
     pub music: bool,
     pub walking: bool,
     pub look_only: bool,
@@ -18,6 +19,9 @@ pub(crate) struct Filter {
 }
 impl Filter {
     pub(crate) fn apply(self, p: &mut XboxPadSample) {
+        if p.buttons.is_power_of_two() && self.gestures & p.buttons != 0 {
+            p.buttons = 0;
+        }
         crate::phone_music::filter(&mut p.buttons,self.music);
         if let Some(drive) = self.scenic {
             if scenic::takeover(p) { return; }
@@ -192,7 +196,7 @@ mod tests {
             right_y: 234,
         };
         let mut f = Filter {
-            music: false, walking: false,
+            gestures: 0, music: false, walking: false,
             look_only: true, idle: false, scenic: None,
         };
         f.apply(&mut p);

@@ -124,6 +124,7 @@ impl<
 /// The original gather allocations, scratch, model palette and replay handles.
 /// No copied pose, independent animation manager or inferred model membership.
 pub(crate) struct SelectedPresentationRuntime {
+    pub(crate) gestures: crate::unlimited_animations::gestures::Player,
     policy: SelectedPresentationPolicy,
     producer: SelectedPresentationFrameProducer,
     quaternions: Vec<[f32; 4]>,
@@ -217,6 +218,7 @@ impl SelectedPresentationRuntime {
         let snow_shoe_bounds = Self::measure_snow_shoes(&palette);
         Ok(Self {
             policy,
+            gestures: Default::default(),
             palette_template: Arc::new(palette.clone()),
             quiet_bones: hierarchy.bone_names.iter().enumerate().filter_map(|(i,name)| {
                 let name=name.to_ascii_lowercase();
@@ -585,7 +587,15 @@ impl SelectedPresentationRuntime {
                 .get(..crate::presentation_restore::skater::HEADER_BYTES)
                 .ok_or(E::Missing("frame header"))?,
         );
-        let pose = self.replay.read().map_err(E::ReplayOverride)?.1;
+        let mut pose = self.replay.read().map_err(E::ReplayOverride)?.1;
+        // Publish one pose for local correction, recorded replays and every
+        // network reader, before the twist solver derives its helper bones.
+        if self.gestures.active() && let Some(bind) = animation.bind.as_ref() {
+            let rest = bind.read().map_err(E::ReplayOverride)?.1;
+            if self.gestures.apply(&mut pose, &rest, &self.skeleton.parents) {
+                self.replay.extract(&pose).map_err(E::ReplayOverride)?;
+            }
+        }
         animation
             .try_correct_replay(1, presentation.twist_attributes.as_ref(), numeric, rounding)
             .map_err(E::Correct)?;

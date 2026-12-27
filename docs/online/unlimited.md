@@ -268,7 +268,7 @@ exclude everyone sharing the same network address.
 | Worn tattoos | Placement, poster and bounded motion preview when space permits | Reprojected still or animation, subject to body and UV differences | No Unlimited tattoo decoder |
 | Shirt graphic | Shared preview with matching materials | Flattened artwork on a printable equivalent | No CE item renderer |
 | Deck and hardware | Selection, finish settings and shared print previews | Installed mesh, baked grip finish on supported decks, projected deck art and equivalent hardware | Stock deck and hardware available to that build |
-| Gestures and falls | Sampled body pose | Sampled pose on CE rig | Sampled body pose |
+| [Gestures](../evidence/gesture-authoring.md) and falls | Sampled body pose | Sampled pose on CE rig | Sampled body pose |
 | Sidekick | Handset, opening, closing and tapping on FX1 builds | No handset | No handset |
 | Wipeout effects | Visible injuries, detached gear and body parts, spray and recent ground marks on FX1 builds, subject to preferences | Ordinary wipeout pose | Ordinary wipeout pose |
 | Broken deck | Split, wear at break and both moving pieces on FX1 builds | Intact deck | Intact deck |

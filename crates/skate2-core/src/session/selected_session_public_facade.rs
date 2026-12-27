@@ -2229,8 +2229,16 @@ impl<T, C> SelectedLiveSession<T, C> {
             self.controls.scenic = rider;
             Some(drive)
         } else { None };
+        let custom_input = interactive && policy.has_focus && self.map_travel.is_none()
+            && self.bail_ticks == 0 && !self.passive_bail && !self.controls.idle_view
+            && (free || (self.online_hud_active() && !self.online_spectating()
+                && !self.online_city_viewer() && !self.online_chat_open()
+                && !self.online_is_challenge_game()));
+        let gestures = self.inner.presentation_runtime.as_ref().filter(|_| custom_input)
+            .map_or(0, |r| r.gestures.mask());
         let input = self.inner.bound_input.as_mut().expect("ready input");
         let filter=crate::studio_controls::Filter {
+            gestures,
             scenic,
             idle: local_play && self.controls.idle_view,
             music: local_play && prefs.menus() && prefs.studio_sidekick(),
@@ -2238,6 +2246,9 @@ impl<T, C> SelectedLiveSession<T, C> {
         };
         input.poll_gamepad(pad,self.passive_bail && interactive,filter,&mut packet)
             .map_err(|e| SelectedLiveError::failed(Stage::DevicePoll, e))?;
+        if let Some(runtime) = self.inner.presentation_runtime.as_mut() {
+            runtime.gestures.input(packet.map_or(0, |p| p.buttons), gestures, self.completed_frames);
+        }
         // PartyPlayUI keeps the input on the turn's skater (mPlayerIndex).
         let loader = self
             .inner
