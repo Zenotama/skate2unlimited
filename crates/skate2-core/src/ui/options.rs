@@ -140,6 +140,8 @@ pub enum Row {
     CameraSettings,
     CityMapSettings,
     CityMap(crate::skate1_city::settings::Setting),
+    HudEditor,
+    HudProfiles,
     Theme(crate::hud_theme::Setting),
     /// `eSk8FEGameOption_ControlSettings`: the Control Settings page.
     ControlSettings,
@@ -238,7 +240,7 @@ impl Row {
             Self::MusicPlayer | Self::AudioSettings | Self::VideoSettings | Self::ControlSettings | Self::DisplaySettings
             | Self::OnlineSettings | Self::StickSettings | Self::LeftStick | Self::RightStick | Self::ResetSticks
             | Self::PhysicsSettings | Self::WeatherSettings | Self::PollingDelay
-            | Self::GraphicsSettings | Self::GraphicsGroup(_) | Self::HdrCalibration | Self::PostFxMenu | Self::LightingPage(_) | Self::UnlimitedSettings | Self::GoreSettings | Self::TravelStyle | Self::CameraSettings | Self::ThemeSettings | Self::ThemeSection(_) | Self::CityMapSettings => "option",
+            | Self::GraphicsSettings | Self::GraphicsGroup(_) | Self::HdrCalibration | Self::PostFxMenu | Self::LightingPage(_) | Self::UnlimitedSettings | Self::GoreSettings | Self::TravelStyle | Self::CameraSettings | Self::ThemeSettings | Self::HudEditor | Self::HudProfiles | Self::ThemeSection(_) | Self::CityMapSettings => "option",
             Self::SfxVolume | Self::DialogueVolume | Self::MusicVolume | Self::RainVolume => "slider",
             Self::StickDeadzone | Self::StickAntiDeadzone | Self::TriggerThreshold | Self::InputDelay
             | Self::FieldOfView | Self::Brightness => "morph",
@@ -271,6 +273,8 @@ impl Row {
             Self::Gore(s) => s.title(),
             Self::CameraSettings => "Camera Settings",
             Self::ThemeSettings => "Theme Settings",
+            Self::HudEditor => "HUD Editor",
+            Self::HudProfiles => "Saved Presets",
             Self::ThemeSection(group) => group.title(),
             Self::CityMapSettings => "Map Settings",
             Self::CityMap(setting) => setting.title(),
@@ -448,12 +452,10 @@ impl ThemeSection {
                 2 => &[T(NewMap), T(TrailStyle), T(MapIcons), T(MinimapStyle)],
                 _ => &[T(NewMap), T(TrailStyle), T(MapIcons), T(MinimapStyle), T(Location)],
             },
-            Self::Session => &[T(LobbyStyle), T(EventsStyle), T(Sidekick), T(PhoneStyle),
+            Self::Session => &[T(LobbyStyle), T(OnlineStyle), T(EventsStyle), T(Sidekick), T(PhoneStyle),
                 T(BarStyle), T(BarLayout), T(SongOrder), T(ClockStyle), T(ClockFormat)],
-            Self::Layout => &[T(HudScale), T(ScreenEdges), T(PanelPalette), T(TrickPosition),
-                T(GoalPosition), T(TimerPosition), T(PulsePosition), T(BailScorePosition),
-                T(RadarPosition), T(PhonePosition), T(BarPosition), T(HelperPosition),
-                T(EventsPosition), T(ClockPosition)],
+            Self::Layout => &[Row::HudEditor, Row::HudProfiles, T(HudScale), T(ScreenEdges),
+                T(PanelPalette), T(Visibility)],
         }
     }
 }
@@ -581,6 +583,7 @@ pub struct Snapshot {
     pub detected_peak: u16,
     pub gore: crate::gore::Preferences,
     pub hud_theme: crate::hud_theme::Preferences,
+    pub workspace: Option<crate::hud_theme::layout::Workspace>,
     pub clock: super::world_clock::Settings,
     pub city_map_installed: bool,
     pub city_map: crate::skate1_city::settings::Preferences,
@@ -1007,12 +1010,14 @@ impl Controller {
         self.saved_sticks = self.state.sticks;
         self.saved_modes = self.state.modes;
         self.dirty = false;
+        self.state.workspace = None;
         self.state.page = Page::Hidden;
         self.state.music_player = false;
         self.stop_slider();
     }
     /// `OnLeave` 0x8266af70 under the pushed music player: the screen closes without saving.
     pub fn suspend(&mut self) {
+        self.state.workspace = None;
         self.state.page = Page::Hidden;
         self.state.music_player = true;
         self.stop_slider();
@@ -1021,6 +1026,7 @@ impl Controller {
     /// the screen closes and nothing saves. The settings keep what the rows changed, and
     /// `mIsDirty` stays until the next `OnEnter` clears it.
     pub fn leave(&mut self) {
+        self.state.workspace = None;
         self.state.page = Page::Hidden;
         self.state.music_player = false;
         self.ready = false;
@@ -1052,6 +1058,14 @@ impl Controller {
     }
     pub fn update(&mut self, input: PauseMenuInput, settings: &mut ProfileSettings) -> Action {
         if !self.visible() || !self.ready {
+            return Action::None;
+        }
+        if let Some(workspace) = self.state.workspace.as_mut() {
+            if workspace.close_after(input) {
+                self.state.workspace = None;
+                self.sounds.push("FE_SOUND_CORE_B_BUTTON");
+            }
+            self.state.hud_theme = crate::hud_theme::current();
             return Action::None;
         }
         if input.up || input.down || input.cancel || input.start {
@@ -1138,6 +1152,10 @@ impl Controller {
             // OnMenuSelect: core_a_button, then the category's screen.
             self.sounds.push("FE_SOUND_CORE_A_BUTTON");
             match row {
+                Row::HudEditor | Row::HudProfiles => {
+                    self.state.workspace = Some(crate::hud_theme::layout::Workspace::open(row == Row::HudEditor));
+                    return Action::None;
+                }
                 Row::MusicPlayer => return Action::MusicPlayer,
                 Row::AudioSettings => {
                     self.state.page = Page::Audio;
@@ -1621,6 +1639,11 @@ mod tests {
                 assert!(!controls.contains(&row));
                 controls.push(row);
             }
+        }
+        assert!(controls.contains(&Row::HudEditor));
+        assert!(controls.contains(&Row::HudProfiles));
+        for key in crate::hud_theme::layout::KEYS.into_iter().take(11) {
+            assert!(!controls.contains(&Row::Theme(key)));
         }
         assert!(controls.contains(&Row::Theme(Theme::LobbyStyle)));
         assert!(controls.contains(&Row::Theme(Theme::Location)));

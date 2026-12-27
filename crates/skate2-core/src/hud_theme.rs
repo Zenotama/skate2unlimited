@@ -1,4 +1,6 @@
 //! Widescreen HUD placement and the optional Revert Pop Helper.
+#[path="hud_layout.rs"]
+pub mod layout;
 use std::{io, path::PathBuf, sync::{OnceLock, RwLock}};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,6 +76,8 @@ pub enum Setting {
     CitySpawn,
     CityReconnect,
     LobbyStyle,
+    Visibility,
+    OnlineStyle,
     // Derived from the persisted fields above. Keep this sentinel last.
     Preset,
 }
@@ -118,6 +122,8 @@ impl Setting {
             Self::MuteReda => "Mute Reda",
             Self::TrickAccent => "Trick Accent",
             Self::Preset => "HUD Preset",
+            Self::Visibility => "HUD Visibility",
+            Self::OnlineStyle => "Online Panels",
             Self::LobbyStyle => "Lobby Roster",
             Self::PanelPalette => "Panel Palette",
             Self::ChallengeStyle => "Challenge Style",
@@ -170,8 +176,10 @@ impl Setting {
             Self::PhoneZoom => &[("off","Off"),("on","On")],
             Self::MenuSounds => &[("original","Skate 2"),("skate1","Skate 1"),("skate3","Skate 3"),("silent","Silent")],
             Self::MuteReda | Self::VanillaMenus | Self::LiveMenus | Self::SpotReplay => &[("off","Off"),("on","On")],
+            Self::Visibility => &[("normal","Always"),("auto","Dynamic"),("minimal","Minimal")],
+            Self::OnlineStyle => &[("auto","By challenge"),("studio","Studio"),("skate1","Skate 1"),("skate2","Skate 2"),("skate3","Skate 3")],
             Self::LobbyStyle => &[("auto","By challenge"),("skate1","Skate 1"),("skate2","Skate 2"),("skate3","Skate 3 CE"),("studio","Studio"),("compact","Compact"),("hidden","Hidden"),("rust3","Skate 3 Rust")],
-            Self::Preset => &[("custom","Custom"),("skate1","Skate 1"),("skate2","Skate 2"),("skate3","Skate 3"),("studio","Studio"),("broadcast","Broadcast"),("sideline","Sideline")],
+            Self::Preset => &[("custom","Custom"),("skate1","Skate 1"),("skate2","Skate 2"),("skate3","Skate 3"),("studio","Studio"),("broadcast","Broadcast"),("sideline","Sideline"),("beta","Skate 2 Beta"),("dev","Dev Kit")],
             Self::BarLayout => &[("default","By style"),("single","Single Bar")],
             Self::PanelPalette => &[("studio","Studio"),("skate1","Skate 1"),("skate2","Skate 2"),("skate3","Skate 3")],
             Self::ChallengeStyle | Self::TimerStyle | Self::PhoneStyle | Self::MeatStyle | Self::BarStyle | Self::ClockStyle | Self::EventsStyle | Self::HelperStyle => &[("studio","Studio"),("skate1","Skate 1"),("skate2","Skate 2"),("skate3","Skate 3"),("broadcast","Broadcast")],
@@ -231,7 +239,7 @@ impl Setting {
             Self::Anchor => &[("left","Middle left"),("right","Middle right"),("tl","Top left"),("tc","Top middle"),("tr","Top right"),("center","Center"),("bl","Bottom left"),("bc","Bottom middle"),("br","Bottom right")],
             Self::Opacity => &[("85","85%"),("95","95%"),("100","100%"),("35","35%"),("50","50%"),("65","65%"),("75","75%")],
             Self::Scale => &[("100","100%"),("105","105%"),("110","110%"),("115","115%"),("120","120%"),("75","75%"),("80","80%"),("85","85%"),("90","90%"),("95","95%")],
-            Self::Menus => &[("studio","Studio"),("original","Original (Skate 2)"),("skate1","Skate 1"),("skate3","Skate 3")],
+            Self::Menus => &[("studio","Studio"),("original","Original (Skate 2)"),("skate1","Skate 1"),("skate3","Skate 3"),("beta","Skate 2 Beta"),("dev","Dev Kit")],
             Self::RevertPop => &[("on", "On"), ("off", "Off")],
         }
     }
@@ -282,6 +290,8 @@ impl Setting {
             Self::MuteReda => "skate2-mute-reda.txt",
             Self::TrickAccent => "skate2-menu-trick-accent.txt",
             Self::Preset => "skate2-menu-preset.txt",
+            Self::OnlineStyle => "skate2-online-style.txt",
+            Self::Visibility => "skate2-visibility.txt",
             Self::LobbyStyle => "skate2-lobby-style.txt",
             Self::PanelPalette => "skate2-menu-panelpalette.txt",
             Self::ChallengeStyle => "skate2-menu-challengestyle.txt",
@@ -319,28 +329,29 @@ pub struct Preferences([usize; Setting::Preset as usize]);
 
 // Columns are Skate 1, 2, 3, Studio, Broadcast and Sideline.
 // Leave position, scale, visibility and accessibility preferences intact.
-const PRESETS: usize = 6;
+const PRESETS: usize = 8;
 const STYLES: &[(Setting,[usize;PRESETS])] = &[
-    (Setting::TrickStyle,      [5,7,6,0,1,2]),
-    (Setting::TrickAccent,     [0,0,0,0,2,1]),
-    (Setting::MinimapStyle,    [3,2,4,0,1,0]),
-    (Setting::MapIcons,        [5,1,6,0,6,5]),
-    (Setting::Symbols,         [5,2,6,0,3,1]),
-    (Setting::MenuSounds,      [1,0,2,0,2,1]),
-    (Setting::Type,            [4,0,5,1,2,1]),
-    (Setting::Sidekick,        [1,1,1,1,1,1]),
-    (Setting::PanelPalette,    [1,2,3,0,3,1]),
-    (Setting::LobbyStyle,      [0,0,0,0,0,0]),
-    (Setting::ChallengeStyle,  [1,2,3,0,4,0]),
-    (Setting::OwnedStyle,      [1,0,2,0,2,1]),
-    (Setting::KilledStyle,     [0,0,1,0,1,0]),
-    (Setting::TimerStyle,      [1,2,3,0,4,1]),
-    (Setting::PhoneStyle,      [1,2,3,0,4,0]),
-    (Setting::MeatStyle,       [1,2,3,0,4,0]),
-    (Setting::BarStyle,        [1,2,3,0,4,0]),
-    (Setting::ClockStyle,      [1,2,3,0,4,0]),
-    (Setting::EventsStyle,     [1,2,3,0,4,0]),
-    (Setting::HelperStyle,     [1,2,3,0,4,0]),
+    (Setting::TrickStyle,      [5,7,6,0,1,2,7,2]),
+    (Setting::TrickAccent,     [0,0,0,0,2,1,1,2]),
+    (Setting::MinimapStyle,    [3,2,4,0,1,0,2,1]),
+    (Setting::MapIcons,        [5,1,6,0,6,5,2,4]),
+    (Setting::Symbols,         [5,2,6,0,3,1,2,3]),
+    (Setting::MenuSounds,      [1,0,2,0,2,1,0,3]),
+    (Setting::Type,            [4,0,5,1,2,1,3,2]),
+    (Setting::Sidekick,        [1,1,1,1,1,1,1,1]),
+    (Setting::PanelPalette,    [1,2,3,0,3,1,2,0]),
+    (Setting::LobbyStyle,      [0,0,0,0,0,0,2,5]),
+    (Setting::OnlineStyle,     [0,0,0,0,0,0,3,1]),
+    (Setting::ChallengeStyle,  [1,2,3,0,4,0,2,4]),
+    (Setting::OwnedStyle,      [1,0,2,0,2,1,0,1]),
+    (Setting::KilledStyle,     [0,0,1,0,1,0,0,0]),
+    (Setting::TimerStyle,      [1,2,3,0,4,1,2,4]),
+    (Setting::PhoneStyle,      [1,2,3,0,4,0,2,0]),
+    (Setting::MeatStyle,       [1,2,3,0,4,0,2,4]),
+    (Setting::BarStyle,        [1,2,3,0,4,0,2,4]),
+    (Setting::ClockStyle,      [1,2,3,0,4,0,2,4]),
+    (Setting::EventsStyle,     [1,2,3,0,4,0,2,4]),
+    (Setting::HelperStyle,     [1,2,3,0,4,0,2,4]),
 ];
 impl Default for Preferences {
     fn default()->Self{
@@ -383,6 +394,12 @@ impl Preferences {
             n => n,
         }
     }
+    pub fn online_style(self) -> usize {
+        match self.index(Setting::OnlineStyle) {
+            0 => self.index(Setting::ChallengeStyle).min(4) % 4,
+            n => n-1,
+        }
+    }
     pub fn menu_game(self) -> usize {
         match self.index(Setting::Menus) { 2 => 1, 3 => 3, _ => 0 }
     }
@@ -390,7 +407,8 @@ impl Preferences {
     // A full package is a view of the saved profile. Never write its defaults
     // into the individual Studio preferences, even on the first launch.
     fn effective(mut self) -> Self {
-        let game = self.menu_game();
+        let package=self.index(Setting::Menus);
+        let game=match package {4=>7,5=>8,_=>self.menu_game()};
         if game == 0 { return self; }
         for &(setting, values) in STYLES {
             self.0[setting as usize] = values[game - 1];
@@ -402,7 +420,16 @@ impl Preferences {
             Setting::BarPosition, Setting::HelperPosition, Setting::EventsPosition, Setting::ClockPosition] {
             self.0[setting as usize] = 0;
         }
-        self.0[Setting::Palette as usize] = if game == 1 { 7 } else { 1 };
+        self.0[Setting::Palette as usize] = match game {1=>7,7=>2,8=>5,_=>1};
+        if game>=7 {
+            let dev=game==8;
+            for (key,value) in [(Setting::Anchor,if dev {2}else{0}),
+                (Setting::Windows,4),(Setting::Opacity,1),(Setting::RowStyle,if dev{0}else{1}),
+                (Setting::Animation,if dev{1}else{2}),(Setting::MotionSpeed,1),
+                (Setting::Case,usize::from(!dev)),(Setting::Backdrop,1)] {
+                self.0[key as usize]=value;
+            }
+        }
         // UI Scale already applies to every widget, including gameplay.
         self.0[Setting::HudScale as usize] = 0;
         self
@@ -455,7 +482,7 @@ fn preferences() -> &'static RwLock<Preferences> {
         let root = save_root();
         let settings = [Setting::ScreenEdges, Setting::RevertPop, Setting::Studio, Setting::Menus, Setting::Backdrop, Setting::Palette, Setting::Type, Setting::Symbols, Setting::Anchor, Setting::Opacity, Setting::Scale, Setting::MapIcons, Setting::MinimapStyle, Setting::SongOrder, Setting::Sidekick, Setting::ClockFormat, Setting::CompassStyle,
             Setting::Location, Setting::Case, Setting::AutoCenter, Setting::LookOnly, Setting::IdleView, Setting::IdleDelay, Setting::PhoneZoom,
-            Setting::TrickPosition, Setting::GoalPosition, Setting::PulsePosition, Setting::BailScorePosition, Setting::RadarPosition, Setting::PhonePosition, Setting::BarPosition, Setting::HelperPosition, Setting::EventsPosition, Setting::ClockPosition, Setting::WindowsMusic, Setting::Windows, Setting::WindowWidth, Setting::HudScale, Setting::TrickStyle, Setting::Animation, Setting::MotionSpeed, Setting::RoundFade, Setting::RowStyle, Setting::TimerPosition, Setting::MenuSounds, Setting::MuteReda, Setting::TrickAccent, Setting::ChallengeStyle, Setting::TimerStyle, Setting::PhoneStyle, Setting::MeatStyle, Setting::BarStyle, Setting::ClockStyle, Setting::EventsStyle, Setting::HelperStyle, Setting::PanelPalette, Setting::BarLayout, Setting::OwnedStyle, Setting::KilledStyle, Setting::NewMap, Setting::TrailStyle, Setting::CityLife, Setting::SpotReplay, Setting::LiveMenus, Setting::VanillaMenus, Setting::MenuText, Setting::PantsDrop, Setting::Startup, Setting::CitySpawn, Setting::CityReconnect, Setting::LobbyStyle];
+            Setting::TrickPosition, Setting::GoalPosition, Setting::PulsePosition, Setting::BailScorePosition, Setting::RadarPosition, Setting::PhonePosition, Setting::BarPosition, Setting::HelperPosition, Setting::EventsPosition, Setting::ClockPosition, Setting::WindowsMusic, Setting::Windows, Setting::WindowWidth, Setting::HudScale, Setting::TrickStyle, Setting::Animation, Setting::MotionSpeed, Setting::RoundFade, Setting::RowStyle, Setting::TimerPosition, Setting::MenuSounds, Setting::MuteReda, Setting::TrickAccent, Setting::ChallengeStyle, Setting::TimerStyle, Setting::PhoneStyle, Setting::MeatStyle, Setting::BarStyle, Setting::ClockStyle, Setting::EventsStyle, Setting::HelperStyle, Setting::PanelPalette, Setting::BarLayout, Setting::OwnedStyle, Setting::KilledStyle, Setting::NewMap, Setting::TrailStyle, Setting::CityLife, Setting::SpotReplay, Setting::LiveMenus, Setting::VanillaMenus, Setting::MenuText, Setting::PantsDrop, Setting::Startup, Setting::CitySpawn, Setting::CityReconnect, Setting::LobbyStyle, Setting::Visibility, Setting::OnlineStyle];
         debug_assert!(settings.iter().enumerate().all(|(i, &key)| key as usize == i));
         RwLock::new(Preferences(settings.map(|setting| {
             std::fs::read_to_string(root.join(setting.file())).ok()
@@ -468,6 +495,7 @@ fn preferences() -> &'static RwLock<Preferences> {
 }
 
 thread_local! {
+    static ONLINE_PANEL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static STUDIO_MAP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -482,10 +510,22 @@ pub fn with_studio_map<R>(draw: impl FnOnce() -> R) -> R {
     draw()
 }
 
+/// Scope the selected online package to just this UI draw, including
+/// its menu animations, font, and glyphs. Never write through to the profile.
+pub fn with_online_panel<R>(draw: impl FnOnce()->R)->R {
+    struct Restore(bool);
+    impl Drop for Restore { fn drop(&mut self){ ONLINE_PANEL.set(self.0); } }
+    let _guard=Restore(ONLINE_PANEL.replace(true));
+    draw()
+}
+
 pub fn current() -> Preferences {
     let mut prefs = *preferences().read().unwrap_or_else(std::sync::PoisonError::into_inner);
     if STUDIO_MAP.get() {
         prefs.0[Setting::Menus as usize] = 0;
+    }
+    if ONLINE_PANEL.get() && prefs.index(Setting::Menus)==0 {
+        prefs.0[Setting::Menus as usize]=match prefs.online_style(){1=>2,3=>3,_=>0};
     }
     prefs.effective()
 }
@@ -501,6 +541,7 @@ fn encode_mix(prefs: Preferences) -> String {
 fn decode_mix(text: &str) -> Option<Preferences> {
     let mut mix = Preferences::default();
     for &(key, _) in STYLES {
+        if key==Setting::OnlineStyle && !text.lines().any(|s|s.starts_with(key.file())) {continue;}
         let value = text.lines().filter_map(|line| line.split_once('='))
             .find(|(file, _)| *file == key.file())?.1;
         mix.0[key as usize] = key.choices().iter().position(|&(v, _)| v == value)?;
@@ -607,6 +648,18 @@ fn saved_mix_is_validated_and_keeps_only_style_fields() {
         p.0[Setting::Menus as usize] = menu;
         assert_eq!(p.effective().lobby_style(), p.menu_game());
         assert_eq!(p.lobby_style(), 6);
+    }
+}
+
+#[test]
+fn concept_packages_leave_studio_choices_alone(){
+    let mut profile=Preferences::default();
+    for index in [4,5] {
+        profile.0[Setting::Menus as usize]=index;
+        let active=profile.effective();
+        assert_eq!(active.index(Setting::Preset),index+3);
+        assert_eq!(active.online_style(),if index==4 {2}else{0});
+        assert_eq!(profile.index(Setting::Type),1);
     }
 }
 
