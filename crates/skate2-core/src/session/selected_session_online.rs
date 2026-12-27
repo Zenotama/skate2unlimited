@@ -202,6 +202,9 @@ pub(super) struct OnlineGame {
     outfit: Option<crate::custom_graphics::outfit_preview::SourceRef>,
     colours: std::collections::BTreeMap<u64, [u8;3]>,
     effects_peers: std::collections::BTreeSet<u64>,
+    extended_peers: std::collections::BTreeSet<u64>,
+    pub(super) arrival_pending: bool,
+    arrival: Option<crate::online::effects::Arrival>,
     effect_words: Vec<u32>,
     pub(super) id: u32,
     pub(super) local_slot: u8,
@@ -313,6 +316,7 @@ impl OnlineGame {
 #[derive(Default)]
 pub(super) struct Online {
     pants: crate::online::effects::PantsPose,
+    sky: Option<crate::online::effects::Sky>,
     pub(super) spots: public_spots::PublicSpots,
     client_filters: bool,
     client: Option<Client>,
@@ -1090,6 +1094,9 @@ impl<T, C> SelectedLiveSession<T, C> {
             outfit: None,
             colours: Default::default(),
             effects_peers: Default::default(),
+            extended_peers: Default::default(),
+            arrival_pending: false,
+            arrival: None,
             effect_words: Vec::new(),
             families: local.into_iter().map(|id| (id, skate2_net::clients::Family::Unlimited)).collect(),
             id,
@@ -1511,6 +1518,7 @@ impl<T, C> SelectedLiveSession<T, C> {
         game.colours.remove(&user_id);
         game.families.remove(&user_id);
         game.effects_peers.remove(&user_id);
+        game.extended_peers.remove(&user_id);
         game.remotes.remove(&user_id);
         game.recipes.remove(&user_id);
         game.announced.retain(|&announced| announced != user_id);
@@ -1584,7 +1592,10 @@ impl<T, C> SelectedLiveSession<T, C> {
                 trace(format_args!("peer name color {rgb:?}"));
             }
             if supports { game.effects_peers.insert(user_id); } else { game.effects_peers.remove(&user_id); }
-            trace(format_args!("player client {} effects={supports}", family.tag()));
+            let extended = supports && crate::custom_graphics::online_motion::peer_extended(&data);
+            if extended { game.extended_peers.insert(user_id); } else { game.extended_peers.remove(&user_id); }
+            game.effect_words.clear();
+            trace(format_args!("player client {} effects={supports} extended={extended}", family.tag()));
             self.online.lobby_hud_dirty |= game.families.insert(user_id, family) != Some(family);
         }
         if !game.entered {
@@ -1771,9 +1782,36 @@ impl<T, C> SelectedLiveSession<T, C> {
         self.online.pants = pose;
     }
 
+    /// The game can have just one effects baseline per sender. Keep the old
+    /// payload in mixed Unlimited rooms until every effects reader opts in.
+    pub fn online_sky(&mut self, local: crate::online::effects::Sky) -> Option<crate::online::effects::Sky> {
+        self.online.sky = Some(local);
+        let game = self.online.game.as_ref().filter(|g| g.entered)?;
+        let host = game.host()?;
+        if !game.extended_peers.contains(&host) { return None }
+        game.remotes.get(&host)?.sky()
+    }
+
+    pub fn city_arrival(&mut self) -> Option<bool> {
+        let game = self.online.game.as_mut()?;
+        if !game.entered || !game.city() || game.watching_city() || self.map_travel.is_some()
+            || self.online.round.is_some() || self.replay_clock.is_some() {
+            game.arrival = None;
+            return None;
+        }
+        Some(std::mem::take(&mut game.arrival_pending))
+    }
+
+    pub fn set_city_arrival(&mut self, value: Option<crate::online::effects::Arrival>) {
+        if let Some(game) = self.online.game.as_mut() { game.arrival = value; }
+    }
+
     fn peer_effects(&self) -> crate::online::effects::Effects {
         let phone = self.sidekick_held();
         let mut fx = crate::online::effects::Effects {
+            scales: self.inner.presentation_runtime.as_ref().and_then(|r| r.palette().ok()).map(|p| p.scales()),
+            sky: self.online.sky.filter(|_| self.online_is_host()),
+            arrival: self.online.game.as_ref().and_then(|g| g.arrival),
             pants: self.online.pants,
             phone, tap: phone && self.controls.pressed & 0xf00f != 0,
             deck: self.displayed_deck(), injuries: self.displayed_injuries(),
@@ -1931,8 +1969,14 @@ impl<T, C> SelectedLiveSession<T, C> {
                     fx.deck.pieces = [-0.5, 0.5].map(|dx| [root[0]+dx, root[1]+0.2, root[2], dx]);
                     fx.blood[0] = [[root[0], root[1], root[2], 0.3], [0.,1.,0.,0.]];
                 }
+                if self.online.local_server && tick % 300 >= 210
+                    && PROBE.get().copied().unwrap_or(false) {
+                    fx.deck.wear = (tick % 300 - 210) as f32 / 90.;
+                }
                 fx.restrict();
-                game.effect_words = fx.encode(root);
+                game.effect_words = if game.extended_peers == game.effects_peers {
+                    fx.extended(root)
+                } else { fx.encode(root) };
             }
             if share {
                 skate2_net::frames::append_effects(&mut net.audio_words, &game.effect_words);
@@ -2004,7 +2048,7 @@ impl<T, C> SelectedLiveSession<T, C> {
                 }
             }
             let shown = remote.visible();
-            if let Err(e) = remote.advance(tick, camera_position, body_bones, &vault, &cvars) {
+            if let Err(e) = remote.advance(tick, camera_position, body_bones, game.extended_peers.contains(&remote.user_id), &vault, &cvars) {
                 trace(format_args!("{:016x}: {e}", remote.user_id));
             }
             // Every remote's records are taken each tick, the followed one's for the HUD.

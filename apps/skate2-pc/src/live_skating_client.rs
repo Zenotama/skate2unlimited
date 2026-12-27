@@ -4231,6 +4231,11 @@ impl LiveSkatingClient {
         self.pad.gag.step(view.outfit, self.session.controller_slot(), playing, fall, chance);
         view.tug = self.pad.gag.pose;
         self.session.set_online_pants_pose(view.tug);
+        let sky = if self.session.online_hud_active() {
+            let hour = skate2_core::ui::world_clock::hour(crate::local_calendar::now);
+            self.session.online_sky(skate2_core::online::effects::Sky::capture(hour))
+        } else { None };
+        crate::weather::follow(sky);
         let menu_sounds = self.session.take_menu_sounds();
         view.play_nis_sfx(self.session.take_nis_sfx());
         if let Some(samples) = self.session.take_beta_callout_voice() {
@@ -5666,6 +5671,9 @@ impl RenderWindowClient for LiveSkatingWindow {
         // A completed simulation tick can queue a draw while the other city's
         // stream or the skater's teleport is still pending. Keep the last
         // displayed frame until the session has published both together.
+        let arrival = self.view.step_landing(client.session.city_arrival(), dt,
+            |a,b| client.session.travel_lane_blocked(a,b), |p| client.session.travel_road(p));
+        client.session.set_city_arrival(arrival);
         let hold = self.view.step_flight(|eye| client.session.travel_ceiling(eye), |a,b| client.session.travel_lane_blocked(a,b), |p| client.session.travel_road(p), client.session.flight_target(), client.session.time_travel_in_progress(), dt, scene);
         client.session.hold_flight_departure(hold);
         let flying = scene.travel[0] > 0.;
@@ -5721,6 +5729,7 @@ impl RenderWindowClient for LiveSkatingWindow {
 
 impl Drop for LiveSkatingWindow {
     fn drop(&mut self) {
+        crate::weather::follow(None);
         if let Ok(mut slot) = self.shared.slot.lock() {
             slot.stop = true;
         }

@@ -1242,7 +1242,7 @@ impl GpuMap {
 
     /// A paused map can retain a Vanilla frame across a clock change.
     pub(super) fn lighting(&self) -> Option<skate2_core::skate_lighting::Preferences> {
-        self.frame.lighting.filter(|_| !skate2_core::ui::world_clock::current().dynamic())
+        self.frame.lighting.filter(|_| !crate::weather::hour().is_some())
     }
 
     pub(super) fn contact_direction(&self) -> [f32; 4] {
@@ -1502,7 +1502,7 @@ impl GpuMap {
         // original shaders, zero for Vanilla).
         let mut animation_time = self.frame.animation_time;
         animation_time[3] = 0.; // Only Weather can supply cloud cover.
-        match skate2_core::ui::gameplay_modes::current().weather {
+        match crate::weather::preset() {
             crate::weather::Mode::Spring => animation_time[1] = -0.25,
             crate::weather::Mode::Autumn => animation_time[1] = -0.50,
             _ => {}

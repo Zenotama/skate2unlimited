@@ -114,7 +114,7 @@ impl ParticleView {
 // A deterministic, reversible burst. Each layer sheds grains when the same
 // height disappears in the material shader. The native particle pass depth
 // tests the grains against the world and the remaining skater.
-fn travel_grains(camera:&ParticleCamera,hips:[f32;3],phase:f32)->Vec<skate2_core::world_particles::ParticleVertex>{
+pub(crate) fn travel_grains(camera:&ParticleCamera,hips:[f32;3],phase:f32)->Vec<skate2_core::world_particles::ParticleVertex>{
     use skate2_core::world_particles::ParticleVertex;
     let mut vertices=Vec::with_capacity(5600);
     let mut seed=451u32;

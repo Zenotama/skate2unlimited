@@ -7,9 +7,35 @@ use std::{
     time::Instant,
 };
 
-/// The weather as the rows have it.
+use skate2_core::{online::effects::Sky, ui::gameplay_modes as modes};
+
+// A presentation override only. Never publish a remote player's settings
+// back into the profile, puddle physics or online speed.
+static HOST: std::sync::RwLock<Option<Sky>> = std::sync::RwLock::new(None);
+
+pub(crate) fn follow(sky: Option<Sky>) {
+    let mut value = HOST.write().unwrap();
+    if *value == sky {return;}
+    if value.map(|s| s.weather) != sky.map(|s| s.weather)
+        && std::env::var_os("SKATE2_TRACE_ONLINE").is_some() {
+        eprintln!("Online sky {sky:?}");
+    }
+    *value = sky;
+}
+
+fn host() -> Option<Sky> { *HOST.read().unwrap() }
+
+pub(crate) fn preset() -> Mode {
+    host().map_or_else(|| modes::current().weather, |s| s.weather)
+}
+pub(crate) fn front() -> (f32,f32) {
+    host().map_or_else(modes::weather_front, |s| s.front.into())
+}
+pub(crate) fn storm() -> f32 {
+    host().map_or_else(modes::storm_progress, |s| s.front[0])
+}
 pub(crate) fn current() -> Mode {
-    skate2_core::ui::gameplay_modes::weather()
+    host().map_or_else(modes::weather, |s| modes::resolved_weather(s.weather, s.front))
 }
 
 /// Rain Volume, as a fraction of the sound effects' volume.
@@ -24,13 +50,13 @@ pub(crate) trait Precipitation {
 }
 impl Precipitation for Mode {
     fn rain(self) -> f32 {
-        if skate2_core::ui::gameplay_modes::current().weather == Self::Dynamic {
-            return skate2_core::ui::gameplay_modes::weather_front().1;
+        if crate::weather::preset() == Self::Dynamic {
+            return crate::weather::front().1;
         }
         match self {
             Self::Vanilla | Self::AfterRain | Self::Snow | Self::Fog | Self::Spring | Self::Autumn => 0.,
-            Self::Dynamic => skate2_core::ui::gameplay_modes::weather_front().1,
-            Self::PassingStorm => skate2_core::ui::gameplay_modes::storm_progress(),
+            Self::Dynamic => crate::weather::front().1,
+            Self::PassingStorm => crate::weather::storm(),
             Self::Drizzle => 0.35,
             Self::Rain => 0.65,
             Self::Storm => 1.,
@@ -57,11 +83,11 @@ pub(crate) fn needs_cloud_volume() -> bool {
 /// direct light: none for Vanilla.
 pub(crate) fn cloud_cover() -> f32 {
     let mode = current();
-    if skate2_core::ui::gameplay_modes::current().weather == Mode::Dynamic {
-        return skate2_core::ui::gameplay_modes::weather_front().0;
+    if crate::weather::preset() == Mode::Dynamic {
+        return crate::weather::front().0;
     }
-    if skate2_core::ui::gameplay_modes::current().weather==Mode::PassingStorm{
-        return 0.32+0.68*skate2_core::ui::gameplay_modes::storm_progress();
+    if crate::weather::preset()==Mode::PassingStorm{
+        return 0.32+0.68*crate::weather::storm();
     }
     match mode {
         Mode::Fog =>return 0.68,
@@ -119,7 +145,7 @@ pub(crate) fn rain_clock() -> f32 {
 }
 
 pub(crate) fn hour() -> Option<f32> {
-    skate2_core::ui::world_clock::hour(crate::local_calendar::now)
+    host().map_or_else(|| skate2_core::ui::world_clock::hour(crate::local_calendar::now), |sky| sky.hour)
 }
 
 /// Rotate the existing light bearing through an east-west arc. At night

@@ -161,10 +161,20 @@ pub fn difficulty() -> Difficulty {
 #[must_use]
 pub fn weather() -> Weather {
     let mode=current().weather;
+    let front=match mode {
+        Weather::Dynamic => weather_front().into(),
+        Weather::PassingStorm => [storm_progress();2],
+        _ => [0.;2],
+    };
+    resolved_weather(mode,front)
+}
+
+/// Resolve a sampled front without changing the local gameplay settings.
+pub fn resolved_weather(mode:Weather,front:[f32;2])->Weather {
     // A dry seasonal preset only changes the world foliage shader.
     if matches!(mode, Weather::Spring | Weather::Autumn) {return Weather::Vanilla}
     if mode==Weather::Dynamic {
-        let (cloud, rain) = weather_front();
+        let [cloud, rain] = front;
         return match rain {
             r if r >= 0.76 => Weather::Storm,
             r if r >= 0.39 => Weather::Rain,
@@ -174,7 +184,7 @@ pub fn weather() -> Weather {
         };
     }
     if mode==Weather::PassingStorm {
-        match storm_progress(){
+        match front[0]{
             v if v<0.10 => Weather::AfterRain,
             v if v<0.40 => Weather::Drizzle,
             v if v<0.78 => Weather::Rain,

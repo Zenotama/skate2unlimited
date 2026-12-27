@@ -146,7 +146,7 @@ pub(crate) fn enable_postfx(enabled: bool) {
 
 pub(crate) fn settings() -> Option<Preferences> {
     if !POSTFX.load(std::sync::atomic::Ordering::Relaxed) {return None;}
-    if skate2_core::ui::world_clock::current().dynamic() {return None;}
+    if crate::weather::hour().is_some() {return None;}
     data().map(|_| skate_lighting::current())
 }
 

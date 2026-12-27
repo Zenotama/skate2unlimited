@@ -365,6 +365,16 @@ impl CharacterPalette {
         Ok(true)
     }
 
+    pub(crate) fn peer_rig(&mut self, names: &[String], parents: &[i32]) {
+        if names.len() == parents.len() && parents.len() == self.skinning.hierarchy_inverse_bind_pose.len() {
+            self.body_scale_rig = Some(Arc::new(crate::body_scale::Rig::from_bones(
+                names, parents, &self.skinning.hierarchy_inverse_bind_pose,
+            )));
+        }
+    }
+
+    pub(crate) fn scales(&self) -> crate::body_scale::Scales { self.body_scales }
+
     pub(crate) fn set_body_scales(&mut self, scales: crate::body_scale::Scales) {
         self.body_scales = scales;
     }

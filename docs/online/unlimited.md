@@ -272,6 +272,9 @@ exclude everyone sharing the same network address.
 | Sidekick | Handset, opening, closing and tapping on FX1 builds | No handset | No handset |
 | Wipeout effects | Visible injuries, detached gear and body parts, spray and recent ground marks on FX1 builds, subject to preferences | Ordinary wipeout pose | Ordinary wipeout pose |
 | Broken deck | Split, wear at break and both moving pieces on FX1 builds | Intact deck | Intact deck |
+| Body proportions and progressive deck wear | X2 presentation | CE defaults for these adjustments | Rust Port defaults |
+| Time and weather | Host sky on X2 | Local | Local |
+| City travel | X2 destination effects | Local | Local |
 | Menus, theme, camera settings and local music | Each viewer's own settings | CE settings | Rust Port settings |
 
 ### Effects compatibility
@@ -300,6 +303,57 @@ at the end. An updated server removes UFX1 from both current and baseline
 frames for S2R and S3CE. An older relay might forward the unused data
 in a mixed room. It cannot provide client filtering. Installing a new
 game executable does not update a separately operated server.
+
+### Shared appearance, arrivals and weather
+
+Updated clients append `:X2` to their FX1 identity stamp. A sender uses the
+extension only when all its known FX1 recipients support it. An older
+Unlimited participant therefore keeps the room on legacy effects. The
+server's portable projection for S2R and S3CE is unchanged.
+
+* The skater's ten proportions are the saved hundredths of a percent,
+  bounded by the same limits as Edit Skater. The receiver derives a rig
+  from the local bone names and received parents and inverse bind pose.
+  Both tick and interpolated draws use those values. A stock fit clears
+  the extra scale data. Movement, collision and scoring do not use it.
+* Intact deck wear is quantized to 16 bits. At break the existing shard
+  record takes over. Each viewer's material and wear preset still apply.
+* City map travel produces a short arrival at the destination. The camera
+  stays with its owner. Taxi uses the existing route and clearance probes.
+  If there is no suitable lane the arrival falls back to dust. Underground
+  uses the ground opening. Skater Flight uses descending streaks. Orbit,
+  Full Flight, Quick Flight and Dust use the grain burst. Off skips the cue.
+  The renderer supports one travel ground effect and one taxi at a time.
+* The current host supplies the lighting hour (or vanilla lighting), the
+  weather selection and the progress of dynamic fronts and passing storms.
+  Guests use these for presentation while the host's sample is available.
+  Their own graphics settings, precipitation volume, local snow history,
+  physics and saved preferences stay local. Host migration selects the next
+  host's own settings. No environmental data is written to a guest's save.
+
+The optional prefix adds a four-byte header. Custom proportions add 20
+bytes, the host sky adds eight, and an arrival adds 16 or 24. These sizes
+are before frame compression. Non-finite coordinates, invalid body scales
+and unknown weather selections are rejected. Travel draws are limited to
+a 64 m window on each axis.
+
+#### Checking X2 locally
+
+Run two clients against a loopback city server with separate scratch saves
+and `SKATE2_TRACE_ONLINE=1`. Use opposite body adjustments. After both
+skaters load, check the received values against the other save on each
+client. On the host, `SKATE2_DIAGNOSTIC_PEER_FX=1` alternates the legacy
+break fixture with an intact wear ramp for the final 90 ticks of each
+300-tick cycle. This fixture only runs on loopback.
+
+* Set different static hours and use Rain and Coastal Fog on opposite
+  clients. With `SKATE2_DIAGNOSTIC_ONLINE_MAKE_HOST=1020`, check for the
+  incoming host's own sky on the previous host after the handoff.
+* Travel within view of the other player at Waterfront. Check the arrival
+  on the observer and confirm the effect ends. Test Underground, Taxi
+  and Skater Flight separately.
+* Replace the guest with a pre-X2 FX1 build. The sender must stay on FX1
+  and the guest should still see phone, break and injury updates.
 
 ### Online Hall of Meat
 

@@ -247,12 +247,12 @@ impl Rain {
             }
         }
         queue.write_buffer(&self.water_frame,0,&domain.into_iter().flat_map(f32::to_ne_bytes).collect::<Vec<_>>());
-        let intensity:f32=if fog{0.}else if skate2_core::ui::gameplay_modes::current().weather==Mode::Dynamic{
-            let (cloud,rain)=skate2_core::ui::gameplay_modes::weather_front();
+        let intensity:f32=if fog{0.}else if crate::weather::preset()==Mode::Dynamic{
+            let (cloud,rain)=crate::weather::front();
             let damp=((cloud-0.42)/0.09).clamp(0.,1.);
             0.16*damp+0.84*rain
-        }else if skate2_core::ui::gameplay_modes::current().weather==Mode::PassingStorm{
-            0.2+0.8*skate2_core::ui::gameplay_modes::storm_progress()
+        }else if crate::weather::preset()==Mode::PassingStorm{
+            0.2+0.8*crate::weather::storm()
         }else{match frame.mode{Mode::Drizzle|Mode::AfterRain=>0.30,Mode::Rain=>0.65,_=>1.}};
         let wet=0.82_f32*intensity.sqrt();
         let coverage=if intensity>0.75 {0.395+(0.699-0.395)*((intensity-0.75_f32)/0.25).powi(2)*(3.-2.*(intensity-0.75)/0.25)}else{0.395*(intensity/0.75).powf(0.85)};

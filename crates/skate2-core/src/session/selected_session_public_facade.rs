@@ -4335,6 +4335,10 @@ impl<T, C> SelectedLiveSession<T, C> {
                     if self.map_travel_ready_seen {
                         // CheckForTeleport82e01db8 consumes the PRIOR ready output
                         // in Update1. Keep both stream focuses pinned through that tick.
+                        if self.map_flight && let Some(g) = self.online.game.as_mut()
+                            && g.city() && g.entered && !g.watching_city() {
+                            g.arrival_pending = true;
+                        }
                         self.map_travel = None;
                         self.map_flight = false;
                         self.flight_hold = false;

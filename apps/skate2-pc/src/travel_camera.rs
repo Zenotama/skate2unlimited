@@ -111,6 +111,26 @@ impl Flight {
             cover,
         }
     }
+    pub(super) fn begin_city_arrival(&mut self) {
+        self.time = END - 0.8 * MIDDLE;
+    }
+
+    pub(super) fn city_prop(&self) -> skate2_core::online::effects::Arrival {
+        use skate2_core::online::effects::Arrival;
+        let phase = (self.phase() / 0.8).clamp(0.,1.);
+        if let Some(cab) = self.taxi() {
+            let m = cab.root;
+            return Arrival::Taxi { position: [m[12],m[13],m[14]],
+                forward: [m[8],m[9],m[10]], distance: cab.distance };
+        }
+        if self.style == Style::Tunnel {
+            let [x,y,z,r] = self.portal();
+            return Arrival::Tunnel([x,y,z], r / 1.22);
+        }
+        if self.style == Style::Launch { return Arrival::Launch(self.origin,phase); }
+        Arrival::Dust(self.origin, phase)
+    }
+
     pub(super) fn advance(&mut self, dt: f32, target: Option<Point>) -> bool {
         let previous = self.time;
         self.air_time += dt.clamp(0., 0.065);

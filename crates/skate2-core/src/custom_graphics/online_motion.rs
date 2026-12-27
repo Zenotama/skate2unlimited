@@ -130,7 +130,17 @@ pub(crate) fn identify(custom: &mut CharacterCustomizations, empty: bool) {
     if let Some([r,g,b]) = crate::ui::skate_reel::name_colour() {
         tag.push_str(&format!(":RGB={r:02X}{g:02X}{b:02X}"));
     }
+    tag.push_str(":X2");
     append(custom, 0, tag);
+}
+
+pub(crate) fn peer_extended(data: &[u8]) -> bool {
+    const TAG: &[u8] = b"ULCLIENT:FX1";
+    let Some(start) = data.windows(TAG.len()).position(|s| s == TAG) else { return false };
+    let tail = &data[start + TAG.len()..];
+    let tail = tail.strip_prefix(b":empty").unwrap_or(tail);
+    let tail = tail.strip_prefix(b":RGB=").map_or(tail, |rgb| rgb.get(6..).unwrap_or_default());
+    tail.starts_with(b":X2")
 }
 
 pub(crate) fn peer_rgb(data: &[u8]) -> Option<[u8;3]> {
@@ -143,6 +153,9 @@ pub(crate) fn peer_rgb(data: &[u8]) -> Option<[u8;3]> {
 
 #[test]
 fn name_tint_is_optional_and_bounded() {
+    assert!(peer_extended(b"ULCLIENT:FX1:empty:RGB=123aFE:X2"));
+    assert!(peer_extended(b"ULCLIENT:FX1:X2"));
+    assert!(!peer_extended(b"ULCLIENT:FX1:RGB=123aFE"));
     assert_eq!(peer_rgb(b"ULCLIENT:FX1:empty:RGB=123aFE"), Some([18,58,254]));
     assert_eq!(peer_rgb(b"ULCLIENT:FX1:RGB=000000"), Some([0;3]));
     assert_eq!(peer_rgb(b"ULCLIENT:FX1"), None);
@@ -151,7 +164,7 @@ fn name_tint_is_optional_and_bounded() {
 }
 
 pub(crate) fn identity_only(custom: &CharacterCustomizations) -> bool {
-    matches!(custom.stamps.as_slice(), [stamp] if stamp.user_generated && stamp.model_id == 0 && matches!(stamp.path.split(":RGB=").next(), Some(EMPTY | "ULCLIENT:empty")))
+    matches!(custom.stamps.as_slice(), [stamp] if stamp.user_generated && stamp.model_id == 0 && matches!(stamp.path.trim_end_matches(":X2").split(":RGB=").next(), Some(EMPTY | "ULCLIENT:empty")))
         && custom.colours.is_empty()
         && custom.morph_bits.is_empty()
         && custom.embedded.is_empty()

@@ -304,6 +304,8 @@ impl SkaterRestore {
         let (matrices, hips, global) = posed(rig, pose, next.twist_ratios)?;
         let local_to_world = multiply(root, hips);
         let plus = crate::plus::Pose::between(root_source.and_then(|p|p.plus), next.plus, if blended {native_blend_coefficient(percent)} else {1.});
+        // Restore the same proportions on tick and interpolated draws.
+        self.palette.set_body_scales(next.palette.scales());
         self.palette
             .update_plus_pose(&matrices, &hips, local_to_world, plus)
             .map_err(SkaterRestoreError::Palette)?;

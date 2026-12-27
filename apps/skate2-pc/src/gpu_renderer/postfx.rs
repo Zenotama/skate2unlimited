@@ -475,7 +475,7 @@ impl PostFx {
         let lighting_active = frame.lighting.is_some();
         // A scripted pass can run after the player switches lighting. Never
         // fade a cached Vanilla preset into a Dynamic cinematic.
-        let drop_preset = skate2_core::ui::world_clock::current().dynamic()
+        let drop_preset = crate::weather::hour().is_some()
             && [self.current_cube, self.target_cube].into_iter()
                 .any(|id| id & !0xff == crate::unlimited_lighting::GRADE_BASE);
         let key = if cube(requested_cube).is_some() {
@@ -584,7 +584,7 @@ impl PostFx {
         // saved cube even for cinematic frames, after ICE chooses its inputs.
         let host_cube = assets.cubes.contains_key(&frame.cube).then_some(frame.cube);
         let mut lighting_frame = *frame;
-        if skate2_core::ui::world_clock::current().dynamic() {
+        if crate::weather::hour().is_some() {
             lighting_frame.lighting = None;
         }
         let lighting_assets = lighting_frame.lighting

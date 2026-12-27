@@ -202,10 +202,13 @@ impl Character {
         if reader.offset != body.len() {
             return Err("trailing character data".into());
         }
-        let palette = catalog.palettes.into_iter().next().ok_or("character without a palette")?;
+        let mut palette = catalog.palettes.into_iter().next().ok_or("character without a palette")?;
         let rig = catalog.rigs.into_iter().next().ok_or("character without a rig")?;
         if rig.inverse_bind.len() != palette.skinning().hierarchy_inverse_bind_pose.len() {
             return Err("character rig and palette disagree".into());
+        }
+        if let Some(hierarchy) = hierarchy {
+            Arc::make_mut(&mut palette).peer_rig(&hierarchy.bone_names, &rig.skeleton.parents);
         }
         let mut finalized = FinalizedRecipeScene::new(Arc::clone(palette.scene()));
         finalized.try_finalize(3).map_err(|e| e.to_string())?;
@@ -829,6 +832,7 @@ impl RemoteSkater {
         local_tick: u32,
         camera: [f32; 3],
         body_bones: Option<[usize; 3]>,
+        extended: bool,
         vault: &Arc<AttributeRuntimeVault>,
         cvars: &InputCvarReferences,
     ) -> Result<(), String> {
@@ -850,6 +854,12 @@ impl RemoteSkater {
         let effects = skate2_net::frames::effects(&before.audio_words)
             .and_then(crate::online::effects::Effects::decode)
             .map(|mut fx| {
+                if !extended {
+                    fx.scales = None;
+                    fx.sky = None;
+                    fx.arrival = None;
+                }
+                fx.arrival = fx.arrival.filter(|a| a.near(root));
                 fx.restrict();
                 Arc::new(fx)
             });
@@ -864,6 +874,10 @@ impl RemoteSkater {
                 effects.as_ref().is_some_and(|f| f.phone), effects.as_ref().is_some_and(|f| f.deck.broken),
                 effects.as_ref().is_some_and(|f| f.injuries != [0; 25])));
         }
+        if local_tick % 60 == 0 && let Some(fx) = &effects && extended {
+            super::trace(format_args!("peer scene scales={:?} wear={:.4} sky={:?} arrival={:?}",
+                fx.scales.map(|s| s.values()), fx.deck.wear, fx.sky, fx.arrival));
+        }
         self.effects = effects;
         words[FLAGS_WORD] &= !LOCAL_FLAG;
         let peer = self.user_id.to_be_bytes();
@@ -874,6 +888,11 @@ impl RemoteSkater {
         materials.lock().map_err(|_| "remote materials lock")?.try_construct_from_header(&header).map_err(|e| e.to_string())?;
         let dirt = crate::character::palette::BailAppearance::from_frame(&header, 0).peak()
             .max(self.previous.as_ref().filter(|frame| frame.palette_identity() == character.palette.identity()).map_or(0, |frame| frame.dirt));
+        let scales = self.effects.as_ref().and_then(|fx| fx.scales).unwrap_or_default();
+        if character.palette.scales() != scales {
+            super::trace(format_args!("peer body scales {:?}", scales.values()));
+            Arc::make_mut(&mut character.palette).set_body_scales(scales);
+        }
         let next = SkaterFrame { plus: None, rig: Arc::clone(&character.rig), palette: Arc::clone(&character.palette), header, dirt, pose, twist_ratios: twist, materials: None };
         let restore = self.restore.as_mut().ok_or("remote restore absent")?;
         // Once a local tick: one presented frame of the original's fade.
@@ -935,6 +954,11 @@ impl RemoteSkater {
     }
 
     /// The frame and audio shown at the last local tick, while frames arrive.
+    pub(super) fn sky(&self) -> Option<crate::online::effects::Sky> {
+        self.shown()?;
+        self.effects.as_ref()?.sky
+    }
+
     pub(super) fn shown(&self) -> Option<&Shown> {
         self.shown.as_ref().filter(|_| !self.stale)
     }

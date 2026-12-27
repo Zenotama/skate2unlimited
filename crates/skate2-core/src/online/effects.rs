@@ -1,5 +1,8 @@
 //! Optional presentation data, sampled with the skater. Never drives physics,
 //! scoring, input, sound, or the local inspection camera.
+#[path="shared.rs"]
+mod shared;
+pub use shared::{Sky,Arrival};
 use crate::deck_break::Pose;
 type Row = [f32; 4];
 
@@ -28,6 +31,9 @@ impl PantsPose {
 
 #[derive(Debug, Default, Clone)]
 pub struct Effects {
+    pub(crate) scales: Option<crate::body_scale::Scales>,
+    pub sky: Option<Sky>,
+    pub arrival: Option<Arrival>,
     pub pants: PantsPose,
     pub phone: bool,
     pub tap: bool,
@@ -200,7 +206,7 @@ impl Effects {
         out
     }
 
-    pub(crate) fn decode(data: &[u32]) -> Option<Self> {
+    fn legacy(data: &[u32]) -> Option<Self> {
         let mut words = data.iter();
         let flags = *words.next()?;
         if flags >> 29 != 0 || flags & 3 == 2 {

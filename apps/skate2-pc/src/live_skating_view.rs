@@ -28,6 +28,8 @@ mod trick_guide_room;
 mod sidekick;
 #[path = "travel_camera.rs"]
 mod travel_camera;
+#[path="city_arrival.rs"]
+mod city_arrival;
 #[path="studio_camera.rs"]
 mod studio_camera;
 
@@ -84,6 +86,7 @@ pub(crate) struct LiveSkatingView {
     /// PC port: the screen fades show as a black cover, none of them as a bloom to white.
     black_fades: bool,
     flight: Option<travel_camera::Flight>,
+    landing: city_arrival::Landing,
     /// `VIPresentation`: the challenge indicators drawn into the scene.
     visual_indicators: crate::visual_indicator_view::VisualIndicatorView,
     /// `ParticlePresentation`: the world's smoke, steam and leaves.
@@ -427,6 +430,7 @@ impl LiveSkatingView {
             pending_draw: false,
             black_fades: false,
             flight: None,
+            landing: city_arrival::Landing::default(),
             visual_indicators,
             particles: crate::particle_view::ParticleView::new(),
             movie: Default::default(),
@@ -1179,7 +1183,7 @@ impl LiveSkatingView {
             }
             flight.camera(view)
         });
-        let (travel_shift, travel_geometry) = self.flight.as_ref().map_or_else(Default::default, |flight|
+        let (travel_shift, mut travel_geometry) = self.flight.as_ref().map_or_else(Default::default, |flight|
             flight.props(view, local.hips_position));
         scene.stereo_planes=Some(view.planes);
         // PC port addition, Skate During Turn Wait: the local skater's own camera for the corner,
@@ -1239,7 +1243,22 @@ impl LiveSkatingView {
         }
         let span = profile::span(profile::VIEW_MAP_FRAME);
         self.map.frame(renderer, scene, now)?;
-        let taxi = self.flight.as_ref().and_then(travel_camera::Flight::taxi);
+        // One travel-ground stencil and one traffic prop are available per
+        // frame. Prioritize our own trip, then nearby arrivals in this city.
+        let arrivals = self.landing.cue.into_iter()
+            .chain(party.iter().filter_map(|s| s.effects?.arrival))
+            .filter(|a| self.flight.is_none() && !retained.in_replay && a.near(view.position));
+        let taxi = self.flight.as_ref().and_then(travel_camera::Flight::taxi)
+            .map(|cab| (cab.root, cab.distance))
+            .or_else(|| arrivals.clone().find_map(city_arrival::taxi));
+        let portal = self.flight.as_ref().map(travel_camera::Flight::portal)
+            .or_else(|| arrivals.clone().find_map(city_arrival::portal));
+        for cue in arrivals.take(3) {
+            if retained.simulation_tick % 20 == 0 && std::env::var_os("SKATE2_TRACE_ONLINE").is_some() {
+                eprintln!("City arrival draw {cue:?}");
+            }
+            city_arrival::particles(view, cue, &mut travel_geometry);
+        }
         if let Some(map) = scene.map.as_mut() {
             map.blood = retained.blood;
             let sites = party.iter().filter_map(|s| s.effects)
@@ -1247,11 +1266,10 @@ impl LiveSkatingView {
             for (slot, site) in map.blood.chunks_exact_mut(2).filter(|s| s[0][3] == 0.).zip(sites) {
                 slot.copy_from_slice(site);
             }
-            map.travel_ground = if let Some(cab) = taxi {
-                let m = cab.root;
+            map.travel_ground = if let Some((m, _)) = taxi {
                 [[m[12], m[13], m[14], -1.], [m[8], m[9], m[10], 0.]]
             } else {
-                [self.flight.as_ref().map_or([0.; 4], travel_camera::Flight::portal), [0.; 4]]
+                [portal.unwrap_or([0.;4]), [0.; 4]]
             };
         }
         drop(span);
@@ -1577,10 +1595,9 @@ impl LiveSkatingView {
         if !drawn(ENTITY_VEHICLE, 0, false) {
             scene.dynamic_objects.truncate(dynamic_objects);
         }
-        if let Some(cab) = taxi {
-            let m = cab.root;
+        if let Some((m, distance)) = taxi {
             let probe = self.map.light_probe_at([m[12], m[13] + 0.8, m[14]]);
-            self.vehicles.draw_taxi(renderer, m, cab.distance, probe, &mut scene_vehicles)?;
+            self.vehicles.draw_taxi(renderer, m, distance, probe, &mut scene_vehicles)?;
         }
         scene.dynamic_objects.extend(scene_vehicles);
         drop(span);
@@ -1943,7 +1960,12 @@ impl LiveSkatingView {
                     Some(frame.for_mesh(&materials.view(palette, part, mesh)?, name))
                 } else { None };
                 object.set_injuries(wounds);
-                object.set_deck_break(fx.filter(|_| board).map(|f| f.deck).unwrap_or_default(), camera.camera);
+                let deck = fx.filter(|_| board).map(|f| f.deck).unwrap_or_default();
+                if name == "SkateBoard" && simulation_tick % 60 == 0 && deck.wear > 0.
+                    && std::env::var_os("SKATE2_TRACE_ONLINE").is_some() {
+                    eprintln!("Peer deck draw wear={} broken={}", deck.wear, deck.broken);
+                }
+                object.set_deck_break(deck, camera.camera);
                 selected_character_material::update_object(
                     renderer, binding, &mut object, palette, &materials, camera, skater.ghost,
                     self.map.environment(), self.map.frame_environment(), objects.lighting.coefficients,

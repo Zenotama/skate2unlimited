@@ -58,7 +58,7 @@ impl Dimension {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Scales([u16; 10]);
 
 impl Default for Scales {
@@ -185,9 +185,11 @@ pub(crate) struct Rig {
 
 impl Rig {
     pub(crate) fn new(hierarchy: &AndaleHierarchy, inverse: &[AnimationMatrix]) -> Self {
+        Self::from_bones(&hierarchy.bone_names, &hierarchy.parents, inverse)
+    }
+    pub(crate) fn from_bones(names: &[String], parents: &[i32], inverse: &[AnimationMatrix]) -> Self {
         let find = |name: &str| {
-            hierarchy
-                .bone_names
+            names
                 .iter()
                 .position(|bone| bone.eq_ignore_ascii_case(name))
         };
@@ -200,15 +202,14 @@ impl Rig {
         let head = find("Head");
         let feet = [find("LeftFoot"), find("RightFoot")];
         let shins = [find("LeftLeg"), find("RightLeg")];
-        let regions:Vec<Region> = hierarchy
-            .bone_names
+        let regions:Vec<Region> = names
             .iter()
             .enumerate()
             .map(|(index, _)| {
                 let mut joint = Some(index);
                 // Resolve the recorded parents once per rig, including separate
                 // animation parts for the face and hair.
-                for _ in 0..hierarchy.parents.len() {
+                for _ in 0..parents.len() {
                     let Some(bone) = joint else { break };
                     if joint == head {
                         return Region::Head;
@@ -219,8 +220,7 @@ impl Rig {
                     if shins.contains(&joint) {
                         return Region::Shin;
                     }
-                    joint = hierarchy
-                        .parents
+                    joint = parents
                         .get(bone)
                         .and_then(|&parent| usize::try_from(parent).ok());
                 }
@@ -231,11 +231,11 @@ impl Rig {
         let roots=["LeftArm","RightArm","LeftUpLeg","RightUpLeg"].map(find);
         let limbs=(0..regions.len()).map(|index|{
             let mut bone=index;
-            for _ in 0..hierarchy.parents.len(){
+            for _ in 0..parents.len(){
                 if let Some(side)=roots.iter().position(|&root|root==Some(bone)){
                     return Some((side,anchor(bone)?,anchor(index)?));
                 }
-                bone=usize::try_from(*hierarchy.parents.get(bone)?).ok()?;
+                bone=usize::try_from(*parents.get(bone)?).ok()?;
             }
             None
         }).collect();
