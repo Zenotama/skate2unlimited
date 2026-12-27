@@ -3,7 +3,8 @@
 ## Menus
 
 Open **Options → Unlimited Settings → Theme Settings** to switch between
-Studio and Original. Both styles offer **UI Scale** from 75% to 120%.
+Studio, Original (Skate 2), Skate 1 and Skate 3. See [Theme settings](theme-settings.md)
+for the Studio sections, preset recall and lobby controls. All styles offer **UI Scale** from 75% to 120%.
 Display lists scale together, with enlargement limited by available space.
 Full-screen fades and backgrounds keep their coverage. Studio scales the score, objectives,
 navigation, phone and session bar separately before edge docking.
@@ -29,13 +30,13 @@ dialogs retain their own artwork. Studio enters its main scene directly.
 Hold **LB** in gameplay to see the session bar in either layout. Release it
 to hide the bar. It shows the elapsed session time and, once music has
 reported a track, its artist and title between two palette-colored notes.
-**Theme Settings → Song Order** defaults to **Artist - Song**. Choose
+**Theme Settings → Session & Online → Song Order** defaults to **Artist - Song**. Choose
 **Song - Artist** to reverse it, including for the current song.
 The **FPS Counter** setting adds the presentation rate and game process
 memory in MiB. Spike logging continues while the bar is hidden. Changing
 songs updates the text without opening the bar.
 
-**Theme Settings → Sidekick Style** is independent of Menu Style. The
+**Theme Settings → Session & Online → Sidekick Style** is independent of Menu Style. The
 default, **Original**, keeps the handset. **Studio** puts the available
 LB commands in the upper left and a clock in the upper right.
 **Clock Format** switches the Sidekick time between **24-hour** (default)

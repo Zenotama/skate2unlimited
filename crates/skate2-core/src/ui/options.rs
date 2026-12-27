@@ -75,6 +75,7 @@ pub enum Page {
     Video,
     Travel,
     Theme,
+    ThemeSection(ThemeSection),
     Camera,
     CityMap,
     /// `eSk8FEGameOptionsScreen_ControlSettings`.
@@ -98,6 +99,9 @@ pub enum Page {
 }
 
 impl Page {
+    pub const fn theme(self) -> bool {
+        matches!(self, Self::Theme | Self::ThemeSection(_))
+    }
     pub const fn lighting_preview(self) -> bool {
         matches!(self, Self::PostFx | Self::Lighting(_) | Self::Hdr)
     }
@@ -132,6 +136,7 @@ pub enum Row {
     GoreSettings,
     Gore(crate::gore::Setting),
     ThemeSettings,
+    ThemeSection(ThemeSection),
     CameraSettings,
     CityMapSettings,
     CityMap(crate::skate1_city::settings::Setting),
@@ -233,7 +238,7 @@ impl Row {
             Self::MusicPlayer | Self::AudioSettings | Self::VideoSettings | Self::ControlSettings | Self::DisplaySettings
             | Self::OnlineSettings | Self::StickSettings | Self::LeftStick | Self::RightStick | Self::ResetSticks
             | Self::PhysicsSettings | Self::WeatherSettings | Self::PollingDelay
-            | Self::GraphicsSettings | Self::GraphicsGroup(_) | Self::HdrCalibration | Self::PostFxMenu | Self::LightingPage(_) | Self::UnlimitedSettings | Self::GoreSettings | Self::TravelStyle | Self::CameraSettings | Self::ThemeSettings | Self::CityMapSettings => "option",
+            | Self::GraphicsSettings | Self::GraphicsGroup(_) | Self::HdrCalibration | Self::PostFxMenu | Self::LightingPage(_) | Self::UnlimitedSettings | Self::GoreSettings | Self::TravelStyle | Self::CameraSettings | Self::ThemeSettings | Self::ThemeSection(_) | Self::CityMapSettings => "option",
             Self::SfxVolume | Self::DialogueVolume | Self::MusicVolume | Self::RainVolume => "slider",
             Self::StickDeadzone | Self::StickAntiDeadzone | Self::TriggerThreshold | Self::InputDelay
             | Self::FieldOfView | Self::Brightness => "morph",
@@ -266,6 +271,7 @@ impl Row {
             Self::Gore(s) => s.title(),
             Self::CameraSettings => "Camera Settings",
             Self::ThemeSettings => "Theme Settings",
+            Self::ThemeSection(group) => group.title(),
             Self::CityMapSettings => "Map Settings",
             Self::CityMap(setting) => setting.title(),
             Self::Theme(setting) => setting.title(),
@@ -404,39 +410,77 @@ const CONTROL: &[Row] = &[
 ];
 /// PC port addition: when a tick's poll reads the pads, and how long before it.
 use crate::hud_theme::Setting as Theme;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThemeSection {
+    Menus,
+    Gameplay,
+    Navigation,
+    Session,
+    Layout,
+}
+
+impl ThemeSection {
+    const ALL: [Self; 5] = [Self::Menus, Self::Gameplay, Self::Navigation, Self::Session, Self::Layout];
+    const fn title(self) -> &'static str {
+        match self {
+            Self::Menus => "Menu Appearance",
+            Self::Gameplay => "Tricks & Challenges",
+            Self::Navigation => "Maps & Markers",
+            Self::Session => "Session & Online",
+            Self::Layout => "HUD Layout",
+        }
+    }
+
+    fn rows(self, prefs: crate::hud_theme::Preferences) -> &'static [Row] {
+        use Row::Theme as T;
+        use Theme::*;
+        match self {
+            Self::Menus if prefs.index(Windows) == 3 => &[
+                T(Windows), T(WindowWidth), T(Anchor), T(Opacity), T(RowStyle), T(Animation),
+                T(MotionSpeed), T(MenuSounds), T(Backdrop), T(Palette), T(Type), T(MenuText), T(Case), T(Symbols)],
+            Self::Menus => &[
+                T(Windows), T(Anchor), T(Opacity), T(RowStyle), T(Animation),
+                T(MotionSpeed), T(MenuSounds), T(Backdrop), T(Palette), T(Type), T(MenuText), T(Case), T(Symbols)],
+            Self::Gameplay => &[T(TrickStyle), T(TrickAccent), T(ChallengeStyle), T(OwnedStyle),
+                T(KilledStyle), T(TimerStyle), T(MeatStyle), T(RevertPop), T(HelperStyle), T(SpotReplay)],
+            Self::Navigation => match prefs.index(MinimapStyle) {
+                1 => &[T(NewMap), T(TrailStyle), T(MapIcons), T(MinimapStyle), T(CompassStyle)],
+                2 => &[T(NewMap), T(TrailStyle), T(MapIcons), T(MinimapStyle)],
+                _ => &[T(NewMap), T(TrailStyle), T(MapIcons), T(MinimapStyle), T(Location)],
+            },
+            Self::Session => &[T(LobbyStyle), T(EventsStyle), T(Sidekick), T(PhoneStyle),
+                T(BarStyle), T(BarLayout), T(SongOrder), T(ClockStyle), T(ClockFormat)],
+            Self::Layout => &[T(HudScale), T(ScreenEdges), T(PanelPalette), T(TrickPosition),
+                T(GoalPosition), T(TimerPosition), T(PulsePosition), T(BailScorePosition),
+                T(RadarPosition), T(PhonePosition), T(BarPosition), T(HelperPosition),
+                T(EventsPosition), T(ClockPosition)],
+        }
+    }
+}
+
 fn theme_rows(prefs: crate::hud_theme::Preferences, in_game: bool) -> &'static [Row] {
-    // Keep the style selector at the same index when a package hides the Studio rows.
-    static PAGES: std::sync::LazyLock<[Vec<Row>; 64]> = std::sync::LazyLock::new(||
-        std::array::from_fn(|mask| {
+    // Keep Menu Style at the same index even if switching hides the Studio groups.
+    static PAGES: std::sync::LazyLock<[Vec<Row>; 6]> = std::sync::LazyLock::new(||
+        std::array::from_fn(|index| {
             let mut rows = Vec::new();
-            if mask & 1 != 0 { rows.extend([Row::Hud, Row::MiniMap]); }
-            rows.extend([Theme::Menus, Theme::Scale, Theme::RoundFade, Theme::NewMap, Theme::TrailStyle, Theme::SpotReplay].map(Row::Theme));
-            if mask & 2 != 0 {
-                rows.extend([Theme::Preset, Theme::Windows].map(Row::Theme));
-                if mask & 16 != 0 { rows.push(Row::Theme(Theme::WindowWidth)); }
-                rows.extend([Theme::Anchor, Theme::Opacity, Theme::RowStyle, Theme::Animation, Theme::MotionSpeed, Theme::HudScale, Theme::TrickStyle, Theme::TrickAccent, Theme::MenuSounds, Theme::Backdrop, Theme::Palette,
-                    Theme::Type, Theme::MenuText, Theme::Case, Theme::Symbols, Theme::MapIcons, Theme::MinimapStyle].map(Row::Theme));
-                rows.extend([Theme::PanelPalette, Theme::ChallengeStyle, Theme::OwnedStyle, Theme::KilledStyle, Theme::TimerStyle, Theme::PhoneStyle, Theme::MeatStyle, Theme::BarStyle, Theme::BarLayout, Theme::ClockStyle, Theme::EventsStyle, Theme::HelperStyle].map(Row::Theme));
-                if mask & 4 != 0 { rows.push(Row::Theme(Theme::CompassStyle)); }
-                rows.extend([Theme::TrickPosition, Theme::GoalPosition, Theme::TimerPosition, Theme::PulsePosition, Theme::BailScorePosition, Theme::RadarPosition, Theme::PhonePosition, Theme::BarPosition, Theme::HelperPosition, Theme::EventsPosition, Theme::ClockPosition].map(Row::Theme));
-                if mask & 8 != 0 { rows.push(Row::Theme(Theme::Location)); }
-            }
-            if mask & 2 == 0 && mask & 32 == 0 {
-                rows.extend([Theme::OwnedStyle, Theme::KilledStyle].map(Row::Theme));
-            }
-            if mask & 32 != 0 {
-                rows.extend([Theme::BarLayout, Theme::Location].map(Row::Theme));
+            if index % 2 == 1 { rows.extend([Row::Hud, Row::MiniMap]); }
+            rows.push(Row::Theme(Theme::Menus));
+            if index < 2 {
+                rows.extend([Theme::Preset, Theme::Scale, Theme::RoundFade].map(Row::Theme));
+                rows.extend(ThemeSection::ALL.map(Row::ThemeSection));
             } else {
-                rows.push(Row::Theme(Theme::Sidekick));
+                rows.extend([Theme::Scale, Theme::RoundFade, Theme::NewMap, Theme::TrailStyle, Theme::SpotReplay].map(Row::Theme));
+                if index < 4 {
+                    rows.extend([Theme::OwnedStyle, Theme::KilledStyle, Theme::Sidekick].map(Row::Theme));
+                } else {
+                    rows.extend([Theme::BarLayout, Theme::Location].map(Row::Theme));
+                }
+                rows.extend([Theme::ClockFormat, Theme::SongOrder, Theme::ScreenEdges, Theme::RevertPop].map(Row::Theme));
             }
-            rows.extend([Theme::ClockFormat, Theme::SongOrder,
-                Theme::ScreenEdges, Theme::RevertPop].map(Row::Theme));
             rows
         })
     );
-    &PAGES[usize::from(in_game) + 2 * usize::from(prefs.index(Theme::Menus)==0) + 32 * usize::from(prefs.menu_game()!=0)
-        + 4 * usize::from(prefs.index(Theme::MinimapStyle) == 1) + 8 * usize::from(matches!(prefs.index(Theme::MinimapStyle),0|3|4))
-        + 16 * usize::from(prefs.index(Theme::Windows)==3)]
+    &PAGES[usize::from(in_game) + 2 * prefs.index(Theme::Menus).min(2)]
 }
 const CITY_MAP: &[Row] = &[
     Row::CityMap(crate::skate1_city::settings::Setting::Pedestrians),
@@ -628,6 +672,7 @@ impl Snapshot {
             Page::Travel => &[Row::Travel(0),Row::Travel(1),Row::Travel(2)],
             Page::Camera => linked(CAMERA, 2),
             Page::Theme => theme_rows(self.hud_theme, self.in_game),
+            Page::ThemeSection(group) => group.rows(self.hud_theme),
             Page::CityMap => CITY_MAP,
             Page::Control => CONTROL,
             Page::Display => {
@@ -678,6 +723,7 @@ impl Snapshot {
             Page::Travel => "Travel Camera",
             Page::Camera => "Camera Settings",
             Page::Theme => "Theme Settings",
+            Page::ThemeSection(group) => group.title(),
             Page::CityMap => "Map Settings",
             Page::Control => "ID_GAMESETTINGS_CONTROL_SETTINGS",
             Page::Display => "Display Settings",
@@ -1033,6 +1079,10 @@ impl Controller {
                     let rows = Snapshot { page: Page::Unlimited, ..self.state }.rows();
                     (Page::Unlimited, rows.iter().position(|&r| r == row).unwrap_or(0))
                 }
+                Page::ThemeSection(group) => {
+                    let rows = theme_rows(self.state.hud_theme, self.state.in_game);
+                    (Page::Theme, rows.iter().position(|&r| r == Row::ThemeSection(group)).unwrap_or(0))
+                }
                 Page::GraphicsGroup(group) => (Page::Graphics, 1 + group as usize),
                 Page::Graphics | Page::Gore | Page::Travel | Page::Camera | Page::Theme | Page::CityMap | Page::Weather => {
                     let row = match self.state.page {
@@ -1100,6 +1150,7 @@ impl Controller {
                 Row::TravelStyle => self.state.page = Page::Travel,
                 Row::CameraSettings => self.state.page = Page::Camera,
                 Row::ThemeSettings => self.state.page = Page::Theme,
+                Row::ThemeSection(group) => self.state.page = Page::ThemeSection(group),
                 Row::CityMapSettings => {
                     self.state.city_map = crate::skate1_city::settings::current();
                     self.state.page = Page::CityMap;
@@ -1552,6 +1603,29 @@ impl Controller {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn studio_groups_keep_the_style_switch_and_cover_the_hud_once() {
+        let prefs = crate::hud_theme::Preferences::default();
+        let mut controls = Vec::new();
+        for (i, in_game) in [false, true].into_iter().enumerate() {
+            let root = theme_rows(prefs, in_game);
+            assert_eq!(root[i * 2], Row::Theme(Theme::Menus));
+            assert_eq!(root[i * 2 + 1], Row::Theme(Theme::Preset));
+            for group in ThemeSection::ALL {
+                assert!(root.contains(&Row::ThemeSection(group)));
+            }
+        }
+        for group in ThemeSection::ALL {
+            for &row in group.rows(prefs) {
+                assert!(!controls.contains(&row));
+                controls.push(row);
+            }
+        }
+        assert!(controls.contains(&Row::Theme(Theme::LobbyStyle)));
+        assert!(controls.contains(&Row::Theme(Theme::Location)));
+        assert!(!controls.contains(&Row::Theme(Theme::CompassStyle)));
+    }
 
     #[test]
     fn city_controls_belong_to_their_respective_pages() {

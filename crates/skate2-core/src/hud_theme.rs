@@ -73,6 +73,7 @@ pub enum Setting {
     Startup,
     CitySpawn,
     CityReconnect,
+    LobbyStyle,
     // Derived from the persisted fields above. Keep this sentinel last.
     Preset,
 }
@@ -117,6 +118,7 @@ impl Setting {
             Self::MuteReda => "Mute Reda",
             Self::TrickAccent => "Trick Accent",
             Self::Preset => "HUD Preset",
+            Self::LobbyStyle => "Lobby Roster",
             Self::PanelPalette => "Panel Palette",
             Self::ChallengeStyle => "Challenge Style",
             Self::TimerStyle => "Timer Style",
@@ -168,6 +170,7 @@ impl Setting {
             Self::PhoneZoom => &[("off","Off"),("on","On")],
             Self::MenuSounds => &[("original","Skate 2"),("skate1","Skate 1"),("skate3","Skate 3"),("silent","Silent")],
             Self::MuteReda | Self::VanillaMenus | Self::LiveMenus | Self::SpotReplay => &[("off","Off"),("on","On")],
+            Self::LobbyStyle => &[("auto","By challenge"),("skate1","Skate 1"),("skate2","Skate 2"),("skate3","Skate 3 CE"),("studio","Studio"),("compact","Compact"),("hidden","Hidden"),("rust3","Skate 3 Rust")],
             Self::Preset => &[("custom","Custom"),("skate1","Skate 1"),("skate2","Skate 2"),("skate3","Skate 3"),("studio","Studio"),("broadcast","Broadcast"),("sideline","Sideline")],
             Self::BarLayout => &[("default","By style"),("single","Single Bar")],
             Self::PanelPalette => &[("studio","Studio"),("skate1","Skate 1"),("skate2","Skate 2"),("skate3","Skate 3")],
@@ -279,6 +282,7 @@ impl Setting {
             Self::MuteReda => "skate2-mute-reda.txt",
             Self::TrickAccent => "skate2-menu-trick-accent.txt",
             Self::Preset => "skate2-menu-preset.txt",
+            Self::LobbyStyle => "skate2-lobby-style.txt",
             Self::PanelPalette => "skate2-menu-panelpalette.txt",
             Self::ChallengeStyle => "skate2-menu-challengestyle.txt",
             Self::TimerStyle => "skate2-menu-timerstyle.txt",
@@ -326,6 +330,7 @@ const STYLES: &[(Setting,[usize;PRESETS])] = &[
     (Setting::Type,            [4,0,5,1,2,1]),
     (Setting::Sidekick,        [1,1,1,1,1,1]),
     (Setting::PanelPalette,    [1,2,3,0,3,1]),
+    (Setting::LobbyStyle,      [0,0,0,0,0,0]),
     (Setting::ChallengeStyle,  [1,2,3,0,4,0]),
     (Setting::OwnedStyle,      [1,0,2,0,2,1]),
     (Setting::KilledStyle,     [0,0,1,0,1,0]),
@@ -366,6 +371,18 @@ impl Preferences {
     pub fn studio_sidekick(self) -> bool { self.index(Setting::Sidekick) == 1 }
     pub fn simplified(self) -> bool { self.index(Setting::VanillaMenus) == 0 }
     pub fn menus(self)->bool{self.index(Setting::Menus)!=1}
+    /// Resolve the automatic roster against the visible package, preserving
+    /// explicit choices independently of match standings in Studio.
+    pub fn lobby_style(self) -> usize {
+        match self.index(Setting::LobbyStyle) {
+            0 => match self.index(Setting::ChallengeStyle) {
+                v @ 1..=3 => v,
+                4 => 5,
+                _ => 4,
+            },
+            n => n,
+        }
+    }
     pub fn menu_game(self) -> usize {
         match self.index(Setting::Menus) { 2 => 1, 3 => 3, _ => 0 }
     }
@@ -438,7 +455,7 @@ fn preferences() -> &'static RwLock<Preferences> {
         let root = save_root();
         let settings = [Setting::ScreenEdges, Setting::RevertPop, Setting::Studio, Setting::Menus, Setting::Backdrop, Setting::Palette, Setting::Type, Setting::Symbols, Setting::Anchor, Setting::Opacity, Setting::Scale, Setting::MapIcons, Setting::MinimapStyle, Setting::SongOrder, Setting::Sidekick, Setting::ClockFormat, Setting::CompassStyle,
             Setting::Location, Setting::Case, Setting::AutoCenter, Setting::LookOnly, Setting::IdleView, Setting::IdleDelay, Setting::PhoneZoom,
-            Setting::TrickPosition, Setting::GoalPosition, Setting::PulsePosition, Setting::BailScorePosition, Setting::RadarPosition, Setting::PhonePosition, Setting::BarPosition, Setting::HelperPosition, Setting::EventsPosition, Setting::ClockPosition, Setting::WindowsMusic, Setting::Windows, Setting::WindowWidth, Setting::HudScale, Setting::TrickStyle, Setting::Animation, Setting::MotionSpeed, Setting::RoundFade, Setting::RowStyle, Setting::TimerPosition, Setting::MenuSounds, Setting::MuteReda, Setting::TrickAccent, Setting::ChallengeStyle, Setting::TimerStyle, Setting::PhoneStyle, Setting::MeatStyle, Setting::BarStyle, Setting::ClockStyle, Setting::EventsStyle, Setting::HelperStyle, Setting::PanelPalette, Setting::BarLayout, Setting::OwnedStyle, Setting::KilledStyle, Setting::NewMap, Setting::TrailStyle, Setting::CityLife, Setting::SpotReplay, Setting::LiveMenus, Setting::VanillaMenus, Setting::MenuText, Setting::PantsDrop, Setting::Startup, Setting::CitySpawn, Setting::CityReconnect];
+            Setting::TrickPosition, Setting::GoalPosition, Setting::PulsePosition, Setting::BailScorePosition, Setting::RadarPosition, Setting::PhonePosition, Setting::BarPosition, Setting::HelperPosition, Setting::EventsPosition, Setting::ClockPosition, Setting::WindowsMusic, Setting::Windows, Setting::WindowWidth, Setting::HudScale, Setting::TrickStyle, Setting::Animation, Setting::MotionSpeed, Setting::RoundFade, Setting::RowStyle, Setting::TimerPosition, Setting::MenuSounds, Setting::MuteReda, Setting::TrickAccent, Setting::ChallengeStyle, Setting::TimerStyle, Setting::PhoneStyle, Setting::MeatStyle, Setting::BarStyle, Setting::ClockStyle, Setting::EventsStyle, Setting::HelperStyle, Setting::PanelPalette, Setting::BarLayout, Setting::OwnedStyle, Setting::KilledStyle, Setting::NewMap, Setting::TrailStyle, Setting::CityLife, Setting::SpotReplay, Setting::LiveMenus, Setting::VanillaMenus, Setting::MenuText, Setting::PantsDrop, Setting::Startup, Setting::CitySpawn, Setting::CityReconnect, Setting::LobbyStyle];
         debug_assert!(settings.iter().enumerate().all(|(i, &key)| key as usize == i));
         RwLock::new(Preferences(settings.map(|setting| {
             std::fs::read_to_string(root.join(setting.file())).ok()
@@ -473,17 +490,49 @@ pub fn current() -> Preferences {
     prefs.effective()
 }
 
+fn encode_mix(prefs: Preferences) -> String {
+    let mut lines = String::new();
+    for &(key, _) in STYLES {
+        lines.push_str(&format!("{}={}\n", key.file(), key.choices()[prefs.index(key)].0));
+    }
+    lines
+}
+
+fn decode_mix(text: &str) -> Option<Preferences> {
+    let mut mix = Preferences::default();
+    for &(key, _) in STYLES {
+        let value = text.lines().filter_map(|line| line.split_once('='))
+            .find(|(file, _)| *file == key.file())?.1;
+        mix.0[key as usize] = key.choices().iter().position(|&(v, _)| v == value)?;
+    }
+    (mix.index(Setting::Preset) == 0).then_some(mix)
+}
+
 pub(crate) fn adjust(setting: Setting, forward: bool) -> io::Result<()> {
     let mut current = preferences().write().unwrap_or_else(std::sync::PoisonError::into_inner);
     let root = save_root();
     std::fs::create_dir_all(&root)?;
     let at = current.index(setting);
+    let restore = if setting == Setting::Preset {
+        let path = root.join("skate2-hud-custom.txt");
+        if at == 0 {
+            // Save only the fields that the next preset will overwrite.
+            std::fs::write(path, encode_mix(*current))?;
+            None
+        } else if (forward && at == PRESETS) || (!forward && at == 1) {
+            std::fs::read_to_string(path).ok().and_then(|s| decode_mix(&s))
+        } else { None }
+    } else { None };
     let mut save = |k: Setting, value: usize| -> io::Result<()> {
         std::fs::write(root.join(k.file()), format!("{}\n", k.choices()[value].0))?;
         current.0[k as usize] = value;
         Ok(())
     };
     if setting == Setting::Preset {
+        if let Some(mix) = restore {
+            for &(k, _) in STYLES { save(k, mix.index(k))?; }
+            return Ok(());
+        }
         let col = if forward { at%PRESETS } else if at<=1 {PRESETS-1} else {at-2};
         for &(k, values) in STYLES {save(k,values[col])?;}
     } else {
@@ -540,6 +589,24 @@ fn replay_preference_is_independent_of_menu_style() {
             prefs.0[Setting::SpotReplay as usize] = replay;
             assert_eq!(prefs.effective().index(Setting::SpotReplay), replay);
         }
+    }
+}
+
+#[test]
+fn saved_mix_is_validated_and_keeps_only_style_fields() {
+    let mut p = Preferences::default();
+    p.0[Setting::Startup as usize] = 2;
+    p.0[Setting::LobbyStyle as usize] = 6;
+    let saved = encode_mix(p);
+    let restored = decode_mix(&saved).unwrap();
+    assert_eq!(restored.lobby_style(), 6);
+    assert_eq!(restored.index(Setting::Startup), 0);
+    assert!(decode_mix(&saved.replace("hidden", "broken")).is_none());
+    assert!(decode_mix("skate2-lobby-style.txt=hidden").is_none());
+    for menu in [2, 3] {
+        p.0[Setting::Menus as usize] = menu;
+        assert_eq!(p.effective().lobby_style(), p.menu_game());
+        assert_eq!(p.lobby_style(), 6);
     }
 }
 
