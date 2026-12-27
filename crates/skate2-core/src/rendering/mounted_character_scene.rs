@@ -219,6 +219,7 @@ fn decode_character_scene(
                 if expanded_piercing && let [instance] = owned.instances.as_mut_slice() {
                     instance.guid = lod.asset_id;
                 }
+                let garment = model.asset_id;
                 let mut ropa_effects = Vec::new();
                 let mut ropa_bindings=Vec::new();
                 for instance in &owned.instances {
@@ -246,7 +247,9 @@ fn decode_character_scene(
                     // InitCloth827d7b30 follows optimized mesh+0x24 to material,
                     // then tests material.flags (+4)&1. The decompiler's RMesh
                     // type incorrectly labels this pointer as mesh helper.
-                    if mesh.material.and_then(|i| owned.materials.get(i))
+                    let supplemental = lod.level == 0 && component.name == "OuterTorso"
+                        && crate::skater_ropa_runtime::extra_top(garment, instance.guid);
+                    if supplemental || mesh.material.and_then(|i| owned.materials.get(i))
                         .is_some_and(|material| material.flags & 1 != 0) {
                         let path = format!("data\\ropa2\\0x{:x}.r2b", instance.guid);
                         // PC port: a linked Skate 3's clothing keeps its cloth in its own
@@ -261,6 +264,12 @@ fn decode_character_scene(
                                 let effect=std::sync::Arc::new(skate2_formats::ropa::RopaEffect::parse(&bytes)?);
                                 let vertex_particle_indices=data.cloth_particle_indices(&arena,&resources)?;
                                 let driver_particle_indices=data.cloth_driver_particle_indices(&arena,&resources)?;
+                                if supplemental && (model.meshes.len() != 1
+                                    || driver_particle_indices.len() != mesh.geometry.positions.len()
+                                    || driver_particle_indices.iter().any(|&i| i as usize >= effect.particles.len())
+                                    || vertex_particle_indices.len() != mesh.geometry.positions.len()) {
+                                    continue;
+                                }
                                 if vertex_particle_indices.len()!=mesh.geometry.positions.len(){return Err("cloth vertex mapping differs from presentation geometry".into());}
                                 let mut matrix_palette_offsets=vec![0u16;vertex_particle_indices.len()];
                                 let mut matrix_palette=Vec::new();

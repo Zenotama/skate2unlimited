@@ -63,7 +63,50 @@ enum ClothState {
     Nis,
 }
 
+/// Unlimited only. Garment and high-detail instance pairs with a complete
+/// ROPA graph and skin stream, but no cloth flag on their first material.
+pub(crate) fn extra_top(model: u64, instance: u64) -> bool {
+    [
+        (0xe097_38c8_9af0_f786, 0xe421_e311_7582_0882), // S2 hoodie_hooddown_unzipped_female
+        (0xb534_f9e1_5b33_42c1, 0xd941_9ac5_e6da_b536), // S2 hoodie_hooddown_zipped_female
+        (0xada1_db30_c199_d8db, 0xb4ad_daa6_7fdb_8385), // S2 shortsleeve_tshirt_vneck_female
+        (0xf46e_163c_0128_d3f3, 0x8a0d_dbfa_6cd7_77be), // S2 sweatshirt_female
+        (0xc523_f5fc_878e_abe9, 0xfd9b_ace6_00ac_f63b), // S2 track_jacket_closed
+        (0xe8be_0efc_65fa_08ba, 0x97ae_07d5_b874_8a70), // S2 track_jacket_open
+        (0x9cdb_81be_a2d2_65b7, 0xa65a_b549_264d_0403), // S2 hoodie_hooddown_pullover
+        (0xdaf0_7a37_7394_1701, 0x8ba9_4430_6bd0_576e), // beta hoodie_hooddown_unzipped_female
+        (0x8931_b7d7_ebac_2c3c, 0xb466_49fc_6a28_9472), // beta hoodie_hooddown_zipped_female
+        (0xd63b_478b_53a4_a351, 0x8796_02c0_52bf_509e), // beta longsleeve_mens_shirt_female
+        (0x8e01_ca65_facf_c535, 0xe686_b5b4_f59d_d006), // beta shortsleeve_tshirt_baggy_female
+        (0xa5f4_0cd1_00da_1a91, 0xf23e_6fb6_8ea1_8e68), // beta shortsleeve_tshirt_female
+        (0x82f7_0c85_0da8_3f97, 0xcc51_87bd_f3ef_f3b7), // beta shortsleeve_tshirt_medium_female
+        (0xc784_db8a_8b4a_2feb, 0xe25e_a1a3_e21e_b34d), // S3 track_jacket_closed
+        (0xfba4_7964_e4af_e292, 0xc52b_5004_cc12_c9eb), // S3 flannel_jacket_open
+        (0xe578_7203_4703_ff47, 0x843e_96a1_816d_6a1c), // S3 sweatshirt_female
+    ].contains(&(model, instance))
+}
+
+// Preserve the skinned belt line and bound lag through rapid changes of pose.
+fn constrain_top(point: [f32; 3], skin: [f32; 3], normal: [f32; 3], height: f32) -> [f32; 3] {
+    let dot = |a: [f32; 3], b: [f32; 3]| a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+    let delta = std::array::from_fn(|i| point[i] - skin[i]);
+    let inward = dot(delta, normal).min(0.) / dot(normal, normal).max(0.0001);
+    let free = std::array::from_fn(|i| delta[i] - normal[i] * inward);
+    let t = ((height - 0.99) / 0.15).clamp(0., 1.);
+    let weight = t*t*(3. - 2.*t) * (0.025 / dot(free,free).sqrt().max(0.025));
+    std::array::from_fn(|i| skin[i] + free[i] * weight)
+}
+
+#[test]
+fn supplemental_top_pins_waist_and_rejects_inward_motion() {
+    let constrain = |p, height| constrain_top(p, [0.;3], [0.,0.,1.], height);
+    assert_eq!(constrain([0.1;3],0.98),[0.;3]);
+    assert_eq!(constrain([0.,0.,-0.2],1.2),[0.;3]);
+    assert!((constrain([0.4,0.,0.],1.2)[0]-0.025).abs()<1e-5);
+}
+
 struct Part {
+    supplemental: bool,
     index: usize,
     solver: SkaterRopaSolver,
     source: NativeMeshGeometry,
@@ -132,6 +175,7 @@ impl SkaterRopaRuntime {
                     solver.positions().len()
                 ];
                 parts.push(Part {
+                    supplemental: extra_top(scene.components[part.component_index].models[part.model_index].asset_id, binding.model_id),
                     index,
                     solver,
                     source,
@@ -367,14 +411,22 @@ impl SkaterRopaRuntime {
                 .cloth_matrices(part.index)
                 .map_err(|e| e.to_string())?;
             let transforms = blends(&part.source, &part.matrix_offsets, matrices)?;
+            let normals = if part.supplemental {
+                Some(vectors(&part.source, Semantic::Normal(0))?)
+            } else { None };
             let positions: Vec<[f32; 3]> = before
                 .iter()
                 .zip(last)
-                .map(|(before, last)| {
-                    std::array::from_fn(|i| {
-                        let p = last[i].mul_add(fraction, before[i] * (1. - fraction));
-                        short((p - self.offset[i]) / self.offset[3])
-                    })
+                .enumerate()
+                .map(|(vertex, (before, last))| {
+                    let mut p = std::array::from_fn(|i| last[i].mul_add(fraction, before[i] * (1. - fraction)));
+                    if let Some(normals) = normals {
+                        let raw = part.source.positions[vertex];
+                        let bind = std::array::from_fn(|i| raw[i].mul_add(self.offset[3], self.offset[i]));
+                        let m = transforms[vertex];
+                        p = constrain_top(p, transform(m, bind, 1.), transform(m, normals[vertex], 0.), bind[1]);
+                    }
+                    std::array::from_fn(|i| short((p[i] - self.offset[i]) / self.offset[3]))
                 })
                 .collect();
             for (mesh_index, mesh) in part.meshes.iter_mut().enumerate() {
@@ -669,6 +721,7 @@ mod tests {
             distances: Vec::new(),
         });
         Part {
+            supplemental: false,
             index: 0,
             solver: SkaterRopaSolver::new(effect, &[0, 1]).unwrap(),
             source: NativeMeshGeometry {

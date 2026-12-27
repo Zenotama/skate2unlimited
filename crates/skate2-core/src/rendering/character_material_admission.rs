@@ -1020,19 +1020,22 @@ impl CharacterMaterialAdmission {
         // initialized effects publish a mesh. A second cut (e.g. loose
         // hair) may have no solver, or no stepped frame after leaving CAS.
         // Select the geometry, palette and shader branch together.
-        let ropa = entry.effect.ends_with("_ropa");
+        // Use CPU positions with the garment's own stamp textures.
+        let extra = entry.effect == "cacstamp_cloth" && lod.ropa_bindings.iter().any(|b|
+            b.model_index == entry.render_model && crate::skater_ropa_runtime::extra_top(recipe_model.asset_id, b.model_id));
+        let ropa = entry.effect.ends_with("_ropa") || extra;
         // Ropa publishes hips-relative positions. The adjusted shirt
         // hem and sleeve tools need the authored bind-space vertices and
         // joint palette for both shadow and colour, just as in the editor.
         let tailored = self.scene.components[indices.component_index].name == "OuterTorso"
-            && entry.effect == "cacstamp_cloth_ropa"
+            && ropa
             && (finish[5][3] == 7. || finish[14][3] == 1.);
         let cpu = if ropa && !tailored && self.cloth_live() {
             self.cloth.view(part, mesh)
         } else {
             None
         };
-        let ropa_vertex_params_x = if ropa {
+        let ropa_vertex_params_x = if extra && cpu.is_none() { None } else if ropa {
             let value = self.ropa.vertex_x().map_err(|e| E::Ropa(e.to_string()))?;
             Some(if cpu.is_none() && value == 0.0 { 1.0 } else { value })
         } else {
