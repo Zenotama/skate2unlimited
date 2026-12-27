@@ -217,6 +217,7 @@ impl Skate1Effect {
             let _ = writeln!(source, "const {name}: u32 = {value};");
         }
         let _ = writeln!(source, "const DECAL: bool = {};", program.decal);
+        source.push_str(&super::sky_program(include_str!("clock_sky.wgsl")));
         source.push_str(include_str!("skate1_material.wgsl"));
         source
     }

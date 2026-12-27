@@ -1524,9 +1524,14 @@ impl GpuMap {
                 rain * (0.20 + 0.80 * gust)
             };
         }
+        // The fourth view-dot-light lane is padding in the native materials.
+        // Keep the user's local sky choice separate from the shared solar clock.
+        let mut view_dot_light = self.frame.view_dot_light;
+        if skate2_core::hud_theme::current().index(skate2_core::hud_theme::Setting::Skate1Sky) != 0 {
+            view_dot_light[3] = 1.;
+        }
         for (dst, value) in bytes[240..].chunks_exact_mut(4).zip(
-            self.frame
-                .view_dot_light
+            view_dot_light
                 .into_iter()
                 .chain(animation_time)
                 .chain(self.frame.pca.into_iter().flatten())

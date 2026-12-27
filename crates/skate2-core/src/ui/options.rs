@@ -382,7 +382,7 @@ const PHYSICS_SKATE3: &[Row] = &[Row::PhysicsMode, Row::Difficulty, Row::ShuvBou
 // Keep Vanilla presets saved while Dynamic owns the sky and grade.
 const VANILLA_LIGHTING: &[Row] = &[Row::DayCycle, Row::Weather];
 const REMASTERED_LIGHTING: &[Row] =
-    &[Row::ClockHour, Row::Timecycle, Row::Timescale, Row::Theme(Theme::CityLife)];
+    &[Row::ClockHour, Row::Timecycle, Row::Timescale, Row::Theme(Theme::CityLife), Row::Theme(Theme::Skate1Sky)];
 
 use crate::skate1_city::settings::Setting as CitySetting;
 const AUDIO: &[Row] = &[Row::SfxVolume, Row::DialogueVolume, Row::MusicVolume, Row::Theme(Theme::MuteReda),
@@ -699,7 +699,7 @@ impl Snapshot {
                 PhysicsMode::Skate2 | PhysicsMode::Skate2Plus => PHYSICS_SKATE2,
                 PhysicsMode::Skate3 => PHYSICS_SKATE3,
             },
-            Page::Weather if self.clock.dynamic() => REMASTERED_LIGHTING,
+            Page::Weather if self.clock.dynamic() => linked(REMASTERED_LIGHTING, 1),
             Page::Weather => VANILLA_LIGHTING,
         }
     }

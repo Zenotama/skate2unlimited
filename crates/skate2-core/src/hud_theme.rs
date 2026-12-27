@@ -78,6 +78,7 @@ pub enum Setting {
     LobbyStyle,
     Visibility,
     OnlineStyle,
+    Skate1Sky,
     // Derived from the persisted fields above. Keep this sentinel last.
     Preset,
 }
@@ -134,6 +135,7 @@ impl Setting {
             Self::NewMap => "New Map",
             Self::TrailStyle => "Challenge Markers",
             Self::CityLife => "City Activity",
+            Self::Skate1Sky => "Skate 1 Skybox",
             Self::LiveMenus => "Unpaused Menus",
             Self::VanillaMenus => "Vanilla Menus",
             Self::SpotReplay => "Owned / Killed Replay",
@@ -222,6 +224,7 @@ impl Setting {
             Self::OwnedStyle => &[("skate2","Skate 2"),("skate1","Skate 1"),("skate3","Skate 3")],
             Self::KilledStyle => &[("skate2","Skate 2"),("skate3","Skate 3")],
             Self::NewMap => &[("off","Off"),("on","On")],
+            Self::Skate1Sky => &[("dynamic","Dynamic"),("skate1","Skate 1")],
             Self::CityLife => &[("standard","Standard"),("local","Local Hours")],
             Self::TrailStyle => &[("original","Skate 2"),("skate1","Skate 1"),("skate3","Skate 3"),("purple","Skate 3 Purple"),("off","Off")],
             Self::RoundFade => &[("white","White"),("blur","Blur"),("pixel","Pixelate"),("black","Black"),("none","None"),("static","TV Static")],
@@ -281,6 +284,7 @@ impl Setting {
             Self::NewMap => "skate2-menu-atlas.txt",
             Self::TrailStyle => "skate2-challenge-markers.txt",
             Self::CityLife => "skate2-city-activity.txt",
+            Self::Skate1Sky => "skate2-skate1-sky.txt",
             Self::LiveMenus => "skate2-live-menus.txt",
             Self::VanillaMenus => "skate2-vanilla-menus.txt",
             Self::SpotReplay => "skate2-spot-replay.txt",
@@ -482,7 +486,7 @@ fn preferences() -> &'static RwLock<Preferences> {
         let root = save_root();
         let settings = [Setting::ScreenEdges, Setting::RevertPop, Setting::Studio, Setting::Menus, Setting::Backdrop, Setting::Palette, Setting::Type, Setting::Symbols, Setting::Anchor, Setting::Opacity, Setting::Scale, Setting::MapIcons, Setting::MinimapStyle, Setting::SongOrder, Setting::Sidekick, Setting::ClockFormat, Setting::CompassStyle,
             Setting::Location, Setting::Case, Setting::AutoCenter, Setting::LookOnly, Setting::IdleView, Setting::IdleDelay, Setting::PhoneZoom,
-            Setting::TrickPosition, Setting::GoalPosition, Setting::PulsePosition, Setting::BailScorePosition, Setting::RadarPosition, Setting::PhonePosition, Setting::BarPosition, Setting::HelperPosition, Setting::EventsPosition, Setting::ClockPosition, Setting::WindowsMusic, Setting::Windows, Setting::WindowWidth, Setting::HudScale, Setting::TrickStyle, Setting::Animation, Setting::MotionSpeed, Setting::RoundFade, Setting::RowStyle, Setting::TimerPosition, Setting::MenuSounds, Setting::MuteReda, Setting::TrickAccent, Setting::ChallengeStyle, Setting::TimerStyle, Setting::PhoneStyle, Setting::MeatStyle, Setting::BarStyle, Setting::ClockStyle, Setting::EventsStyle, Setting::HelperStyle, Setting::PanelPalette, Setting::BarLayout, Setting::OwnedStyle, Setting::KilledStyle, Setting::NewMap, Setting::TrailStyle, Setting::CityLife, Setting::SpotReplay, Setting::LiveMenus, Setting::VanillaMenus, Setting::MenuText, Setting::PantsDrop, Setting::Startup, Setting::CitySpawn, Setting::CityReconnect, Setting::LobbyStyle, Setting::Visibility, Setting::OnlineStyle];
+            Setting::TrickPosition, Setting::GoalPosition, Setting::PulsePosition, Setting::BailScorePosition, Setting::RadarPosition, Setting::PhonePosition, Setting::BarPosition, Setting::HelperPosition, Setting::EventsPosition, Setting::ClockPosition, Setting::WindowsMusic, Setting::Windows, Setting::WindowWidth, Setting::HudScale, Setting::TrickStyle, Setting::Animation, Setting::MotionSpeed, Setting::RoundFade, Setting::RowStyle, Setting::TimerPosition, Setting::MenuSounds, Setting::MuteReda, Setting::TrickAccent, Setting::ChallengeStyle, Setting::TimerStyle, Setting::PhoneStyle, Setting::MeatStyle, Setting::BarStyle, Setting::ClockStyle, Setting::EventsStyle, Setting::HelperStyle, Setting::PanelPalette, Setting::BarLayout, Setting::OwnedStyle, Setting::KilledStyle, Setting::NewMap, Setting::TrailStyle, Setting::CityLife, Setting::SpotReplay, Setting::LiveMenus, Setting::VanillaMenus, Setting::MenuText, Setting::PantsDrop, Setting::Startup, Setting::CitySpawn, Setting::CityReconnect, Setting::LobbyStyle, Setting::Visibility, Setting::OnlineStyle, Setting::Skate1Sky];
         debug_assert!(settings.iter().enumerate().all(|(i, &key)| key as usize == i));
         RwLock::new(Preferences(settings.map(|setting| {
             std::fs::read_to_string(root.join(setting.file())).ok()

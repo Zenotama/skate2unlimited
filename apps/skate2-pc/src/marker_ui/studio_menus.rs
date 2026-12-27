@@ -234,6 +234,7 @@ pub(in crate::marker_ui) fn settings(
         Some(Row::Theme(Setting::SpotReplay)) => "Off keeps you skating while the spot award appears.",
         Some(Row::Theme(Setting::VanillaMenus)) => "Restore Career, Freeskate, Party Play, Extras and the original pause menus. Saved progress stays as it is.",
         Some(Row::Theme(Setting::LiveMenus)) => "Keep skating physics, traffic and challenge timers running while browsing menus.",
+        Some(Row::Theme(Setting::Skate1Sky)) => "Choose the sky over Skate 1. Both keep your time of day and city lighting.",
         Some(Row::Theme(Setting::CityLife)) => "Local Hours varies passing traffic and pedestrians by city and time of day.",
         Some(Row::Theme(Setting::TrailStyle)) => "Change the arrows and paths drawn in the world.",
         Some(Row::Theme(Setting::RoundFade)) => "Challenges, player changes, cutscenes and session markers.",

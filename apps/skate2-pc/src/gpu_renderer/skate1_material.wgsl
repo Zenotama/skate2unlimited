@@ -297,6 +297,12 @@ struct SkyIn {
 }
 
 @fragment fn skyPS(input: SkyIn) -> @location(0) vec4<f32> {
+    // Only the sky dome opts into the clock. The city's material programs
+    // and the source texture path keep their original lighting.
+    if dynamic_enabled() && globals.view_dot_light.w < 0.5 {
+        let display = clock_sky(input.direction, vec3<f32>(0.));
+        return vec4<f32>(scene_from_palette(sky_output(display), true), 1.);
+    }
     let glow = pow(max(dot(normalize(SUN), normalize(input.direction)), 0.0), 3.0) * 0.6 + 1.0;
     return vec4<f32>(toned(textureSample(i_diffuse, wrap_sampler, input.uv).rgb, glow), 1.0);
 }
