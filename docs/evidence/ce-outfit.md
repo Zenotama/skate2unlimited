@@ -121,6 +121,42 @@ zero pictures outstanding. Unmounted CE now chooses a dark low-top
 and less saturated wheel for this combination. Its shoe design, hair
 and wheel colour still differ from the mounted view.
 
+## Cuff and body checks
+
+Several long cuts already supported independent left and right cuff
+levels but lacked the local leg response. Apply reduced sway and lift
+to fitted cuts, and intermediate lift to cargo hems. The same pose
+sampler runs for remote Unlimited skaters. Test a single bent shin,
+rewind and a teleport, then compare a slim cuff, cargo and loose denim.
+
+The CE replacement is a static fitted mesh. Compute denim travel from
+each folded edge before transferring the item. For a raised cuff ask
+for a knee-down donor matching the sock, skin and build. Ordinary
+uncuffed denim keeps the covered cut. CE transfers weights from the
+base garment and animates the result with its own skeleton. This does
+not run Unlimited's dynamic fabric solver on CE. For arm and leg
+substitutions, score skin tone and build before generic material name
+ties. Choose hair by the equipped cut even across body catalogs.
+
+The comparison uses a copy of the same saved look for each launch.
+For the asymmetric case, set the equipped pair to left unrolled and
+right below knee in both the editor record and the gameplay recipe.
+Check that the live garment trace reports levels 0 and 3. Matching
+only the editor record can leave the live skater at levels 0 and 0.
+
+On the CE University start, the knee-down leg selected for a raised
+right cuff also exposed a patch of calf through the unrolled left leg.
+Apply a radial minimum to denim around both shins for the knee-down
+case. The radius and falloff are Unlimited fit tuning based on the
+standing skating pose. They are not recovered CE parameters.
+
+In the local University comparison with a low waist, the mid-shin patch
+was gone on both CE runs after the clearance change. The unmounted view
+used a different shoe but a much closer wavy hair cut. Both CE runs
+reported three pictures drawn and zero outstanding after transfer.
+The two views used separate empty item caches. This checks the tested
+pose and outfit, not every stance or leg shape.
+
 ## Client badge regression
 
 A guest with no save wore the tutorial character from the marquee

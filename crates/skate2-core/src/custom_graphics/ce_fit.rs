@@ -11,11 +11,31 @@ fn smooth(a: f32, b: f32, x: f32) -> f32 {
     t * t * (3. - 2. * t)
 }
 
-// garment_fit.wgsl denim_travel, with the standard uncuffed hem.
-fn fit(p: [f32; 3], delta: f32) -> [f32; 3] {
+// garment_fit.wgsl in neutral pose. The edited mesh already contains
+// the folds. Start compressing the fabric above each finished lip.
+fn fit(p: [f32; 3], delta: f32, cuff: f32, shorts: bool, slim: bool) -> [f32; 3] {
     let [x, y, z] = [p[0] * 2., p[1] * 2. + 0.8, p[2] * 2.];
-    let start = 0.107;
-    let span = 0.698 - start;
+    if delta >= 0. {
+        return [x, y + delta * smooth(0.56, 0.85, y), z];
+    }
+    let side = if x > 0. { 1. } else { -1. };
+    if shorts {
+        let down = y + delta * smooth(0.105, 0.69, y);
+        let calf = 1. - smooth(0.345, 0.525, down);
+        let hem = 1. - smooth(0.52, 0.644, down);
+        let dx = x - 0.095 * side;
+        let dz = z - 0.006;
+        let extra = 0.006 * smooth(0.40, 0.57, down);
+        let ratio = (dx / (0.081 + extra)).hypot(dz / (0.09 + extra));
+        let push = (1. / ratio.max(0.30) - 1.).max(0.);
+        return [
+            x + hem * (0.013 * side * calf + dx * push),
+            down,
+            z + hem * (-0.050 * calf + dz * push),
+        ];
+    }
+    let start = (cuff + 0.042).max(0.107);
+    let span = 0.698 + 0.265 * cuff - start;
     let ease = 0.061;
     let t = (y - start).clamp(0., span);
     let lo = (ease - t).max(0.);
@@ -23,8 +43,37 @@ fn fit(p: [f32; 3], delta: f32) -> [f32; 3] {
     let travel =
         ((t - 0.5 * ease + (lo * lo - hi * hi) / (2. * ease)) / (span - ease)).clamp(0., 1.);
     let lowered = y + delta * travel;
-    let axis = smooth(0.36, 0.589, lowered) - smooth(0.36, 0.589, y);
-    [x - x.signum() * 0.012 * axis, lowered, z + 0.057 * axis]
+    let thigh = smooth(0.36, 0.589, y);
+    let axis = smooth(0.36, 0.589, lowered) - thigh;
+    let dx = x - side * (0.106 - 0.012 * thigh);
+    let dz = z + 0.041 - 0.057 * thigh;
+    let d = lowered - cuff.max(0.09);
+    let ripple = (68. * d + side * 0.72 + dz * 11.).sin() + 0.34 * (113. * d + 2.7 * side).sin();
+    let stack = smooth(0.038, 0.079, d) * (1. - smooth(0.146, 0.29, d));
+    let factor = if slim { 0.042 } else { 0.064 };
+    let gather = -delta * stack * factor * (0.84 + 0.61 * ripple) / dx.hypot(dz).max(0.001);
+    [
+        x - side * 0.012 * axis + dx * gather,
+        lowered,
+        z + 0.057 * axis + dz * gather,
+    ]
+}
+
+// CE uses one knee-down leg mesh for both sides even when only one
+// cuff is raised. Its calf can poke through the opposite trouser leg
+// in the skating stance. Add clearance only around that part of the
+// shin, after lowering the waist. Leave the shoes and thighs alone.
+fn clear_calf([x, y, z]: [f32; 3]) -> [f32; 3] {
+    let weight = smooth(0.17, 0.32, y) * (1. - smooth(0.45, 0.56, y));
+    if weight == 0. {
+        return [x, y, z];
+    }
+    let thigh = smooth(0.36, 0.589, y);
+    let dx = x - x.signum() * (0.106 - 0.012 * thigh);
+    let dz = z + 0.041 - 0.057 * thigh;
+    let r = dx.hypot(dz);
+    let clearance = (0.093 - r).clamp(0., 0.024) * weight / r.max(0.03);
+    [x + clearance * dx, y, z + clearance * dz]
 }
 
 // Bake the neutral-pose boxer_radius and trouser_radius curves from
@@ -35,7 +84,8 @@ fn envelope([x, y, z]: [f32; 3], edge: f32, sag: f32, uv: [f32; 2], liner: bool)
     let side = (x / r).powi(2);
     let back = (-radial / r).max(0.).powi(2);
     let band = smooth(0.002, 0.043, 1.033 + 0.024 * side - y);
-    let surface = 0.1088 + 0.024 * side
+    let surface = 0.1088
+        + 0.024 * side
         + (0.003 + 0.009 * side + 0.008 * back) * band
         + (0.012 * side + 0.015 * back) * smooth(0., 0.11, 0.973 - y);
     let below = edge - y;
@@ -66,7 +116,8 @@ pub fn waist(scene: &CharacterScene) -> Option<(u64, f32)> {
         let id = model.asset_id;
         let delta = Fit::of(id)?.shader(&custom.colours, custom.is_male, id)[0][0];
         let belt = crate::belts::Belt::read(&custom.colours, custom.is_male);
-        (delta.abs() > 0.001 || belt.strap != 0).then_some((id, delta))
+        (delta.abs() > 0.001 || belt.strap != 0 || crate::pants_cuffs::levels(scene) != [0; 2])
+            .then_some((id, delta))
     })
 }
 
@@ -74,6 +125,9 @@ pub fn build(scene: &CharacterScene, base: u64) -> Option<(u64, Vec<u8>)> {
     let (id, delta) = waist(scene)?;
     let models = &scene.components.iter().find(|p| p.name == "Pants")?.models;
     let edge = Fit::of(id)?.waist() + delta;
+    let cuffs = crate::pants_cuffs::levels(scene).map(crate::pants_cuffs::height);
+    let shorts_cut = crate::pants_fit::is_shorts(id);
+    let slim = crate::pants_fit::is_slim(id);
     let mut points = Vec::new();
     let mut uv = Vec::new();
     let mut indices = Vec::new();
@@ -127,7 +181,12 @@ pub fn build(scene: &CharacterScene, base: u64) -> Option<(u64, Vec<u8>)> {
                 let v = if liner {
                     [2. * p[0], 2. * p[1] + 0.8, 2. * p[2]]
                 } else {
-                    fit(p, delta)
+                    let v = fit(p, delta, cuffs[usize::from(p[0] <= 0.)], shorts_cut, slim);
+                    if !shorts_cut && cuffs != [0.; 2] {
+                        clear_calf(v)
+                    } else {
+                        v
+                    }
                 };
                 envelope(v, edge, -delta, tex, liner)
             }));
@@ -224,7 +283,32 @@ pub(super) fn wearable(
 
 #[cfg(test)]
 mod tests {
-    use super::envelope;
+    use super::{clear_calf, envelope, fit};
+
+    #[test]
+    fn knee_down_legs_clear_both_shins_without_moving_the_shoes() {
+        for side in [-1., 1.] {
+            for y in [0.13, 0.60] {
+                let p = [side * 0.17, y, -0.04];
+                assert_eq!(clear_calf(p), p);
+            }
+            let [x, y, z] = clear_calf([side * 0.18, 0.35, -0.041]);
+            assert!((x.abs() - 0.199).abs() < 1e-5);
+            assert_eq!([y, z], [0.35, -0.041]);
+        }
+    }
+
+    #[test]
+    fn each_lip_stays_above_its_own_roll() {
+        for cuff in [0.21, 0.34, 0.50] {
+            for side in [-1., 1.] {
+                let p = [side * 0.075, (cuff - 0.8) * 0.5, 0.02];
+                let rolled = fit(p, -0.16, cuff, false, true);
+                assert!((rolled[1] - cuff).abs() < 1e-5);
+                assert!(fit(p, -0.16, 0., false, true)[1] < rolled[1]);
+            }
+        }
+    }
 
     #[test]
     fn lowered_belt_clears_denim_and_liner_in_each_direction() {
@@ -232,7 +316,13 @@ mod tests {
             for i in 0..48 {
                 let (x, z) = (i as f32 * std::f32::consts::TAU / 48.).sin_cos();
                 let radius = |r: f32, uv, liner| {
-                    let p = envelope([x * r, edge - 0.02, z * r + 0.011], edge, 1.0155 - edge, uv, liner);
+                    let p = envelope(
+                        [x * r, edge - 0.02, z * r + 0.011],
+                        edge,
+                        1.0155 - edge,
+                        uv,
+                        liner,
+                    );
                     p[0].hypot(p[2] - 0.011)
                 };
                 let cloth = radius(0.11, [0., 0.], false);

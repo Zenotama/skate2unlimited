@@ -40,6 +40,10 @@ pub(crate) struct Fit {
     low: f32,
 }
 
+pub(crate) fn is_slim(model: u64) -> bool {
+    matches!(model, 0xa73c_86be_25b7_126d | 0xf26a_fa94_bce8_7eb7 | 0xe47d_a438_4aa7_1459 | 0xfbd1_78f2_d716_711a)
+}
+
 pub(crate) fn is_shorts(model: u64) -> bool {
     matches!(model, 0x9a9c_dfc0_d551_7af8 | 0xf3f8_a5e0_ff4d_841d | 0xd72e_a250_b9a9_ef34 | 0x88f5_0204_09e2_8677)
 }

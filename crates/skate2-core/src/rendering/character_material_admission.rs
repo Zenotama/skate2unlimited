@@ -896,7 +896,7 @@ impl CharacterMaterialAdmission {
                         finish[14][..2].copy_from_slice(&waist_joints());
                         finish[9][2] = match recipe_model.asset_id {
                             id if crate::pants_fit::is_shorts(id) => 2.,
-                            0xa73c_86be_25b7_126d | 0xf26a_fa94_bce8_7eb7 | 0xe47d_a438_4aa7_1459 | 0xfbd1_78f2_d716_711a => 1.,
+                            id if crate::pants_fit::is_slim(id) => 1.,
                             _ => 0.,
                         };
                         finish[14][2] = f32::from(belt.strap);

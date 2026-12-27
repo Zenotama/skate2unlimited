@@ -29,7 +29,13 @@ fn alternative<'a>(
     source: &CacPartDb,
     original: &CacPart,
 ) -> Option<&'a CacPart> {
-    let gender = if male { "male" } else { "female" };
+    // Hair can be worn across catalogs. Match the worn model's cut
+    // before considering a different style from the body's catalog.
+    let gender = match (slot, attr(source,original,13)) {
+        (2, hair @ ("female" | "male")) => hair,
+        _ if male => "male",
+        _ => "female",
+    };
     let colourway = matches!(slot, 5 | 13)
         .then(|| super::ce_palette::colourway(original.material_id))
         .flatten();
@@ -52,8 +58,15 @@ fn alternative<'a>(
         // A matching skin material can appear on wrist-only hands, even
         // when the actual shirt needs the entire forearm and elbow.
         let mut score = 1 + u32::from(p.default == 1);
+        // A material name can refer to another build. Keep the limb
+        // opening first, then skin tone and body type ahead of fabric IDs.
+        if matches!(slot,0 | 1) {
+            if field(35) == attr(source, original, 35) {score += 300;}
+            if field(34) == attr(source, original, 34) {score += 175;}
+            if slot == 1 && field(33) == attr(source, original, 33) { score += 90; }
+        }
         if slot == 0 && field(2) == attr(source, original, 2) {
-            score += 500;
+            score += 1000;
         }
         if slot == 23 && field(1) == attr(source, original, 1) {
             score += 120;
@@ -70,6 +83,9 @@ fn alternative<'a>(
         }
         if colourway == Some(p.material_id) {
             score += 155;
+        }
+        if slot == 2 && field(17) == attr(source,original,17) && field(16) == attr(source,original,16) {
+            score += 180;
         }
         if slot == 2
             && attr(source, original, 17) == "straight wavy"
@@ -109,8 +125,18 @@ fn alternative<'a>(
 // the entire Leg component even inside a replacement mesh, and transfers
 // its own skin weights. Use the covered cut that leaves just the ankle
 // (or the sock when present). Keep the original if a matching cut is absent.
-fn covered_leg<'a>(db: &'a CacPartDb, source: &CacPartDb, leg: &CacPart) -> Option<&'a CacPart> {
+fn covered_leg<'a>(db: &'a CacPartDb, source: &CacPartDb, leg: &CacPart, rolled: bool) -> Option<&'a CacPart> {
     let socked = !matches!(attr(source, leg, 33), "" | "none");
+    // An ankle-only cut would expose empty space under a raised cuff.
+    if rolled {
+        return db.parts_in_slot(1).filter(|p| {
+            matches!(attr(db,p,23), "knee" | "knee down")
+                && attr(db,p,13)==attr(source,leg,13)
+                && attr(db,p,35)==attr(source,leg,35)
+                && (attr(db,p,33)==attr(source,leg,33)
+                    || (!socked && matches!(attr(db,p,33), "" | "none")))
+        }).max_by_key(|p| attr(db,p,34)==attr(source,leg,34));
+    }
     db.parts_in_slot(1).filter(|p| {
         attr(db, p, 23) == "legs_tight"
             && attr(db, p, 35) == attr(source, leg, 35)
@@ -169,7 +195,7 @@ fn selects(
             continue;
         };
         let other = if slot == 1 && covers_thigh
-            && let Some(leg) = local.and_then(|p| covered_leg(db, native, p))
+            && let Some(leg) = local.and_then(|p| covered_leg(db, native, p, crate::pants_cuffs::levels(scene) != [0; 2]))
         {
             marked = leg.model_id;
             material = leg.material_id;
@@ -492,7 +518,7 @@ pub(crate) fn annotate(plain: &[u8], mounts: &MountSet, scene: &CharacterScene) 
     Some(Look { recipe: out, items, manifest, tattoos })
 }
 
-pub(super) fn local_recipe(plain: &[u8]) -> Option<(usize, CharacterRecipe, &[u8])> {
+pub(crate) fn local_recipe(plain: &[u8]) -> Option<(usize, CharacterRecipe, &[u8])> {
     let mut cursor = plain.strip_prefix(&[1u8][..])?;
     fn take_len(buf: &mut &[u8]) -> Option<usize> {
         let (n, b) = buf.split_at_checked(8)?;

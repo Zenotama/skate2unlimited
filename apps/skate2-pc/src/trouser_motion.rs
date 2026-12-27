@@ -89,6 +89,7 @@ pub(super) fn loose(model: u64) -> bool {
         // Retail and October cargos, straight baggy denim and low-rise cuts.
         0xa9d4_c98f_5c94_c86b|0x9193_faeb_2596_688f|0xdda1_23e2_0d7d_7eb8|
         0xb247_aa16_f59e_37e3|0xa9be_3285_6faa_a8cb|0xe375_2bfb_853f_abd0|
+        0xa73c_86be_25b7_126d|0xf26a_fa94_bce8_7eb7|0xe47d_a438_4aa7_1459|0xfbd1_78f2_d716_711a|
         // Wide sweats, long baggy shorts and linked Skate 3 equivalents.
         0xe730_dd09_3127_7e55|0x9a9c_dfc0_d551_7af8|0xf3f8_a5e0_ff4d_841d|
         0xabc8_157b_e32a_69f4|0xdf3b_bacf_deb4_b6f2|0xb6fd_cf6c_57de_fd3b|0xcb01_47d1_a90c_70d8
@@ -134,7 +135,13 @@ impl Motion {
                 | 0xe375_2bfb_853f_abd0
                 | 0xabc8_157b_e32a_69f4
         );
-        let hem = |index: usize| if denim { self.probes[index].lift } else { 0. };
+        // The narrow cuts have less free cloth. All four cuff levels
+        // still travel with the shin, with less sway on fitted trousers.
+        let slim = matches!(model,0xa73c_86be_25b7_126d|0xf26a_fa94_bce8_7eb7|0xe47d_a438_4aa7_1459|0xfbd1_78f2_d716_711a);
+        let cargo = matches!(model,0xa9d4_c98f_5c94_c86b|0x9193_faeb_2596_688f);
+        let folds = folds.map(|v| if slim {v * 0.4} else {v});
+        let gain = if denim {1.} else if slim {0.52} else if cargo {0.82} else {0.};
+        let hem = |index: usize| self.probes[index].lift * gain;
         [folds[0], folds[1], folds[2], folds[3], hem(1), hem(3)]
     }
 }
@@ -200,6 +207,28 @@ mod tests {
         assert!(sample(&mut m, 100, 0.1)[1].abs() < 0.00001);
         assert_eq!(sample(&mut m, 101, 105.), [0.; 6]);
         assert_eq!(sample(&mut m, 10, 0.), [0.; 6]);
-        assert!(!loose(0xfbd1_78f2_d716_711a));
+        assert!(!loose(0));
+    }
+
+    #[test]
+    fn fitted_and_cargo_cuffs_move_less_than_baggy_denim() {
+        let lift = |model| {
+            assert!(loose(model));
+            let mut motion = Motion::default();
+            let mut last = [0.; 6];
+            for tick in 0..60 {
+                last = motion.advance(
+                    model, tick,
+                    &[[1.,0.,0.,0.], [0.,0.,-1.,0.], [0.,1.,0.,0.]],
+                    &["LeftLeg".into()], &[0],
+                );
+            }
+            assert_eq!(last[5], 0.);
+            last[4]
+        };
+        let fitted = lift(0xfbd1_78f2_d716_711a);
+        let cargo = lift(0xa9d4_c98f_5c94_c86b);
+        let baggy = lift(0xdda1_23e2_0d7d_7eb8);
+        assert!(0. < fitted && fitted < cargo && cargo < baggy && baggy <= 0.018);
     }
 }

@@ -8,6 +8,9 @@ use std::collections::BTreeMap;
 
 pub(crate) const LABELS: [&str; 4] = ["#Unrolled", "#Ankle", "#Mid-Calf", "#Below Knee"];
 const HEIGHTS: [f32; 4] = [0., 0.21, 0.34, 0.50];
+pub(crate) fn height(level: u8) -> f32 {
+    HEIGHTS[usize::from(level.min(3))]
+}
 const COVER: f32 = 0.025;
 
 pub(crate) fn supported(model: u64) -> bool {
