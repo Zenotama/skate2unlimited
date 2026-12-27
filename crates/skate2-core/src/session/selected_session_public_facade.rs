@@ -2206,7 +2206,8 @@ impl<T, C> SelectedLiveSession<T, C> {
         }
         // TimerCallback polls once for both input groups. Frontend keeps its
         // PRES history alive while paused; SIM is drained but never enqueued.
-        let walking=self.offboard_stick_frames().is_some();
+        let offboard = self.offboard_stick_frames();
+        let walking = offboard.is_some();
         let prefs=crate::hud_theme::current();
         let interactive= self.replay_editor.is_none() && self.replay_clock.is_none()
             && self.main_menu.is_none() && !self.pause_menu.snapshot().visible
@@ -2251,6 +2252,7 @@ impl<T, C> SelectedLiveSession<T, C> {
         input.poll_gamepad(pad,self.passive_bail && interactive,filter,&mut packet)
             .map_err(|e| SelectedLiveError::failed(Stage::DevicePoll, e))?;
         if let Some(runtime) = self.inner.presentation_runtime.as_mut() {
+            runtime.gestures.carrying = offboard.is_some_and(|(_, held)| held);
             runtime.gestures.input(packet.map_or(0, |p| p.buttons), gestures, self.completed_frames);
         }
         // PartyPlayUI keeps the input on the turn's skater (mPlayerIndex).
@@ -3574,7 +3576,7 @@ impl<T, C> SelectedLiveSession<T, C> {
         if trace_boundary {
             self.trace_boundary_not_held(online_boundaries.is_some());
         }
-        let offboard_stick = self.offboard_stick_frames();
+        let offboard_stick = self.offboard_stick_frames().map(|(frames, _)| frames);
         let frontend_takes_input = self.pause_menu.snapshot().visible || self.options_menu.visible()
             || self.map_menu.snapshot().visible || self.skate_profile.visible()
             || hub_open || online_popup || career_overlay_open || spot_controls
@@ -5024,7 +5026,7 @@ impl<T, C> SelectedLiveSession<T, C> {
     /// else the game camera.
     fn offboard_stick_frames(
         &self,
-    ) -> Option<crate::input_pad::device_manager::selected_runtime::player_sample::OffBoardStickFrames> {
+    ) -> Option<(crate::input_pad::device_manager::selected_runtime::player_sample::OffBoardStickFrames, bool)> {
         use crate::skeleton_root_transforms::SkeletonRootVector;
         let player = i32::from_ne_bytes(self.inner.bound_input.as_ref()?.player_index().to_ne_bytes());
         let local = self.inner.world.as_ref()?.world.lock().ok()?.local_skater_identity.clone()?;
@@ -5033,7 +5035,7 @@ impl<T, C> SelectedLiveSession<T, C> {
         }
         let actor = local.try_find_by_index(player).ok()??;
         let physical = actor.cached_physical_allocation().ok()?;
-        let skater = {
+        let (skater, carrying) = {
             let output = physical.owner().phys_out().lock().ok()?;
             let state = output.try_state_output().ok()?;
             if !state.is_offboard
@@ -5043,7 +5045,7 @@ impl<T, C> SelectedLiveSession<T, C> {
                 return None;
             }
             let rows = output.try_skeleton_output().ok()?.effective_skeleton_root_matrix.columns();
-            [rows[0], rows[1], rows[2]]
+            ([rows[0], rows[1], rows[2]], output.try_offboard_output().ok()?.is_holding_skateboard)
         };
         // Skate During Turn Wait (PC port): the skater walks by its own camera, the one its corner shows.
         let camera = self
@@ -5052,10 +5054,10 @@ impl<T, C> SelectedLiveSession<T, C> {
             .and_then(|camera| camera.matrix)
             .or_else(|| self.game_camera_matrix())?;
         let row = |row: usize| SkeletonRootVector::known(std::array::from_fn(|lane| camera[row * 4 + lane]));
-        Some(crate::input_pad::device_manager::selected_runtime::player_sample::OffBoardStickFrames {
+        Some((crate::input_pad::device_manager::selected_runtime::player_sample::OffBoardStickFrames {
             camera: [row(0), row(1), row(2)],
             skater,
-        })
+        }, carrying))
     }
 
     /// The game camera's matrix as Skate rows (the producer projection `try_visual_snapshot`

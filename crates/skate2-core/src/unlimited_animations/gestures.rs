@@ -268,8 +268,40 @@ fn library() -> &'static [Option<Clip>; 4] {
 #[derive(Default)]
 pub(crate) struct Player {
     selected: OnceLock<Option<[u8; 4]>>,
+    pub(crate) carrying: bool,
     held: u16,
     active: Option<(usize, u32, usize)>,
+}
+
+// The presentation deck is an independent root. Preserve the wrist-to-grip
+// displacement of the live carry pose while the clip moves both arm chains.
+const BOARD: usize = 25;
+
+fn position(pose: &[AndaleSqt], parents: &[i32], mut bone: usize) -> Option<glam::Vec3> {
+    let mut point = glam::Vec3::ZERO;
+    loop {
+        let joint = pose.get(bone)?;
+        let rotation = Quat::from_array(joint.rotation);
+        if !(0.9..=1.1).contains(&rotation.length_squared()) {
+            return None;
+        }
+        point = rotation * point + glam::Vec3::from_slice(&joint.translation);
+        let parent = *parents.get(bone)?;
+        if parent < 0 {
+            return point.is_finite().then_some(point);
+        }
+        let next = parent as usize;
+        if next >= bone {
+            return None;
+        }
+        bone = next;
+    }
+}
+
+fn grip(pose: &[AndaleSqt], parents: &[i32]) -> Option<(usize, glam::Vec3)> {
+    let deck = position(pose, parents, BOARD)?;
+    [12, 16].into_iter().filter_map(|i| Some((i, position(pose, parents, i)?)))
+        .min_by(|a, b| deck.distance_squared(a.1).total_cmp(&deck.distance_squared(b.1)))
 }
 
 impl Player {
@@ -334,7 +366,15 @@ impl Player {
         let Some(clip) = self.clip(i) else {
             return false;
         };
+        let hand = self.carrying.then(|| grip(pose, parents)).flatten();
         let ok = clip.pose(frame, pose, bind, parents);
+        if ok && let Some((index, before)) = hand
+            && let Some(after) = position(pose, parents, index)
+        {
+            for (lane, delta) in pose[BOARD].translation.iter_mut().zip((after - before).to_array()) {
+                *lane += delta;
+            }
+        }
         if frame % 15 == 0 && std::env::var_os("SKATE2_TRACE_GESTURES").is_some() {
             eprintln!(
                 "Custom gesture {} frame={frame} applied={ok} tracks={} first={:?}",
@@ -350,6 +390,39 @@ impl Player {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn held_board_tracks_the_original_grip_only_while_carrying() {
+        let mut player = Player::default();
+        player.selected.set(Some([0; 4])).unwrap();
+        let mut bind = [AndaleSqt {
+            rotation: Quat::IDENTITY.to_array(),
+            translation: [0.; 4],
+            scale: [1.; 4],
+        }; 66];
+        let mut parents = [0; 66];
+        parents[0] = -1;
+        parents[BOARD] = -1;
+        parents[12] = 11;
+        parents[11] = 10;
+        bind[12].translation[0] = 0.3;
+        bind[BOARD].translation = [0.3, -0.06, 0., 1.];
+        let mut riding = bind;
+        player.active = Some((0, 0, 36));
+        assert!(player.apply(&mut riding, &bind, &parents));
+        assert_eq!(riding[BOARD], bind[BOARD]);
+        let mut held = bind;
+        player.carrying = true;
+        assert!(player.apply(&mut held, &bind, &parents));
+        let wrist = position(&held, &parents, 12).unwrap();
+        let deck = position(&held, &parents, BOARD).unwrap();
+        assert!(wrist.distance(deck + glam::Vec3::Y * 0.06) < 1e-5);
+        assert_ne!(held[BOARD], bind[BOARD]);
+        assert_eq!(held[BOARD].rotation, bind[BOARD].rotation);
+        assert_eq!(held[BOARD].translation[3], 1.);
+        parents[12] = 12;
+        assert!(position(&held, &parents, 12).is_none());
+    }
+
     #[test]
     fn bundled_pack_is_playable_and_releases_each_direction() {
         for (id, clip) in pack().iter().enumerate() {
