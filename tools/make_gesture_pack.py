@@ -17,6 +17,8 @@ from unlimited_gesture import bake
 # x out, y up, z forward. Palm angles can change independently of the elbow.
 U, D, F, B, X, I = (0,1,0), (0,-1,0), (0,0,1), (0,0,-1), (1,0,0), (-1,0,0)
 grips = {
+    "approve": (0.,.96,1.,1.,1.),
+    "blade": (.09,.01,.018,.022,.03),
     "loose": (.22,.22,.32,.39,.46),
     "open": (.08,.04,.07,.09,.12),
     "fist": (.96,1.,1.,1.,1.),
@@ -183,6 +185,125 @@ def routines():
         cue(109,palms(45,146,29),palms(51,130,23),pitch=-7,yaw=-9,nod=-12),cue(128,palms(48,133,21),palms(37,148,25),yaw=23,nod=6),
         cue(145,rest,yaw=-23,nod=8,look=-15),cue(167)]
 
+    yield from social_actions()
+
+def social_actions():
+    """Original performances. Hand positions use the same body-relative space."""
+    def approve(x,y,z):
+        return hand(x,y,z,(-.08,.04,1),I,"approve",.12)
+
+    # A low wind-up, a jab out front, then a smaller nod of approval.
+    yield "thumbs_up", [
+        cue(0),cue(12,rest,hand(32,101,14,F,I,"loose"),yaw=-7,nod=4,look=13),
+        cue(26,hand(30,95,1),hand(24,126,26,F,I,"grip"),pitch=5,yaw=-12,nod=12),
+        cue(38,hand(25,94,-4),approve(17,142,46),pitch=3,yaw=10,nod=-9,look=-6),
+        cue(48,hand(22,96,4),approve(19,138,42),pitch=7,yaw=12,nod=10),
+        cue(61,rest,approve(23,146,44),pitch=-2,yaw=8,nod=-6,cock=5),
+        cue(82,rest,approve(18,140,41),pitch=2,yaw=3,nod=4,cock=-3),
+        cue(97,hand(26,94,19),hand(26,117,29,F,I,"loose"),pitch=-2,yaw=-7,look=8),
+        cue(111,rest,hand(31,95,4),yaw=-4),cue(126)]
+
+    # Find the brow with the index finger. Release in a sweeping arc.
+    hip=hand(20,110,8,(-.25,-.95,.18),I,"loose",.85)
+    def brim(x,y,z):
+        return hand(x,y,z,(-1,.31,-.24),(.04,-1,.45),"blade",1.5)
+    yield "salute", [
+        cue(0),cue(13,hip,hand(34,104,14),pitch=4,yaw=-6,nod=6),
+        cue(27,hip,hand(39,145,25,(-.6,.8,.13),F,"blade",.9),pitch=-3,yaw=5,look=-9),
+        cue(38,hip,brim(23,161,13),pitch=-4,yaw=3,nod=-3,cock=3),
+        cue(47,hip,brim(24,158,14),pitch=2,yaw=4,nod=6),
+        cue(61,hip,brim(23,161,13),pitch=-2,yaw=3,nod=-1),
+        cue(77,hip,brim(25,161,15),pitch=-3,yaw=1,look=-6),
+        cue(90,hip,hand(48,166,22,(.68,.59,.44),F,"blade",.55),yaw=9,tilt=-3,nod=1),
+        cue(102,hip,hand(62,141,15,(.88,-.3,.42),D,"open",.35),pitch=4,yaw=15,nod=4),
+        cue(118,hand(24,98,11),hand(42,103,5),yaw=6,nod=2),cue(138)]
+
+    # Solo chest bump. A double tap over the heart sets up the pop.
+    def tap(x,y,z):
+        return hand(x,y,z,(-.93,.29,-.22),B,"fist",.8)
+    def cocked(x,y,z):
+        return hand(x,y,z,(.03,.56,.86),I,"fist",.51)
+    yield "chest_bump", [
+        cue(0),cue(13,hand(34,99,14),cocked(25,120,25),pitch=6,yaw=-8,nod=9),
+        cue(25,cocked(32,110,20),tap(2,135,18),pitch=1,yaw=10,nod=5),
+        cue(33,cocked(36,116,20),tap(13,137,28),yaw=-5,nod=-2),
+        cue(42,cocked(35,110,24),tap(1,136,18),pitch=4,yaw=11,nod=12),
+        cue(57,cocked(24,117,33),cocked(26,120,32),pitch=18,yaw=4,nod=12),
+        cue(72,cocked(48,126,6),cocked(45,130,5),pitch=-13,yaw=-7,nod=-11,tilt=-4),
+        cue(82,cocked(44,122,11),cocked(42,126,10),pitch=-6,yaw=-2,nod=3),
+        cue(99,cocked(43,115,13),cocked(39,118,12),pitch=-7,yaw=10,look=-19,nod=1),
+        cue(115,hand(33,98,7),hand(31,103,12),pitch=4,yaw=6,nod=6),cue(137)]
+
+    # Theater bow with a palm-up invitation and the other arm swept behind.
+    sash=hand(7,121,20,(-1,-.10,-.14),B,"blade",.9)
+    back=hand(25,103,-21,(.04,-.97,-.2),I,"loose",.96)
+    yield "take_a_bow", [
+        cue(0),cue(18,palms(37,117,22),palms(38,121,26),pitch=-5,yaw=-9,nod=-6),
+        cue(34,palms(58,140,17),palms(54,143,23),pitch=-7,yaw=8,nod=-2,look=15),
+        cue(52,hand(38,119,-5,flare=.85),palms(28,128,32),yaw=14,look=-7),
+        cue(68,back,sash,pitch=21,yaw=4,nod=9),
+        cue(87,back,sash,pitch=49,yaw=-5,nod=14,tilt=4),
+        cue(103,back,sash,pitch=46,yaw=-4,nod=15,tilt=4),
+        cue(116,back,sash,pitch=32,yaw=2,nod=-11,look=9,cock=4),
+        cue(137,hand(32,100,-10),palms(28,126,30),pitch=-4,yaw=7,nod=-4),
+        cue(149,rest,hand(36,109,18),yaw=2,nod=5),cue(168)]
+    # Check the time on an imaginary watch, then spring one finger up.
+    watch=hand(11,123,29,(-.95,.12,.29),D,"fist",.72)
+    yield "middle_finger", [
+        cue(0),cue(16,hand(24,107,24,F,I),rest,pitch=6,yaw=8,nod=18),
+        cue(30,watch,point(17,132,32,(-.85,-.43,.3)),pitch=10,yaw=-6,nod=20),
+        cue(43,watch,point(11,128,32,(-1,-.41,.12)),pitch=8,yaw=-7,nod=19),
+        cue(55,watch,hand(20,131,28,U,B,"fist"),pitch=1,nod=-6,look=6),
+        cue(69,hand(26,103,14),salute(156,14),pitch=-5,yaw=14,tilt=-6,nod=2,look=-10),
+        cue(78,rest,salute(149,16),pitch=1,yaw=8,nod=6,look=-8),
+        cue(99,hip,salute(153,18),pitch=-3,yaw=6,nod=1,look=-6,cock=8),
+        cue(113,hip,salute(149,15),pitch=-2,yaw=-4,nod=-2,cock=-4),
+        cue(125,hand(23,97,9),hand(25,130,26,U,B,"fist"),pitch=4,yaw=-9,nod=3),
+        cue(142,rest,hand(33,98,4),yaw=-3),cue(154)]
+
+    # Point, fold over in two uneven laughs, catch a breath, point again.
+    ribs=hand(11,117,19,(-.9,.19,-.26),B,"loose",.88)
+    yield "ha_ha", [
+        cue(0),cue(14,hand(31,107,21),point(25,120,28,F),pitch=-6,nod=-9),
+        cue(27,palms(39,131,28),point(14,145,46,F),pitch=4,yaw=14,nod=-5,look=-9),
+        cue(40,ribs,point(21,135,41,F),pitch=12,yaw=8,tilt=7,nod=9),
+        cue(50,ribs,point(23,128,38,F),pitch=26,yaw=3,tilt=9,nod=18),
+        cue(61,ribs,point(25,137,42,F),pitch=10,yaw=6,nod=-8),
+        cue(73,ribs,hand(23,124,33,F,I),pitch=30,yaw=-6,nod=14,tilt=8),
+        cue(93,ribs,palms(31,136,29),pitch=-9,yaw=-7,nod=-19,cock=-8),
+        cue(108,ribs,point(19,142,45,F),pitch=8,yaw=14,nod=5,look=-10),
+        cue(128,hand(18,114,15),hand(34,116,18),pitch=4,yaw=3,nod=5),
+        cue(146)]
+
+    # A single flat-hand warning in front of the collar, followed by a shake.
+    def cut(x,h,z):
+        return hand(x,h,z,(-1,.03,-.07),D,"blade",1.12)
+    yield "neck_slice", [
+        cue(0),cue(14,hip,hand(31,106,21,F,I),pitch=2,yaw=-8,look=12),
+        cue(31,hip,cut(8,137,28),pitch=-1,yaw=6,nod=-7),
+        cue(45,hip,cut(-10,149,18),pitch=-4,yaw=14,nod=-6,look=-15),
+        cue(58,hip,cut(-9,148,18),yaw=12,nod=-9,look=-10),
+        cue(70,hip,cut(12,148,18),pitch=1,yaw=2,nod=-6,look=2),
+        cue(82,hip,cut(35,148,22),pitch=-1,yaw=-12,nod=-8,look=9),
+        cue(94,hip,hand(39,137,25,(-.8,-.27,.58),D,"blade",.65),yaw=-9,nod=6,look=-14),
+        cue(109,hip,hand(28,112,26,F,I),pitch=4,yaw=-3,look=16,cock=4),
+        cue(122,rest,hand(31,97,8),look=-9),cue(139)]
+
+    # Circle the index beside the temple, then open the question to the crowd.
+    def temple(angle):
+        dx,dy=math.cos(angle),math.sin(angle)
+        return hand(21+3*dx,151+3*dy,18,(-.27+.34*dx,1+.2*dy,-.16),I,"point",.76)
+    puzzlement=[cue(0),cue(17,hip,point(27,114,27,F),yaw=9,nod=6,look=-15),
+                cue(31,hip,temple(0),tilt=-5,nod=-2,cock=5)]
+    for i in range(1,9):
+        a=i*math.pi/2
+        puzzlement.append(cue(31+i*7,hip if i<4 else palms(40,123,26),temple(a),
+                              yaw=4*math.sin(a),tilt=-4,nod=3*math.cos(a),cock=7-i))
+    yield "you_crazy",puzzlement+[
+        cue(101,palms(49,135,28),palms(41,143,31),pitch=-7,yaw=9,nod=6,look=-10,cock=-7),
+        cue(119,palms(41,130,29),palms(47,123,24),yaw=-14,nod=1,look=18,cock=5),
+        cue(136,hand(32,104,16),hand(29,99,11),pitch=5,nod=4),cue(150)]
+
 # The arm chains use the same reference directions as the generic exporter.
 upper = V((.1925,-.2247,.0293))
 lower = V((.1406,-.1637,.1111))
@@ -216,7 +337,7 @@ radial = palm_normal.cross(along_hand)
 flex = along_hand.cross(palm_normal)
 rad = math.radians
 
-def fingers(setq, curls, spread, flat=False):
+def fingers(setq, curls, spread, flat=False, approval=0.):
     for i,(name,(_,proximal,middle)) in enumerate(digits.items()):
         amount = min(1.,max(0.,curls[i]))
         if i == 0:
@@ -230,6 +351,9 @@ def fingers(setq, curls, spread, flat=False):
                 # Keep the thumbs off the striking faces of the palms.
                 base=along_hand*.84+radial*.48-palm_normal*.23
                 tip=along_hand*.95+radial*.22-palm_normal*.06
+            if approval:
+                base=base.lerp(radial+along_hand*.10+palm_normal*.11,approval)
+                tip=tip.lerp(radial+along_hand*.04,approval)
             root = V(proximal).rotation_difference(base)
             joint = V(middle).rotation_difference(tip)
             setq("HandThumb1",root)
@@ -378,7 +502,14 @@ def action_solver(name,keys):
             if name=="slow_clap":
                 spread=.32
                 amounts[1:]=[a*.45 for a in amounts[1:]]
-            fingers(setq,amounts,spread,name=="slow_clap")
+            blade = name=="slow_clap"
+            approval=0.
+            if name=="thumbs_up" and side==1:
+                approval=max(0.,min(1.,(t-27)/10.,(94-t)/12.))
+            if side==1 and name in ("neck_slice","salute","take_a_bow"):
+                spread=.22
+                blade=True
+            fingers(setq,amounts,spread,blade,approval)
         return out
     return solve
 
@@ -451,7 +582,7 @@ def main(directory):
         assert data[4]==45
         (directory/(name+".s2g")).write_bytes(data)
         print("BAKED",name,scene.frame_end,len(data),flush=True)
-    obj.animation_data.action=bpy.data.actions["double_bird"]
+    obj.animation_data.action=bpy.data.actions["salute"]
     scene.frame_end=int(obj.animation_data.action.frame_range[1])
     scene.frame_set(64)
     for screen in bpy.data.screens:

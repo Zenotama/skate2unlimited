@@ -19,7 +19,7 @@ scene = bpy.context.scene
 previous = obj.animation_data.action
 try:
     assert {a.name for a in bpy.data.actions} == {p.stem for p in pack.glob("*.s2g")}
-    assert len(bpy.data.actions) == 12
+    assert len(bpy.data.actions) == 20
     for action in bpy.data.actions:
         obj.animation_data.action = action
         first, last = map(int, action.frame_range)
