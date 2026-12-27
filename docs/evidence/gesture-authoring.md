@@ -1,6 +1,58 @@
 # Custom gestures in Skate 2 Unlimited
 
-## Try an action
+## Unlimited gesture set
+
+Open **Edit Skater → Skate Style → Gestures** and cycle **Gesture Set** to
+**Unlimited**. This works with just Skate 2 installed. Pick a preset or
+highlight a direction and use left or right to cycle through all twelve.
+The highlighted action loops with a short rest. Continue to save. Tap one
+D-pad direction on its own in free roam or online Freeskate to play it.
+
+| Preset | Up | Right | Left | Down |
+|---|---|---|---|---|
+| Taunts | Cry About It | Slow Clap | Double Bird | Choke Artist |
+| Spot Crew | Count It | Bankroll | That Was Filthy | Film This |
+| Glitches | Disconnected | Rage Quit | Pants Check | Lag Spike |
+
+The game ships all twelve original actions in the executable. Each set
+retains its own bindings. The native Skate 2 choices and the previously
+saved Skate 3 choices stay in their existing fields. A separate
+`SK82_PC::UnlimitedGestures` leaf stores activation and the four new
+assignments in up, down, left, right order. Saved skater slots now use
+`SKR2` and the loader also accepts earlier `SKR1` slots. An older executable
+cannot read a new slot. Switching away from Unlimited restores any loose
+D-pad overrides described below.
+
+These are upper-body performances. Bankroll and Rage Quit mime props,
+Pants Check leaves the clothing setting alone, Lag Spike leaves the network
+alone, and the lower body continues skating through Disconnected. Hand
+contact can vary with the skater's build. Online receivers see the animation
+as it plays through the normal pose stream. Seeing another skater perform it
+does not put the clip in the receiver's gesture menu or cosmetics cache.
+
+### Edit the twelve actions
+
+Open `Unlimited.blend` in Blender 5.2. Select the Unlimited armature and
+choose an action in the Action Editor. Match the scene end to the selected
+action's last key before exporting. The source and the baked clips live in
+`tools/make_gesture_pack.py` and
+`crates/skate2-core/src/unlimited_animations/pack` respectively.
+
+To regenerate the pack, run these from the repository root. Use an empty
+output folder. The second command verifies the saved actions against the
+bundled clips, including a check for sudden wrist roll.
+
+```sh
+blender --background --factory-startup --python-exit-code 1 --python tools/make_gesture_pack.py -- output
+blender --background output/Unlimited.blend --python-exit-code 1 --python tools/check_gesture_pack.py
+```
+
+For repeatable editor footage, set `SKATE2_DIAGNOSTIC_GESTURE_CAPTURE`
+to a comma-separated list of zero-based catalog indices in an Edit Skater
+diagnostic run with a capture path. The selected previews advance at
+30 fps for up to 96 frame requests each. Normal previews use elapsed time.
+
+## Try a loose action
 
 1. Close the game and create `custom/gestures` beside `skate2-pc.exe`.
 2. Copy one exported action to that folder as `up.s2g`, `down.s2g`, `left.s2g` or `right.s2g`. Back up a previous file before replacing it.
@@ -21,7 +73,7 @@ Set the scene frame rate and start and end frames for the desired action. Keep i
 
 ## Online behavior
 
-The sender applies rotations to the local presentation skeleton before native correction and pose publication. Other players receive the ordinary skater pose stream. They need no Blender installation, gesture pack or new message type. The action stays on the author's machine. Recordings and live poses cannot recover the original editable action. The server's custom wardrobe item transfer is separate.
+The sender applies rotations to the local presentation skeleton before native correction and pose publication. Other players receive the ordinary skater pose stream. They need no Blender installation, gesture pack or new message type. The pose stream does not contain a reusable action file. Recordings and live poses cannot recover the original editable action. The server's custom wardrobe item transfer is separate.
 
 ## Checks
 
@@ -36,3 +88,26 @@ This is an Unlimited authoring feature. The runtime reads the presentation skele
 In silent loopback Freeskate, the host alone loaded an original 43-track two-arm action built on the packed rig. The stock Rust Port spectator showed the rise and return in New San Van. On whole_university the S3CE spectator with Skate 2 mounted showed the same motion. The only custom item uploaded for CE was a 328,240-byte fitted pants item. CE's rig and remote interpolation can affect the appearance of individual fingers. These checks cover the live animation path, without claiming exact finger parity or compatibility with an external editor's native file format.
 
 A second Unlimited client with an empty action directory spectated the same action in full-city Freeskate and showed the rise and return. The offline sample wave was checked at simulation tick 149 with the right hand by the head. These are visual checks on loopback and offline. Internet latency and the other clients' gesture-authoring tools were outside the test.
+
+### Bundled action checks
+
+Blender 5.2 reopened all twelve actions and reproduced the embedded files
+byte for byte. An Edit Skater diagnostic cycled the Up row through the
+catalog and exercised all three presets and all four direction rows.
+The four assigned actions in a separate probe matched the gameplay pose
+when sampled against the same Skate 2 bind pose and base animation.
+
+An isolated codec check sampled each action for 190 ticks on the Skate 2
+presentation skeleton, with one acknowledged pose per frame. For each
+tick, the probe filled the normal scale, rotation and translation lanes,
+used `FrameSender` and `FrameReceiver`, then compared normalized rotations
+on joints 2–16 and 32–65. The maximum error across the twelve actions was
+under 0.102 degrees. This measures quantization alone. Network sampling,
+packet loss, different rigs and interpolation can change the visible pose.
+
+In three separate loopback Freeskate sessions, an Unlimited host triggered
+Disconnected from a saved Up binding with no loose actions. The S3CE
+spectator with Skate 2 mounted, the stock Rust Port spectator and the
+second Unlimited spectator each showed the arm extension, hold and return
+to idle. This verifies one live gesture on each client. The moves travel
+as part of the skater's pose, independently of any clothing transfers.

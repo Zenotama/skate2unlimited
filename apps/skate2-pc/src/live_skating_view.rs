@@ -575,7 +575,7 @@ impl LiveSkatingView {
 
     pub(crate) fn update_editor(&mut self, renderer:&GpuRenderer,scene:&mut GpuScene,
         now:Instant,character:&mut skate2_core::edit_skater_character::EditSkaterCharacter,
-        male:bool,body_key:u64,camera_key:u64,gesture:Option<u32>,turn:f32,
+        male:bool,body_key:u64,camera_key:u64,gesture:Option<skate2_core::ui::edit_skater_presentation::GesturePreview>,turn:f32,
         editor_view:&skate2_core::ui::edit_skater::EditSkaterView,near_plane:f32)->RenderResult<()> {
         if self.editor.is_none() {
             let mut editor=crate::edit_skater_room::EditSkaterRoomView::load(&self.mounts,male,now)?;

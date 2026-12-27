@@ -38,6 +38,8 @@ pub(crate) struct EditSkaterRoomView {
     morph_streams: std::collections::BTreeMap<(usize, usize), Vec<u8>>,
     recipe: Option<Arc<skate2_formats::recipe::CharacterRecipe>>,
     previous: Instant,
+    capture_gestures: Vec<u8>,
+    captured: Option<(u8, u32)>,
     camera_blend: Option<StandingCameraBlend>,
     male: bool,
     csm: std::collections::BTreeMap<u64, crate::render_shadows::CsmAttributes>,
@@ -67,6 +69,9 @@ impl EditSkaterRoomView {
             morph_streams: Default::default(),
             recipe: None,
             previous: now,
+            capture_gestures: std::env::var("SKATE2_DIAGNOSTIC_GESTURE_CAPTURE")
+                .unwrap_or_default().split(',').filter_map(|s| s.trim().parse().ok()).collect(),
+            captured: None,
             camera_blend: None,
             male,
             csm: Default::default(),
@@ -86,7 +91,7 @@ impl EditSkaterRoomView {
         male: bool,
         body_key: u64,
         camera_key: u64,
-        gesture: Option<u32>,
+        gesture: Option<skate2_core::ui::edit_skater_presentation::GesturePreview>,
         turn: f32,
         editor_view: &EditSkaterView,
         near: f32,
@@ -99,7 +104,7 @@ impl EditSkaterRoomView {
             )?;
             self.male = male;
         }
-        self.animation.set_skate3_gesture_preview(gesture)?;
+        self.animation.set_gesture_preview(gesture)?;
         self.animation.set_board_grip_view(editor_view.grip_view);
         self.animation.set_face_preview(editor_view.face_preview);
         self.animation.set_push_preview(editor_view.push_preview);
@@ -112,7 +117,10 @@ impl EditSkaterRoomView {
             // Animations.asi adds preview yaw before composing the clip's trajectory and hips.
             body.rotation_radians += turn;
         }
-        let shot = if board { None } else if editor_view.push_preview.is_some() {
+        let pack_gesture = matches!(gesture, Some(skate2_core::ui::edit_skater_presentation::GesturePreview::Unlimited(..)));
+        let shot = if board { None } else if pack_gesture {
+            Some([2.55, 1.27, 0.04])
+        } else if editor_view.push_preview.is_some() {
             Some([2.40, 0.93, 0.10])
         } else {
             standing_shot(camera_key, editor_view.face_preview, editor_view.tattoo_camera)
@@ -133,7 +141,22 @@ impl EditSkaterRoomView {
             StandingCameraBlend::sample(&mut self.camera_blend, &mut camera, now);
         }
         let projection = self.attributes.project_camera(&camera, near)?;
-        let dt = now.saturating_duration_since(self.previous).as_secs_f32();
+        // Sample the actual selected preview at 30 fps for offline diagnostics,
+        // independently of readback latency. Normal play uses presentation time.
+        let mut dt = now.saturating_duration_since(self.previous).as_secs_f32();
+        if let Some(skate2_core::ui::edit_skater_presentation::GesturePreview::Unlimited(id, _)) = gesture
+            && self.capture_gestures.contains(&id)
+        {
+            let frame = self.captured.filter(|(clip, _)| *clip == id).map_or(0, |(_, n)| n);
+            if frame < 96 {
+                eprintln!("Gesture capture clip={id} frame={frame}");
+                crate::render_window::request_diagnostic_capture();
+                self.captured = Some((id, frame + 1));
+                dt = 1.0 / 30.0;
+            }
+        } else {
+            self.captured = None;
+        }
         let root = self.animation
             .update(dt, &body, &self.attributes, &mut character.palette)?;
         self.previous = now;

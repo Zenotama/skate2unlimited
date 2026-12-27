@@ -702,10 +702,14 @@ impl EditSkaterFrontend {
             && self.controller.menu() == EditSkaterMenu::WearStyles
             && self.current_part.is_some_and(|part| self.db.parts[part].slot == SKATE_DECK)
     }
-    pub(crate) fn skate3_gesture_preview(&self)->Option<u32> {
-        if self.gesture_settings.selected!=GestureSet::Skate3 {return None;}
-        self.controller.selected_option().and_then(gesture_slot)
-            .map(|slot|self.available_gestures[self.gesture_index(slot)])
+    pub(crate) fn gesture_preview(&self) -> Option<crate::ui::edit_skater_presentation::GesturePreview> {
+        use crate::ui::edit_skater_presentation::GesturePreview;
+        let slot = self.controller.selected_option().and_then(gesture_slot)?;
+        match self.gesture_settings.selected {
+            GestureSet::Skate2 => None,
+            GestureSet::Skate3 => Some(GesturePreview::Skate3(self.available_gestures[self.gesture_index(slot)])),
+            GestureSet::Unlimited => Some(GesturePreview::Unlimited(self.gesture_settings.unlimited[slot], slot)),
+        }
     }
     pub(crate) fn body_key(&self) -> u64 {
         self.body
@@ -716,12 +720,14 @@ impl EditSkaterFrontend {
     // Stored order is up, down, left, right. Both catalogs use different IDs.
     fn gesture_presets(&self)->[(&'static str,[u32;4]);3] {
         match self.gesture_settings.selected {
+            GestureSet::Unlimited=>[("#Taunts",[0,1,2,3]),("#Spot Crew",[4,5,6,7]),("#Glitches",[8,9,10,11])],
             GestureSet::Skate2=>[("#Celebrate",[4,8,13,14]),("#Showboat",[16,17,18,15]),("#Reactions",[1,3,7,5])],
             GestureSet::Skate3=>[("#Celebrate",[18,19,21,24]),("#Showboat",[0,1,10,29]),("#Reactions",[7,34,25,12])],
         }
     }
     fn preset_index(&self)->Option<usize>{
         let slots=match self.gesture_settings.selected {
+            GestureSet::Unlimited=>self.gesture_settings.unlimited.map(u32::from),
             GestureSet::Skate2=>self.record.data.gestures,
             GestureSet::Skate3=>self.gesture_settings.skate3,
         };
@@ -730,6 +736,7 @@ impl EditSkaterFrontend {
 
     fn gesture_index(&self, slot: usize) -> usize {
         let selected = match self.gesture_settings.selected {
+            GestureSet::Unlimited => u32::from(self.gesture_settings.unlimited[slot]),
             GestureSet::Skate2 => self.record.data.gestures[slot],
             GestureSet::Skate3 => self.gesture_settings.skate3[slot],
         };
@@ -749,6 +756,7 @@ impl EditSkaterFrontend {
         crate::diagnostics::test_log::event("gesture_set", format_args!("selected={:?} skate2_up_down_left_right={:?} skate3_up_down_left_right={:?}", settings.selected, self.record.data.gestures, settings.skate3));
         self.gesture_settings = settings;
         let count = match settings.selected {
+            GestureSet::Unlimited => crate::unlimited_animations::gestures::NAMES.len(),
             GestureSet::Skate2 => GESTURE_UNLOCK_NAMES.len(),
             GestureSet::Skate3 => SKATE3_GESTURE_HAL.len(),
         };
@@ -878,8 +886,8 @@ impl EditSkaterFrontend {
         }
     }
     fn gesture_presentation(&mut self) {
-        if self.gesture_settings.selected == GestureSet::Skate3 {
-            // The room composes the embedded S3 gesture over this native
+        if self.gesture_settings.selected != GestureSet::Skate2 {
+            // The room composes the selected gesture over this native
             // CAS base, using the explicit catalog-aware preview selection.
             self.body = MAIN;
             return;
@@ -2219,6 +2227,10 @@ impl EditSkaterFrontend {
                     self.body = GESTURE_BODY[id as usize];
                     e.gesture = Some(id);
                 }
+                GestureSet::Unlimited => {
+                    self.gesture_settings.unlimited[slot] = id as u8;
+                    self.body = MAIN;
+                }
                 GestureSet::Skate3 => {
                     self.gesture_settings.skate3[slot] = id;
                     self.body = MAIN;
@@ -2235,11 +2247,12 @@ impl EditSkaterFrontend {
                 match self.gesture_settings.selected {
                     GestureSet::Skate2=> self.record.data.gestures=picks[index].1,
                     GestureSet::Skate3=> self.gesture_settings.skate3=picks[index].1,
+                    GestureSet::Unlimited=> self.gesture_settings.unlimited=picks[index].1.map(|i| i as u8),
                 }
                 self.gesture_presentation();
             }
             O::GestureSet => self.set_gesture_settings(PcGestureSettings {
-                selected: self.gesture_settings.selected.toggle(), ..self.gesture_settings
+                selected: self.gesture_settings.selected.cycle(forward, self.controller.skate3_gestures), ..self.gesture_settings
             })?,
             O::Skate3Style => self.set_skate3_style(PcSkate3Style {
                 style: cycle(self.skate3_style.style as usize, SKATE3_STYLE_HAL.len(), forward) as u32,
@@ -2837,6 +2850,7 @@ impl EditSkaterFrontend {
                 if let Some(slot) = gesture_slot(o) {
                     let gesture = self.available_gestures[self.gesture_index(slot)];
                     row.subtitle = match self.gesture_settings.selected {
+                        GestureSet::Unlimited => crate::unlimited_animations::gestures::NAMES[gesture as usize].into(),
                         GestureSet::Skate2 => GESTURE_HAL[gesture as usize].into(),
                         GestureSet::Skate3 => SKATE3_GESTURE_HAL[gesture as usize].into(),
                     };

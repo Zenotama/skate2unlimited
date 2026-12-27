@@ -4,6 +4,7 @@
 use super::{ProfileError, Result, SkaterProfile};
 
 const SAVABLE: &str = "SK82_PC";
+const PACK: &str = "SK82_PC::UnlimitedGestures";
 const LEAF: &str = "SK82_PC::GestureSets";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -11,6 +12,7 @@ pub enum GestureSet {
     #[default]
     Skate2,
     Skate3,
+    Unlimited,
 }
 
 impl GestureSet {
@@ -19,14 +21,16 @@ impl GestureSet {
         match self {
             Self::Skate2 => "Skate 2",
             Self::Skate3 => "Skate 3",
+            Self::Unlimited => "Unlimited",
         }
     }
 
     #[must_use]
-    pub const fn toggle(self) -> Self {
-        match self {
-            Self::Skate2 => Self::Skate3,
-            Self::Skate3 => Self::Skate2,
+    pub const fn cycle(self, forward: bool, linked: bool) -> Self {
+        match (self, forward, linked) {
+            (Self::Skate2, true, true) | (Self::Unlimited, false, true) => Self::Skate3,
+            (Self::Skate2, _, _) | (Self::Skate3, true, _) => Self::Unlimited,
+            _ => Self::Skate2,
         }
     }
 }
@@ -36,6 +40,8 @@ pub struct PcGestureSettings {
     pub selected: GestureSet,
     /// Up, Down, Left, Right; native Skate 3 CharacterGesture table ordinals.
     pub skate3: [u32; 4],
+    /// Independent up, down, left and right assignments for the original pack.
+    pub unlimited: [u8; 4],
 }
 
 impl Default for PcGestureSettings {
@@ -44,12 +50,16 @@ impl Default for PcGestureSettings {
         Self {
             selected: GestureSet::Skate2,
             skate3: [0, 1, 2, 3],
+            unlimited: [0, 1, 2, 3],
         }
     }
 }
 
 impl PcGestureSettings {
     pub fn validate(self) -> Result<()> {
+        if self.unlimited.iter().any(|&id| id >= 12) {
+            return Err(ProfileError("invalid Unlimited gesture selection"));
+        }
         if self.skate3.iter().any(|&id| id >= 37) {
             return Err(ProfileError("invalid Skate 3 character gesture selection"));
         }
@@ -78,8 +88,25 @@ impl SkaterProfile {
         if slots.len() != 16 {
             return Err(ProfileError("invalid Skate 3 gesture slot storage"));
         }
+        // Keep the original leaf readable by builds without the Unlimited set.
+        let (selected, unlimited) = if let Some(pack) = self.leaf(SAVABLE, PACK)? {
+            let [values] = pack.tuples.as_slice() else {
+                return Err(ProfileError("invalid gesture pack tuples"));
+            };
+            let [enabled, up, down, left, right] = *values.as_slice() else {
+                return Err(ProfileError("invalid gesture pack size"));
+            };
+            if pack.version != 1 || enabled > 1 {
+                return Err(ProfileError("unsupported gesture pack"));
+            }
+            let active = enabled == 1 && selected == GestureSet::Skate2;
+            (if active { GestureSet::Unlimited } else { selected }, [up, down, left, right])
+        } else {
+            (selected, PcGestureSettings::default().unlimited)
+        };
         let result = PcGestureSettings {
             selected,
+            unlimited,
             skate3: std::array::from_fn(|slot| {
                 u32::from_be_bytes(
                     slots[slot * 4..slot * 4 + 4]
@@ -96,6 +123,9 @@ impl SkaterProfile {
         settings.validate()?;
         // Do not overwrite a newer or malformed extension with a default.
         self.gesture_settings()?;
+        let [up, down, left, right] = settings.unlimited;
+        let enabled = u8::from(settings.selected == GestureSet::Unlimited);
+        self.set_leaf(SAVABLE, &["CAC"], PACK, 1, &[vec![enabled, up, down, left, right]])?;
         self.set_leaf(
             SAVABLE,
             &["CAC"],
@@ -129,6 +159,7 @@ mod tests {
         let expected = PcGestureSettings {
             selected: GestureSet::Skate3,
             skate3: [36, 17, 5, 29],
+            unlimited: [11, 6, 8, 3],
         };
         profile.set_gesture_settings(expected).unwrap();
         let loaded = SkaterProfile::parse(&profile.encode().unwrap()).unwrap();
@@ -160,8 +191,9 @@ mod tests {
         let mut expected = PcGestureSettings {
             selected: GestureSet::Skate3,
             skate3: [36, 17, 5, 29],
+            unlimited: [11, 6, 8, 3],
         };
-        for selected in [GestureSet::Skate3, GestureSet::Skate2, GestureSet::Skate3] {
+        for selected in [GestureSet::Skate3, GestureSet::Unlimited, GestureSet::Skate2, GestureSet::Skate3] {
             expected.selected = selected;
             profile.set_gesture_settings(expected).unwrap();
             profile.set_display_settings(Default::default()).unwrap();

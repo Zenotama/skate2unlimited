@@ -93,7 +93,7 @@ impl EditSkaterSession {
         // PC port: Skate 3's emo hair joined too, so Back Alley Pete's Hair asks which game's.
         frontend.controller.skate3_hair = !frontend.skate3_female()
             && db.skate3_parts_in_slot(2).any(|part| crate::skate3::fits_skate2_head(&db, part));
-        // PC port: the Gesture Set row only with linked Skate 3 data, whose gestures it lists.
+        // Only the Skate 3 catalog requires a linked game.
         frontend.controller.skate3_gestures = crate::skate3::linked().is_some();
         frontend.set_gesture_settings(store.load_gesture_settings()?)?;
         frontend.set_skate3_style(store.load_skate3_style()?)?;

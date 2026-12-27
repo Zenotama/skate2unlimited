@@ -136,6 +136,7 @@ mod tests {
         assert_eq!(PcSkate3Style::default().truck_tightness(), 0.7);
         let gestures = super::super::PcGestureSettings {
             selected: super::super::GestureSet::Skate3,
+            unlimited: [0, 1, 2, 3],
             skate3: [36, 17, 5, 29],
         };
         for style in 0..4 {

@@ -394,7 +394,7 @@ impl EditSkaterOption {
             },
             Self::GestureSet => OptionDefinition {
                 title: "#Gesture Set",
-                description: "#The gestures these rows set: Skate 2 physics plays the Skate 2 set, Skate 3 physics the Skate 3 set.",
+                description: "#Choose a set. Highlight a direction to preview its gesture. Each set remembers your assignments.",
                 submenu: None,
                 kind: "selector",
             },
@@ -2009,7 +2009,7 @@ impl EditSkaterController {
                 options.push(EditSkaterOption::Skate3Physics);
             }
         }
-        if menu == EditSkaterMenu::Gestures && self.skate3_gestures {
+        if menu == EditSkaterMenu::Gestures {
             self.options[menu as usize].insert(0, EditSkaterOption::GestureSet);
         }
         if menu == EditSkaterMenu::EditSkaterMain && self.new_career {

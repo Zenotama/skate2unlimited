@@ -1153,7 +1153,7 @@ fn run_live_player(
             assert!(input.try_preupdate_enqueue(pad,&session.player.as_ref().unwrap().selected.owners.loader,true,true,&sync).unwrap());
             let raw=input.raw_controller();
             session.try_with_selected_queued_frame(|mut frame,ground,queued| {
-                frame.tick.gesture_preferences=Some(skate2_formats::skater_profile::PcGestureSettings {selected:set,skate3:[36,17,8,29]});
+                frame.tick.gesture_preferences=Some(skate2_formats::skater_profile::PcGestureSettings {selected:set,skate3:[36,17,8,29],..Default::default()});
                 frame.tick.configure_skate3(GameplaySettings {skate3:if source {true}else{Default::default()},..settings},raw);
                 frame.try_step_queued::<_,_,_,_,_,_,Infallible>(SelectedTickRequest {
                     input:queued,dt:1./60.,lod:0,wait_for_bs_job:true,

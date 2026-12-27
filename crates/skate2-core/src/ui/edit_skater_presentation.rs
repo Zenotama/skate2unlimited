@@ -426,6 +426,13 @@ fn layout_float(instance: &AttributeRuntimeInstance, offset: usize) -> EditSkate
         }))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GesturePreview {
+    Skate3(u32),
+    /// Include the direction to restart identical assignments on row change.
+    Unlimited(u8, usize),
+}
+
 /// Retained original base-animation library. The caller owns presentation dt;
 /// gameplay's paused clock must not be passed here.
 pub struct EditSkaterAnimation {
@@ -438,6 +445,7 @@ pub struct EditSkaterAnimation {
     character_name: String,
     gestures: [Option<GestureLibrary>; 5],
     active_gesture: Option<usize>,
+    pack_preview: Option<(u8, usize, f32)>,
     time: f32,
     previous: f32,
     /// PC port: Edit Griptape's view, the board turned its top face out (`turn_board`).
@@ -485,6 +493,7 @@ impl EditSkaterAnimation {
             character_name: character_name.into(),
             gestures: std::array::from_fn(|_| None),
             active_gesture: None,
+            pack_preview: None,
             time: 0.0,
             previous: 0.0,
             board_grip_view: false,
@@ -537,7 +546,19 @@ impl EditSkaterAnimation {
         }
     }
 
-    pub fn set_skate3_gesture_preview(&mut self,id:Option<u32>)->EditSkaterResult<()> {
+    pub fn set_gesture_preview(&mut self, selection: Option<GesturePreview>) -> EditSkaterResult<()> {
+        let id = match selection {
+            Some(GesturePreview::Unlimited(clip, slot)) => {
+                if self.pack_preview.map(|(c, s, _)| (c, s)) != Some((clip, slot)) {
+                    self.pack_preview = Some((clip, slot, 0.));
+                }
+                None
+            }
+            other => {
+                self.pack_preview = None;
+                if let Some(GesturePreview::Skate3(id)) = other { Some(id) } else { None }
+            }
+        };
         #[cfg(feature="skate3-runtime")]
         {
             if self.skate3_preview.as_ref().map(|(id,_)|*id)!=id {
@@ -824,6 +845,17 @@ impl EditSkaterAnimation {
                 .get_mut(start..start + count)
                 .ok_or("CAS part outside hierarchy")?
                 .copy_from_slice(&values);
+        }
+        if let Some((clip, _, elapsed)) = &mut self.pack_preview {
+            self.previous = self.time;
+            let mut pose: Vec<_> = delta.iter().zip(bind)
+                .map(|(a, b)| numeric::add_sqt(*a, *b, true)).collect();
+            crate::unlimited_animations::gestures::preview(
+                *clip, elapsed, dt, &mut pose, bind, &database.hierarchy.parents,
+            );
+            return attributes.publish_local_pose(
+                &database.hierarchy, bind, pose, body, palette, grip_view, self.board_rotation,
+            );
         }
         #[cfg(feature="skate3-runtime")]
         let root=if let Some((id,runtime))=&mut self.skate3_preview {

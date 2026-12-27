@@ -15,7 +15,7 @@ pub(super) struct Extra {
 }
 
 pub(super) fn save(path: &Path, record: &CacRecord, extra: Extra) -> RecordResult<()> {
-    let mut bytes = b"SKR1".to_vec();
+    let mut bytes = b"SKR2".to_vec();
     for v in extra.scales.values() {
         bytes.extend(v.to_le_bytes());
     }
@@ -28,7 +28,13 @@ pub(super) fn save(path: &Path, record: &CacRecord, extra: Extra) -> RecordResul
     {
         bytes.extend(v.to_le_bytes());
     }
-    bytes.push(u8::from(extra.gestures.selected == GestureSet::Skate3));
+    extra.gestures.validate()?;
+    bytes.push(match extra.gestures.selected {
+        GestureSet::Skate2 => 0,
+        GestureSet::Skate3 => 1,
+        GestureSet::Unlimited => 3,
+    });
+    bytes.extend(extra.gestures.unlimited);
     // Use the native validated record codec without retaining another skater's
     // inventory, inactive outfits, or stale cached recipe.
     let mut active = record.clone();
@@ -62,7 +68,8 @@ pub(super) fn load(
         return Err("invalid slot length".into());
     }
     let file = fs::read(path)?;
-    let mut src = file.strip_prefix(b"SKR1").ok_or("unknown skater version")?;
+    let extended = file.starts_with(b"SKR2");
+    let mut src = file.strip_prefix(if extended { b"SKR2" } else { b"SKR1" }).ok_or("unknown skater version")?;
     let mut values = [0; 10];
     let mut size = [0; 2];
     for value in &mut values {
@@ -93,9 +100,15 @@ pub(super) fn load(
     let selected = match set[0] {
         0 => GestureSet::Skate2,
         1 => GestureSet::Skate3,
+        3 if extended => GestureSet::Unlimited,
         _ => return Err("invalid gesture set".into()),
     };
+    let mut unlimited = PcGestureSettings::default().unlimited;
+    if extended {
+        src.read_exact(&mut unlimited)?;
+    }
     let gestures = PcGestureSettings {
+        unlimited,
         selected,
         skate3: [up, down, left, right],
     };

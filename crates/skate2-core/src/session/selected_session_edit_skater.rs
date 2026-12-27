@@ -124,12 +124,12 @@ impl<T, C> SelectedLiveSession<T, C> {
             .map(|e| e.frontend.view().map_err(error))
             .transpose()
     }
-    pub fn edit_skater_character(&mut self) -> Option<(&mut EditSkaterCharacter, bool, u64, u64, Option<u32>, f32)> {
+    pub fn edit_skater_character(&mut self) -> Option<(&mut EditSkaterCharacter, bool, u64, u64, Option<crate::ui::edit_skater_presentation::GesturePreview>, f32)> {
         self.editor.as_mut().map(|e| {
             let male = e.frontend.preview_record().data.is_male;
             let body = e.frontend.body_key();
             let camera = e.frontend.camera_key();
-            let gesture=e.frontend.skate3_gesture_preview();
+            let gesture=e.frontend.gesture_preview();
             let (scales, board) = e.frontend.preview_dimensions();
             e.character.palette.set_body_scales(scales);
             e.character.palette.set_board_size_preview(board);
@@ -387,6 +387,9 @@ impl<T, C> SelectedLiveSession<T, C> {
         ).map_err(error)?;
         #[cfg(feature = "skate3-runtime")]
         if let Some(tick)=self.inner.selected_tick.as_mut(){tick.gesture_preferences=None;tick.style_preferences=None;}
+        if let Some(runtime) = self.inner.presentation_runtime.as_mut() {
+            runtime.gestures = Default::default();
+        }
         if editor.frontend.body_scales != editor.saved_body_scales
             && let Err(error) = editor.frontend.body_scales.save()
         {
