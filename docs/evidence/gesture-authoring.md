@@ -6,7 +6,8 @@ Open **Edit Skater → Skate Style → Gestures** and cycle **Gesture Set** to
 **Unlimited**. This works with just Skate 2 installed. Pick a preset or
 highlight a direction and use left or right to cycle through all twenty.
 The highlighted action loops with a short rest. Continue to save. Tap one
-D-pad direction on its own in free roam or online Freeskate to play it.
+D-pad direction on its own in free roam, online Freeskate, a challenge
+lobby or a live online round. You can also taunt while waiting for your turn.
 
 | Preset | Up | Right | Left | Down |
 |---|---|---|---|---|
@@ -83,7 +84,7 @@ diagnostic run with a capture path. The selected previews advance at
 
 1. Close the game and create `custom/gestures` beside `skate2-pc.exe`.
 2. Copy one exported action to that folder as `up.s2g`, `down.s2g`, `left.s2g` or `right.s2g`. Back up a previous file before replacing it.
-3. Start the game, enter offline free roam or online Freeskate, and tap that direction alone. The action plays once. Tap again to replay it.
+3. Start the game, enter free roam, online Freeskate or an online challenge lobby, and tap that direction alone. The action plays once. Tap again to replay it.
 4. To restore the usual gesture, move that file out and restart. Unassigned directions keep their usual behavior. Edit Skater continues to show the underlying preset.
 
 ## Edit the sample wave
@@ -100,7 +101,34 @@ Set the scene frame rate and start and end frames for the desired action. Keep i
 
 ## Online behavior
 
+Unlimited previously excluded every lobby whose game type was a challenge.
+This left the original Skate 2 gesture bound to the same direction in control.
+The custom player and the native input filter now share the assigned
+directions whenever the online simulation is running and the local skater
+has control. The game keeps menu, chat and spectator inputs. D-pad Up
+opens an accepting activity proposal. Other assigned directions still
+work while that prompt is visible. Bumper combinations keep their normal
+functions.
+
 The sender applies rotations to the local presentation skeleton before native correction and pose publication. Other players receive the ordinary skater pose stream. They need no Blender installation, gesture pack or new message type. The pose stream does not contain a reusable action file. Recordings and live poses cannot recover the original editable action. The server's custom wardrobe item transfer is separate.
+
+## Challenge lobby regression
+
+On loopback, the previous client logged stock gestures while pinned in Own
+the Spot and S.K.A.T.E. with the Unlimited set selected. Neither client
+logged any custom poses. Repeat with two clients on the same server, using
+`SKATE2_TRACE_GESTURES=1`, `SKATE2_TRACE_ONLINE=1` and four-frame presses
+of 1, 2, 4 and 8 separated by 205 ticks in `SKATE2_DIAGNOSTIC_LIVE_BUTTONS`.
+Trigger the challenge after lobby skate. Check for custom poses both before
+and after the round starts, including while waiting for another player.
+
+The rebuilt host and guest started all four assigned actions during both
+rounds with no stock pinned gesture events. Regular and full-city Freeskate
+also played all four. In a separate S.K.A.T.E. lobby, a spectator with an
+empty gesture directory saw the host extend and lower their arms. On both
+clients in full-city Freeskate, opening the hub stopped gesture input and
+closing it restored the bindings. These checks cover Unlimited on loopback.
+They did not require a protocol change.
 
 ## Checks
 

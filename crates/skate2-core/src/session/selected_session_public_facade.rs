@@ -2235,12 +2235,18 @@ impl<T, C> SelectedLiveSession<T, C> {
             Some(drive)
         } else { None };
         let custom_input = interactive && policy.has_focus && self.map_travel.is_none()
-            && self.bail_ticks == 0 && !self.passive_bail && !self.controls.idle_view
-            && (free || (self.online_hud_active() && !self.online_spectating()
-                && !self.online_city_viewer() && !self.online_chat_open()
-                && !self.online_is_challenge_game()));
-        let gestures = self.inner.presentation_runtime.as_ref().filter(|_| custom_input)
-            .map_or(0, |r| r.gestures.mask());
+            && self.bail_ticks == 0 && !self.passive_bail && !self.controls.idle_view;
+        let directions = if !custom_input {
+            0
+        } else if free {
+            0b1111
+        } else {
+            self.online_gesture_buttons()
+        };
+        // Claim only assigned directions, using the same mask for the native
+        // input filter and the custom player so the two poses never compete.
+        let gestures = self.inner.presentation_runtime.as_ref().filter(|_| directions != 0)
+            .map_or(0, |r| r.gestures.mask() & directions);
         let input = self.inner.bound_input.as_mut().expect("ready input");
         let filter=crate::studio_controls::Filter {
             gestures,

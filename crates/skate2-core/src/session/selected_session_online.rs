@@ -1791,9 +1791,21 @@ impl<T, C> SelectedLiveSession<T, C> {
         }
     }
 
-    /// Whether the game in progress is a challenge game (`Start Challenge` is offered).
-    pub(super) fn online_is_challenge_game(&self) -> bool {
-        self.online.game.as_ref().is_some_and(|game| game.attributes.challenge_type != challenge::ONLINE_FREE_SKATE)
+    /// A challenge lobby and a live round both accept gestures, including
+    /// while the skater is pinned waiting for a turn. Use the simulation
+    /// state so loading, sync points and results do not start an action.
+    pub(super) fn online_gesture_buttons(&self) -> u16 {
+        if !self.online.network_resumed || self.online_spectating()
+            || self.online_city_viewer() || self.online_chat_open()
+        {
+            return 0;
+        }
+        // D-pad Up opens sign-up even when the player bound a custom taunt.
+        if self.online_activity_overlay().is_some_and(|overlay| overlay.accepting) {
+            0b1110
+        } else {
+            0b1111
+        }
     }
 
     /// A completed tick in an online game: the local skater's replay frame goes out, and each
