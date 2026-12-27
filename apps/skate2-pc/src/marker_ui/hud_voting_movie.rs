@@ -10,13 +10,14 @@ pub(super) const ASSET: usize = 59;
 
 pub(super) struct VotingMovie {
     pub root: Clip,
+    pub(super) rating:usize,
     /// `hudonlinevoting.mVisible`, undefined until the first `Show`.
     visible: Option<bool>,
 }
 
 impl VotingMovie {
     pub fn new(assets: &Assets) -> RenderResult<Self> {
-        let mut movie = Self { root: Clip::new(assets, ASSET, 0)?, visible: None };
+        let mut movie = Self { root: Clip::new(assets, ASSET, 0)?, visible: None, rating:1 };
         movie.calls(assets)?;
         Ok(movie)
     }
@@ -80,6 +81,7 @@ impl VotingMovie {
 
     /// `SetVote(vote)`: `mHUDComponents` plays the vote's label.
     fn set_vote(&mut self, assets: &Assets, label: &str) -> RenderResult<()> {
+        self.rating=match label {"weak"=>0,"sweet"=>2,"gnarly"=>3,_=>1};
         self.root.named(&["mVotingHUD", "mHUDComponents"])?.goto(assets, label)
     }
 }

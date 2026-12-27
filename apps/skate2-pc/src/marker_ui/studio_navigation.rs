@@ -224,8 +224,8 @@ pub(in crate::marker_ui) fn public_spot(
         c.text(text, x, y + (h - size) * 0.5, size, width, color);
     };
     let ink = [0.022, 0.033, 0.046, 0.92];
-    let highlight = accent();
-    c.rect(x, y, w, 57., ink);
+    let style=panels::panel(&mut c,Setting::OnlineStyle,[x,y,w,57.]);
+    let highlight=panels::highlight(style);
     c.rect(x, y, 3., 57., highlight);
     fit(&mut c, &format!("PUBLIC  /  {}", spot.mode.to_uppercase()), x + 15., y + 8., 12., w - 97., highlight);
     if spot.count > 1 {

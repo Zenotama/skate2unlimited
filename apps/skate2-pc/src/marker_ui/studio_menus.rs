@@ -152,7 +152,7 @@ pub(in crate::marker_ui) fn settings(
     state: &Snapshot,
     axes: Option<[i16; 4]>,
 ) -> RenderResult<()> {
-    if state.page == Page::Hidden || state.music_player {
+    if state.page == Page::Hidden || state.music_player || state.workspace.is_some() {
         return Ok(());
     }
     if state.stick_page() {
@@ -211,6 +211,14 @@ pub(in crate::marker_ui) fn settings(
         Some(Row::Theme(Setting::Menus)) => "Mix HUD modules in Studio or pick a full set.",
         Some(Row::Theme(Setting::PanelPalette)) => "Choose the finish for Studio and Broadcast panels.",
         Some(Row::Theme(Setting::Preset)) => "Try a preset. Cycle back to Custom to restore your last mix.",
+        Some(Row::HudEditor) => "Move and resize individual modules on screen.",
+        Some(Row::HudProfiles) => "Name, load or export a complete Studio layout.",
+        Some(Row::Theme(Setting::Visibility)) => match state.hud_theme.index(Setting::Visibility) {
+            1=>"Dim radar, clock and roster after 6 seconds. LB reveals them.",
+            2=>"Hide passive panels after 2.5 seconds. LB reveals them.",
+            _=>"Keep passive panels visible. Match controls are always protected.",
+        },
+        Some(Row::Theme(Setting::OnlineStyle)) => "Style online prompts, voting and player actions.",
         Some(Row::Theme(Setting::LobbyStyle)) => "Change the online player list without changing match standings.",
         Some(Row::ThemeSection(group)) => match group {
             skate2_core::ui::options::ThemeSection::Menus => "Fonts, buttons, palette, windows, motion and menu sounds.",
@@ -372,25 +380,44 @@ fn sheet(
     // Leave the other column free for the photograph or detail sheet.
     let middle=if paired { (620.-width)*0.5 } else {640.-width*0.5};
     let x=if phone {32.} else { [54.,middle,1226.-width][slot%3] };
-    let pitch = 41.;
+    let pitch = if prefs.index(Setting::Menus)==5 {38.}else{41.};
     let height = 148. + pitch * n as f32 + if help.is_empty() && tag!="SETTINGS" { 0. } else { 29. };
     let y=if phone {16.}else{[34.,(720.-height)*0.5,686.-height][slot/3]};
     let left = x + 24.;
     let right = x + width - 24.;
-    c.rect(x, y, width, height, [0.022, 0.034, 0.055, prefs.opacity()]);
-    c.rect(x, y, 5., 37., accent);
-    c.text(tag, left, y + 19., 10., 210., accent);
+    let package=prefs.index(Setting::Menus);
     let title_h=26.*((width-117.)/c.measure(title,26.).max(1.)).clamp(0.68,1.);
-    c.text(title,left,y+70.-title_h,title_h,width-116.,WHITE);
-    c.text(
-        &format!("{:02} / {:02}", selected + 1, rows.len()),
-        right - 60.,
-        y + 51.,
-        12.,
-        64.,
-        DIM,
-    );
-    c.rect(left, y + 85., width - 48., 1., [0.72, 0.82, 0.91, 0.22]);
+    let count=format!("{:02} / {:02}", selected + 1, rows.len());
+    match package {
+        4 => {
+            // Warm proof sheet with a registration strip and a floating legend.
+            c.rect(x,y,width,80.,[0.95,0.92,0.82,0.98]);
+            c.rect(x,y+85.,width,height-130.,[0.068,0.052,0.048,0.94]);
+            c.rect(x,y+height-41.,width,41.,[0.06,0.04,0.035,0.90]);
+            c.rect(x,y,7.,80.,accent);
+            c.text(&format!("BETA    /    {tag}"),left,y+12.,11.,width-120.,[0.42,0.15,0.06,1.]);
+            c.text(title,left,y+65.-title_h,title_h,width-116.,DARK);
+            c.text(&count,right-60.,y+48.,12.,64.,DARK);
+            for i in 0..5 {c.rect(right-46.+i as f32*10.,y+12.,6.,11.,if i%2==0{DARK}else{accent});}
+        }
+        5 => {
+            c.rect(x,y,width,height,[0.014,0.044,0.052,0.97]);
+            c.rect(x,y,width,28.,accent);
+            c.text(&format!("DEV KIT    /    {tag}"),left,y+8.,11.,width-123.,DARK);
+            c.text(&count,right-60.,y+8.,11.,64.,DARK);
+            c.text(title,left,y+68.-title_h,title_h,width-48.,WHITE);
+            c.rect(left,y+82.,width-48.,1.,accent);
+            for i in 0..n {c.rect(x,y+96.+pitch*i as f32,4.,37.,if start+i==selected{accent}else{[0.28,0.55,0.55,0.4]});}
+        }
+        _ => {
+            c.rect(x, y, width, height, [0.022, 0.034, 0.055, prefs.opacity()]);
+            c.rect(x, y, 5., 37., accent);
+            c.text(tag, left, y + 19., 10., 210., accent);
+            c.text(title,left,y+70.-title_h,title_h,width-116.,WHITE);
+            c.text(&count,right-60.,y+51.,12.,64.,DIM);
+            c.rect(left, y + 85., width - 48., 1., [0.72, 0.82, 0.91, 0.22]);
+        }
+    }
     for (i, row) in rows.iter().skip(start).take(n).enumerate() {
         let active = i + start == selected;
         let line_y = y + 96. + i as f32 * pitch;
@@ -422,7 +449,7 @@ fn sheet(
                 color = DARK;
             }
         }
-        let label = if prefs.index(Setting::Case)==1 {
+        let label = if package==5 { format!("{:02}  {}",start+i+1,row.text.to_uppercase()) } else if prefs.index(Setting::Case)==1 {
             sentence(&row.text)
         } else if bold {
             row.text.to_uppercase()
@@ -995,18 +1022,13 @@ pub(in crate::marker_ui) fn matchmaking(
         .or(s.description)
         .map(|key| localized(assets, key))
         .unwrap_or_default();
-    panel(
-        assets,
-        size,
-        out,
-        "ONLINE",
-        &localized(assets, s.title),
-        &rows,
-        s.selectors.iter().position(|r| r.selected).unwrap_or(0),
-        &help,
-        true,
-        true,
-    )
+    let accept=localized(assets,s.accept);
+    let actions=[("A",accept.as_str()),("B","Back")];
+    let waiting=[("B","Cancel")];
+    sheet(assets,size,out,if s.freeskate {"FREESKATE"}else{"ONLINE"},
+        &localized(assets,s.title),&rows,
+        s.selectors.iter().position(|r|r.selected).unwrap_or(0),&help,true,true,false,
+        Some(if s.matchmaking.is_some(){&waiting[..]}else{&actions[..]}))
 }
 
 pub(in crate::marker_ui) fn services(

@@ -2,6 +2,7 @@
 //! changes the dimensions of its parent menu.
 use super::*;
 use skate2_core::hud_theme::Setting::*;
+include!("studio_workspace.rs");
 
 impl ui::MarkerUi {
     // Drive only the post-process preview. Real travel takes precedence.
@@ -36,10 +37,9 @@ impl ui::MarkerUi {
         out: &mut Vec<Batch>,
     ) -> RenderResult<()> {
         let state = &self.settings.state;
-        if !state.page.theme() {
+        if !state.page.theme() || state.workspace.is_some() {
             return Ok(());
         }
-        let prefs = hud_theme::current();
         let Some(row) = state.rows().get(state.selected) else {
             return Ok(());
         };
@@ -49,6 +49,11 @@ impl ui::MarkerUi {
             Row::MiniMap if state.mini_map => MinimapStyle,
             _ => return Ok(()),
         };
+        self.theme_sample(size,out,setting,None)
+    }
+
+    fn theme_sample(&mut self,size:(u32,u32),out:&mut Vec<Batch>,setting:Setting,editor:Option<Editor>)->RenderResult<()>{
+        let prefs=hud_theme::current();
         let mut sample = Vec::new();
         let t = self.session_started.elapsed().as_secs_f32();
         let a = &self.assets;
@@ -56,6 +61,21 @@ impl ui::MarkerUi {
         let mut meat_split = None;
         let mut scale = 1.;
         match setting {
+            Visibility => {
+                let mode=prefs.index(Visibility);
+                let alpha=ui::hud_themes::passive_alpha(mode,(t%4.)*2.);
+                navigation::clock(&mut canvas(a,size,&mut sample)?,100.,30.);
+                for v in sample.iter_mut().flat_map(|b|&mut b.vertices){v[9]*=alpha.max(0.01);}
+            }
+            OnlineStyle => {
+                if prefs.online_style()==2 {
+                    let mut movie=ui::hud_voting_movie::VotingMovie::new(a)?;
+                    movie.set_state(a,1)?;
+                    movie.set_state(a,3+(t as i32%4))?;
+                    for _ in 0..20 { movie.tick(a)?; }
+                    ui::flatten(a,&movie.root,ui::IDENTITY,ui::Colour::default(),size,&mut sample)?;
+                }else{vote_card(&mut canvas(a,size,&mut sample)?,t as usize%4);}
+            }
             LobbyStyle => {
                 if prefs.lobby_style() == 6 { return Ok(()); }
                 roster::preview(a, size, &mut sample)?;
@@ -225,7 +245,7 @@ impl ui::MarkerUi {
                 gameplay::timer(&mut canvas(a, size, &mut sample)?, "00:28");
                 target = Some(if prefs.index(TimerStyle)==0 {2} else {8});
             }
-            HelperStyle | HelperPosition | RevertPop if setting==HelperStyle || prefs.revert_pop() => {
+            HelperStyle | HelperPosition | RevertPop if setting!=RevertPop || prefs.revert_pop() => {
                 gameplay::pop(a, size, &mut sample, "Revert", t.fract());
                 target = Some(8);
             }
@@ -345,6 +365,17 @@ impl ui::MarkerUi {
             c.prompt("A", 16., 65., accent());
             c.text(prefs.label(setting), 46., 65., 14., 250., accent());
         }
+        if let Some(edit)=editor {
+            let focused=KEYS[edit.index]==setting;
+            let position=edit.draft.get(setting).unwrap_or_else(||hud_theme::layout::Placement::anchored(hud_theme::layout::slot(prefs,setting)));
+            crate::gpu_renderer::marker_ui::scale_by(&mut sample,prefs.scale()*prefs.hud_scale());
+            ui::hud_themes::place(&mut sample,position,if prefs.screen_edges(){0.}else{0.055},0.);
+            if !focused {
+                for v in sample.iter_mut().flat_map(|b|&mut b.vertices){v[9]*=0.3;}
+            }
+            out.extend(sample);
+            return Ok(());
+        }
         let center = prefs.menu_slot() % 3 == 1;
         let mid = if center {
             1088.
@@ -376,31 +407,6 @@ impl ui::MarkerUi {
             motion(&mut sample, t % 1.6, false);
         }
         out.extend(sample);
-        if let Some(default) = target {
-            let slot = match setting {
-                TrickPosition | GoalPosition | TimerPosition | PulsePosition
-                | BailScorePosition | RadarPosition | PhonePosition | BarPosition
-                | HelperPosition | EventsPosition | ClockPosition => prefs.index(setting),
-                _ => 0,
-            };
-            let index = if slot == 0 { default } else { slot };
-            let mut c = canvas(&self.assets, size, out)?;
-            c.rect(mid - 57., 490., 114., 72., paper());
-            let gap = if prefs.screen_edges() { 0. } else { 6. };
-            for i in 0..9 {
-                c.rect(
-                    mid - 57. + gap + (i % 3) as f32 * (39. - gap),
-                    490. + gap + (i / 3) as f32 * (25. - gap),
-                    36.,
-                    22.,
-                    if i + 1 == index {
-                        accent()
-                    } else {
-                        [0.5, 0.6, 0.7, 0.33]
-                    },
-                );
-            }
-        }
         Ok(())
     }
 }

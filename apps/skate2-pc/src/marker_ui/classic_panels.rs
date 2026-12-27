@@ -4,10 +4,10 @@ use super::*;
 
 pub(super) fn face(c: &mut Canvas<'_>, setting: Setting) -> usize {
     let prefs = hud_theme::current();
-    let style = match prefs.index(setting) {
+    let style = if setting==Setting::OnlineStyle {prefs.online_style()} else { match prefs.index(setting) {
         0 | 4 => prefs.index(Setting::PanelPalette),
         game => game,
-    };
+    }};
     match style {
         1 => classic::face(c, "studio-tradebldstroke"),
         2 => {

@@ -61,6 +61,44 @@ pub(super) struct Dock {
     pub timer: std::ops::Range<usize>,
     pub history: std::ops::Range<usize>,
     pub board: std::ops::Range<usize>,
+    pub lobby: bool,
+}
+
+#[derive(Default)]
+pub(super) struct Attention {
+    radar: Option<std::time::Instant>,
+    roster: Option<std::time::Instant>,
+    last_room: Vec<(u8,String,bool,&'static str)>,
+}
+pub(super) fn passive_alpha(mode:usize,seconds:f32)->f32{
+    let (delay,floor)=match mode {1=>(6.,0.28),2=>(2.5,0.),_=>return 1.};
+    let t=((seconds-delay)/0.65).clamp(0.,1.);
+    1.-(1.-floor)*t*t*(3.-2.*t)
+}
+impl Attention {
+    pub fn room(&mut self,people:&[skate2_core::challenge::leaderboard_hud::LobbyMember]) {
+        let changed=people.len()!=self.last_room.len() || people.iter().zip(&self.last_room)
+            .any(|(p,old)|p.slot!=old.0||p.name!=old.1||p.host!=old.2||p.client!=old.3);
+        if changed {
+            self.last_room=people.iter().map(|p|(p.slot,p.name.clone(),p.host,p.client)).collect();
+            self.roster=None;
+        }
+    }
+    pub fn wake(&mut self){self.radar=None;self.roster=None;}
+    pub fn fade(&mut self,dock:&Dock,batches:&mut [Batch],mode:usize) {
+        if mode==0 {self.wake();return;}
+        let now=std::time::Instant::now();
+        let mut dim=|range:std::ops::Range<usize>,clock:&mut Option<std::time::Instant>| {
+            if range.is_empty(){return;}
+            let elapsed=now.duration_since(*clock.get_or_insert(now)).as_secs_f32();
+            let alpha=passive_alpha(mode,elapsed);
+            for vertex in batches[range].iter_mut().flat_map(|b|&mut b.vertices){vertex[9]*=alpha;}
+        };
+        dim(dock.navigation.clone(),&mut self.radar);
+        dim(dock.clock.clone(),&mut self.radar);
+        if dock.lobby {dim(dock.board.clone(),&mut self.roster);}
+        else {self.roster=None;}
+    }
 }
 
 impl Dock {
@@ -84,6 +122,9 @@ impl Dock {
         let edge = if prefs.screen_edges() { 0. } else { 0.055 };
         let mut heights = [edge; 9];
         let score = self.score.clone();
+        let layout=if prefs.index(Menus)==0 {skate2_core::hud_theme::layout::layout()} else {Default::default()};
+        let mut trick_height=0.;
+        let mut board_height=0.;
         for (range, key, default) in [
             (self.phone, PhonePosition, 1),
             (self.clock, ClockPosition, 3),
@@ -94,7 +135,7 @@ impl Dock {
             (self.pulse, PulsePosition, 9),
             (self.score, TrickPosition, 7),
             (self.history, TrickPosition, 7),
-            (self.board, GoalPosition, 9),
+            (self.board, if self.lobby { LobbyStyle } else { GoalPosition }, 9),
             (self.objectives, GoalPosition, 9),
             (self.timer, TimerPosition, if prefs.index(TimerStyle)==0 {2} else {8}),
             (self.events, EventsPosition, 1),
@@ -102,7 +143,13 @@ impl Dock {
             if range.is_empty() {
                 continue;
             }
-            let slot = match prefs.index(key) {
+            if let Some(p) = layout.get(key) {
+                let inset=match key { TrickPosition=>trick_height,GoalPosition=>board_height,_=>0. };
+                let height=place(&mut batches[range],p,edge,inset);
+                match key { TrickPosition=>trick_height=height+0.012,GoalPosition=>board_height=height+0.012,_=>{} }
+                continue;
+            }
+            let slot = match prefs.index(if key==LobbyStyle {GoalPosition}else{key}) {
                 0 => default,
                 n => n,
             } - 1;
@@ -118,6 +165,36 @@ impl Dock {
             }
         }
     }
+}
+
+/// Translate the entire display list in projected space. Never reflow a
+/// label, mask or effect separately from its stage. A position of 1000
+/// aligns the far edge, even when the module's dimensions have changed.
+pub(super) fn place(batches:&mut [Batch],p:skate2_core::hud_theme::layout::Placement,edge:f32,inset:f32)->f32 {
+    let mut lo=[f32::INFINITY;2];
+    let mut hi=[f32::NEG_INFINITY;2];
+    for v in bounds(batches).iter().flat_map(|b|&b.vertices).filter(|v|v[3]>0.) {
+        for i in 0..2 {
+            let x=v[i]/v[3];
+            lo[i]=lo[i].min(x);
+            hi[i]=hi[i].max(x);
+        }
+    }
+    let w=hi[0]-lo[0];
+    let h=hi[1]-lo[1];
+    if !(w>0. && h>0.) {return 0.;}
+    let width=2.-edge*1.12;
+    let height=2.-edge*2.;
+    let scale=(f32::from(p.scale)*0.01).min(width/w).min(height/h);
+    let x=-width*0.5+(width-w*scale)*f32::from(p.x)*0.001;
+    let top=height*0.5-(height-h*scale)*f32::from(p.y)*0.001;
+    let y=if inset==0. {top} else if top+inset<=height*0.5 {top+inset}
+        else {top-inset}.clamp(-height*0.5+h*scale,height*0.5+0.00001);
+    for v in batches.iter_mut().flat_map(|b|&mut b.vertices) {
+        v[0]=(v[0]-lo[0]*v[3])*scale+x*v[3];
+        v[1]=(v[1]-hi[1]*v[3])*scale+y*v[3];
+    }
+    h*scale
 }
 
 fn snap(batches: &mut [Batch], horizontal: f32, vertical: f32, inset: f32) -> f32 {
@@ -189,6 +266,29 @@ mod tests {
             [-0.5,0.25,0.,1.,0.,0.,1.,1.,1.,1.],
             [0.5,-0.5,0.,2.,0.,0.,1.,1.,1.,1.],
         ]}
+    }
+
+    #[test]
+    fn passive_fade_protects_the_reading_window(){
+        assert_eq!(passive_alpha(0,3600.),1.);
+        assert_eq!(passive_alpha(1,6.),1.);
+        assert!((passive_alpha(1,8.)-0.28).abs()<0.0001);
+        assert_eq!(passive_alpha(2,5.),0.);
+        assert!((passive_alpha(2,2.825)-0.5).abs()<0.0001);
+    }
+    #[test]
+    fn custom_placement_scales_perspective_and_clamps_to_the_viewport() {
+        use skate2_core::hud_theme::layout::Placement;
+        for x in [0,333,500,1000] {
+            for scale in [40,100,200] {
+                let mut group=[panel()];
+                let h=place(&mut group,Placement{x,y:1000,scale},0.,0.);
+                let v=&group[0].vertices;
+                assert!((v[1][1]/2.+1.).abs()<0.0001);
+                assert!((h-0.005*f32::from(scale)).abs()<0.0001);
+                assert!((v[0][0]+1.-(2.-1.5*h)*f32::from(x)*0.001).abs()<0.0001);
+            }
+        }
     }
 
     #[test]

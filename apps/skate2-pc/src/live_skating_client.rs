@@ -2552,7 +2552,7 @@ impl LiveSkatingClient {
                         }).unwrap_or(0);
                     }
                 }
-                // SKATE2_DIAGNOSTIC_OPTIONS_PAGE=theme|hdr|physics|weather|display|display_left|control|control_delay:
+                // SKATE2_DIAGNOSTIC_OPTIONS_PAGE=layout|packages|theme|hdr|physics|weather|display|display_left|control|control_delay:
                 // after the presses that open Options, the rows by name down to Physics Settings, Gameplay
                 // Settings' Weather Settings, Display Settings' Brightness or Control Settings' Trigger
                 // Threshold (Polling & Delay); there one right on the first row (the Trigger Threshold's knob),
@@ -2574,7 +2574,9 @@ impl LiveSkatingClient {
                     let group = if target == "improvements" { Group::Improvements } else { Group::Atmosphere };
                     let graphics_control = if target == "improvements" { GraphicsControl::ViewDistance } else { GraphicsControl::FogDensity };
                     let gore = target == "gore";
-                    let theme = target == "theme";
+                    let layout = target == "layout";
+                    let packages = target == "packages";
+                    let theme = target == "theme" || layout || packages;
                     let hdr = matches!(target.as_str(), "hdr" | "graphics_hud") || graphics || gore || theme;
                     let wanted = if hdr {
                         Row::UnlimitedSettings
@@ -2592,16 +2594,42 @@ impl LiveSkatingClient {
                     sample.buttons = match options.page {
                         Page::Hidden if hdr && self.options_page_adjusted
                             && self.session.main_menu_frame()?.is_some_and(|frame| frame.menu_visible && frame.selected != 0) => 0x0002,
+                        Page::Options | Page::Unlimited | Page::Theme if (layout || packages) && self.options_page_adjusted => 0x2000,
                         Page::Options if hdr && row != Some(wanted) => 0x0001,
                         // Theme diagnostic follows the live menu and cycles the
                         // roster through its preview styles on a scratch save.
                         Page::Unlimited if theme => if row == Some(Row::ThemeSettings) { 0x1000 } else { 0x0002 },
+                        Page::Theme if packages => {
+                            use skate2_core::hud_theme::Setting;
+                            eprintln!("Package at {tick}: {}",options.hud_theme.label(Setting::Menus));
+                            if tick>=2100 {self.options_page_adjusted=true;0x2000}
+                            else if tick%180==0 {0x0004} else {0}
+                        }
                         Page::Theme if theme => {
                             use skate2_core::ui::options::ThemeSection;
                             eprintln!("Theme selection at {tick}: {row:?}");
                             if self.options_page_adjusted { 0 }
-                            else if row == Some(Row::ThemeSection(ThemeSection::Session)) { 0x1000 }
+                            else if row == Some(Row::ThemeSection(if layout {ThemeSection::Layout}else{ThemeSection::Session})) { 0x1000 }
                             else { 0x0002 }
+                        }
+                        Page::ThemeSection(_) if layout => {
+                            use skate2_core::hud_theme::layout::Workspace;
+                            match options.workspace {
+                                Some(Workspace::Edit(editor))=>{
+                                    eprintln!("Editor at {tick}: {} {:?}",editor.index, editor.position(options.hud_theme));
+                                    if tick==1140 {sample.left_x=24000;sample.right_trigger=255;}
+                                    if tick>=1890 {0x1000}
+                                    else if (1200..=1800).contains(&tick)&&tick%60==0 {0x0200}
+                                    else {0}
+                                }
+                                Some(Workspace::Presets(lib))=>{
+                                    eprintln!("Presets at {tick}: {} {}",lib.naming,lib.note);
+                                    match tick {1980=>0x4000,2010|2070=>0x1000,2040=>0x8000,2100.. =>0x2000,_=>0}
+                                }
+                                None if tick>=2130=>{self.options_page_adjusted=true;0x2000}
+                                None if tick==1920=>0x0002,
+                                None=>0x1000,
+                            }
                         }
                         Page::ThemeSection(_) if theme => {
                             let style = skate2_core::hud_theme::Setting::LobbyStyle;

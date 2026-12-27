@@ -368,6 +368,7 @@ pub(crate) struct MarkerUi {
     textures: Textures,
     fps_font: String,
     revert_pop: revert_pop::Tracker,
+    attention: hud_themes::Attention,
     session_started: std::time::Instant,
     pub(crate) memory: crate::memory_meter::Meter,
     /// The career's HUD state (objective, sign-up prompt, poster, choice).
@@ -552,6 +553,7 @@ impl MarkerUi {
         if !states.is_empty() {
             self.leaderboard.members.clear();
             self.leaderboard.members.extend(members);
+            self.attention.room(&self.leaderboard.members);
         }
         for (state, view) in states {
             self.leaderboard.set_state(&self.assets, *state, view, title)?;
@@ -947,8 +949,11 @@ impl MarkerUi {
         if main_studio {
             studio::menus::main(&self.assets,renderer.dimensions(),&mut overlay,frame)?;
         }
-        if studio && !self.settings.on_stack() && !main_studio {
-            studio::menus::front(&self.assets,renderer.dimensions(),&mut overlay,frame,self.party_play.step,preview.as_deref())?;
+        let online_list=frame.online_match.is_some() || frame.lobby_browser.is_some();
+        let original_online=!studio || skate2_core::hud_theme::current().online_style()==2;
+        if studio && !self.settings.on_stack() && !main_studio && !(online_list && original_online) {
+            let mut render=||studio::menus::front(&self.assets,renderer.dimensions(),&mut overlay,frame,self.party_play.step,preview.as_deref());
+            if online_list {skate2_core::hud_theme::with_online_panel(render)?;} else {(render)()?;}
         }
         if settings_studio {
             studio::menus::settings(&self.assets,renderer.dimensions(),&mut overlay,&self.settings.state,self.settings.stick_raw)?;
@@ -967,7 +972,7 @@ impl MarkerUi {
             }
             if let Some(popup)=&popup.popup {flatten_projected(&self.assets,popup,IDENTITY,Colour::default(),renderer.dimensions(),&mut overlay,true,None)?;}
         }
-        for clip in [(!studio).then_some(&self.online_custom.root),(!studio).then_some(&self.online_freeskate.root),(!studio).then_some(&self.lobby_browser.root)].into_iter().flatten() {
+        for clip in [original_online.then_some(&self.online_custom.root),original_online.then_some(&self.online_freeskate.root),original_online.then_some(&self.lobby_browser.root)].into_iter().flatten() {
             flatten_projected(&self.assets,clip,IDENTITY,Colour::default(),renderer.dimensions(),&mut overlay,true,None)?;
         }
         if let Some(popup)=&self.lobby_browser.popup.popup {
@@ -1011,6 +1016,7 @@ impl MarkerUi {
             self.theme_preview(renderer.dimensions(),&mut overlay)?;
             crate::gpu_renderer::marker_ui::scale_group(&mut overlay[..start]);
             crate::gpu_renderer::marker_ui::scale_group(&mut overlay[start..]);
+            self.draw_workspace(renderer.dimensions(),&mut overlay)?;
             scene.marker_ui=renderer.upload_ui_batches(&self.textures,overlay)?;
         } else {
             renderer.update_marker_ui(scene,&self.textures,overlay)?;
@@ -1273,6 +1279,7 @@ impl MarkerUi {
             textures,
             fps_font,
             revert_pop: Default::default(),
+            attention: hud_themes::Attention::default(),
             session_started: std::time::Instant::now(),
             memory: Default::default(),
             career: None,
@@ -1422,6 +1429,11 @@ impl MarkerUi {
         self.minimap_heading=self.minimap_direction.update(minimap_frame);
         if fatal {self.flat_since.get_or_insert(now);}else{self.flat_since=None;}
         self.studio_bearing.update(clip_from_world);
+        let delta=[minimap_frame.position[0]-self.minimap_frame.position[0],minimap_frame.position[1]-self.minimap_frame.position[1]];
+        if self.district_key!=Some(minimap_frame.district_key) || delta[0].hypot(delta[1])>12.
+            || self.minimap_frame.no_skate_zone!=minimap_frame.no_skate_zone {
+            self.attention.wake();
+        }
         self.minimap_frame=minimap_frame.clone();
         if skate2_core::hud_theme::current().menus() && let Some(label)=self.preview.nearest(minimap_frame.position,locations) {
             self.minimap_frame.district_name=Some(label);
@@ -2614,6 +2626,7 @@ impl MarkerUi {
         let hud_matrix = Matrix { ty: self.jolt.offset(), ..IDENTITY };
         use skate2_core::hud_theme::Setting;
         let prefs = skate2_core::hud_theme::current();
+        let custom_online=studio && prefs.online_style()!=2;
         let mut dock = hud_themes::Dock::default();
         let hud_hidden = self.hud_hidden();
         if !hud_hidden {
@@ -2626,7 +2639,8 @@ impl MarkerUi {
         // The native letter movie already knows the linked 1-Up strip.
         let linked_up = self.leaderboard.shows_skate3_letters() && prefs.index(Setting::ChallengeStyle) == 3;
         let custom_challenge = studio && prefs.index(Setting::ChallengeStyle) != 2 && !linked_up;
-        let custom_board = if studio && self.leaderboard.lobby() {
+        dock.lobby = self.leaderboard.lobby();
+        let custom_board = if studio && dock.lobby {
             prefs.lobby_style() != 2
         } else { custom_challenge };
         let custom_timer = studio && prefs.index(Setting::TimerStyle) != 2;
@@ -2643,10 +2657,12 @@ impl MarkerUi {
             studio_screens::gameplay::captions(&self.assets,size,&mut right,&info,
                 studio_screens::gameplay::Anchor::Objectives { standings })?;
             // Keep the live button prompts and vote states alongside themed objectives.
-            let start = right.len();
-            flatten_projected(&self.assets, &self.voting.root, hud_matrix, Colour::default(),
-                (1280, 720), &mut right, true, None)?;
-            project_gameplay_hud_right(size, &mut right[start..]);
+            if !custom_online {
+                let start = right.len();
+                flatten_projected(&self.assets, &self.voting.root, hud_matrix, Colour::default(),
+                    (1280, 720), &mut right, true, None)?;
+                project_gameplay_hud_right(size, &mut right[start..]);
+            }
             batches.extend(right);
         } else {
             let mut layer=Vec::new();
@@ -2663,7 +2679,8 @@ impl MarkerUi {
             // LeaderboardHUD's (0x82fdb848), OnlineVotingHUD's (0x82fdb8c8) and DPOHUD's
             // (0x82fdb888) templates place theirs there too.
             for root in [&self.leaderboard.root, &self.voting.root, &self.dpo.root] {
-                if custom_board && std::ptr::eq(root, &self.leaderboard.root) { continue; }
+                if custom_online && std::ptr::eq(root, &self.voting.root) {continue;}
+                if studio && std::ptr::eq(root, &self.leaderboard.root) { continue; }
                 let start = layer.len();
                 flatten_projected(&self.assets, root, hud_matrix, Colour::default(), (1280, 720), &mut layer, true, None)?;
                 project_gameplay_hud_right(renderer.dimensions(), &mut layer[start..]);
@@ -2671,17 +2688,21 @@ impl MarkerUi {
             batches.extend(layer);
         }
         dock.objectives=objectives..batches.len();
-        if !custom_board && custom_challenge {
+        if !custom_board && studio {
             let start = batches.len();
             flatten_projected(&self.assets, &self.leaderboard.root, hud_matrix, Colour::default(),
                 (1280, 720), &mut batches, true, None)?;
             project_gameplay_hud_right(size, &mut batches[start..]);
+            dock.board=start..batches.len();
         }
         if custom_board {
             let first=batches.len();
             studio_screens::gameplay::board(&self.assets,size,&mut batches,&self.leaderboard)?;
             dock.board=first..batches.len();
             studio_screens::movies::penalty_overlay(&self.assets,size,&mut batches,&self.leaderboard)?;
+        }
+        if custom_online && self.voting.root.visible {
+            studio_screens::vote(&self.assets,size,&mut batches,self.voting.rating)?;
         }
         if custom_timer {
             let first=batches.len();
@@ -2854,18 +2875,18 @@ impl MarkerUi {
         }
         if let Some(view) = &self.online_hub.outfit {
             studio::menus::outfit(&self.assets,renderer.dimensions(),&mut batches,view)?;
-        } else if studio {
+        } else if custom_online {
             if let Some(menu) = self.online_hub.current_menu() {
-                studio::menus::hub(&self.assets,renderer.dimensions(),&mut batches,menu)?;
+                skate2_core::hud_theme::with_online_panel(||studio::menus::hub(&self.assets,renderer.dimensions(),&mut batches,menu))?;
             }
         } else {
             flatten(&self.assets, &self.online_hub.root, hud_matrix, Colour::default(), renderer.dimensions(), &mut batches)?;
         }
         if self.main.is_none() {
             for movie in [&self.online_custom, &self.online_freeskate] {
-                if studio {
+                if custom_online {
                     if let Some(view) = &movie.shown {
-                        studio::menus::matchmaking(&self.assets,renderer.dimensions(),&mut batches,view)?;
+                        skate2_core::hud_theme::with_online_panel(||studio::menus::matchmaking(&self.assets,renderer.dimensions(),&mut batches,view))?;
                     }
                 } else {
                     flatten_projected(&self.assets, &movie.root, IDENTITY, Colour::default(), renderer.dimensions(), &mut batches, true, None)?;
@@ -2873,8 +2894,8 @@ impl MarkerUi {
             }
         }
         // FreeskateActivity_SignUp's template entry (0x82fdba18) is placement 0.
-        if studio {
-            studio_screens::activity(&self.assets,size,&mut batches,&self.activity_signup)?;
+        if custom_online {
+            skate2_core::hud_theme::with_online_panel(||studio_screens::activity(&self.assets,size,&mut batches,&self.activity_signup))?;
         } else {
             if let Some(root) = &self.activity_signup.root {
                 flatten_projected(&self.assets, root, IDENTITY, Colour::default(), renderer.dimensions(), &mut batches, true, None)?;
@@ -3167,9 +3188,9 @@ impl MarkerUi {
         } else if let Some(popup)=&self.pause.popup {
             flatten_projected(&self.assets,popup,IDENTITY,Colour::default(),renderer.dimensions(),&mut batches,true,None)?;
         }
-        if studio {
+        if custom_online {
             if let Some((title, text, options, index, cancel)) = &self.online_hub.studio_dialog {
-                studio_screens::dialog(&self.assets, size, &mut batches, title, text, options, *index, *cancel)?;
+                skate2_core::hud_theme::with_online_panel(||studio_screens::dialog(&self.assets, size, &mut batches, title, text, options, *index, *cancel))?;
             }
         } else if let Some(popup)=&self.online_hub.popup {
             flatten_projected(&self.assets,popup,IDENTITY,Colour::default(),renderer.dimensions(),&mut batches,true,None)?;
@@ -3212,7 +3233,14 @@ impl MarkerUi {
             end=span.end;
         }
         crate::gpu_renderer::marker_ui::scale_group(&mut batches[end..]);
+        if studio {
+            let relevant=self.previous.bumper_held || self.pause_state.visible || self.minimap_frame.main_challenge
+                || self.map_facts.snapshot.visible || self.settings.on_stack() || self.public_spot.as_ref().is_some_and(|p|p.expanded);
+            if relevant {self.attention.wake();}
+            self.attention.fade(&dock,&mut batches,prefs.index(Setting::Visibility));
+        }
         dock.apply(&mut batches);
+        if modern_settings { self.draw_workspace(size,&mut batches)?; }
         scene.marker_ui=renderer.upload_ui_batches(&self.textures,batches)?;
         Ok(())
     }

@@ -1173,6 +1173,29 @@ pub(in crate::marker_ui) fn signup(
     );
     Ok(())
 }
+pub(in crate::marker_ui) fn vote(a:&Assets,size:(u32,u32),out:&mut Vec<Batch>,rating:usize)->RenderResult<()> {
+    let mut c=canvas(a,size,out)?;
+    vote_card(&mut c,rating);
+    Ok(())
+}
+
+pub(super) fn vote_card(c:&mut Canvas<'_>,rating:usize) {
+    let style=hud_theme::current().online_style();
+    let (x,y,w)=match style {1=>(816.,206.,400.),3=>(842.,190.,382.),_=>(820.,218.,395.)};
+    panels::panel(c,Setting::OnlineStyle,[x,y,w,85.]);
+    let ink=panels::highlight(style);
+    c.text("RATE THE RUN",x+16.,y+12.,12.,w-32.,ink);
+    let pitch=(w-28.)/4.;
+    for (i,label) in ["Weak","OK","Sweet","Gnarly"].iter().enumerate(){
+        let left=x+14.+i as f32*pitch;
+        let active=i==rating;
+        if active {c.rect(left,y+36.,pitch-2.,34.,ink);}
+        // online_vote_press maps X/A/B/Y to BAD/OK/GOOD/SICK, respectively.
+        c.prompt(["X","A","B","Y"][i],left+5.,y+46.,WHITE);
+        c.text(label,left+30.,y+46.,13.,pitch-34.,if active {DARK}else{WHITE});
+    }
+}
+
 pub(in crate::marker_ui) fn activity(
     a: &Assets,
     size: (u32, u32),
@@ -1185,6 +1208,13 @@ pub(in crate::marker_ui) fn activity(
     if v.accepting {
         lines.push(format!("{}     {} s", v.gamer_tag, v.seconds));
     }
+    if hud_theme::current().menu_game()!=0 {
+        let title=localized(a,&v.title);
+        let kind=localized(a,v.type_description);
+        let rows=lines.into_iter().map(Line::link).collect::<Vec<_>>();
+        packages::list(&mut c,&kind,&title,&rows,0,"",true,true,true,
+            Some(&[("A",if v.accepting {"Accept"}else{"Propose"}),("B","Cancel")]));
+    } else {
     summary(
         &mut c,
         Column::Primary,
@@ -1196,6 +1226,7 @@ pub(in crate::marker_ui) fn activity(
             ("B", "Cancel"),
         ],
     );
+    }
     if let Some(t) = movie
         .root
         .as_ref()

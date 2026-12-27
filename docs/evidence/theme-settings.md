@@ -10,16 +10,70 @@ HUD and minimap visibility during gameplay.
 | Menu Appearance | Windows, palette, type, case, button symbols, movement, sounds and background |
 | Tricks & Challenges | Trick meter, match standings, Owned and Killed, timers, Hall of Meat, helper and replay |
 | Maps & Markers | Map interface, paths, pins, radar and its applicable compass or location label |
-| Session & Online | Lobby roster, events, Sidekick, phone, bar, song order and clock |
-| HUD Layout | HUD scale, edges, panel palette and individual positions |
+| Session & Online | Lobby roster, online panels, events, Sidekick, phone, bar, song order and clock |
+| HUD Layout | HUD Editor, Saved Presets, HUD scale, edges, panel palette and visibility |
 
 Back returns to the selected section. HUD Preset sits above the sections.
 When leaving Custom with the preset selector, Unlimited remembers the fields
 that presets overwrite in the profile's `skate2-hud-custom.txt`. Cycle left
-from Skate 1 or right from Sideline to return to the saved mix. If there is no
+from Skate 1 or right from Dev Kit to return to the saved mix. If there is no
 valid saved mix, the built-in choices wrap as before. Changing a module and
 then leaving the new custom mix saves it over the previous one. Unrelated
 preferences such as layout and gameplay switches stay independent.
+
+## HUD Editor and Saved Presets
+
+Open Studio → HUD Layout → HUD Editor. LB and RB select one of 12 modules,
+including a separate lobby list. LS moves, the D-pad nudges, and LT / RT
+resize between 40% and 200%. X returns one module to automatic placement.
+Y resets the draft. A commits the layout and B discards the draft.
+Unedited modules keep the previous anchor and automatic stacking.
+Screen Edges changes the margin. The editor dims other common landmarks.
+A manually placed module can intentionally overlap another module.
+
+The renderer uses the same position function on the preview and the final
+HUD batches, including native movies. It scales projected geometry as a
+group and stores progress across the remaining space after sizing a widget.
+The ends of each axis align the edges. A large widget is capped to fit.
+Content and motion in a live game can differ from the sample. An automatic
+placement in the editor shows its anchor without the full live HUD stack.
+
+Saved Presets has eight slots. X opens naming for the chosen slot. Up and
+down change a character, left and right move the cursor and X clears the
+name. A confirms the save or loads a highlighted preset in the list.
+Y exports a saved slot to saves/hud-exports. To use a shared file, copy
+it to an empty saves/hud-presets/slot-N.hud with N from 1 to 8, then
+reopen the list. The versioned text includes styles, visibility, legacy
+anchors and all manual transforms. It excludes gameplay, account and
+startup settings. No user-supplied file paths are read from a preset.
+Built-in HUD presets leave the free placement file alone.
+
+## Online and visibility controls
+
+Online Panels follows Challenge Style by default. The override is scoped to
+online lists, matchmaking, player actions, invitations, public prompts and
+voting. The Skate 2 path keeps native movies where they exist. The other
+styles adapt the linked panel and package renderers to Unlimited state.
+Online events and the lobby list retain their independent controls.
+Voting uses hudonlinevoting states 3 through 6, X/A/B/Y from
+online_challenge::online_vote_press and ChallengeVotingManager::Update
+(0x825b1a18). Presentation changes never synthesize votes.
+
+Always preserves the normal lifetime. Dynamic fades radar, clock and
+roster to 28% after six seconds. Minimal fades those panels out after
+2.5 seconds. The transition lasts 650 ms. LB, pause, map, travel, new
+districts and active challenges restore visibility. A roster change
+also wakes the player list. Objectives, voting, timer, scores, chat
+and session prompts keep their own lifetimes.
+
+## Concept packages
+
+Skate 2 Beta and Dev Kit are original concepts with HUD-only preset
+counterparts. These are design interpretations, not claims about a
+particular prerelease build. Beta pairs a paper header and warm ink with
+the original HUD. Dev Kit pairs a compact indexed list with a compass,
+rail trick display and compact roster. The packages are effective views
+of Studio's saved profile. Switch back to Studio for manual customization.
 
 ## Lobby Roster
 
@@ -54,7 +108,42 @@ uses existing lobby data, with no additional network messages.
 These are Unlimited adaptations. The game reads local UI placements and
 renders with the existing font and movie paths. No game files are bundled.
 
-## Release checks
+## HUD Editor release checks
+
+- The focused Rust harness exercised settings, legacy presets, grouping,
+  invalid profiles, layout bounds and passive fading. A second matrix
+  used projected test geometry for all 66 module and style pairs. It
+  checked both axes and scale for each dock, then saved, exported, reset
+  and restored all twelve transforms in each of eight slots.
+- Silent Windows release runs with both games linked opened the editor in
+  Studio using Studio, Skate 1, Skate 2 and Skate 3 modules. Each selected
+  all 12 modules, moved the trick display to X 0.4%, set scale to 101%,
+  saved a named slot, exported a byte-identical file, loaded the slot and
+  returned to the first main menu item. The saved transform matched the
+  active layout on disk after loading.
+- Offscreen Vulkan captures stalled during simultaneous play. The Skate 2
+  and Skate 3 passes completed with an isolated windowed profile using
+  DirectX 12 and DXC. Forcing DirectX 12 with FXC instead failed to compile
+  the water shader before UI testing. No renderer defaults were changed.
+- The menu diagnostic cycled Studio, Dev Kit, Skate 2 Beta, Skate 3, Skate 1
+  and Original, then returned to the main menu. The compact Dev Kit list
+  truncates the unselected Owned / Killed Replay label at this width.
+- Two local Unlimited clients joined a city lobby. The host displayed a
+  Skate 1 roster at 122% near the upper right, and a 75% radar on the left.
+  The guest displayed the Skate 3 list and radar on join, then both faded
+  in Minimal while chat and the public spot prompt remained visible.
+- A second local session exercised Alphabet Spot Battle, including a
+  waiting player joining the next challenge. Two players do not trigger
+  run voting. A third local client exceeded available memory with the
+  regular game also running. An isolated test passed ratings 3–6 through
+  the vote state mapping and checked the draw calls for X/A/B/Y, the
+  four labels and a single highlight. The live three-player presentation
+  and cross-client play remain unverified.
+- The geometry check covers the placement code independently of texture
+  loading. A hidden module stays hidden. Individual animations, artwork,
+  edge overhang and stacking still need visual checks in live gameplay.
+
+## Lobby roster release checks
 
 - A focused Rust harness ran the five relevant settings and grouping tests
   plus a scratch-file round trip through presets in both directions.
