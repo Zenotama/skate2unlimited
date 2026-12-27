@@ -705,6 +705,7 @@ impl ShadowMaps {
             wgpu::IndexFormat::Uint32,
         );
         for (range, base) in object.mesh.draws.iter() {
+            if character.ankle_bundle {pass.draw_indexed(range.clone(), *base, 7..8);}
             pass.draw_indexed(range.clone(), *base, 0..if character.deck_break.broken {2} else {1+character.injuries.as_ref().map_or(0,|r|r[0][2] as u32)});
         }
     }
@@ -934,7 +935,12 @@ struct FittedCaster {
                      @location(2) weights:vec4<u32>, @location(3) indices:vec4<u32>)->FittedCaster {
     let bind=position*2.+vec3<f32>(0.,.8,0.);
     let fit=fit_pants(bind,uv);
-    let pose=deck_piece(fitted_world(position,bind,fit,weights,indices),fit,uv,piece,weights,indices);
+    var world=fitted_world(position,bind,fit,weights,indices);
+    if piece==7u && drop_amount()>0. {
+        world=ankle_bundle(position,bind,fit,world);
+        return FittedCaster(shadow_camera.clip_from_camera*world,fit,.69-fit.y);
+    }
+    let pose=deck_piece(world,fit,uv,piece,weights,indices);
     return FittedCaster(shadow_camera.clip_from_camera*pose.world,fit,pose.fracture);
 }
 @fragment fn fs_fitted(input:FittedCaster) {

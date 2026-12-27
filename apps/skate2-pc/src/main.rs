@@ -1,5 +1,6 @@
 #[macro_use]
 mod diagnostic_output;
+mod pants_drop;
 mod behaviour_graph_corpus;
 mod dmo_hull_resident_probe;
 mod global_location_corpus;

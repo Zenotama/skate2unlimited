@@ -4093,6 +4093,12 @@ impl LiveSkatingClient {
         if let Some(fuzz) = self.input_fuzz.as_mut() {
             self.pad.demo_sample = Some(fuzz.sample(self.completed_frames));
         }
+        if let Some(sample) = self.pad.demo_sample.as_mut()
+            && std::env::var_os("SKATE2_DIAGNOSTIC_PANTS").is_some()
+            && matches!(self.completed_frames, 154..=158 | 340..=344)
+        {
+            sample.buttons |= 0x00c2;
+        }
         let was_paused = self.session.pause_menu_snapshot().visible;
         self.session.sync_presentation_navigation(navigation)?;
         Ok(was_paused)
@@ -4207,6 +4213,18 @@ impl LiveSkatingClient {
         if self.session.trick_guide_snapshot().is_none(){view.close_trick_guide(scene);}
         if self.session.main_menu_frame()?.is_none(){view.close_main_menu(scene)?;}
         let (audio_state,audio_world)=self.audio_inputs();
+        let local = audio_world.as_ref().and_then(|w| w.skaters.as_ref())
+            .and_then(|skaters| skaters.iter().find(|skater| skater.local)).map(|s| &s.phys_out);
+        let fall = local.filter(|p| p.is_wiping_out).map(|p| {
+            let [x, y, z, _] = p.centre_of_mass_velocity;
+            x.hypot(y).hypot(z)
+        });
+        let playing = local.is_some() && !self.session.audio_playback().0
+            && !self.session.audio_rewinding() && !self.session.pause_menu_snapshot().visible;
+        let incidental = self.session.audio_challenge().0 == 52
+            && !local.is_some_and(|p| p.hom_bail_in_progress);
+        self.pad.gag.step(view.outfit, self.session.controller_slot(), playing, fall, incidental);
+        view.tug = self.pad.gag.pose;
         let menu_sounds = self.session.take_menu_sounds();
         view.play_nis_sfx(self.session.take_nis_sfx());
         if let Some(samples) = self.session.take_beta_callout_voice() {

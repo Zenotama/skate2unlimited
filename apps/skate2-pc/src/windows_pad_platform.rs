@@ -16,6 +16,7 @@ const EMPTY_SLOT_RECHECK: Duration = Duration::from_secs(1);
 
 pub(crate) struct WindowsPadPlatform {
     /// Explicit diagnostic replay sample for controller zero; None reads XInput.
+    pub(crate) gag: crate::pants_drop::State,
     pub(crate) demo_sample: Option<XboxPadSample>,
     /// Pads XInput does not list, in the slots it leaves empty.
     sdl: Option<SdlPads>,
@@ -36,7 +37,7 @@ pub(crate) struct WindowsPadPlatform {
 impl WindowsPadPlatform {
     pub(crate) fn new(demo_sample: Option<XboxPadSample>, sdl: Option<SdlPads>) -> Self {
         Self {
-            demo_sample,
+            gag: Default::default(), demo_sample,
             sdl,
             requested: [STILL; 4],
             focused: false,
@@ -144,7 +145,7 @@ impl PadPlatform for WindowsPadPlatform {
             if let Some(sample) = self.demo_sample {
                 return Ok(PadStateResult {
                     status: 0,
-                    state: Some((7, sample)),
+                    state: Some((7, self.gag.filter(index,sample))),
                 });
             }
         }
@@ -194,7 +195,7 @@ impl PadPlatform for WindowsPadPlatform {
         };
         Ok(PadStateResult {
             status: 0,
-            state: Some(state),
+            state: Some((state.0, self.gag.filter(index,state.1))),
         })
     }
     fn get_capabilities(

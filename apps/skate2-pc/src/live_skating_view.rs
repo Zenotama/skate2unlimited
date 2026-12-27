@@ -54,6 +54,9 @@ pub(crate) struct LiveSkatingView {
     replay_watermarks:Option<[crate::gpu_renderer::GpuTexture;2]>,
     /// `m_pTex_DeckAO`, which `SetTexturePointers` 0x82828728 leaves null when absent.
     chain: ChainMotion,
+    pub(crate) outfit: crate::pants_drop::Outfit,
+    pub(crate) tug: crate::pants_drop::Pose,
+    trousers: trouser_motion::Motion,
     deck_occlusion: Option<crate::gpu_renderer::GpuTexture>,
     dynamic_objects: DmoRender,
     vehicles: crate::vehicle_render::VehicleRender,
@@ -402,6 +405,9 @@ impl LiveSkatingView {
             sidekick: sidekick::Sidekick::default(),
             replay_watermarks:None,
             chain: ChainMotion::default(),
+            outfit: Default::default(),
+            tug: Default::default(),
+            trousers: trouser_motion::Motion::default(),
             deck_occlusion: None,
             dynamic_objects,
             vehicles,
@@ -939,6 +945,12 @@ impl LiveSkatingView {
             ShadowSkater::Party(_) => None,
             ShadowSkater::Fixed(_) => None,
         };
+        self.outfit = crate::pants_drop::Outfit::read(
+            local.palette.scene().components.iter().filter(|c| c.name == "Pants")
+                .flat_map(|c| c.models.iter().map(|m| m.asset_id)),
+            visual.simulation_tick, active_skater.is_some() && !pause.visible && replay.is_none()
+                && visual.scene_characters.is_empty() && !visual.sidekick_held && !visual.fatal_bail,
+        );
         if let Some(skater) = active_skater
             && !pause.visible && replay.is_none() && visual.scene_characters.is_empty()
         {
@@ -1282,6 +1294,8 @@ impl LiveSkatingView {
         let launch = self.flight.as_ref().filter(|f| f.airborne());
         let loose = if let Some(flight) = launch {
             sidekick::loose_pose(local.palette, flight.loose_motion())?
+        } else if self.tug.reach > 0. && matches!(retained.shadow_skater, ShadowSkater::Local) {
+            sidekick::tug_pose(local.palette, self.tug)?
         } else {
             None
         };
@@ -1372,6 +1386,33 @@ impl LiveSkatingView {
                         let (part, mesh) = binding.part_mesh();
                         Some(frame.for_mesh(&materials.view(local.palette, part, mesh)?,name))
                     } else { None };
+                    static TRACE_GARMENTS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+                    let trace = *TRACE_GARMENTS.get_or_init(|| std::env::var_os("SKATE2_TRACE_SOCKS").is_some())
+                        && retained.simulation_tick % 60 == 0;
+                    if name == "OuterTorso" && trace {
+                        let (index,mesh) = binding.part_mesh();
+                        let view = materials.view(local.palette, index, mesh)?;
+                        let id = local.palette.scene().components[part.component_index].models[part.model_index].asset_id;
+                        eprintln!("Top {id:x} {} simulated={}",view.effect,view.cpu_rows.is_some());
+                    }
+                    if name == "Pants" {
+                        let model = local.palette.scene().components[part.component_index].models[part.model_index].asset_id;
+                        let motion = if trouser_motion::loose(model) {
+                            let (index,mesh) = binding.part_mesh();
+                            let view = materials.view(local.palette, index, mesh)?;
+                            let rows = local.palette.mesh_rows(index,mesh)?;
+                            Some(self.trousers.advance(model, retained.simulation_tick, rows.rows,
+                                view.bone_names, &view.geometry.skin_palette))
+                        } else { None };
+                        if trace && let Some(delta) = motion {
+                            eprintln!("Trouser motion {model:x} tick={} {delta:?}", retained.simulation_tick);
+                        }
+                        let drop = self.tug.drop;
+                        if trace && drop > 0. {
+                            eprintln!("Pants drop {model:x} tick={} depth={drop}", retained.simulation_tick);
+                        }
+                        object.set_trouser_motion(motion, drop, model != 0xf380_396e_64d9_5b22);
+                    }
                     if name=="Jewellery"{
                         let (index,mesh)=binding.part_mesh();
                         let rows=local.palette.mesh_rows(index,mesh).map_err(|e|format!("chain palette {e:?}"))?;
@@ -2232,6 +2273,9 @@ fn deck_crack() -> std::sync::Arc<[f32]> {
 
 // A short damped pendulum in the moving neck frame. Integrate once per
 // simulation tick even if a chain has several materials or a replay pauses.
+#[path = "trouser_motion.rs"]
+mod trouser_motion;
+
 #[derive(Default)]
 struct ChainMotion {
     last:Option<(u32,[f32;3])>,

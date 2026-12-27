@@ -562,6 +562,13 @@ impl GpuRenderer {
             return Err("surface constants on a CAS character".into());
         }
         let mut custom=custom;
+        if let Some(c) = object.character.as_ref().filter(|c| c.trouser_motion.is_some() || c.drop_fraction > 0.) {
+            let [lt,ls,rt,rs,left,right] = c.trouser_motion.unwrap_or_default();
+            // Ear rows are unused by pants. Keep both gauge enables zero.
+            custom[17] = [lt,ls,left,0.];
+            custom[18] = [rt,rs,right,0.];
+            custom[19] = [c.drop_fraction,0.,-707.,0.];
+        }
         if custom[20][3]==9. && let Some(c)=&object.character {
             custom[21][..2].copy_from_slice(&c.chain_swing);
         }
@@ -595,6 +602,13 @@ impl GpuRenderer {
             return Err("CAS constants on other character".into());
         }
         let mut custom=custom;
+        if let Some(c) = object.character.as_ref().filter(|c| c.trouser_motion.is_some() || c.drop_fraction > 0.) {
+            let [lt,ls,rt,rs,left,right] = c.trouser_motion.unwrap_or_default();
+            // Ear rows are unused by pants. Keep both gauge enables zero.
+            custom[17] = [lt,ls,left,0.];
+            custom[18] = [rt,rs,right,0.];
+            custom[19] = [c.drop_fraction,0.,-707.,0.];
+        }
         if custom[20][3]==9. && let Some(c)=&object.character {
             custom[21][..2].copy_from_slice(&c.chain_swing);
         }
@@ -727,13 +741,15 @@ fn surface_vertex(position:vec3<f32>,uv:vec2<f32>,stored_weights:vec4<u32>,store
     let bind=position*2.+vec3<f32>(0.,.8,0.);
     let fitted=fit_pants(gauge_position(bind),uv);
     var world=fitted_world(position,bind,fitted,stored_weights,stored_indices);
-    let fragment_pose=deck_piece(world,fitted,uv,piece,stored_weights,stored_indices);
+    let bundle=piece==7u && drop_amount()>0.;
+    if bundle {world=ankle_bundle(position,bind,fitted,world);}
+    let fragment_pose=deck_piece(world,fitted,uv,select(piece,0u,bundle),stored_weights,stored_indices);
     world=fragment_pose.world;
     let fracture=fragment_pose.fracture;
     let k=palette.living_world[2];let amount=pow(clamp(length(world.xyz)*k.x+k.y,0.,1.),k.z);
     var t_world=t;
     var n_world=n;
-    if piece>0u && stamp.injuries[0].z>0. {
+    if !bundle && piece>0u && stamp.injuries[0].z>0. {
         t_world=debris_rotation(26u+5u*(piece-1u))*tangent;
         n_world=debris_rotation(26u+5u*(piece-1u))*binormal;
     }

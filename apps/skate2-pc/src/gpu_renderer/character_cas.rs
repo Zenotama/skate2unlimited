@@ -104,6 +104,10 @@ const CHARACTER_LIGHT_VIEW:u32=0u;
  if piece>=1024u {return jet_vertex(vertex,piece-1024u);}
  if piece>=8u {return fragment_vertex(vertex,piece-8u);}
  var o=surface_vertex(p,uv,w,i,t,b,piece);
+ if piece==7u && drop_amount()>0. {
+    o.uv=vec4<f32>(uv.x-select(0.,select(4.,6.,uv.x>=6.),uv.x>=4.),uv.y,0.,7.);
+    return o;
+ }
  var atlas=sock_uv(uv);
  if stamp.custom[20].w==1. && uv.x>=4. && uv.x<7.1 {
     atlas.x-=select(4.,6.,uv.x>=6.);
@@ -259,7 +263,7 @@ fn cas_colour(input:Output)->vec4<f32>{
    let soft=albedo_texel(textureSampleBias(diffuse,normal_sampler,input.uv.xy,1.6));
    sample=vec4<f32>(mix(sample.rgb,mix(soft.rgb,fabric_patch.rgb,.62),bridge*strain),sample.a);
  }
- if seam.w==1. && input.uv.w>3.5 {
+ if seam.w==1. && input.uv.w>3.5 && input.uv.w<4.5 {
     let hem=cuff_height(p.x);
     let width=select(.052,.042,hem<.25);
     let t=(p.y-hem)/width;
@@ -428,6 +432,16 @@ fn cas_colour(input:Output)->vec4<f32>{
  // subsequent injuries from the still-attached foot onto it.
  if (stamp.custom[20].w==11. && input.uv.x>6.) || (stamp.custom[20].w==12. && input.uv.x < -14.) {
     return vec4<f32>(cas_tone(vec3<f32>(.006,.006,.007),input.fog),object.color.a);
+ }
+ if seam.w==1. && drop_amount()>0. {
+    if input.uv.w==7. {
+        if p.y>.69 || drop_amount()<=.28 {discard;}
+    } else {
+        let exposed=smoothstep(drop_edge()-.009,drop_edge()+.009,p.y);
+        if p.y>.766 && exposed>.95 {discard;}
+        let knit=vec3<f32>(.017,.021,.028)+.045*colour.rgb;
+        colour=vec4<f32>(mix(colour.rgb,knit,exposed),colour.a);
+    }
  }
  let injury=wound_colour(colour.rgb,input.bind_position);
  colour=vec4<f32>(injury.xyz,colour.a);

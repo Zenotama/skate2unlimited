@@ -15,6 +15,7 @@ const STILL: PadVibration = PadVibration { left: 0, right: 0 };
 
 pub(crate) struct SdlPadPlatform {
     /// Explicit diagnostic replay sample for controller zero; None reads SDL.
+    pub(crate) gag: crate::pants_drop::State,
     pub(crate) demo_sample: Option<XboxPadSample>,
     sdl: Option<SdlPads>,
     /// The vibration the game last set on each slot.
@@ -29,7 +30,7 @@ pub(crate) struct SdlPadPlatform {
 }
 impl SdlPadPlatform {
     pub(crate) fn new(demo_sample: Option<XboxPadSample>, sdl: Option<SdlPads>) -> Self {
-        Self { demo_sample, sdl, requested: [STILL; 4], focused: false, sticks: PadSticks::default(), read: Default::default() }
+        Self { gag: Default::default(), demo_sample, sdl, requested: [STILL; 4], focused: false, sticks: PadSticks::default(), read: Default::default() }
     }
     /// The stick settings, the polling rate and the input delay the next samples take.
     pub(crate) fn set_stick_settings(&mut self, settings: skate2_core::stick_settings::ControllerSettings) {
@@ -89,7 +90,7 @@ impl PadPlatform for SdlPadPlatform {
             if let Some(sample) = self.demo_sample {
                 return Ok(PadStateResult {
                     status: 0,
-                    state: Some((7, sample)),
+                    state: Some((7, self.gag.filter(index,sample))),
                 });
             }
         }
@@ -106,7 +107,7 @@ impl PadPlatform for SdlPadPlatform {
         }
         Ok(PadStateResult {
             status: 0,
-            state: Some((packet, self.sticks.apply(index, sample))),
+            state: Some((packet, self.gag.filter(index,self.sticks.apply(index, sample)))),
         })
     }
     fn get_capabilities(

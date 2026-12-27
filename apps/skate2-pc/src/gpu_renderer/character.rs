@@ -144,6 +144,9 @@ pub(super) struct CharacterBinding {
     /// The material's `InstanceSortKey` draw-order byte (skater 9, hair
     /// 10); zero until the selected binding supplies it.
     pub(super) draw_order: u8,
+    pub(super) drop_fraction: f32,
+    pub(super) ankle_bundle: bool,
+    pub(super) trouser_motion: Option<[f32; 6]>,
     pub(super) chain_swing: [f32;2],
     pub(super) injuries: Option<Box<crate::live_injuries::Rows>>,
     pub(super) dust: [f32;2],
@@ -390,6 +393,9 @@ impl GpuRenderer {
             alpha,
             stamp: None,
             draw_order: 0,
+            drop_fraction: 0.,
+            ankle_bundle: false,
+            trouser_motion: None,
             chain_swing: [0.;2],
             injuries: None,
             dust: [0.;2],

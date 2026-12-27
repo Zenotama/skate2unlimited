@@ -326,6 +326,40 @@ fn pose_fingers(
     }
 }
 
+pub(super) fn tug(
+    skin: &mut [Matrix; BONES],
+    inverse_bind: &[Matrix; BONES],
+    pose: crate::pants_drop::Pose,
+) -> bool {
+    let mut bones = std::array::from_fn(|i| multiply(&skin[i], &inverse(&inverse_bind[i])));
+    let hip = origin(&bones[1]);
+    let side = (origin(&bones[10]) - origin(&bones[14])).unit();
+    let front = (origin(&bones[5]) - hip).unit().cross(side).unit();
+    let up = side.cross(front);
+    if !up.length().is_finite() || up.length() < 0.9 { return false; }
+
+    // Follow the existing lean and keep the feet and board on their original trajectory.
+    let held = hands(&bones, BoardHand::Neither);
+    let at = origin(&bones[2]);
+    let pitch = if pose.raising { 0.22 + 0.84 * pose.depth } else { 0.16 };
+    let delta = turn(side, -pose.reach * pitch, at, at);
+    for i in 2..BONES {
+        if i >= 78 || matches!(i, 2..=16 | 32..=65 | 68..=75) {
+            apply(skin, &mut bones, i, &delta);
+        }
+    }
+    for (arm, sign, busy) in [(&LEFT, -1., BoardHand::Left), (&RIGHT, 1., BoardHand::Right)] {
+        if held == busy || held == BoardHand::Both { continue; }
+        let amount = if pose.raising { 0.38 } else { 0.19 };
+        let wrist = hip + side * (sign * 0.16) + front * 0.12 - up * (amount * pose.depth - 0.05);
+        let axis = (front * 0.28 - up).unit();
+        let palm = axis.cross(side).unit() * sign;
+        reach(skin, &mut bones, arm, wrist, axis, palm,
+            side * (sign * 0.55) - up * 0.65 - front * 0.35, up, pose.reach);
+    }
+    true
+}
+
 pub fn gesture(
     skin: &mut [Matrix; BONES],
     inverse_bind: &[Matrix; BONES],

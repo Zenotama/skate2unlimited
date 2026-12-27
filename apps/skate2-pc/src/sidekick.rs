@@ -20,6 +20,26 @@ mod model;
 #[path = "sidekick/pose.rs"]
 mod pose;
 
+pub(super) fn tug_pose(
+    palette: &CharacterPalette,
+    motion: crate::pants_drop::Pose,
+) -> RenderResult<Option<CharacterPalette>> {
+    if motion.reach <= 0. || palette.world_transform().is_none() {
+        return Ok(None);
+    }
+    let Some(source) = palette.skater_pose() else { return Ok(None) };
+    let Ok(mut skin) = <[pose::Matrix; pose::BONES]>::try_from(source) else {
+        return Ok(None);
+    };
+    let Ok(bind) = palette.skinning().hierarchy_inverse_bind_pose.as_ref().try_into() else {
+        return Ok(None);
+    };
+    if !pose::tug(&mut skin, bind, motion) {
+        return Ok(None);
+    }
+    Ok(Some(palette.with_skater_body_pose(&skin)?))
+}
+
 pub(super) fn loose_pose(
     palette: &CharacterPalette,
     motion: (f32, f32, f32),

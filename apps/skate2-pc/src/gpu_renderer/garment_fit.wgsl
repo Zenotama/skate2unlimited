@@ -324,7 +324,7 @@ fn fit_pants(source:vec3<f32>,uv:vec2<f32>)->vec3<f32> {
         let panel=mix(smoothstep(.824,.850,height),smoothstep(.784,.845,height),outside);
         var cloth=mix(legs,axis+dir*radius,panel);
         // Keep the first folded row behind the belt, including at low LOD.
-        let buried=smoothstep(.022,.054,waist.z-height);
+        let buried=smoothstep(.022,.054,waist.z-height)*(1.-smoothstep(.0,.36,drop_amount()));
         cloth=axis+(cloth-axis)*(1.-.10*buried);
         return vec3<f32>(cloth.x,height,cloth.y);
     }
@@ -424,9 +424,69 @@ fn loose_eye(root:vec3<f32>,base:u32)->vec3<f32> {
     if stamp.injuries[base].w==3. {return tip;}
     return root+tip-stamp.injuries[base].xyz;
 }
+// Apply only outward folds in fitted space. The waistband, inseam,
+// knee bend and shoe clearance stay protected during a tuck.
+// Instance seven reuses the garment's lower panels and texture. The
+// underlying draw becomes opaque sports tights, since the native leg
+// geometry is trimmed to each selected cuff. Never stretch the joined
+// crotch triangles across the two moving ankles.
+fn drop_amount()->f32 {
+    return select(0.,stamp.custom[19].x,stamp.custom[19].z == -707.);
+}
+fn drop_edge()->f32 {
+    return mix(1.05,.22,drop_amount());
+}
+fn ankle_bundle(position:vec3<f32>,bind:vec3<f32>,fit:vec3<f32>,world:vec4<f32>)->vec4<f32> {
+    let left=bind.x>0.;
+    let shin=select(stamp.custom[15].w,stamp.custom[15].z,left);
+    if shin<1. || stamp.custom[20].w!=1. {return world;}
+    let side=select(-1.,1.,left);
+    let hem=select(max(.085,cuff_height(bind.x)),.395,stamp.custom[16].z==2.);
+    let t=clamp((fit.y-hem)/(.69-hem),0.,1.);
+    let radial=fit.xz-trouser_axis(fit.y,side);
+    let dir=radial/max(.001,length(radial));
+    let y=.101+.141*t+.009*side*dir.y;
+    let radius=.084+.017*sin(t*3.14)+.009*sin(25.*t+dir.x*2.+side)+.004*cos(47.*t+dir.y);
+    let axis=trouser_axis(y,side)+dir*radius;
+    let at=vec3<f32>(axis.x,y,axis.y);
+    let ankle=skin_world(position+(at-bind)*.5,vec4<u32>(255u,0u,0u,0u),
+        vec4<u32>(u32(shin-1.),0u,0u,0u));
+    return mix(world,ankle,smoothstep(.25,.96,drop_amount()));
+}
+
+fn leg_motion(fit:vec3<f32>,bind:vec3<f32>)->vec3<f32> {
+    if stamp.custom[19].z != -707. {return fit;}
+    let side=select(-1.,1.,bind.x>0.);
+    let motion=select(stamp.custom[18].xyz,stamp.custom[17].xyz,bind.x>0.);
+    let y=fit.y;
+    let rim=max(.13,cuff_height(bind.x)+.045);
+    let free=smoothstep(rim,rim+.074,y)*(1.-smoothstep(.67,.765,y))
+        *smoothstep(.031,.082,abs(fit.x));
+    let shin=1.-smoothstep(.38,.461,y);
+    let thigh=smoothstep(.501,.59,y);
+    let radial=fit.xz-trouser_axis(y,side);
+    let dir=radial/max(.001,length(radial));
+    if drop_amount()>0. && stamp.custom[20].w==1. {
+        let exposed=smoothstep(drop_edge()-.025,drop_edge()+.022,y);
+        let tighten=.23+.13*smoothstep(.66,.81,y);
+        return fit-vec3<f32>(radial.x,0.,radial.y)*exposed*tighten;
+    }
+    let lag=motion.x*thigh+motion.y*shin;
+    let fold=.73+.27*sin((y-rim)*51.+dir.x*side*1.8);
+    let lift=max(0.,lag*dir.y)*free*fold;
+    // Move both surfaces of the folded lip together. The rolled leg
+    // underneath has 25 mm overlap. Leave at least 10 mm at peak lift.
+    let cuff=cuff_height(bind.x);
+    let edge=max(.105,cuff);
+    let travel=min(motion.z,select(.018,.015,cuff>0.))*
+        (1.-smoothstep(edge+.055,edge+.188,y));
+    let slide=trouser_axis(y+travel,side)-trouser_axis(y,side);
+    return fit+vec3<f32>(dir.x*lift+slide.x,travel,dir.y*lift+slide.y);
+}
+
 fn fitted_world(position:vec3<f32>,bind:vec3<f32>,fit:vec3<f32>,
         weights:vec4<u32>,indices:vec4<u32>)->vec4<f32> {
-    let local=position+(fit-bind)*.5;
+    let local=position+(leg_motion(fit,bind)-bind)*.5;
     let original=skin_world(local,weights,indices);
     if stamp.injuries[147].z==1. {
         let base=select(135u,141u,bind.x>0.);
@@ -779,7 +839,7 @@ fn concealed_layer(p:vec3<f32>)->bool {
     }
     return (waist.w==9. && (waist.z>0. || (waist.x>0. && waist.y>=1.))) ||
            (waist.w==8. && abs(p.x)<.264) ||
-           (waist.w==2. && p.y < waist.z-.055) ||
+           (waist.w==2. && p.y < waist.z-.055-drop_amount()*.45) ||
 
            (waist.w==4. && p.y>.737) ||
            (waist.w==7. && waist.z>0. && p.y<waist.z-.001 && abs(p.x)<.20);
