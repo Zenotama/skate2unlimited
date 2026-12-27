@@ -725,13 +725,21 @@ impl EditSkaterFrontend {
     // Stored order is up, down, left, right. Each catalog uses different IDs.
     fn gesture_presets(&self) -> &'static [(&'static str, [u32; 4])] {
         match self.gesture_settings.selected {
-            GestureSet::Unlimited => &[
-                ("#Taunts", [0, 1, 2, 3]),
-                ("#Spot Crew", [4, 5, 6, 7]),
-                ("#Glitches", [8, 9, 10, 11]),
-                ("#Respect", [12, 15, 14, 13]),
-                ("#Heckle", [17, 18, 19, 16]),
-            ],
+            GestureSet::Unlimited => {
+                const PRESETS: &[(&str, [u32; 4])] = &[
+                    ("#Taunts", [0, 1, 2, 3]),
+                    ("#Spot Crew", [4, 5, 6, 7]),
+                    ("#Glitches", [8, 9, 10, 11]),
+                    ("#Respect", [12, 15, 14, 13]),
+                    ("#Heckle", [17, 18, 19, 16]),
+                    ("#Stilwater", [20, 21, 22, 23]),
+                ];
+                if crate::unlimited_animations::gestures::has_stilwater_set() {
+                    PRESETS
+                } else {
+                    &PRESETS[..PRESETS.len() - 1]
+                }
+            }
             GestureSet::Skate2=>&[("#Celebrate",[4,8,13,14]),("#Showboat",[16,17,18,15]),("#Reactions",[1,3,7,5])],
             GestureSet::Skate3=>&[("#Celebrate",[18,19,21,24]),("#Showboat",[0,1,10,29]),("#Reactions",[7,34,25,12])],
         }
@@ -771,7 +779,10 @@ impl EditSkaterFrontend {
             GestureSet::Skate2 => GESTURE_UNLOCK_NAMES.len(),
             GestureSet::Skate3 => SKATE3_GESTURE_HAL.len(),
         };
-        self.available_gestures = (0..u32::try_from(count)?).collect();
+        self.available_gestures = (0..u32::try_from(count)?)
+            .filter(|&id| settings.selected != GestureSet::Unlimited
+                || crate::unlimited_animations::gestures::available(id as usize))
+            .collect();
         // The body follows the gestures only in the style menu, as `update` keeps it; another
         // menu keeps its own (a new career opens on Back Alley Pete's table).
         if matches!(self.controller.menu(), EditSkaterMenu::EditSkaterStyle | EditSkaterMenu::Gestures) {

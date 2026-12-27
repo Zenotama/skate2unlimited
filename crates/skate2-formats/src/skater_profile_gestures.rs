@@ -57,7 +57,7 @@ impl Default for PcGestureSettings {
 
 impl PcGestureSettings {
     /// Append to the catalog so saved direction indices remain stable.
-    pub const UNLIMITED_COUNT: usize = 20;
+    pub const UNLIMITED_COUNT: usize = 24;
 
     pub fn validate(self) -> Result<()> {
         if self.unlimited.iter().any(|&id| usize::from(id) >= Self::UNLIMITED_COUNT) {
@@ -231,7 +231,7 @@ mod tests {
         let mut profile = SkaterProfile::new_empty();
         let before = profile.encode().unwrap();
         assert!(profile.set_gesture_settings(PcGestureSettings {
-            unlimited: [20, 1, 2, 3],
+            unlimited: [24, 1, 2, 3],
             ..Default::default()
         }).is_err());
         assert_eq!(profile.encode().unwrap(), before);

@@ -28,12 +28,57 @@ pub(crate) const NAMES: [&str; skate2_formats::skater_profile::PcGestureSettings
     "#Ha Ha!",
     "#Neck Slice",
     "#You Crazy?",
+    "#SR1 Taunt A",
+    "#SR1 Taunt B",
+    "#SR1 Taunt C",
+    "#SR1 Dance D",
 ];
 
-fn pack() -> &'static [Clip; NAMES.len()] {
-    static PACK: OnceLock<[Clip; NAMES.len()]> = OnceLock::new();
+// Optional files have fixed IDs. Removing one must never reorder another
+// player's saved bindings, or take over a legacy direction override.
+const IMPORTS: [&str; 4] = [
+    "gml1_bs_sd_taunt_a",
+    "gml1_bs_sd_taunt_b",
+    "gml1_bs_sd_taunt_c",
+    "pml1_bs_sd_dance_d",
+];
+const BUILT_IN: usize = NAMES.len() - IMPORTS.len();
+
+fn imported() -> &'static [Option<Clip>; IMPORTS.len()] {
+    static IMPORTED: OnceLock<[Option<Clip>; IMPORTS.len()]> = OnceLock::new();
+    IMPORTED.get_or_init(|| {
+        let root = gesture_root();
+        IMPORTS.map(|stem| Clip::read(root.as_ref()?, stem))
+    })
+}
+
+pub(crate) fn available(id: usize) -> bool {
+    id < BUILT_IN || imported().get(id - BUILT_IN).is_some_and(Option::is_some)
+}
+
+pub(crate) fn has_stilwater_set() -> bool {
+    imported().iter().all(Option::is_some)
+}
+
+// Same fallback as the first row shown in Edit Skater on a machine
+// without the optional pack. Never rewrite the selected ID on disk.
+fn resolve(id: usize) -> usize {
+    if available(id) { id } else { 0 }
+}
+
+fn action(id: usize) -> &'static Clip {
+    let id = resolve(id);
+    if id < BUILT_IN {
+        &pack()[id]
+    } else {
+        imported()[id - BUILT_IN].as_ref().expect("checked by available")
+    }
+}
+
+fn pack() -> &'static [Clip; BUILT_IN] {
+    static PACK: OnceLock<[Clip; BUILT_IN]> = OnceLock::new();
     PACK.get_or_init(|| {
-        let files: [&[u8]; NAMES.len()] = [
+        let files: [&[u8]; BUILT_IN] = [
             include_bytes!("pack/cry_about_it.s2g"),
             include_bytes!("pack/choke_artist.s2g"),
             include_bytes!("pack/double_bird.s2g"),
@@ -69,7 +114,7 @@ pub(crate) fn preview(
     bind: &[AndaleSqt],
     parents: &[i32],
 ) {
-    let Some(clip) = pack().get(usize::from(id)) else { return };
+    let clip = action(usize::from(id));
     // Presentation runs on the display clock. Keep exact simulation samples
     // on tick boundaries and interpolate only the gap between those samples.
     let at = *seconds * 60.;
@@ -78,7 +123,7 @@ pub(crate) fn preview(
     if frame < clip.frames {
         let applied = clip.pose_at(frame, at.fract(), pose, bind, parents);
         if frame % 30 == 0 && std::env::var_os("SKATE2_TRACE_GESTURES").is_some() {
-            eprintln!("Gesture preview {} frame={frame} applied={applied}", NAMES[usize::from(id)]);
+            eprintln!("Gesture preview {} frame={frame} applied={applied}", NAMES[resolve(usize::from(id))]);
         }
     }
     *seconds = (*seconds + dt).rem_euclid((clip.frames + 30) as f32 / 60.);
@@ -206,17 +251,16 @@ impl Clip {
     }
 }
 
+fn gesture_root() -> Option<PathBuf> {
+    std::env::var_os("SKATE2_GESTURE_DIR")
+        .map(PathBuf::from)
+        .or_else(|| Some(std::env::current_exe().ok()?.parent()?.join("custom/gestures")))
+}
+
 fn library() -> &'static [Option<Clip>; 4] {
     static LIBRARY: OnceLock<[Option<Clip>; 4]> = OnceLock::new();
     LIBRARY.get_or_init(|| {
-        let root = std::env::var_os("SKATE2_GESTURE_DIR")
-            .map(PathBuf::from)
-            .or_else(|| {
-                std::env::current_exe()
-                    .ok()?
-                    .parent()
-                    .map(|p| p.join("custom/gestures"))
-            });
+        let root = gesture_root();
         DIRECTIONS.map(|name| Clip::read(root.as_ref()?, name))
     })
 }
@@ -241,7 +285,7 @@ impl Player {
 
     fn clip(&self, slot: usize) -> Option<&'static Clip> {
         match self.slots() {
-            Some(ids) => pack().get(usize::from(ids[slot])),
+            Some(ids) => Some(action(usize::from(ids[slot]))),
             None => library()[slot].as_ref(),
         }
     }
@@ -294,7 +338,7 @@ impl Player {
         if frame % 15 == 0 && std::env::var_os("SKATE2_TRACE_GESTURES").is_some() {
             eprintln!(
                 "Custom gesture {} frame={frame} applied={ok} tracks={} first={:?}",
-                self.slots().map_or(DIRECTIONS[i], |ids| NAMES[usize::from(ids[i])]),
+                self.slots().map_or(DIRECTIONS[i], |ids| NAMES[resolve(usize::from(ids[i]))]),
                 clip.bones.len(),
                 pose.get(clip.bones[0]).map(|p| p.rotation)
             );
@@ -323,6 +367,18 @@ mod tests {
             player.input(button | 0x100, 15, 611);
             assert!(!player.active());
         }
+    }
+
+    #[test]
+    fn optional_gestures_preserve_ids_and_fall_back_like_the_editor() {
+        assert_eq!(BUILT_IN, 20);
+        for id in BUILT_IN..NAMES.len() {
+            let clip = imported()[id - BUILT_IN].as_ref();
+            assert_eq!(available(id), clip.is_some());
+            assert!(std::ptr::eq(action(id), clip.unwrap_or(&pack()[0])));
+        }
+        assert!(!available(NAMES.len()));
+        assert_eq!(resolve(usize::MAX), 0);
     }
 
     fn fixture() -> Vec<u8> {

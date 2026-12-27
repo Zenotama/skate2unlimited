@@ -40,6 +40,10 @@ def tracks(obj, torso, fingers):
                     ("thumb", "index", "middle", "ring", "pinky"), (0, 3, 6, 10, 14))):
                 if packed:
                     base = prefix + ("thumb1" if not digit else "finger" + str(digit))
+                    # The 64-bone rigs animate the index separately and
+                    # group the last three fingers under Finger2.
+                    if digit >= 3 and base not in bones:
+                        base = prefix + "finger2"
                     # Two phalanges map to three. The distal bend is shared.
                     names[start + offset] = base
                     names[start + offset + 1] = base + "1"
@@ -64,6 +68,18 @@ def tracks(obj, torso, fingers):
         raise ValueError("Degenerate shoulder or spine reference")
     front.normalize()
     basis = Matrix((left, front.cross(left), front)).to_quaternion()
+    # The packed Xbox rigs face down the negative depth axis. A rotation
+    # alone cannot correct handedness. Reflect directions and conjugate
+    # rotations by the same reflection, keeping the left/right labels.
+    flip_depth = (packed and "l-toe0" in bones and "l-foot" in bones
+                  and front.dot(point("l-toe0") - point("l-foot")) < 0)
+
+    def vector(delta):
+        v = basis @ delta
+        if flip_depth:
+            v.z = -v.z
+        return v
+
     rest = {i: p.bone.matrix_local.to_quaternion().inverted() for i, p in selected.items()}
     correction = {}
     split = set()
@@ -79,11 +95,31 @@ def tracks(obj, torso, fingers):
             last = selected[j + 1]
             if packed and j == i:
                 last = last.parent
-            direction = basis @ (last.bone.head_local - first.bone.head_local)
+            direction = vector(last.bone.head_local - first.bone.head_local)
             if direction.length < 1e-5:
                 raise ValueError("Degenerate rest arm")
             correction[j] = target[j - i].normalized().rotation_difference(direction.normalized())
         correction[i + 2] = correction[i + 1]
+        if flip_depth:
+            # Align the palm independently of the forearm twist, using
+            # index and grouped finger pivots in the two rest poses.
+            prefix = "l-" if sign > 0 else "r-"
+            if all(prefix + key in bones for key in ("finger1", "finger2")):
+                wrist = point(prefix + "hand")
+                index = vector(point(prefix + "finger1") - wrist)
+                group = vector(point(prefix + "finger2") - wrist)
+
+                def palm(along, across):
+                    x = along.normalized()
+                    z = x.cross(across).normalized()
+                    if z.length < .5:
+                        raise ValueError("Degenerate hand reference")
+                    return Matrix((x, z.cross(x), z)).transposed().to_quaternion()
+
+                source = palm((index + group) * .5, index - group)
+                target_palm = palm(Vector((sign * .081, -.037, .033)),
+                                   Vector((-sign * .001, .017, .072)))
+                correction[i + 2] = source @ target_palm.inverted()
     for start, hand in ((32, 16), (49, 12)):
         for offset in (0, 3, 6, 10, 14):
             for joint in range(3):
@@ -105,7 +141,8 @@ def tracks(obj, torso, fingers):
     inverse = basis.inverted()
 
     def change(bone, inv_rest):
-        return basis @ bone.matrix.to_quaternion() @ inv_rest @ inverse
+        q = basis @ bone.matrix.to_quaternion() @ inv_rest @ inverse
+        return Quaternion((q.w, -q.x, -q.y, q.z)) if flip_depth else q
 
     def sample():
         model = {i: change(p, rest[i]) @ correction.get(i, identity) for i, p in selected.items()}
