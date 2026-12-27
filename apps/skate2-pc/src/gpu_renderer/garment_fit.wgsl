@@ -426,10 +426,8 @@ fn loose_eye(root:vec3<f32>,base:u32)->vec3<f32> {
 }
 // Apply only outward folds in fitted space. The waistband, inseam,
 // knee bend and shoe clearance stay protected during a tuck.
-// Instance seven reuses the garment's lower panels and texture. The
-// underlying draw becomes opaque sports tights, since the native leg
-// geometry is trimmed to each selected cuff. Never stretch the joined
-// crotch triangles across the two moving ankles.
+// Instance seven bunches the lower panels over the native legs. Keep
+// the connected crotch triangles away from the independent ankles.
 fn drop_amount()->f32 {
     return select(0.,stamp.custom[19].x,stamp.custom[19].z == -707.);
 }
@@ -466,11 +464,6 @@ fn leg_motion(fit:vec3<f32>,bind:vec3<f32>)->vec3<f32> {
     let thigh=smoothstep(.501,.59,y);
     let radial=fit.xz-trouser_axis(y,side);
     let dir=radial/max(.001,length(radial));
-    if drop_amount()>0. && stamp.custom[20].w==1. {
-        let exposed=smoothstep(drop_edge()-.025,drop_edge()+.022,y);
-        let tighten=.23+.13*smoothstep(.66,.81,y);
-        return fit-vec3<f32>(radial.x,0.,radial.y)*exposed*tighten;
-    }
     let lag=motion.x*thigh+motion.y*shin;
     let fold=.73+.27*sin((y-rim)*51.+dir.x*side*1.8);
     let lift=max(0.,lag*dir.y)*free*fold;
@@ -818,8 +811,18 @@ fn split_discard(distance_to_split:f32,x:f32)->bool {
     return distance_to_split < fibres;
 }
 
-fn concealed_layer(p:vec3<f32>)->bool {
+fn concealed_layer(p:vec3<f32>,bundle:bool)->bool {
     let waist=stamp.custom[20];
+    if waist.w==1. && drop_amount()>0. {
+        if bundle {return p.y>.69 || drop_amount()<=.28;}
+        return p.y>drop_edge();
+    }
+    if waist.w==23. || (waist.w==11. && waist.z==1.) {
+        // The No Pants cut meets the boxer shell at .737 m. Reveal from
+        // the waist down as the garment falls, retaining cuff overlap.
+        let hem=select(waist.y,waist.x,p.x>0.);
+        return p.y>.737 || (p.y>hem && p.y<drop_edge()-.025);
+    }
     // Preserve the tattooed skin inside the placket and collar. The
     // backing uses the full torso mesh, including the covered shoulders.
     if stamp.custom[21].z==22. && (waist.w==7. || waist.w==0.) && abs(p.x)<.249 && p.y<1.49 {
@@ -839,7 +842,7 @@ fn concealed_layer(p:vec3<f32>)->bool {
     }
     return (waist.w==9. && (waist.z>0. || (waist.x>0. && waist.y>=1.))) ||
            (waist.w==8. && abs(p.x)<.264) ||
-           (waist.w==2. && p.y < waist.z-.055-drop_amount()*.45) ||
+           (waist.w==2. && p.y < min(waist.z-.055,drop_edge()-.055)) ||
 
            (waist.w==4. && p.y>.737) ||
            (waist.w==7. && waist.z>0. && p.y<waist.z-.001 && abs(p.x)<.20);

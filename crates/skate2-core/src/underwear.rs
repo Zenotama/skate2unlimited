@@ -55,7 +55,55 @@ pub(crate) fn add_catalog_item(db: &mut CacPartDb) -> Result<()> {
     Ok(())
 }
 
-/// Only the render copy may change. Preserve leg selection and component indices.
+// Use the same thigh-down family as No Pants. The original recipe can have
+// no legs at all, or a knee-down cut selected for the saved cuff rolls.
+fn supply_legs(db: &CacPartDb, recipe: &mut CharacterRecipe) -> Option<()> {
+    use skate2_formats::{recipe::CharacterComponent, skater_profile::CacPartId};
+    let custom = recipe.customizations.as_ref()?;
+    let parts = |slot: u8| {
+        recipe.components.iter()
+            .filter(move |c| c.name == skate2_formats::cac_parts::SLOT_NAMES[slot as usize])
+            .flat_map(|c| &c.models)
+            .filter_map(move |m| db.parts_in_slot(slot).find(|p| p.model_id == m.asset_id
+                && m.lods.iter().flat_map(|l| &l.material_instances)
+                    .flat_map(|i| &i.materials).any(|mat| mat.asset_id == p.material_id)))
+    };
+    let tone = [1, 0, 3, 18, 22, 23].into_iter().flat_map(parts)
+        .map(|p| p.attributes[35]).find(|&v| v != u16::MAX)?;
+    let sock = parts(17).next().map(|p| p.attributes[36]);
+    let bare = db.parts_in_slot(15).find(|p| p.model_id == RETRO_SHORTS)?;
+    let leg = db.parts_in_slot(1).find(|p| {
+        p.attributes[13] == bare.attributes[13] && p.attributes[23] == bare.attributes[22]
+            && p.attributes[35] == tone && match sock {
+                Some(style) if style != u16::MAX => p.attributes[33] == style,
+                _ => p.attributes[33] == u16::MAX || db.string(p.attributes[33]).ok() == Some("none"),
+            }
+    })?;
+    let id = CacPartId { model: leg.model_id, material: leg.material_id };
+    let master = db.master.components.iter().find(|c| c.name == "Leg")?;
+    let mut colours = custom.clone();
+    for colour in colours.colours.iter_mut().filter(|c| c.key == 4) {
+        colour.model_id = id.model;
+        colour.material_id = id.material;
+    }
+    let model = crate::edit_skater_character::compose_model(db, master, id, &colours).ok()?;
+    let component = CharacterComponent { name: master.name.clone(), models: vec![model] };
+    if let Some(existing) = recipe.components.iter_mut().find(|c| c.name == "Leg") {
+        *existing = component;
+    } else {
+        recipe.components.push(component);
+    }
+    Some(())
+}
+
+pub(crate) fn full_legs(scene: &crate::character::CharacterScene) -> bool {
+    scene.components.iter().any(|c| c.name == "Pants" && c.models.len() > 1
+        && c.models.iter().any(|m| m.asset_id == MODEL))
+        && scene.components.iter().any(|c| c.name == "Leg" && c.models.iter().any(|m|
+            matches!(m.asset_id, 0xea16_e87d_e687_cf17 | 0x98cc_67af_fcfd_4e88 | 0x85a7_38ba_7ae9_c3e2)))
+}
+
+/// Only the mounted render copy may change. Preserve the saved recipe.
 pub(crate) fn layered(
     mounts: &MountSet,
     recipe: &CharacterRecipe,
@@ -72,11 +120,15 @@ pub(crate) fn layered(
     }
     // Stock part metadata never changes on an outfit switch. Geometry is
     // still loaded through the normal per-body morph and preview caches.
+    static PARTS: OnceLock<CacPartDb> = OnceLock::new();
+    if PARTS.get().is_none() {
+        let _ = PARTS.set(CacPartDb::parse(&mounts.read_path(DATABASE_PATH)?)?);
+    }
+    let db = PARTS.get().ok_or("retail part table missing")?;
     static LINER: OnceLock<CharacterModel> = OnceLock::new();
     let liner = if let Some(model) = LINER.get() {
         model
     } else {
-        let db = CacPartDb::parse(&mounts.read_path(DATABASE_PATH)?)?;
         let mut model = db
             .master
             .components
@@ -101,6 +153,7 @@ pub(crate) fn layered(
     };
     let mut layered = recipe.clone();
     layered.components[index].models.push(liner.clone());
+    let _ = supply_legs(db, &mut layered);
     Ok(Some(layered))
 }
 

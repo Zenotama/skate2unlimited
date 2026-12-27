@@ -273,7 +273,7 @@ fn cas_colour(input:Output)->vec4<f32>{
     let gain=.76+.24*rim-.15*seam_line;
     sample=vec4<f32>(lining*gain*gain,sample.a);
  }
- let concealed=concealed_layer(p);
+ let concealed=concealed_layer(p,input.uv.w==7.);
  if replace_underwear {
    var fabric=alpha_sample.xyz;
    if cloth_style>=5. {
@@ -432,16 +432,6 @@ fn cas_colour(input:Output)->vec4<f32>{
  // subsequent injuries from the still-attached foot onto it.
  if (stamp.custom[20].w==11. && input.uv.x>6.) || (stamp.custom[20].w==12. && input.uv.x < -14.) {
     return vec4<f32>(cas_tone(vec3<f32>(.006,.006,.007),input.fog),object.color.a);
- }
- if seam.w==1. && drop_amount()>0. {
-    if input.uv.w==7. {
-        if p.y>.69 || drop_amount()<=.28 {discard;}
-    } else {
-        let exposed=smoothstep(drop_edge()-.009,drop_edge()+.009,p.y);
-        if p.y>.766 && exposed>.95 {discard;}
-        let knit=vec3<f32>(.017,.021,.028)+.045*colour.rgb;
-        colour=vec4<f32>(mix(colour.rgb,knit,exposed),colour.a);
-    }
  }
  let injury=wound_colour(colour.rgb,input.bind_position);
  colour=vec4<f32>(injury.xyz,colour.a);

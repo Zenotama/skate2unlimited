@@ -794,6 +794,11 @@ impl CharacterMaterialAdmission {
                     finish[13] = [middle(0), bounds.maximum[1], middle(2), 5.];
                     finish[14][0] = 0.72 + 0.56 * GaugeEar::Septum.read(custom_colours, male).stretch;
                 },
+                "Leg" | "Sock" if male && crate::underwear::full_legs(&self.scene) => {
+                    let [left, right] = crate::pants_cuffs::exposed(&self.scene);
+                    let sock = self.scene.components[indices.component_index].name == "Sock";
+                    finish[13] = [left, right, 1., if sock { 11. } else { 23. }];
+                }
                 "Sock" if self.scene.components.iter().any(|p| p.name=="Feet" && !p.models.is_empty()) => {
                     finish[13][3]=11.;
                 }

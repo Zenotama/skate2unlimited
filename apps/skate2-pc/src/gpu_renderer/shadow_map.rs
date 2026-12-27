@@ -927,6 +927,7 @@ struct ShadowCamera { clip_from_camera: mat4x4<f32> }
 const FITTED_CASTER: &str = r"
 @group(2) @binding(0) var<uniform> stamp:Stamp;
 struct FittedCaster {
+    @location(2) @interpolate(flat) bundle:u32,
     @builtin(position) position:vec4<f32>,
     @location(0) bind_position:vec3<f32>,
     @location(1) fracture:f32,
@@ -938,13 +939,13 @@ struct FittedCaster {
     var world=fitted_world(position,bind,fit,weights,indices);
     if piece==7u && drop_amount()>0. {
         world=ankle_bundle(position,bind,fit,world);
-        return FittedCaster(shadow_camera.clip_from_camera*world,fit,.69-fit.y);
+        return FittedCaster(1u,shadow_camera.clip_from_camera*world,fit,1.);
     }
     let pose=deck_piece(world,fit,uv,piece,weights,indices);
-    return FittedCaster(shadow_camera.clip_from_camera*pose.world,fit,pose.fracture);
+    return FittedCaster(0u,shadow_camera.clip_from_camera*pose.world,fit,pose.fracture);
 }
 @fragment fn fs_fitted(input:FittedCaster) {
-    if concealed_layer(input.bind_position) || split_discard(input.fracture,input.bind_position.x) {discard;}
+    if concealed_layer(input.bind_position,input.bundle!=0u) || split_discard(input.fracture,input.bind_position.x) {discard;}
 }
 ";
 

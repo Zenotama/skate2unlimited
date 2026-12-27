@@ -102,7 +102,7 @@ pub fn compose_recipe(db:&CacPartDb,parts:&[CacPartId;26],
     Ok(recipe)
 }
 
-fn compose_model(
+pub(crate) fn compose_model(
     db: &CacPartDb,
     component: &skate2_formats::recipe::CharacterComponent,
     id: CacPartId,

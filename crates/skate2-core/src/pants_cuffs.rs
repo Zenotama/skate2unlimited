@@ -39,6 +39,14 @@ pub(crate) fn levels(scene: &CharacterScene) -> [u8; 2] {
     }
 }
 
+pub(crate) fn exposed(scene: &CharacterScene) -> [f32; 2] {
+    let rolled = levels(scene);
+    let long = scene.components.iter().filter(|c| c.name == "Pants")
+        .filter_map(|c| c.models.first()).any(|m| supported(m.asset_id));
+    rolled.map(|level| if !long { 0.52 } else if level == 0 { 0.18 }
+        else { HEIGHTS[usize::from(level)] + COVER })
+}
+
 pub(crate) fn apply(scene: &mut CharacterScene) {
     let shod = scene
         .components
@@ -72,11 +80,14 @@ pub(crate) fn apply(scene: &mut CharacterScene) {
     if cuffs == [0; 2] {
         return;
     }
+    // The full thigh and sock layers are clipped dynamically in the
+    // character and shadow shaders, leaving their complete skin weights.
+    let full = crate::underwear::full_legs(scene);
     let mut replacements = Vec::new();
     for (component_index, component) in scene.components.iter().enumerate() {
         let denim = component.name == "Pants";
 
-        if !denim && !matches!(component.name.as_str(), "Leg" | "Sock") {
+        if !denim && (full || !matches!(component.name.as_str(), "Leg" | "Sock")) {
             continue;
         }
         for (model_index, model) in component.models.iter().enumerate() {
