@@ -24,6 +24,18 @@ pub struct MarkerHudSnapshot {
     pub subway_route: Option<(usize, usize)>,
 }
 
+/// A walk-up public match, independent of the phone's quick actions.
+#[derive(Clone, Debug)]
+pub struct PublicSpotPrompt {
+    pub title: std::sync::Arc<str>,
+    pub mode: &'static str,
+    pub expanded: bool,
+    pub leaving_city: bool,
+    pub missing_name: bool,
+    pub number: usize,
+    pub count: usize,
+}
+
 /// SignUpData::mExtraData and DMO_GetParams (0x826b88c8).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PropHudSnapshot {

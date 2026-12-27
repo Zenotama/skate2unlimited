@@ -377,6 +377,7 @@ pub(crate) struct MarkerUi {
     /// The game's side of the phone's alerts, as the career last gave it.
     alert_facts: AlertFacts,
     phone_opened: Option<Instant>,
+    pub(crate) public_spot: Option<skate2_core::ui::phonelist::PublicSpotPrompt>,
     previous: MarkerHudSnapshot,
     /// The movies' `Audio.PlaySound` requests of the frames since `take_sounds`.
     pending_sounds: Vec<&'static str>,
@@ -1274,6 +1275,7 @@ impl MarkerUi {
             data: Default::default(),
             alert_facts: AlertFacts::default(),
             phone_opened: None,
+            public_spot: None,
             previous: Default::default(),
             pending_sounds: Vec::new(),
             clock: Default::default(),
@@ -2816,6 +2818,11 @@ impl MarkerUi {
             && let Some((from, to)) = self.previous.subway_route
         {
             studio_screens::subway(&self.assets, renderer.dimensions(), &mut batches, from, to)?;
+        }
+        if self.previous.visible && !self.previous.bumper_held && !self.pause_state.visible
+            && let Some(spot) = &self.public_spot
+        {
+            studio_screens::public_spot(&self.assets, renderer.dimensions(), &mut batches, spot)?;
         }
         // StartHub layer2 uses the same FocusLeft matrix as HUD layer5; main.swf's _level0
         // screens draw over it.

@@ -4226,6 +4226,7 @@ impl LiveSkatingClient {
         }
         chyron.extend(view.take_audio_chyron());
         view.update_chyron(self.session.chyron_state(), &chyron)?;
+        view.update_public_spot(self.session.public_spot_prompt());
         view.update_online_event_log(self.session.online_hud_active(), self.session.take_online_event_log())?;
         view.update_online_chat(self.session.online_chat_prompt().as_ref(), self.session.online_nickname_prompt().as_ref(),
             self.session.custom_song_prompt().as_ref())?;
@@ -4928,7 +4929,9 @@ impl LiveSkatingClient {
             self.accumulator = Duration::from_nanos(
                 u64::try_from(self.accumulator.as_nanos() % self.step.as_nanos())
                     .expect("fractional timer slot fits u64 nanoseconds"));
-        } else if self.session.pause_menu_snapshot().visible || (!self.gameplay && self.session.online_hub_open()) {
+        } else if self.session.pause_menu_snapshot().visible
+            || (!self.gameplay && (self.session.online_hub_open() || self.session.public_spot_open()))
+        {
             changed = true;
             // The StartHub, and over a single player game the online hub and its screens
             // (gFEStateInfo rows 44, 68 and 69, mbPause), pause the game: the front end keeps

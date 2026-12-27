@@ -19,6 +19,8 @@ mod lobby_browser;
 mod online_hub;
 #[path = "online/online_menu.rs"]
 mod online_menu;
+#[path = "online/public_spots.rs"]
+mod public_spots;
 #[path = "online/remote_skater.rs"]
 mod remote_skater;
 #[path = "online/spectate.rs"]
@@ -310,6 +312,7 @@ impl OnlineGame {
 /// The session's online state.
 #[derive(Default)]
 pub(super) struct Online {
+    pub(super) spots: public_spots::PublicSpots,
     client_filters: bool,
     client: Option<Client>,
     pub(super) sign_in: SignIn,
@@ -593,6 +596,7 @@ impl<T, C> SelectedLiveSession<T, C> {
                 }
             }
         }
+        self.dispatch_public_spot()?;
         if std::mem::take(&mut self.online.leave_challenge) {
             self.online_leave_challenge()?;
         }
@@ -1079,6 +1083,8 @@ impl<T, C> SelectedLiveSession<T, C> {
             .map(|player| (player.user_id, RemoteSkater::new(player.user_id, player.slot)))
             .collect();
         let start = self.online_location(&attributes, slot)?;
+        self.online.event_log.clear();
+        self.announce_lobby(&attributes, host);
         self.online.game = Some(OnlineGame {
             outfit: None,
             colours: Default::default(),
@@ -1112,7 +1118,6 @@ impl<T, C> SelectedLiveSession<T, C> {
             lobby_code: None,
         });
         self.online.chat = None;
-        self.online.event_log.clear();
         if let Some(menu) = self.main_menu.as_mut() {
             menu.leaving = true;
         } else {
@@ -2242,6 +2247,11 @@ impl<T, C> SelectedLiveSession<T, C> {
 
     /// The online event log's lines and whether they changed.
     pub fn take_online_event_log(&mut self) -> Option<crate::online::event_log::EventLogSnapshot> {
+        // The movie is recreated on entry. Consuming a refresh under the loading
+        // fade would discard the confirmation in a lobby with no other players.
+        if !self.online_hud_active() || self.map_travel.is_some() {
+            return None;
+        }
         self.online.event_log.take_refresh().then(|| self.online.event_log.snapshot())
     }
 

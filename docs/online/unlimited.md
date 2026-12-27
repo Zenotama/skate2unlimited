@@ -4,6 +4,25 @@ Open **Play → Online** or choose **Online** directly with Vanilla Menus enable
 
 On sign-in, protocol 20 sends the nickname and stable, game-specific hardware ID digests to the chosen server for moderation. These can link repeated logins from the same machine. See [hardware identifiers](../../crates/skate2-net/src/hardware.rs). Use a trusted server. Check the existing server field in `online-config.json` first. With no override in a local development build the destination is loopback on UDP port 32082.
 
+## Walk up to a public lobby
+
+In offline free roam or Unlimited city freeskate, look for the Own the Spot
+arrow at the first player's online start. Click the right stick within five
+metres. Use D-pad left and right to cycle nearby events, including different
+modes with the same start. B closes the choices.
+
+* A searches for a public, unranked lobby at that exact event. If none can
+  take you, the server creates one.
+* X hosts a new public, unranked lobby even if another is available.
+* Either action leaves city freeskate. In offline play, set a nickname in
+  Online before using the shortcut. Approaching an arrow does not sign in.
+
+The chat feed confirms creation or entry after the server accepts you.
+This uses the normal PlayNow request and existing version, content and
+admission checks. The marker list follows the mounted online challenges
+for the current world. Whole-map freeskates have no single spot, and the
+base game's unfinished 1-Ups stay out just as in Custom Match.
+
 ## Building with independent credentials
 
 The game and dedicated server both use [the shared build script](../../apps/build_secret.rs). With no multiplayer key they generate local identities. Start a private server from the same executable in that case.

@@ -335,6 +335,20 @@ pub fn prepare(world: &World, point: [f32; 3]) -> VisualIndicatorFrame {
 
 /// `VDReader::ReadData`'s location ribbon (0x827fdfdc..0x827fe1c4): the restored matrix with
 /// `Offset` (`a0`, `a1`, `a2`) along its rows added to the translation, and the keys.
+/// SignUpIndicator shared by the native single-player Own the Spot records.
+/// Keep its offset, spline, textures and animation settings from the mounted vault.
+pub(crate) fn spot_ribbon(db: &AttribDb, spawn: &[f32; 16]) -> LocationRibbon {
+    read_location_ribbon(db, compress_transform(spawn), 0xb094_183c_726d_eb4e, super::keys::hash64("default"))
+}
+
+pub(crate) fn spot_frame(db: &AttribDb) -> VisualIndicatorFrame {
+    VisualIndicatorFrame {
+        default_settings: visual_indicator_settings(db, DEFAULT_SETTINGS),
+        skate3_area_textures: colour_textures(db, BLUE),
+        ..Default::default()
+    }
+}
+
 fn read_location_ribbon(db: &AttribDb, compressed: V4, ribbon: u64, colour: u64) -> LocationRibbon {
     let mut transform = decompress_transform(compressed);
     let offset = db

@@ -208,6 +208,50 @@ pub(in crate::marker_ui) fn compass(
 }
 
 /// Station list shared by the original and replacement menu styles.
+pub(in crate::marker_ui) fn public_spot(
+    assets: &Assets, size: (u32, u32), out: &mut Vec<Batch>,
+    spot: &skate2_core::ui::phonelist::PublicSpotPrompt,
+) -> RenderResult<()> {
+    let mut c = canvas(assets, size, out)?;
+    let (x, y, w) = (38., 142., 366.);
+    // Use the active theme's actual glyph widths, including for long DLC titles.
+    let fit = |c: &mut Canvas<'_>, text: &str, x: f32, y: f32, h: f32, width: f32, color: [f32; 4]| {
+        let size = h * ((width - 3.) / c.measure(text, h).max(1.)).min(1.);
+        c.text(text, x, y + (h - size) * 0.5, size, width, color);
+    };
+    let ink = [0.022, 0.033, 0.046, 0.92];
+    let highlight = accent();
+    c.rect(x, y, w, 57., ink);
+    c.rect(x, y, 3., 57., highlight);
+    fit(&mut c, &format!("PUBLIC  /  {}", spot.mode.to_uppercase()), x + 15., y + 8., 12., w - 97., highlight);
+    if spot.count > 1 {
+        let page = format!("{} / {}", spot.number, spot.count);
+        fit(&mut c, &page, x + w - 57., y + 8., 12., 50., WHITE);
+    }
+    fit(&mut c, &spot.title, x + 15., y + 25., 21., w - 28., WHITE);
+    let top = y + 59.;
+    if spot.expanded {
+        c.rect(x, top, w, 65., ink);
+        let tip = if spot.missing_name { "Set a nickname in Online to play." }
+            else if spot.leaving_city { "This leaves city freeskate." }
+            else { "Join a lobby or create one if needed." };
+        fit(&mut c, tip, x + 15., top + 8., 12., w - 29., WHITE);
+        for (button, label, dx, width) in [("A","Join / create",15.,111.),("X","Host new",157.,88.),("B","Back",276.,56.)] {
+            c.prompt(button, x + dx, top + 35., highlight);
+            fit(&mut c, label, x + dx + 24., top + 35., 13., width, WHITE);
+        }
+        if spot.count > 1 {
+            c.rect(x, top + 67., w, 27., ink);
+            fit(&mut c, "D-pad left / right    Change event", x + 15., top + 73., 12., w - 30., highlight);
+        }
+    } else {
+        c.rect(x, top, w, 32., ink);
+        fit(&mut c, "Press right stick", x + 15., top + 8., 13., 146., highlight);
+        fit(&mut c, "Join or host", x + 178., top + 8., 13., 159., WHITE);
+    }
+    Ok(())
+}
+
 pub(in crate::marker_ui) fn subway(
     assets: &Assets, size: (u32, u32), out: &mut Vec<Batch>, from: usize, to: usize,
 ) -> RenderResult<()> {

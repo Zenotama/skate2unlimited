@@ -214,6 +214,11 @@ impl LiveSkatingView {
         title: &skate2_core::challenge::system::MissionTitle) -> RenderResult<()> {
         self.marker_ui.as_mut().ok_or("frontend UI absent")?.update_online_lobby_hud(states, title)
     }
+    pub(crate) fn update_public_spot(&mut self, prompt: Option<skate2_core::ui::phonelist::PublicSpotPrompt>) {
+        if let Some(ui) = self.marker_ui.as_mut() {
+            ui.public_spot = prompt;
+        }
+    }
     pub(crate) fn update_online_event_log(&mut self, open: bool, log: Option<skate2_core::online::event_log::EventLogSnapshot>) -> RenderResult<()> {
         self.marker_ui.as_mut().ok_or("frontend UI absent")?.update_online_event_log(open, log.as_ref())
     }

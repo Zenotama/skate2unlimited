@@ -226,7 +226,7 @@ mod notice_tests {
 
 impl<T, C> SelectedLiveSession<T, C> {
     /// The front end's titles in English, by `StringHash`, for the lists' order.
-    fn online_titles(&mut self) -> Result<Arc<BTreeMap<u32, String>>, SelectedLiveError> {
+    pub(super) fn online_titles(&mut self) -> Result<Arc<BTreeMap<u32, String>>, SelectedLiveError> {
         if let Some(titles) = &self.online.titles {
             return Ok(Arc::clone(titles));
         }

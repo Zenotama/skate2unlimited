@@ -110,7 +110,7 @@ impl<T, C> SelectedLiveSession<T, C> {
     /// (`IsSinglePlayerHubMode` 0x82645170) the single player hub, or the offline one before
     /// signing in; `CheckForOnlineHubMenu` 0x82656428 opens neither during a career challenge
     /// (`GetMainChallenge`). `None` where the hub does not open.
-    fn single_player_hub_lobby(&self) -> Result<Option<Lobby>, SelectedLiveError> {
+    pub(super) fn single_player_hub_lobby(&self) -> Result<Option<Lobby>, SelectedLiveError> {
         if self.online.game.is_some() || self.online.start.is_some() || self.main_menu.is_some() || self.map_travel.is_some() {
             return Ok(None);
         }
@@ -447,26 +447,15 @@ impl<T, C> SelectedLiveSession<T, C> {
     /// lie over ground the main world has too, so in one of them the search is among its own, and
     /// in the main world among the main world's.
     fn online_free_skate_here(&mut self) -> Result<Option<u64>, SelectedLiveError> {
-        use super::super::world_travel::TravelWorld;
         let Some(actor) = self.inner.player.as_ref().and_then(|player| player.selected.actor.as_deref()) else { return Ok(None) };
         let position = super::super::local_skater_position(self.inner.world.as_ref().map(|world| &world.world), actor)?;
-        let here = self.loaded_additional_world().map(str::to_owned);
         let mut nearest: Vec<(f32, u64, String)> = Vec::new();
         for location in self.online_challenge_list_all(challenge::ONLINE_FREE_SKATE)? {
             // A whole map's own place holds every skater in it: the search is for the location.
             if self.online_is_whole_map(location.key)? {
                 continue;
             }
-            let world = self.online_challenge_world(location.key)?.and_then(|(key, file)| match TravelWorld::of_location(&file, key) {
-                TravelWorld::Additional { file, .. } => Some(file),
-                TravelWorld::Main | TravelWorld::Keep => None,
-            });
-            let in_this_world = match (&here, &world) {
-                (None, None) => true,
-                (Some(here), Some(world)) => here.eq_ignore_ascii_case(world),
-                _ => false,
-            };
-            if !in_this_world {
+            if !self.online_world_here(location.key)? {
                 continue;
             }
             let Ok((_, transform)) = self.online_key_location(location.key) else { continue };

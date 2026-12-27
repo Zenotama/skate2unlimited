@@ -1,0 +1,456 @@
+//! Public matchmaking at the same spawn used by the first online player.
+use super::super::world_travel::TravelWorld;
+use super::{EventText, MatchRequest, SelectedLiveError, SelectedLiveSession, SignIn, trace};
+use crate::challenge::visual_director::{self as vd, LocationRibbon, VisualIndicatorFrame};
+use crate::ui::{pause_menu::PauseMenuInput, phonelist::PublicSpotPrompt};
+use skate2_formats::localization::string_hash;
+use skate2_net::protocol::{GameAttributes, PlayNowMode, challenge};
+use std::sync::Arc;
+
+fn mode_name(kind: u8) -> &'static str {
+    match kind {
+        challenge::OWN_THE_SPOT => "Spot Battle",
+        challenge::SLAP => "Lap",
+        challenge::BEST_TRICK => "Best Trick",
+        challenge::JAM => "Jam",
+        challenge::ONE_UP => "1-Up",
+        challenge::SKATE => "S.K.A.T.E.",
+        challenge::DEATH_RACE => "Death Race",
+        challenge::HALL_OF_MEAT => "Hall of Meat",
+        challenge::ONLINE_FREE_SKATE => "Freeskate",
+        _ => "Online",
+    }
+}
+
+struct Spot {
+    kind: u8,
+    key: u64,
+    title: Arc<str>,
+    at: [f32; 3],
+    ribbon: LocationRibbon,
+}
+
+impl Spot {
+    fn request(&self, create: bool) -> MatchRequest {
+        MatchRequest {
+            mode: if self.kind == challenge::ONLINE_FREE_SKATE {
+                PlayNowMode::Freeskate
+            } else {
+                PlayNowMode::Custom
+            },
+            challenge_type: self.kind,
+            challenge_key: Some(self.key),
+            fallback_key: self.key,
+            ranked: false,
+            private: false,
+            create,
+        }
+    }
+}
+
+#[derive(Default)]
+pub(in super::super) struct PublicSpots {
+    world: Option<String>,
+    spots: Vec<Spot>,
+    nearby: Vec<(f32, usize)>,
+    choices: Vec<usize>,
+    selected: Option<usize>,
+    missing_name: bool,
+    pub(super) pending: Option<MatchRequest>,
+    switching: bool,
+    pub(in super::super) visible: bool,
+}
+
+fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
+    (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)
+}
+
+impl PublicSpots {
+    fn locate(&mut self, position: [f32; 3]) {
+        self.nearby.clear();
+        self.choices.clear();
+        for (index, spot) in self.spots.iter().enumerate() {
+            let d = distance(spot.at, position);
+            if d <= 60. * 60. {
+                self.nearby.push((d, index));
+                if d <= 25. && (spot.at[1] - position[1]).abs() <= 3. {
+                    self.choices.push(index);
+                }
+            }
+        }
+        self.nearby
+            .sort_unstable_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        if !self.selected.is_some_and(|i| self.choices.contains(&i)) {
+            self.selected = None;
+            self.missing_name = false;
+        }
+    }
+
+    fn choose(&mut self, input: PauseMenuInput) -> Option<MatchRequest> {
+        if input.cancel {
+            self.selected = None;
+            self.missing_name = false;
+        } else if let Some(index) = self.selected {
+            let count = self.choices.len();
+            let at = self.choices.iter().position(|i| *i == index)?;
+            if input.dpad_left || input.dpad_right {
+                let step = if input.dpad_left { count - 1 } else { 1 };
+                self.selected = Some(self.choices[(at + step) % count]);
+            } else if input.select || input.misc {
+                return Some(self.spots[index].request(input.misc));
+            }
+        } else if input.right_click {
+            self.selected = self.nearest();
+        }
+        None
+    }
+
+    fn nearest(&self) -> Option<usize> {
+        self.nearby
+            .iter()
+            .map(|p| p.1)
+            .find(|i| self.choices.contains(i))
+    }
+}
+
+impl<T, C> SelectedLiveSession<T, C> {
+    pub(super) fn online_world_here(&mut self, key: u64) -> Result<bool, SelectedLiveError> {
+        let world =
+            self.online_challenge_world(key)?.and_then(
+                |(key, file)| match TravelWorld::of_location(&file, key) {
+                    TravelWorld::Additional { file, .. } => Some(file),
+                    TravelWorld::Main | TravelWorld::Keep => None,
+                },
+            );
+        Ok(match (self.loaded_additional_world(), world) {
+            (None, None) => true,
+            (Some(here), Some(world)) => here.eq_ignore_ascii_case(&world),
+            _ => false,
+        })
+    }
+
+    fn index_public_spots(&mut self) -> Result<Vec<Spot>, SelectedLiveError> {
+        let titles = self.online_titles()?;
+        let mut spots = Vec::new();
+        for kind in 0..challenge::COUNT {
+            for entry in self.online_challenge_list_all(kind)? {
+                let key = entry.key;
+                // As in Custom Match, the linked 1-Ups have a working graph, the base ones don't.
+                if kind == challenge::ONE_UP && Self::linked_online_spot(key).is_none() {
+                    continue;
+                }
+                if kind == challenge::ONLINE_FREE_SKATE && self.online_is_whole_map(key)? {
+                    continue;
+                }
+                if !self.online_world_here(key)? {
+                    continue;
+                }
+                let Ok(spawn) = self.online_spawn(key, 0) else {
+                    continue;
+                };
+                if !spawn.iter().all(|v| v.is_finite()) {
+                    continue;
+                }
+                let Some((db, _)) = self.freeskate.data.as_ref() else {
+                    continue;
+                };
+                let title = entry
+                    .title
+                    .strip_prefix('#')
+                    .or_else(|| {
+                        titles
+                            .get(&string_hash(entry.title.as_bytes()))
+                            .map(String::as_str)
+                    })
+                    .unwrap_or(&entry.title);
+                let at = [spawn[12], spawn[13], spawn[14]];
+                trace(format_args!(
+                    "public spot {} {title} {key:016x} at {at:?}",
+                    mode_name(kind)
+                ));
+                spots.push(Spot {
+                    kind,
+                    key,
+                    title: Arc::from(title),
+                    at,
+                    ribbon: vd::spot_ribbon(db, &spawn),
+                });
+            }
+        }
+        Ok(spots)
+    }
+
+    pub(in super::super) fn update_public_spots(
+        &mut self,
+        allowed: bool,
+        input: PauseMenuInput,
+    ) -> Result<bool, SelectedLiveError> {
+        let city = self
+            .online
+            .game
+            .as_ref()
+            .is_some_and(|g| g.city() && g.entered && !g.watching_city());
+        if !allowed
+            || !skate2_net::online_play_enabled()
+            || self.online.searching.is_some()
+            || self.online.code_join.is_some()
+            || self.online.spots.pending.is_some()
+            || self.online_chat_open()
+            || self.online_spectating()
+            || (!city && self.single_player_hub_lobby()?.is_none())
+        {
+            self.online.spots.selected = None;
+            return Ok(false);
+        }
+        let Some(actor) = self
+            .inner
+            .player
+            .as_ref()
+            .and_then(|p| p.selected.actor.as_deref())
+        else {
+            return Ok(false);
+        };
+        let pos = super::super::local_skater_position(
+            self.inner.world.as_ref().map(|w| &w.world),
+            actor,
+        )?;
+        let world = self.loaded_additional_world().unwrap_or("");
+        if self.online.spots.world.as_deref() != Some(world) {
+            let world = world.to_owned();
+            let spots = self.index_public_spots().unwrap_or_else(|e| {
+                trace(format_args!("public spot index unavailable: {e:?}"));
+                Vec::new()
+            });
+            self.online.spots = PublicSpots {
+                world: Some(world),
+                spots,
+                ..Default::default()
+            };
+        }
+        let spots = &mut self.online.spots;
+        spots.visible = true;
+        spots.locate(pos);
+        let was_open = spots.selected.is_some();
+        if let Some(request) = spots.choose(input) {
+            trace(format_args!("public spot selected {request:?}"));
+            self.online_sign_in();
+            if matches!(self.online.sign_in, SignIn::Connecting | SignIn::SignedIn) {
+                self.online.spots.pending = Some(request);
+                self.online.spots.selected = None;
+                self.online_signing_in();
+                self.dispatch_public_spot()?;
+            } else {
+                self.online.spots.missing_name = true;
+            }
+        }
+        Ok(was_open || self.online.spots.selected.is_some())
+    }
+
+    pub(super) fn dispatch_public_spot(&mut self) -> Result<(), SelectedLiveError> {
+        if self.online.spots.switching && self.online.searching.is_none() {
+            self.online.spots.switching = false;
+            if self.online.game.is_none() && !self.main_menu_pending {
+                self.pop_all_front_end_states()?;
+                self.request_main_menu()?;
+            }
+        }
+        if self.online.sign_in == SignIn::Connecting {
+            return Ok(());
+        }
+        if let Some(request) = self.online.spots.pending.take()
+            && self.online.signed_in()
+            && !self.main_menu_pending
+            && self.main_menu.is_none()
+        {
+            if self.online.game.as_ref().is_some_and(|g| g.city()) {
+                self.online_leave_game();
+                self.online.spots.switching = true;
+            }
+            self.online_play_now(request);
+        }
+        Ok(())
+    }
+
+    /// Offline choices hold the simulation, but the prompt keeps taking front-end input.
+    pub fn public_spot_open(&self) -> bool {
+        self.online.spots.visible && self.online.spots.selected.is_some()
+    }
+
+    /// Shared by live skating and the front end while the scene is held.
+    pub fn public_spot_prompt(&self) -> Option<PublicSpotPrompt> {
+        let spots = &self.online.spots;
+        if !spots.visible {
+            return None;
+        }
+        let index = spots.selected.or_else(|| spots.nearest())?;
+        let spot = &spots.spots[index];
+        Some(PublicSpotPrompt {
+            title: Arc::clone(&spot.title),
+            mode: mode_name(spot.kind),
+            expanded: spots.selected.is_some(),
+            leaving_city: self.online.game.is_some(),
+            missing_name: spots.missing_name && spots.selected.is_some(),
+            number: spots.choices.iter().position(|i| *i == index)? + 1,
+            count: spots.choices.len(),
+        })
+    }
+
+    pub(in super::super) fn add_public_arrows(&self, frame: &mut VisualIndicatorFrame) {
+        let spots = &self.online.spots;
+        if !spots.visible {
+            return;
+        }
+        let start = frame.location_ribbons.len();
+        for &(_, i) in &spots.nearby {
+            if frame.location_ribbons.len() >= (start + 6).min(vd::MAX_LOCATION_RIBBONS) {
+                break;
+            }
+            let ribbon = spots.spots[i].ribbon;
+            if !frame.location_ribbons.iter().any(|other| {
+                let a = other.transform;
+                let b = ribbon.transform;
+                distance([a[12], a[13], a[14]], [b[12], b[13], b[14]]) < 6.25
+            }) {
+                frame.location_ribbons.push(ribbon);
+            }
+        }
+    }
+
+    pub(super) fn announce_lobby(&mut self, attributes: &GameAttributes, host: u64) {
+        let action = if self.online.user_id == Some(host) {
+            "created"
+        } else {
+            "joined"
+        };
+        let privacy = if attributes.private {
+            "private"
+        } else {
+            "public"
+        };
+        let mode = mode_name(attributes.challenge_type);
+        let title = self
+            .online_challenge_list_all(attributes.challenge_type)
+            .ok()
+            .and_then(|entries| {
+                entries
+                    .into_iter()
+                    .find(|entry| entry.key == attributes.challenge_key)
+            })
+            .and_then(|entry| {
+                entry
+                    .title
+                    .strip_prefix('#')
+                    .map(str::to_owned)
+                    .or_else(|| {
+                        self.online
+                            .titles
+                            .as_ref()?
+                            .get(&string_hash(entry.title.as_bytes()))
+                            .cloned()
+                    })
+            });
+        let mut message = format!("You {action} a {privacy} {mode} lobby");
+        if let Some(title) = title {
+            message.push_str(" - ");
+            message.push_str(&title);
+        }
+        trace(format_args!("{message}"));
+        self.online.event_log.add(EventText::literal(message));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn spot(kind: u8, key: u64, at: [f32; 3]) -> Spot {
+        Spot {
+            kind,
+            key,
+            at,
+            title: "Test".into(),
+            ribbon: LocationRibbon {
+                transform: [0.; 16],
+                spline_key: 0,
+                colour_key: 0,
+                render_settings_key: 0,
+                style: Default::default(),
+            },
+        }
+    }
+
+    #[test]
+    fn shared_start_requires_explicit_choice_and_preserves_exact_key() {
+        let mut state = PublicSpots {
+            spots: vec![
+                spot(challenge::OWN_THE_SPOT, 42, [0.; 3]),
+                spot(challenge::SKATE, 43, [0.; 3]),
+                spot(challenge::JAM, 44, [0., 4., 0.]),
+                spot(challenge::DEATH_RACE, 45, [6., 0., 0.]),
+            ],
+            ..Default::default()
+        };
+        state.locate([0.; 3]);
+        assert_eq!(state.choices, [0, 1]);
+        let accept = PauseMenuInput {
+            select: true,
+            ..Default::default()
+        };
+        assert!(state.choose(accept).is_none());
+        let open = PauseMenuInput {
+            right_click: true,
+            ..Default::default()
+        };
+        assert!(state.choose(open).is_none());
+        let request = state.choose(accept).unwrap();
+        assert_eq!(
+            (
+                request.challenge_key,
+                request.fallback_key,
+                request.challenge_type
+            ),
+            (Some(42), 42, challenge::OWN_THE_SPOT)
+        );
+        assert!(!request.private && !request.ranked && !request.create);
+        state.choose(PauseMenuInput {
+            dpad_left: true,
+            ..Default::default()
+        });
+        let request = state
+            .choose(PauseMenuInput {
+                misc: true,
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(request.create && !request.private && !request.ranked);
+        assert_eq!(
+            (request.challenge_key, request.challenge_type),
+            (Some(43), challenge::SKATE)
+        );
+        state.choose(PauseMenuInput {
+            cancel: true,
+            ..Default::default()
+        });
+        assert!(state.choose(accept).is_none());
+        state.choose(open);
+        state.locate([100., 0., 0.]);
+        assert!(state.nearby.is_empty() && state.selected.is_none());
+        assert!(state.choose(accept).is_none());
+    }
+
+    #[test]
+    fn public_match_uses_the_servers_mode_for_each_event_type() {
+        for kind in 0..challenge::COUNT {
+            let request = spot(kind, 123, [0.; 3]).request(false);
+            assert_eq!(
+                request.mode,
+                if kind == challenge::ONLINE_FREE_SKATE {
+                    PlayNowMode::Freeskate
+                } else {
+                    PlayNowMode::Custom
+                }
+            );
+            assert_eq!(request.challenge_type, kind);
+            assert_ne!(mode_name(kind), "Online");
+        }
+    }
+}

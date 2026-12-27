@@ -2181,6 +2181,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             .map_err(|e| SelectedLiveError::failed(Stage::PreupdateInput, e))?;
         self.apply_career_fe_background();
         self.frontend_fade.update(fade_speed);
+        self.online.spots.visible = false;
         self.update_online()?;
         // ChallengeLoadState's kPAUSE_STATE_ONLINE: the round loads with the simulation paused,
         // as it waits at a sync point (`FilterImpl` 0x82771530's `WaitForStreamer`). The asset
@@ -3335,6 +3336,7 @@ impl<T, C> SelectedLiveSession<T, C> {
         let frontend_input = if was_paused || pause.visible { Default::default() } else { frontend_input };
         let hud_dpad = if was_paused || pause.visible || hub_open || online_popup { Default::default() } else { hud_dpad };
         let spectate_cycle = spectate_cycle && !(was_paused || pause.visible || hub_open || online_popup);
+        let mut spot_controls = false;
         if policy.has_focus && !map_challenge_loading {
             self.online_vote_input(frontend_input);
             self.online_spectate_input(frontend_input, spectate_cycle)?;
@@ -3379,7 +3381,17 @@ impl<T, C> SelectedLiveSession<T, C> {
             } else {
                 self.subway_choice = None;
             }
-            let hud_dpad = if self.subway_choice.is_some() { Default::default() } else { hud_dpad };
+            let allow_spots = transit && hub_can_open && self.subway_choice.is_none()
+                && !spectate_bumper && !self.map_flight && self.map_travel.is_none()
+                && self.party_play.game.is_none() && self.editor.is_none();
+            // City freeskate continues under the selector. Consume the closing press too,
+            // so choosing an event never gestures, pushes or triggers a local challenge.
+            spot_controls = self.update_public_spots(allow_spots, frontend_input)?;
+            if spot_controls && !self.online.network_resumed {
+                return Ok(SelectedQueuedFrameOutcome::Frontend);
+            }
+            let frontend_input = if spot_controls { Default::default() } else { frontend_input };
+            let hud_dpad = if self.subway_choice.is_some() || spot_controls { Default::default() } else { hud_dpad };
             // PC port addition (user request): Party Play's Instant Restart.
             if spectate_cycle {
                 if let Some((world, transform, on_board, stance)) = self.time_travel_target() {
@@ -3543,7 +3555,7 @@ impl<T, C> SelectedLiveSession<T, C> {
         let offboard_stick = self.offboard_stick_frames();
         let frontend_takes_input = self.pause_menu.snapshot().visible || self.options_menu.visible()
             || self.map_menu.snapshot().visible || self.skate_profile.visible()
-            || hub_open || online_popup || career_overlay_open
+            || hub_open || online_popup || career_overlay_open || spot_controls
             || self.main_menu.is_some() || self.main_menu_pending || self.editor_enter_pending;
         let mut boundary_teleport = false;
         let spectating = self.online_spectating() || self.online.game.as_ref().is_some_and(|g| g.watching_city());
@@ -3567,7 +3579,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             // GameModule::DoGameUpdate (0x82730418): PlayerUI has the focus only while no popup is
             // open and PauseMan's top state lets the front end open (CheckForPauseState); a free
             // skate's Spectate keeps it while the console watches another player (PC port addition).
-            let game_focus = policy.has_focus && !map_challenge_loading && !spectating
+            let game_focus = policy.has_focus && !map_challenge_loading && !spectating && !spot_controls
                 && !self.career.as_ref().or(self.freeskate.challenges.as_ref()).is_some_and(career::CareerSession::popup_open)
                 && input.try_can_open_frontend().map_err(|e| SelectedLiveError::failed(Stage::PreupdateInput, e))?;
             // Observe the same packet as PlayerUI. Require a real wipeout transition before snapping.
@@ -5863,10 +5875,11 @@ impl<T, C> SelectedLiveSession<T, C> {
         &self,
     ) -> Result<Option<crate::challenge::visual_director::VisualIndicatorFrame>, SelectedLiveError>
     {
-        // A profile free skate's challenge system has its teleporters' indicators.
-        let Some(career) = self.career.as_ref().or(self.freeskate.challenges.as_ref()) else {
+        // A city freeskate may have no career to supply the native ribbon settings.
+        let career = self.career.as_ref().or(self.freeskate.challenges.as_ref());
+        if career.is_none() && !self.online.spots.visible {
             return Ok(None);
-        };
+        }
         let Some(actor) = self
             .inner
             .player
@@ -5877,7 +5890,14 @@ impl<T, C> SelectedLiveSession<T, C> {
         };
         let position =
             local_skater_position(self.inner.world.as_ref().map(|world| &world.world), actor)?;
-        let mut frame = career.visual_indicators(position);
+        let mut frame = if let Some(career) = career {
+            career.visual_indicators(position)
+        } else if let Some((db, _)) = &self.freeskate.data {
+            crate::challenge::visual_director::spot_frame(db)
+        } else {
+            return Ok(None);
+        };
+        self.add_public_arrows(&mut frame);
         frame.follow_target_hips = frame.follow_targets.first().and_then(|&player| {
             self.inner
                 .party
