@@ -610,7 +610,7 @@ impl Snapshot {
                         if mask & 1 != 0 { rows.extend([Row::GraphicsSettings, Row::WeatherSettings]); }
                         rows.extend([Row::GraphicsGroup(Group::Improvements), Row::HdrCalibration, Row::ThemeSettings]);
                         if mask & 2 != 0 { rows.push(Row::CityMapSettings); }
-                        rows.extend([Row::CameraSettings, Row::TravelStyle, Row::GoreSettings, Row::Theme(Theme::PantsDrop), Row::Theme(Theme::LiveMenus), Row::Theme(Theme::VanillaMenus), Row::Theme(Theme::Startup)]);
+                        rows.extend([Row::CameraSettings, Row::TravelStyle, Row::GoreSettings, Row::Theme(Theme::PantsDrop), Row::Theme(Theme::LiveMenus), Row::Theme(Theme::VanillaMenus), Row::Theme(Theme::Startup), Row::Theme(Theme::CitySpawn), Row::Theme(Theme::CityReconnect)]);
                         rows
                     }));
                 &MENUS[usize::from(self.clock.dynamic()) + 2 * usize::from(self.city_map_installed)]

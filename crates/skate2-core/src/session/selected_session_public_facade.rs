@@ -2375,6 +2375,7 @@ impl<T, C> SelectedLiveSession<T, C> {
                 }
                 self.game_unload()?;
                 let mut menu=crate::ui::main_menu::Controller::new(false);
+                menu.reconnect_city=std::mem::take(&mut self.online.reconnect_city);
                 menu.new_profile=Self::profile_is_new()?;
                 let party = std::mem::take(&mut self.party_from_pause);
                 if party { menu.open_party_from_pause(); }

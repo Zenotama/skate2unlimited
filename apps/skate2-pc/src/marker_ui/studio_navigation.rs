@@ -233,7 +233,16 @@ pub(in crate::marker_ui) fn public_spot(
         fit(&mut c, &page, x + w - 57., y + 8., 12., 50., WHITE);
     }
     fit(&mut c, &spot.title, x + 15., y + 25., 21., w - 28., WHITE);
-    let top = y + 59.;
+    let mut top = y + 59.;
+    if let Some(activity) = &spot.activity {
+        c.rect(x,top,w,29.,ink);
+        fit(&mut c,activity,x+15.,top+7.,14.,w-93.,highlight);
+        if let Some(m)=spot.distance_m {
+            fit(&mut c,&format!("{m} m"),x+w-65.,top+7.,14.,56.,WHITE);
+            return Ok(())
+        }
+        top+=31.;
+    }
     if spot.expanded {
         c.rect(x, top, w, 65., ink);
         let tip = if spot.missing_name { "Set a nickname in Online to play." }

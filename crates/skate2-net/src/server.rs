@@ -1091,7 +1091,14 @@ impl ServerCore {
             (self.log)(&format!("{name} searched, matchmaking-shadowbanned: offered no game"));
         }
         let content = self.connections.get(&id).and_then(|c| c.user.as_ref()).and_then(|user| user.content.as_ref());
-        let found = if play.create || play.private || shadowbanned {
+        // Two clients can both see an empty list before either creates
+        // the city. Recheck on this single server turn, preserving every
+        // normal admission rule and never moving a player mid-session.
+        let auto_city = play.create && free_skate && self.connections[&id].city
+            && clients == crate::clients::Family::Unlimited as u8
+            && play.challenge_key == Some(crate::clients::CITY_KEY)
+            && play.fallback_key == crate::clients::CITY_AUTO;
+        let found = if (play.create && !auto_city) || play.private || shadowbanned {
             None
         } else {
             // A game whose location is changing is matched on where it is going.
@@ -1100,7 +1107,8 @@ impl ServerCore {
                 .values()
                 .filter(|game| {
                     let attributes = game.upcoming_attributes();
-                    game.clients & self.connections[&id].family as u8 != 0
+                    (!auto_city || game.city())
+                        && game.clients & self.connections[&id].family as u8 != 0
                         && attributes.game_version == version
                         && !attributes.private
                         && attributes.ranked == ranked

@@ -4,6 +4,26 @@ Open **Play → Online** or choose **Online** directly with Vanilla Menus enable
 
 On sign-in, protocol 20 sends the nickname and stable, game-specific hardware ID digests to the chosen server for moderation. These can link repeated logins from the same machine. See [hardware identifiers](../../crates/skate2-net/src/hardware.rs). Use a trusted server. Check the existing server field in `online-config.json` first. With no override in a local development build the destination is loopback on UDP port 32082.
 
+## Online Preview in Edit Skater
+
+Choose **Edit Skater → Online Preview**. Left and right compare Unlimited,
+Rust Port, S3CE with Skate 2 and S3CE without it. Use up and down to
+inspect item status, the triggers to turn, and B to return to editing.
+Selecting pants, hair, shoes or board parts calls up the wardrobe camera
+for that area. A projected shirt print can use the original local model
+even when the receiving client uses a different shirt.
+This is a local estimate from the equipped record, including unsaved
+changes. It neither signs in nor uploads the outfit.
+
+The comparison runs the portable recipe and CE selection code in a
+background job. The editor dresses a temporary character with available
+models and removes unsupported artwork for the stock view. The body,
+lighting, pose and shading still come from the local renderer. The CE
+views need linked Skate 3 clothing data for substitutions. Missing models
+can fall back to the original. The portable preview omits the network rig,
+so a look near the size limit can lose more detail during actual upload.
+The in-lobby outfit report still describes the last sent look.
+
 ## Start Game In
 
 Under **Options → Unlimited Settings → Start Game In**, choose what happens
@@ -19,6 +39,24 @@ after the profile and any release prompts on the next launch.
   for a skater. It skips eight-player games and spectator-only openings.
   If there is no skating seat it requests a new public Unlimited-only city
   lobby. A compatible Unlimited server is required.
+
+On an updated server, two automatic hub searches that both see an empty
+list get one more check for a compatible public city at creation time.
+This keeps simultaneous starts together when a skating slot is available.
+An explicit host request still creates a separate lobby. Running rooms
+are never merged. Older servers can still split simultaneous starts.
+
+**Hub Spawn** chooses a local starting point among the 17 base-city
+freeskate locations. Waterfront keeps the normal start. A different
+choice uses that location's spawn for the assigned player slot without
+moving anyone else. A missing location falls back to the normal start.
+
+**Reconnect to Hub** defaults to On. A transport timeout or network error
+while actively skating in a public city tries a single fresh hub search.
+The usual join rules apply, so the new session may have a different host
+or game ID. The recovery path does not restore a round, follow a private
+session, retry a kick or override a deliberate exit. Spectators also
+return to the menu normally.
 
 Press Back (B) during the menu intro to skip automatic entry for this
 launch. Returning to the menu after leaving a game also stays there.
@@ -41,6 +79,14 @@ arrow at the first player's online start. Click the right stick within five
 metres. Use D-pad left and right to cycle nearby events, including different
 modes with the same start. B closes the choices.
 
+While skating in the city, the HUD checks public lobbies about every
+ten seconds. The nearest active event within 60 metres shows its distance.
+At the arrow, the count follows the selected mode and location. It sums
+lobby occupants and open seats across matching rooms. The in-match count
+includes everyone in rooms in the challenge phase. The server does not
+report who is taking a turn. Counts expire after 22 seconds without a
+refresh and a seat can be taken between a refresh and your request.
+
 * A searches for a public, unranked lobby at that exact event. If none can
   take you, the server creates one.
 * X hosts a new public, unranked lobby even if another is available.
@@ -52,6 +98,18 @@ This uses the normal PlayNow request and existing version, content and
 admission checks. The marker list follows the mounted online challenges
 for the current world. Whole-map freeskates have no single spot, and the
 base game's unfinished 1-Ups stay out just as in Custom Match.
+
+## Local hub validation
+
+With two profiles on a loopback server, check the server game ID and
+the client spawn trace separately. In the release check, Waterfront and
+Mega Compound joined one hub. A separate one-player Waterfront freeskate
+was shown in the hub with seven seats open. Restarting the server during
+active skating produced a timeout, a single new login and the preferred
+Mega Compound spawn again. With reconnect disabled the timeout did not
+trigger a second login. The matchmaking test also sends two automatic
+requests without a list refresh between them and then an explicit host
+request. Only the explicit request should create a second game.
 
 ## Building with independent credentials
 

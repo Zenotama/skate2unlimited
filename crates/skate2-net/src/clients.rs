@@ -55,6 +55,10 @@ pub const FEATURE: u32 = 1 << 24;
 pub const CITY_FEATURE: u32 = 1 << 25;
 pub const CITY_KEY: u64 = 0x709b_11f7_05ce_25de;
 pub const CITY_SKATERS: u8 = 16;
+// PlayNow ignores fallback_key when a challenge key is specified.
+// This opt-in tag lets the server coalesce simultaneous automatic
+// launches without changing the meaning of a manual Host request.
+pub const CITY_AUTO: u64 = u64::from_be_bytes(*b"ULHUB001");
 pub const CITY_CAPACITY: u8 = CITY_SKATERS + 4;
 pub const AUDIENCES: [(&str, u8); 7] = [
     ("Everyone", 7),

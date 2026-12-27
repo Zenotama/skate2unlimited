@@ -4,8 +4,32 @@ use super::{EventText, MatchRequest, SelectedLiveError, SelectedLiveSession, Sig
 use crate::challenge::visual_director::{self as vd, LocationRibbon, VisualIndicatorFrame};
 use crate::ui::{pause_menu::PauseMenuInput, phonelist::PublicSpotPrompt};
 use skate2_formats::localization::string_hash;
+use skate2_net::protocol::{ClientMessage, LobbyInfo, Phase};
 use skate2_net::protocol::{GameAttributes, PlayNowMode, challenge};
-use std::sync::Arc;
+use std::collections::BTreeMap;
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+#[derive(Default)]
+struct Attendance {
+    players: u32,
+    playing: u32,
+    open: u32,
+}
+impl Attendance {
+    fn line(&self) -> String {
+        let state = if self.open == 0 {
+            "Full".to_string()
+        } else if self.playing != 0 {
+            format!("{} in play", self.playing)
+        } else {
+            format!("{} open", self.open)
+        };
+        format!("{} online   /   {state}", self.players)
+    }
+}
 
 fn mode_name(kind: u8) -> &'static str {
     match kind {
@@ -51,6 +75,9 @@ impl Spot {
 #[derive(Default)]
 pub(in super::super) struct PublicSpots {
     world: Option<String>,
+    attendance: BTreeMap<(u8, u64), Attendance>,
+    polled: Option<Instant>,
+    refreshed: Option<Instant>,
     spots: Vec<Spot>,
     nearby: Vec<(f32, usize)>,
     choices: Vec<usize>,
@@ -66,6 +93,36 @@ fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
 }
 
 impl PublicSpots {
+    pub(super) fn clear_activity(&mut self) {
+        self.attendance.clear();
+        self.polled = None;
+        self.refreshed = None;
+    }
+    pub(super) fn observe(&mut self, lobbies: &[LobbyInfo]) {
+        self.attendance.clear();
+        self.refreshed = Some(Instant::now());
+        for l in lobbies {
+            if l.players == 0 || l.challenge_key == skate2_net::clients::CITY_KEY {
+                continue;
+            }
+            let n = self
+                .attendance
+                .entry((l.challenge_type, l.challenge_key))
+                .or_default();
+            n.players += u32::from(l.players);
+            n.open += u32::from(l.max_players.saturating_sub(l.players));
+            if l.phase == Phase::Challenge {
+                n.playing += u32::from(l.players);
+            }
+        }
+    }
+    fn active(&self, index: usize) -> Option<&Attendance> {
+        if self.refreshed?.elapsed() > Duration::from_secs(22) {
+            return None;
+        }
+        let s = self.spots.get(index)?;
+        self.attendance.get(&(s.kind, s.key))
+    }
     fn locate(&mut self, position: [f32; 3]) {
         self.nearby.clear();
         self.choices.clear();
@@ -227,6 +284,17 @@ impl<T, C> SelectedLiveSession<T, C> {
                 ..Default::default()
             };
         }
+        if city
+            && self.online.browser.is_none()
+            && self
+                .online
+                .spots
+                .polled
+                .is_none_or(|t| t.elapsed() >= Duration::from_secs(10))
+        {
+            self.online.spots.polled = Some(Instant::now());
+            self.online.send(ClientMessage::ListLobbies);
+        }
         let spots = &mut self.online.spots;
         spots.visible = true;
         spots.locate(pos);
@@ -282,7 +350,32 @@ impl<T, C> SelectedLiveSession<T, C> {
         if !spots.visible {
             return None;
         }
-        let index = spots.selected.or_else(|| spots.nearest())?;
+        let city = self.online.game.as_ref().is_some_and(|g| g.city());
+        let index = spots.selected.or_else(|| spots.nearest()).or_else(|| {
+            if !city {
+                return None;
+            }
+            spots
+                .nearby
+                .iter()
+                .find(|(_, i)| spots.active(*i).is_some())
+                .map(|p| p.1)
+        })?;
+        let distance_m = if spots.choices.contains(&index) {
+            None
+        } else {
+            Some(spots.nearby.iter().find(|p| p.1 == index)?.0.sqrt().ceil() as u32)
+        };
+        let activity = if city {
+            spots.active(index).map(Attendance::line).or_else(|| {
+                spots
+                    .refreshed
+                    .filter(|at| at.elapsed() <= Duration::from_secs(22))
+                    .map(|_| "No public session listed".into())
+            })
+        } else {
+            None
+        };
         let spot = &spots.spots[index];
         Some(PublicSpotPrompt {
             title: Arc::clone(&spot.title),
@@ -290,7 +383,9 @@ impl<T, C> SelectedLiveSession<T, C> {
             expanded: spots.selected.is_some(),
             leaving_city: self.online.game.is_some(),
             missing_name: spots.missing_name && spots.selected.is_some(),
-            number: spots.choices.iter().position(|i| *i == index)? + 1,
+            distance_m,
+            activity,
+            number: spots.choices.iter().position(|i| *i == index).unwrap_or(0) + 1,
             count: spots.choices.len(),
         })
     }
@@ -376,6 +471,28 @@ mod tests {
                 style: Default::default(),
             },
         }
+    }
+
+    #[test]
+    fn attendance_groups_only_the_same_event_and_expires() {
+        let mut sites = PublicSpots::default();
+        sites.spots.push(spot(challenge::SKATE, 1, [0.; 3]));
+        let mut lobby = LobbyInfo {
+            game: 1,
+            challenge_type: challenge::SKATE,
+            challenge_key: 1,
+            players: 3,
+            max_players: 8,
+            phase: Phase::Challenge,
+            names: vec![],
+        };
+        let first = lobby.clone();
+        lobby.challenge_type = challenge::BEST_TRICK;
+        sites.observe(&[first, lobby]);
+        let group = sites.active(0).unwrap();
+        assert_eq!((group.players, group.open, group.playing), (3, 5, 3));
+        sites.refreshed = Some(Instant::now() - Duration::from_secs(30));
+        assert!(sites.active(0).is_none());
     }
 
     #[test]

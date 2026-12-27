@@ -27,6 +27,8 @@ pub struct MarkerHudSnapshot {
 /// A walk-up public match, independent of the phone's quick actions.
 #[derive(Clone, Debug)]
 pub struct PublicSpotPrompt {
+    pub activity: Option<String>,
+    pub distance_m: Option<u32>,
     pub title: std::sync::Arc<str>,
     pub mode: &'static str,
     pub expanded: bool,

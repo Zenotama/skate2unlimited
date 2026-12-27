@@ -103,7 +103,7 @@ impl<T, C> SelectedLiveSession<T, C> {
                 challenge_key: Some(CITY_KEY),
                 private: false,
                 create: true,
-                fallback_key: CITY_KEY,
+                fallback_key: skate2_net::clients::CITY_AUTO,
             });
         }
         true

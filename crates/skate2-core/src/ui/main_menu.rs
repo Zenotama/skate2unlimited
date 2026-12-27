@@ -386,6 +386,7 @@ pub struct Controller {
     pub selected: usize,
     pub play: bool,
     startup_pending: bool,
+    pub(crate) reconnect_city: bool,
     pub settled: bool,
     pub intro_complete: bool,
     pub leaving: bool,
@@ -439,6 +440,7 @@ impl Controller {
             selected: 0,
             play: false,
             startup_pending: startup,
+            reconnect_city: false,
             settled: false,
             intro_complete: false,
             leaving: false,
@@ -566,6 +568,7 @@ impl Controller {
         focused: bool,
     ) -> Selection {
         if input.cancel {
+            self.reconnect_city = false;
             self.startup_pending = false;
         }
         if !self.ready || self.leaving {
@@ -664,9 +667,9 @@ impl Controller {
         }
         // Only the launch controller owns this request. Wait for the
         // profile and release prompts, and never re-enter after quitting.
-        if self.startup_pending && self.idle() && focused {
+        if (self.startup_pending || self.reconnect_city) && self.idle() && focused {
             self.startup_pending = false;
-            let mode = crate::hud_theme::current().index(crate::hud_theme::Setting::Startup);
+            let mode = if std::mem::take(&mut self.reconnect_city) { 2 } else { crate::hud_theme::current().index(crate::hud_theme::Setting::Startup) };
             match mode {
                 1 => return Selection::ContinueCareer,
                 2 if skate2_net::online_play_enabled() => {

@@ -71,6 +71,8 @@ pub enum Setting {
     MenuText,
     PantsDrop,
     Startup,
+    CitySpawn,
+    CityReconnect,
     // Derived from the persisted fields above. Keep this sentinel last.
     Preset,
 }
@@ -139,6 +141,8 @@ impl Setting {
             Self::Symbols => "Button Icons",
             Self::Type => "Menu Font",
             Self::MenuText => "Menu Text Size",
+            Self::CitySpawn => "Hub Spawn",
+            Self::CityReconnect => "Reconnect to Hub",
             Self::Startup => "Start Game In",
             Self::PantsDrop => "Pants Drop Chance",
             Self::Palette => "Menu Palette",
@@ -175,6 +179,27 @@ impl Setting {
                   ("bl","Bottom left"),("bc","Bottom middle"),("br","Bottom right")],
             Self::Windows => &[("off","Off"),("max","Always largest"),("min","Always smallest"),("custom","Custom set size"),("fit","Fit content")],
             Self::WindowWidth => &[("100","100%"),("105","105%"),("110","110%"),("115","115%"),("120","120%"),("80","80%"),("85","85%"),("90","90%"),("95","95%")],
+            Self::CityReconnect => &[("on","On"),("off","Off")],
+            // Freeskate keys from the base city's online location table.
+            Self::CitySpawn => &[
+                ("006a3975f0275eab","Waterfront"),
+                ("2aaa9d198e54b5d4","Cougar Mountain Lower"),
+                ("566a074836287359","Cougar Mountain Upper"),
+                ("cb02b70ebdcd6ae7","Downtown East"),
+                ("f74759c2886478ab","Downtown West"),
+                ("8651d1b13d17939d","Lighthouse Park"),
+                ("1a16df1624ce0935","Mega Compound"),
+                ("66fdb47dd1fe8cdb","Old Spillway"),
+                ("db64e2895d398091","Old Town"),
+                ("1367360758022779","S.V. Stadium"),
+                ("921fa869cdd9af7b","Slappy's"),
+                ("e1ffaaf4668b1097","Stacks East"),
+                ("70115664b0b63fc1","Stacks West"),
+                ("9f105a8b577d224e","The Rez: Boneyard"),
+                ("39973866470e7625","The Rez: Foundation"),
+                ("048836d3811b4ee2","The Rez: Midtown"),
+                ("302427a93de063c5","The Rez: Upper"),
+            ],
             Self::Startup => &[("menu","Main Menu"),("offline","Offline"),("city","Online Hub")],
             Self::PantsDrop => &[("33","33%"),("50","50%"),("75","75%"),("100","100%"),
                 ("0","Off"),("1","1%"),("5","5%"),("10","10%"),("15","15%"),("20","20%"),("25","25%")],
@@ -271,6 +296,8 @@ impl Setting {
             Self::Symbols => "skate2-menu-symbols.txt",
             Self::Type => "skate2-menu-type.txt",
             Self::MenuText => "skate2-menu-text-size.txt",
+            Self::CitySpawn => "skate2-hub-spawn.txt",
+            Self::CityReconnect => "skate2-hub-reconnect.txt",
             Self::Startup => "skate2-startup.txt",
             Self::PantsDrop => "skate2-pants-drop-chance.txt",
             Self::Palette => "skate2-menu-palette.txt",
@@ -318,6 +345,10 @@ impl Default for Preferences {
     }
 }
 impl Preferences {
+    pub(crate) fn preferred_city_spawn(self) -> Option<u64> {
+        let slot = self.index(Setting::CitySpawn);
+        (slot != 0).then(|| u64::from_str_radix(Setting::CitySpawn.choices()[slot].0, 16).ok()).flatten()
+    }
     pub fn index(self,s:Setting)->usize{
         if s == Setting::Preset {
             return (1..=PRESETS).find(|&i|STYLES.iter().all(|&(k,v)|self.0[k as usize]==v[i-1])).unwrap_or(0);
@@ -407,7 +438,7 @@ fn preferences() -> &'static RwLock<Preferences> {
         let root = save_root();
         let settings = [Setting::ScreenEdges, Setting::RevertPop, Setting::Studio, Setting::Menus, Setting::Backdrop, Setting::Palette, Setting::Type, Setting::Symbols, Setting::Anchor, Setting::Opacity, Setting::Scale, Setting::MapIcons, Setting::MinimapStyle, Setting::SongOrder, Setting::Sidekick, Setting::ClockFormat, Setting::CompassStyle,
             Setting::Location, Setting::Case, Setting::AutoCenter, Setting::LookOnly, Setting::IdleView, Setting::IdleDelay, Setting::PhoneZoom,
-            Setting::TrickPosition, Setting::GoalPosition, Setting::PulsePosition, Setting::BailScorePosition, Setting::RadarPosition, Setting::PhonePosition, Setting::BarPosition, Setting::HelperPosition, Setting::EventsPosition, Setting::ClockPosition, Setting::WindowsMusic, Setting::Windows, Setting::WindowWidth, Setting::HudScale, Setting::TrickStyle, Setting::Animation, Setting::MotionSpeed, Setting::RoundFade, Setting::RowStyle, Setting::TimerPosition, Setting::MenuSounds, Setting::MuteReda, Setting::TrickAccent, Setting::ChallengeStyle, Setting::TimerStyle, Setting::PhoneStyle, Setting::MeatStyle, Setting::BarStyle, Setting::ClockStyle, Setting::EventsStyle, Setting::HelperStyle, Setting::PanelPalette, Setting::BarLayout, Setting::OwnedStyle, Setting::KilledStyle, Setting::NewMap, Setting::TrailStyle, Setting::CityLife, Setting::SpotReplay, Setting::LiveMenus, Setting::VanillaMenus, Setting::MenuText, Setting::PantsDrop, Setting::Startup];
+            Setting::TrickPosition, Setting::GoalPosition, Setting::PulsePosition, Setting::BailScorePosition, Setting::RadarPosition, Setting::PhonePosition, Setting::BarPosition, Setting::HelperPosition, Setting::EventsPosition, Setting::ClockPosition, Setting::WindowsMusic, Setting::Windows, Setting::WindowWidth, Setting::HudScale, Setting::TrickStyle, Setting::Animation, Setting::MotionSpeed, Setting::RoundFade, Setting::RowStyle, Setting::TimerPosition, Setting::MenuSounds, Setting::MuteReda, Setting::TrickAccent, Setting::ChallengeStyle, Setting::TimerStyle, Setting::PhoneStyle, Setting::MeatStyle, Setting::BarStyle, Setting::ClockStyle, Setting::EventsStyle, Setting::HelperStyle, Setting::PanelPalette, Setting::BarLayout, Setting::OwnedStyle, Setting::KilledStyle, Setting::NewMap, Setting::TrailStyle, Setting::CityLife, Setting::SpotReplay, Setting::LiveMenus, Setting::VanillaMenus, Setting::MenuText, Setting::PantsDrop, Setting::Startup, Setting::CitySpawn, Setting::CityReconnect];
         debug_assert!(settings.iter().enumerate().all(|(i, &key)| key as usize == i));
         RwLock::new(Preferences(settings.map(|setting| {
             std::fs::read_to_string(root.join(setting.file())).ok()

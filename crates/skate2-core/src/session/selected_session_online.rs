@@ -319,6 +319,7 @@ impl OnlineGame {
 #[derive(Default)]
 pub(super) struct Online {
     city_start: Option<startup_city::Pending>,
+    pub(super) reconnect_city: bool,
     pants: crate::online::effects::PantsPose,
     sky: Option<crate::online::effects::Sky>,
     pub(super) spots: public_spots::PublicSpots,
@@ -576,6 +577,12 @@ impl<T, C> SelectedLiveSession<T, C> {
                     trace(format_args!("disconnected: {reason:?} (build {})", skate2_net::crypto::Build::current().id()));
                     let loss = LossReason::of(&reason);
                     let had_game = self.online.game.is_some();
+                    // Retry a dropped public hub once. Explicit leaves, kicks,
+                    // sign-in failures, viewers and private games stay out.
+                    self.online.reconnect_city = matches!(&reason, Disconnect::Network(_) | Disconnect::TimedOut | Disconnect::Unreachable)
+                        && crate::hud_theme::current().index(crate::hud_theme::Setting::CityReconnect) == 0
+                        && !self.main_menu_pending && self.online.round.is_none()
+                        && self.online.game.as_ref().is_some_and(|g| g.entered && g.city() && !g.watching_city() && !g.attributes.private);
                     self.online.client = None;
                     self.online.city_start = None;
                     self.online.searching = None;
@@ -992,7 +999,12 @@ impl<T, C> SelectedLiveSession<T, C> {
                 }
             }
             ServerMessage::Lobbies(lobbies) if self.city_start_list(&lobbies) => {}
-            ServerMessage::Lobbies(lobbies) => self.online_lobbies(&lobbies)?,
+            ServerMessage::Lobbies(lobbies) => {
+                if self.online.game.as_ref().is_some_and(|g| g.city()) {
+                    self.online.spots.observe(&lobbies);
+                }
+                self.online_lobbies(&lobbies)?;
+            }
             ServerMessage::GameJoined { game, slot, attributes, players, phase, participants, host } => {
                 self.online.city_start = None;
                 self.online_game_joined(game, slot, attributes, players, phase, participants, host)?;
@@ -1098,7 +1110,20 @@ impl<T, C> SelectedLiveSession<T, C> {
             .filter(|player| Some(player.user_id) != local)
             .map(|player| (player.user_id, RemoteSkater::new(player.user_id, player.slot)))
             .collect();
-        let start = self.online_location(&attributes, slot)?;
+        self.online.spots.clear_activity();
+        let start = if attributes.challenge_key == skate2_net::clients::CITY_KEY
+            && attributes.max_players == skate2_net::clients::CITY_CAPACITY
+            && attributes.challenge_type == challenge::ONLINE_FREE_SKATE
+            && slot < skate2_net::clients::CITY_SKATERS
+            && let Some(key) = crate::hud_theme::current().preferred_city_spawn()
+            && let Ok(at) = self.online_spawn(key, slot)
+            && at.iter().all(|x| x.is_finite())
+        {
+            trace(format_args!("hub preferred spawn {key:016x} at {:?}", &at[12..15]));
+            at
+        } else {
+            self.online_location(&attributes, slot)?
+        };
         self.online.event_log.clear();
         self.announce_lobby(&attributes, host);
         self.online.game = Some(OnlineGame {
@@ -1651,7 +1676,11 @@ impl<T, C> SelectedLiveSession<T, C> {
         self.online.chat = None;
         self.online.start = None;
         self.online.event_log.clear();
-        self.online.notices.push(notice);
+        if self.online.reconnect_city {
+            trace(format_args!("public hub connection lost, scheduling one reconnect"));
+        } else {
+            self.online.notices.push(notice);
+        }
         self.online_clear_area()?;
         if entered && !self.main_menu_pending {
             // Once the game no longer simulates, Options and the Skate Profile end each frame

@@ -2211,6 +2211,27 @@ fn a_game_at_a_challenge_the_build_lacks_is_never_offered() {
 }
 
 #[test]
+fn simultaneous_hub_starts_share_a_city_but_manual_hosts_are_separate() {
+    use crate::clients::{CITY_AUTO, CITY_KEY, Family};
+    let mut net = Net::new();
+    let ids = [net.add("First"), net.add("Second"), net.add("Manual")];
+    net.unlimited.extend(ids);
+    net.run(150);
+    for (i, &id) in ids.iter().enumerate() {
+        net.send(id, &ClientMessage::GameRequest { request: request::NEXT_CLIENTS, value: Family::Unlimited as u64 });
+        let mut msg = free_skate(true, Some(CITY_KEY));
+        if i < 2 && let ClientMessage::PlayNow(play) = &mut msg {
+            play.fallback_key = CITY_AUTO;
+        }
+        net.send(id, &msg);
+    }
+    net.run(200);
+    let [first,second,manual] = ids.map(|id| joined_game(&net.messages(id)).unwrap().0);
+    assert_eq!(first, second);
+    assert_ne!(first, manual);
+}
+
+#[test]
 fn city_skaters_and_watchers_have_separate_seats() {
     use crate::clients::{CITY_CAPACITY, CITY_KEY, CITY_SKATERS};
     let mut net = Net::new();
