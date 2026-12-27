@@ -771,7 +771,7 @@ impl LiveSkatingView {
                     bindings.push(binding);
                     scene.objects.push(object);
                 }
-                frontend_ai.push(PartySkaterObjects { palette: skater.palette.identity(), bindings, lighting, sidekick: Default::default() });
+                frontend_ai.push(PartySkaterObjects { palette: skater.palette.identity(), bindings, lighting, sidekick: Default::default(), trousers: Default::default(), chain: Default::default() });
             }
         }
         Ok(())
@@ -1397,16 +1397,8 @@ impl LiveSkatingView {
                     }
                     if name == "Pants" {
                         let model = local.palette.scene().components[part.component_index].models[part.model_index].asset_id;
-                        let motion = if trouser_motion::loose(model) {
-                            let (index,mesh) = binding.part_mesh();
-                            let view = materials.view(local.palette, index, mesh)?;
-                            let rows = local.palette.mesh_rows(index,mesh)?;
-                            Some(self.trousers.advance(model, retained.simulation_tick, rows.rows,
-                                view.bone_names, &view.geometry.skin_palette))
-                        } else { None };
-                        if trace && let Some(delta) = motion {
-                            eprintln!("Trouser motion {model:x} tick={} {delta:?}", retained.simulation_tick);
-                        }
+                        let motion = trouser_response(&mut self.trousers, model, retained.simulation_tick,
+                            local.palette, &materials, binding.part_mesh(), false)?;
                         let drop = self.tug.drop;
                         if trace && drop > 0. {
                             eprintln!("Pants drop {model:x} tick={} depth={drop}", retained.simulation_tick);
@@ -1826,6 +1818,9 @@ const ENTITY_DYNAMIC_OBJECT: u32 = 0x42;
 
 /// A later skater's `SkaterPresEntity` objects and its lighting.
 struct PartySkaterObjects {
+    // Keep the integration history with the outfit, never a lobby index.
+    trousers: trouser_motion::Motion,
+    chain: ChainMotion,
     sidekick: sidekick::Sidekick,
     palette: skate2_core::character::palette::CharacterPaletteIdentity,
     bindings: Vec<SelectedCharacterGpuBinding>,
@@ -1894,7 +1889,7 @@ impl LiveSkatingView {
                     renderer, &self.mounts, skater.palette, &materials, camera, skater.ghost,
                     self.map.environment(), self.map.frame_environment(), lighting.coefficients,
                 )?.into_iter().unzip();
-                (PartySkaterObjects { palette: identity, bindings, lighting, sidekick: Default::default() }, owned)
+                (PartySkaterObjects { palette: identity, bindings, lighting, sidekick: Default::default(), trousers: Default::default(), chain: Default::default() }, owned)
             };
             objects.lighting.update_tick(probe, simulation_tick);
             let fx = skater.effects;
@@ -1927,13 +1922,21 @@ impl LiveSkatingView {
                 let name = &component.name;
                 if matches!(name.as_str(), "Pants" | "Leg" | "Sock") {
                     let model = component.models[slot.model_index].asset_id;
-                    object.set_trouser_motion(None, tug.drop,
+                    let motion = if name == "Pants" {
+                        trouser_response(&mut objects.trousers, model, simulation_tick,
+                            palette, &materials, (part, mesh), true)?
+                    } else { None };
+                    object.set_trouser_motion(motion, tug.drop,
                         name == "Pants" && model != crate::pants_drop::LINER);
                     static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
                     if *TRACE.get_or_init(|| std::env::var_os("SKATE2_TRACE_SOCKS").is_some())
                         && (tug.reach > 0. || simulation_tick % 60 == 0) {
                         eprintln!("Remote {name} {model:x} tick={simulation_tick} {tug:?} posed={}", arms.is_some());
                     }
+                }
+                if name == "Jewellery" {
+                    let rows = palette.mesh_rows(part, mesh)?;
+                    object.set_chain_swing(objects.chain.advance(simulation_tick, rows.rows));
                 }
                 let board = matches!(name.as_str(), "SkateBoard" | "SkateTruck" | "SkateWheel");
                 let wounds = if let Some(frame) = &mut injuries && !board {
@@ -2304,6 +2307,36 @@ fn has_drop_legs(scene: &skate2_core::character::CharacterScene) -> bool {
         matches!(m.asset_id, 0xea16_e87d_e687_cf17 | 0x98cc_67af_fcfd_4e88 | 0x85a7_38ba_7ae9_c3e2)))
         && scene.components.iter().any(|c| c.name == "Pants" && c.models.len() > 1
             && c.models.iter().any(|m| m.asset_id == crate::pants_drop::LINER))
+}
+
+// A restored online palette already contains the animated thigh and shin
+// transforms. Sample it exactly as for the owner, without streaming springs.
+fn trouser_response(
+    motion: &mut trouser_motion::Motion,
+    model: u64,
+    tick: u32,
+    palette: &CharacterPalette,
+    materials: &CharacterMaterialAdmission,
+    (part, mesh): (usize, usize),
+    remote: bool,
+) -> RenderResult<Option<[f32; 6]>> {
+    static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let trace = *TRACE.get_or_init(|| std::env::var_os("SKATE2_TRACE_SOCKS").is_some())
+        && tick % 60 == 0 && model != crate::pants_drop::LINER;
+    let loose = trouser_motion::loose(model);
+    if !loose && !trace {
+        return Ok(None);
+    }
+    let view = materials.view(palette, part, mesh)?;
+    let delta = if loose {
+        let rows = palette.mesh_rows(part, mesh)?;
+        Some(motion.advance(model, tick, rows.rows, view.bone_names, &view.geometry.skin_palette))
+    } else { None };
+    if trace {
+        eprintln!("Garment remote={remote} {model:x} tick={tick} waist={} cuffs={:?} motion={delta:?}",
+            view.finish[13][2], &view.finish[6][..2]);
+    }
+    Ok(delta)
 }
 
 #[path = "trouser_motion.rs"]

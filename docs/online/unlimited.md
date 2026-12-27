@@ -264,7 +264,7 @@ exclude everyone sharing the same network address.
 | Feature | Another Unlimited client | S3CE with item support | Stock Rust Port |
 |---|---|---|---|
 | Worn base pieces | Original selection when installed, otherwise portable components | Mounted pieces or CE substitutes | Portable Skate 2 components |
-| Waist, belt and boxer layer | Local fit and materials from recipe | Single fitted textured pants item when supported | Stock pants fit |
+| Waist, belt and boxer layer | Waist, independent cuff rolls and materials from recipe. Fabric and chain motion from received pose | Single fitted textured pants item when supported | Stock pants fit |
 | Worn tattoos | Placement, poster and bounded motion preview when space permits | Reprojected still or animation, subject to body and UV differences | No Unlimited tattoo decoder |
 | Shirt graphic | Shared preview with matching materials | Flattened artwork on a printable equivalent | No CE item renderer |
 | Deck and hardware | Selection, finish settings and shared print previews | Installed mesh, baked grip finish on supported decks, projected deck art and equivalent hardware | Stock deck and hardware available to that build |

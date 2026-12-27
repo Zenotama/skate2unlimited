@@ -29,3 +29,9 @@ The recovery bend is visual. The focused release-library probe checked the boxer
 Two silent release clients with separate scratch profiles joined the same full-city Freeskate on a loopback server. The guest's first traced remote sample at tick 60 already had the host's pants down. Both receivers then showed intermediate drop fractions with the arm pose applied during lowering and raising, and returned to zero. Traces covered each outer garment, the boxer and the short- and long-sock leg meshes. Captures confirmed the guest's view of the host. An offline bail-respawn check with the same input dropped the pants after a 93-tick wipeout at 100% and kept them up at Off. The menu saved 50% at 115% text size.
 
 These checks cover updated Unlimited clients on loopback. They do not establish internet latency behavior, compatibility with older effects readers or visual fit on every footwear combination.
+
+## Remote clothing
+
+Each retained skater palette now owns its trouser and jewellery integrators. Derive secondary motion from the received thigh, shin and necklace transforms with the same solvers as the local character. Existing cloth restoration continues to drive authored mesh bindings. No additional network payload or shared spring state is required. Sampling and interpolation mean the folds need not be frame-identical.
+
+In two silent full-city Freeskate clients on loopback with the same denim cut, the owner and receiver material inputs agreed in both directions. One profile used a 0.856 m waist and rolls [1, 2], the other 1.0167 m and [3, 0]. With periodic right-stick flicks both remote integrations produced changing folds and up to about 6.2 mm of observed lift. The two profiles were checked from the receiving material views with SKATE2_TRACE_SOCKS enabled.
