@@ -1,9 +1,9 @@
-//! Local, unsaved wardrobe gag. Polling can happen several times per tick.
+//! Unsaved wardrobe gag. Only the owner rolls the odds. Polling can happen several times per tick.
 //! Only the active pad owns the chord. Animation uses simulation ticks.
 use skate2_core::XboxPadSample;
 
 const CHORD: u16 = 0xc2;
-const LINER: u64 = 0xf380_396e_64d9_5b22;
+pub(crate) const LINER: u64 = 0xf380_396e_64d9_5b22;
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Outfit {
@@ -29,12 +29,17 @@ impl Outfit {
     }
 }
 
-#[derive(Default, Clone, Copy, Debug)]
-pub(crate) struct Pose {
-    pub drop: f32,
-    pub reach: f32,
-    pub raising: bool,
-    pub depth: f32,
+pub(crate) use skate2_core::online::effects::PantsPose as Pose;
+
+// Use a fresh process-seeded hasher only on recovery. This leaves the
+// simulation's random stream and network determinism alone.
+fn wins(chance: u8, tick: u32) -> bool {
+    use std::hash::{BuildHasher, RandomState};
+    match chance {
+        0 => false,
+        100.. => true,
+        _ => RandomState::new().hash_one(tick) % 100 < u64::from(chance),
+    }
 }
 
 #[derive(Default)]
@@ -50,7 +55,6 @@ pub(crate) struct State {
     pub pose: Pose,
     fall_ticks: u32,
     heavy: bool,
-    mild: u8,
 }
 fn smooth(t: f32) -> f32 {
     let x = t.clamp(0., 1.);
@@ -68,7 +72,7 @@ impl State {
         pad: Option<usize>,
         playing: bool,
         fall: Option<f32>,
-        incidental: bool,
+        chance: u8,
     ) {
         let Outfit {
             model,
@@ -97,12 +101,17 @@ impl State {
         // on a major crash must never be mistaken for a minor wipeout.
         if let Some(speed) = fall {
             self.fall_ticks = self.fall_ticks.saturating_add(dt);
-            self.heavy |= !incidental || !speed.is_finite() || speed > 7.5 || self.down;
+            self.heavy |= chance == 0 || !speed.is_finite() || speed > 7.5 || self.down;
         } else if self.fall_ticks > 0 {
-            if incidental && !self.heavy && (6..=180).contains(&self.fall_ticks) && !self.down {
-                self.mild += 1;
-                if self.mild == 3 {
-                    self.mild = 0;
+            if !self.heavy && (6..=180).contains(&self.fall_ticks) && !self.down {
+                let won = wins(chance, tick);
+                if std::env::var_os("SKATE2_TRACE_SOCKS").is_some() {
+                    eprintln!(
+                        "Minor wipeout {} ticks chance={chance} drop={won}",
+                        self.fall_ticks
+                    );
+                }
+                if won {
                     self.toggle();
                 }
             }
@@ -179,7 +188,7 @@ mod tests {
             Some(0),
             true,
             fall,
-            true,
+            100,
         );
     }
     #[test]
@@ -203,21 +212,40 @@ mod tests {
         assert_eq!(s.filter(0, raw(0)), raw(0));
     }
     #[test]
+    fn off_still_allows_the_shortcut() {
+        let mut s = State::default();
+        for tick in 1..=120 {
+            let fall = (tick % 20 != 0).then_some(3.);
+            s.step(
+                Outfit::read([1, LINER].into_iter(), tick, true),
+                Some(0),
+                true,
+                fall,
+                0,
+            );
+            assert!(!s.down);
+        }
+        s.filter(0, raw(CHORD));
+        assert!(s.down);
+        assert!(wins(100, 42));
+        assert!(!wins(0, 42));
+    }
+    #[test]
     fn small_wipeouts_only_and_no_invisible_lock() {
         let mut s = State::default();
         step(&mut s, 1, None);
-        for (i, v) in [14., 3., 5., 2.].into_iter().enumerate() {
+        for (i, v) in [14., 3.].into_iter().enumerate() {
             let t = 10 + i as u32 * 20;
             step(&mut s, t, Some(v));
             step(&mut s, t + 1, None);
-            assert_eq!(s.down, i == 3);
+            assert_eq!(s.down, i == 1);
         }
         s.step(
             Outfit::read([1].into_iter(), 95, true),
             Some(0),
             true,
             None,
-            true,
+            100,
         );
         assert_eq!(s.filter(0, raw(CHORD)), raw(CHORD));
         assert_eq!(s.pose.drop, 0.);

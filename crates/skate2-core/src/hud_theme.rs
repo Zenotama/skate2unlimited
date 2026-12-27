@@ -69,6 +69,7 @@ pub enum Setting {
     LiveMenus,
     VanillaMenus,
     MenuText,
+    PantsDrop,
     // Derived from the persisted fields above. Keep this sentinel last.
     Preset,
 }
@@ -137,6 +138,7 @@ impl Setting {
             Self::Symbols => "Button Icons",
             Self::Type => "Menu Font",
             Self::MenuText => "Menu Text Size",
+            Self::PantsDrop => "Pants Drop Chance",
             Self::Palette => "Menu Palette",
             Self::Backdrop => "Main Menu Scene",
             Self::Anchor => "Menu Anchor",
@@ -171,6 +173,8 @@ impl Setting {
                   ("bl","Bottom left"),("bc","Bottom middle"),("br","Bottom right")],
             Self::Windows => &[("off","Off"),("max","Always largest"),("min","Always smallest"),("custom","Custom set size"),("fit","Fit content")],
             Self::WindowWidth => &[("100","100%"),("105","105%"),("110","110%"),("115","115%"),("120","120%"),("80","80%"),("85","85%"),("90","90%"),("95","95%")],
+            Self::PantsDrop => &[("33","33%"),("50","50%"),("75","75%"),("100","100%"),
+                ("0","Off"),("1","1%"),("5","5%"),("10","10%"),("15","15%"),("20","20%"),("25","25%")],
             Self::MenuText => &[("100","100%"),("105","105%"),("110","110%"),("115","115%"),("85","85%"),("90","90%"),("95","95%")],
             Self::HudScale => &[("100","100%"),("105","105%"),("110","110%"),("115","115%"),("120","120%"),("70","70%"),("75","75%"),("80","80%"),("85","85%"),("90","90%"),("95","95%")],
             Self::TrickStyle => &[("stack","Stack"),("ticket","Ticket"),("rail","Rail"),("name","Name only"),("off","Off"),("skate1","Skate 1"),("skate3","Skate 3"),("skate2","Skate 2")],
@@ -264,6 +268,7 @@ impl Setting {
             Self::Symbols => "skate2-menu-symbols.txt",
             Self::Type => "skate2-menu-type.txt",
             Self::MenuText => "skate2-menu-text-size.txt",
+            Self::PantsDrop => "skate2-pants-drop-chance.txt",
             Self::Palette => "skate2-menu-palette.txt",
             Self::Backdrop => "skate2-menu-backdrop.txt",
             Self::Anchor => "skate2-menu-anchor.txt",
@@ -360,6 +365,9 @@ impl Preferences {
             4=>fit.clamp(min,max), _=>normal,
         }
     }
+    pub fn pants_drop_chance(self) -> u8 {
+        Setting::PantsDrop.choices()[self.index(Setting::PantsDrop)].0.parse().unwrap_or(0)
+    }
     pub fn menu_text(self) -> f32 {
         if self.index(Setting::Menus) == 0 { self.percent(Setting::MenuText) } else { 1. }
     }
@@ -395,7 +403,7 @@ fn preferences() -> &'static RwLock<Preferences> {
         let root = save_root();
         let settings = [Setting::ScreenEdges, Setting::RevertPop, Setting::Studio, Setting::Menus, Setting::Backdrop, Setting::Palette, Setting::Type, Setting::Symbols, Setting::Anchor, Setting::Opacity, Setting::Scale, Setting::MapIcons, Setting::MinimapStyle, Setting::SongOrder, Setting::Sidekick, Setting::ClockFormat, Setting::CompassStyle,
             Setting::Location, Setting::Case, Setting::AutoCenter, Setting::LookOnly, Setting::IdleView, Setting::IdleDelay, Setting::PhoneZoom,
-            Setting::TrickPosition, Setting::GoalPosition, Setting::PulsePosition, Setting::BailScorePosition, Setting::RadarPosition, Setting::PhonePosition, Setting::BarPosition, Setting::HelperPosition, Setting::EventsPosition, Setting::ClockPosition, Setting::WindowsMusic, Setting::Windows, Setting::WindowWidth, Setting::HudScale, Setting::TrickStyle, Setting::Animation, Setting::MotionSpeed, Setting::RoundFade, Setting::RowStyle, Setting::TimerPosition, Setting::MenuSounds, Setting::MuteReda, Setting::TrickAccent, Setting::ChallengeStyle, Setting::TimerStyle, Setting::PhoneStyle, Setting::MeatStyle, Setting::BarStyle, Setting::ClockStyle, Setting::EventsStyle, Setting::HelperStyle, Setting::PanelPalette, Setting::BarLayout, Setting::OwnedStyle, Setting::KilledStyle, Setting::NewMap, Setting::TrailStyle, Setting::CityLife, Setting::SpotReplay, Setting::LiveMenus, Setting::VanillaMenus, Setting::MenuText];
+            Setting::TrickPosition, Setting::GoalPosition, Setting::PulsePosition, Setting::BailScorePosition, Setting::RadarPosition, Setting::PhonePosition, Setting::BarPosition, Setting::HelperPosition, Setting::EventsPosition, Setting::ClockPosition, Setting::WindowsMusic, Setting::Windows, Setting::WindowWidth, Setting::HudScale, Setting::TrickStyle, Setting::Animation, Setting::MotionSpeed, Setting::RoundFade, Setting::RowStyle, Setting::TimerPosition, Setting::MenuSounds, Setting::MuteReda, Setting::TrickAccent, Setting::ChallengeStyle, Setting::TimerStyle, Setting::PhoneStyle, Setting::MeatStyle, Setting::BarStyle, Setting::ClockStyle, Setting::EventsStyle, Setting::HelperStyle, Setting::PanelPalette, Setting::BarLayout, Setting::OwnedStyle, Setting::KilledStyle, Setting::NewMap, Setting::TrailStyle, Setting::CityLife, Setting::SpotReplay, Setting::LiveMenus, Setting::VanillaMenus, Setting::MenuText, Setting::PantsDrop];
         debug_assert!(settings.iter().enumerate().all(|(i, &key)| key as usize == i));
         RwLock::new(Preferences(settings.map(|setting| {
             std::fs::read_to_string(root.join(setting.file())).ok()

@@ -312,6 +312,7 @@ impl OnlineGame {
 /// The session's online state.
 #[derive(Default)]
 pub(super) struct Online {
+    pants: crate::online::effects::PantsPose,
     pub(super) spots: public_spots::PublicSpots,
     client_filters: bool,
     client: Option<Client>,
@@ -1766,9 +1767,14 @@ impl<T, C> SelectedLiveSession<T, C> {
         }) && !self.online_spectating() && !self.pause_menu.snapshot().visible
     }
 
+    pub fn set_online_pants_pose(&mut self, pose: crate::online::effects::PantsPose) {
+        self.online.pants = pose;
+    }
+
     fn peer_effects(&self) -> crate::online::effects::Effects {
         let phone = self.sidekick_held();
         let mut fx = crate::online::effects::Effects {
+            pants: self.online.pants,
             phone, tap: phone && self.controls.pressed & 0xf00f != 0,
             deck: self.displayed_deck(), injuries: self.displayed_injuries(),
             headwear: self.displayed_headwear(), footwear: self.displayed_footwear(),
@@ -1845,7 +1851,10 @@ impl<T, C> SelectedLiveSession<T, C> {
             matches!(player.selected.owners.loader.phase(), crate::player::PlayerLoadPhase::Loaded { .. })
         });
         let share = self.replay_clock.is_none() && self.online.game.as_ref().is_some_and(|g| !g.effects_peers.is_empty());
-        let effects = (share && tick % 3 == 0).then(|| self.peer_effects());
+        // Sample the brief hand movement at pose rate. Steady poses still
+        // use the ordinary 20 Hz effects cache.
+        let effects = (share && (tick % 3 == 0 || self.online.pants.reach > 0.))
+            .then(|| self.peer_effects());
         let game = self.online.game.as_mut().expect("checked");
         if !share { game.effect_words.clear(); }
         // The camera frame's own field of view: Gameplay Settings' Field of View (PC port addition)
@@ -1925,7 +1934,11 @@ impl<T, C> SelectedLiveSession<T, C> {
                 fx.restrict();
                 game.effect_words = fx.encode(root);
             }
-            skate2_net::frames::append_effects(&mut net.audio_words, &game.effect_words);
+            if share {
+                skate2_net::frames::append_effects(&mut net.audio_words, &game.effect_words);
+            } else {
+                game.effect_words.clear();
+            }
             if let Some(path) = std::env::var_os("SKATE2_DIAGNOSTIC_ONLINE_FRAME_DUMP")
                 && self.online.frame_dump.is_none()
             {

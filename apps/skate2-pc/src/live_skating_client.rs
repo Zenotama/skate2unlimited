@@ -4095,7 +4095,7 @@ impl LiveSkatingClient {
         }
         if let Some(sample) = self.pad.demo_sample.as_mut()
             && std::env::var_os("SKATE2_DIAGNOSTIC_PANTS").is_some()
-            && matches!(self.completed_frames, 154..=158 | 340..=344)
+            && matches!(self.completed_frames % 600, 154..=158 | 340..=344)
         {
             sample.buttons |= 0x00c2;
         }
@@ -4221,10 +4221,16 @@ impl LiveSkatingClient {
         });
         let playing = local.is_some() && !self.session.audio_playback().0
             && !self.session.audio_rewinding() && !self.session.pause_menu_snapshot().visible;
+        // hom_bail_in_progress is also set during ordinary wipeouts.
+        // Use the match rule, not that per-frame scoring flag.
         let incidental = self.session.audio_challenge().0 == 52
-            && !local.is_some_and(|p| p.hom_bail_in_progress);
-        self.pad.gag.step(view.outfit, self.session.controller_slot(), playing, fall, incidental);
+            && !skate2_core::gore::online_hall_of_meat();
+        let chance = if incidental {
+            skate2_core::hud_theme::current().pants_drop_chance()
+        } else { 0 };
+        self.pad.gag.step(view.outfit, self.session.controller_slot(), playing, fall, chance);
         view.tug = self.pad.gag.pose;
+        self.session.set_online_pants_pose(view.tug);
         let menu_sounds = self.session.take_menu_sounds();
         view.play_nis_sfx(self.session.take_nis_sfx());
         if let Some(samples) = self.session.take_beta_callout_voice() {

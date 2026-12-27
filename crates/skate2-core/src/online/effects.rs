@@ -3,8 +3,32 @@
 use crate::deck_break::Pose;
 type Row = [f32; 4];
 
+/// Render-only sample, carried by the Unlimited effects stream. A late
+/// joiner needs no trigger history or copy of the owner's random roll.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct PantsPose {
+    pub drop: f32,
+    pub reach: f32,
+    pub depth: f32,
+    pub raising: bool,
+}
+
+impl PantsPose {
+    fn bits(self) -> u32 {
+        let byte = |v: f32| (v.clamp(0., 1.) * 255.).round() as u32;
+        if self.reach == 0. && self.drop == 0. { return 0; }
+        byte(self.drop) << 4 | byte(self.reach) << 12 | byte(self.depth) << 20
+            | u32::from(self.raising) << 28
+    }
+    fn unpack(flags: u32) -> Self {
+        let unit = |shift: u32| ((flags >> shift) & 255) as f32 / 255.;
+        Self { drop: unit(4), reach: unit(12), depth: unit(20), raising: flags & (1 << 28) != 0 }
+    }
+}
+
 #[derive(Debug, Default, Clone)]
 pub struct Effects {
+    pub pants: PantsPose,
     pub phone: bool,
     pub tap: bool,
     pub deck: Pose,
@@ -132,7 +156,7 @@ impl Effects {
     }
 
     pub(crate) fn encode(&self, root: [f32; 3]) -> Vec<u32> {
-        let flags = u32::from(self.phone)
+        let flags = self.pants.bits() | u32::from(self.phone)
             | (u32::from(self.phone && self.tap) << 1)
             | (u32::from(self.deck.broken) << 2)
             | (u32::from(self.injuries != [0; 25]) << 3);
@@ -170,8 +194,8 @@ impl Effects {
         write_group(&mut out, self.soft.as_chunks::<1>().0, origin, 32);
         write_group(&mut out, &self.spray, origin, 12);
         write_group(&mut out, &self.blood, origin, 8);
-        if out.len() == start + 6 && flags < 4 {
-            out.truncate(usize::from(self.phone));
+        if out.len() == start + 6 && flags & 12 == 0 {
+            out.truncate(usize::from(flags != 0));
         }
         out
     }
@@ -179,15 +203,16 @@ impl Effects {
     pub(crate) fn decode(data: &[u32]) -> Option<Self> {
         let mut words = data.iter();
         let flags = *words.next()?;
-        if flags > 15 || flags & 3 == 2 {
+        if flags >> 29 != 0 || flags & 3 == 2 {
             return None;
         }
         let mut fx = Self {
+            pants: PantsPose::unpack(flags),
             phone: flags & 1 != 0,
             tap: flags & 2 != 0,
             ..Default::default()
         };
-        if data.len() == 1 && flags < 4 {
+        if data.len() == 1 && flags & 12 == 0 {
             return Some(fx);
         }
         let mut origin = [0.; 3];
@@ -248,6 +273,34 @@ mod tests {
         let decoded = Effects::decode(&[3]).unwrap();
         assert!(decoded.phone && decoded.tap);
         assert!(Effects::decode(&[2]).is_none());
+    }
+
+    #[test]
+    fn wardrobe_pose_is_compact_and_resets_without_an_event() {
+        let mut fx = Effects::default();
+        for raising in [true, false] {
+            fx.pants = PantsPose {drop: 0.43, reach: 1., depth: 0.71, raising};
+            for phone in [false, true] {
+                fx.phone = phone;
+                let data = fx.encode([0.; 3]);
+                assert_eq!(data.len(), 1);
+                let other = Effects::decode(&data).unwrap();
+                assert_eq!(other.phone, phone);
+                assert_eq!(other.pants.raising, raising);
+                assert!((other.pants.drop-0.43).abs() < 0.002);
+                assert!((other.pants.depth-0.71).abs() < 0.002);
+                assert_eq!(other.pants.reach, 1.);
+            }
+        }
+        fx.injuries[8] = 2;
+        let other = Effects::decode(&fx.encode([0.; 3])).unwrap();
+        assert_eq!(other.injuries, fx.injuries);
+        assert_eq!(other.pants.reach, 1.);
+        fx.injuries = Default::default();
+        fx.pants = PantsPose {raising: true, ..Default::default()};
+        assert_eq!(fx.encode([0.; 3]), [1]);
+        assert_eq!(Effects::decode(&[3]).unwrap().pants, PantsPose::default());
+        assert!(Effects::decode(&[1 << 29]).is_none());
     }
 
     #[test]

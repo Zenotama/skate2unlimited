@@ -946,7 +946,7 @@ impl LiveSkatingView {
             ShadowSkater::Fixed(_) => None,
         };
         self.outfit = crate::pants_drop::Outfit::read(
-            local.palette.scene().components.iter().filter(|c| c.name == "Pants")
+            local.palette.scene().components.iter().filter(|c| c.name == "Pants" && has_drop_legs(local.palette.scene()))
                 .flat_map(|c| c.models.iter().map(|m| m.asset_id)),
             visual.simulation_tick, active_skater.is_some() && !pause.visible && replay.is_none()
                 && visual.scene_characters.is_empty() && !visual.sidekick_held && !visual.fatal_bail,
@@ -1411,7 +1411,13 @@ impl LiveSkatingView {
                         if trace && drop > 0. {
                             eprintln!("Pants drop {model:x} tick={} depth={drop}", retained.simulation_tick);
                         }
-                        object.set_trouser_motion(motion, drop, model != 0xf380_396e_64d9_5b22);
+                        object.set_trouser_motion(motion, drop, model != crate::pants_drop::LINER);
+                    } else if matches!(name.as_str(), "Leg" | "Sock") {
+                        object.set_trouser_motion(None, self.tug.drop, false);
+                        if trace && name == "Leg" {
+                            let id = local.palette.scene().components[part.component_index].models[part.model_index].asset_id;
+                            eprintln!("Leg layer {id:x} tick={} drop={}",retained.simulation_tick,self.tug.drop);
+                        }
                     }
                     if name=="Jewellery"{
                         let (index,mesh)=binding.part_mesh();
@@ -1895,7 +1901,15 @@ impl LiveSkatingView {
             objects.sidekick.tick(simulation_tick, skater.palette.identity(), fx.is_some_and(|f| f.phone),
                 u16::from(fx.is_some_and(|f| f.tap)), false);
             let phone = objects.sidekick.pose(skater.palette, &self.mounts)?;
-            let palette = phone.as_ref().map_or(skater.palette, |frame| &frame.palette);
+            // The owner sends a complete target pose so joining mid-animation
+            // or losing a packet never requires predicting a bail locally.
+            let tug = fx.filter(|f| (f.pants.reach > 0. || f.pants.drop > 0.)
+                && has_drop_legs(skater.palette.scene())).map(|f| f.pants).unwrap_or_default();
+            let arms = if phone.is_none() && tug.reach > 0. {
+                sidekick::tug_pose(skater.palette, tug)?
+            } else { None };
+            let palette = phone.as_ref().map(|frame| &frame.palette)
+                .or(arms.as_ref()).unwrap_or(skater.palette);
             let _ = objects.sidekick.draw(renderer, handset, camera, skater.ghost, phone.as_ref(), false)?;
             let mut injuries = fx.and_then(|f| crate::live_injuries::Frame::new(f.injuries, f.footwear,
                 f.headwear, f.separated, f.spray, f.soft, f.pelvis_legs));
@@ -1908,7 +1922,19 @@ impl LiveSkatingView {
             }
             for (binding, mut object) in objects.bindings.iter().zip(owned) {
                 let (part, mesh) = binding.part_mesh();
-                let name = &palette.scene().components[palette.skinning().parts[part].component_index].name;
+                let slot = &palette.skinning().parts[part];
+                let component = &palette.scene().components[slot.component_index];
+                let name = &component.name;
+                if matches!(name.as_str(), "Pants" | "Leg" | "Sock") {
+                    let model = component.models[slot.model_index].asset_id;
+                    object.set_trouser_motion(None, tug.drop,
+                        name == "Pants" && model != crate::pants_drop::LINER);
+                    static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+                    if *TRACE.get_or_init(|| std::env::var_os("SKATE2_TRACE_SOCKS").is_some())
+                        && (tug.reach > 0. || simulation_tick % 60 == 0) {
+                        eprintln!("Remote {name} {model:x} tick={simulation_tick} {tug:?} posed={}", arms.is_some());
+                    }
+                }
                 let board = matches!(name.as_str(), "SkateBoard" | "SkateTruck" | "SkateWheel");
                 let wounds = if let Some(frame) = &mut injuries && !board {
                     Some(frame.for_mesh(&materials.view(palette, part, mesh)?, name))
@@ -2271,11 +2297,20 @@ fn deck_crack() -> std::sync::Arc<[f32]> {
 }
 
 
-// A short damped pendulum in the moving neck frame. Integrate once per
-// simulation tick even if a chain has several materials or a replay pauses.
+// A remote recipe may be a fallback skater. Don't hide that outfit if
+// the No Pants geometry was unavailable to its renderer.
+fn has_drop_legs(scene: &skate2_core::character::CharacterScene) -> bool {
+    scene.components.iter().any(|c| c.name == "Leg" && c.models.iter().any(|m|
+        matches!(m.asset_id, 0xea16_e87d_e687_cf17 | 0x98cc_67af_fcfd_4e88 | 0x85a7_38ba_7ae9_c3e2)))
+        && scene.components.iter().any(|c| c.name == "Pants" && c.models.len() > 1
+            && c.models.iter().any(|m| m.asset_id == crate::pants_drop::LINER))
+}
+
 #[path = "trouser_motion.rs"]
 mod trouser_motion;
 
+// A short damped pendulum in the moving neck frame. Integrate once per
+// simulation tick even if a chain has several materials or a replay pauses.
 #[derive(Default)]
 struct ChainMotion {
     last:Option<(u32,[f32;3])>,
