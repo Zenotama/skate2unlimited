@@ -54,9 +54,13 @@ pub(crate) fn preview(
     parents: &[i32],
 ) {
     let Some(clip) = pack().get(usize::from(id)) else { return };
-    let frame = (*seconds * 60.) as usize;
+    // Presentation runs on the display clock. Keep exact simulation samples
+    // on tick boundaries and interpolate only the gap between those samples.
+    let at = *seconds * 60.;
+    let at = if (at - at.round()).abs() < 0.001 { at.round() } else { at };
+    let frame = at as usize;
     if frame < clip.frames {
-        let applied = clip.pose(frame, pose, bind, parents);
+        let applied = clip.pose_at(frame, at.fract(), pose, bind, parents);
         if frame % 30 == 0 && std::env::var_os("SKATE2_TRACE_GESTURES").is_some() {
             eprintln!("Gesture preview {} frame={frame} applied={applied}", NAMES[usize::from(id)]);
         }
@@ -134,6 +138,17 @@ impl Clip {
         bind: &[AndaleSqt],
         parents: &[i32],
     ) -> bool {
+        self.pose_at(frame, 0., pose, bind, parents)
+    }
+
+    fn pose_at(
+        &self,
+        frame: usize,
+        fraction: f32,
+        pose: &mut [AndaleSqt],
+        bind: &[AndaleSqt],
+        parents: &[i32],
+    ) -> bool {
         if frame >= self.frames || pose.len().min(bind.len()).min(parents.len()) < 66 {
             return false;
         }
@@ -154,11 +169,16 @@ impl Clip {
         }
         // The file contains per-joint changes in model-space rest axes.
         // Conjugate each to its parent, preserving the local bone length.
-        let ramp = (frame + 1).min(self.frames - frame) as f32;
+        let ramp = (frame as f32 + fraction + 1.).min((self.frames - frame) as f32 - fraction);
         let t = (ramp / 7.).min(1.);
         let weight = t * t * (3. - 2. * t);
         let start = frame * self.bones.len();
-        for (&i, &delta) in self.bones.iter().zip(&self.samples[start..]) {
+        for (index, &i) in self.bones.iter().enumerate() {
+            let mut delta = self.samples[start + index];
+            if fraction > 0. && frame + 1 < self.frames {
+                let next = self.samples[start + self.bones.len() + index];
+                delta = delta.slerp(next, fraction);
+            }
             let parent = usize::try_from(parents[i]).unwrap_or_default();
             let target = (world[parent].conjugate() * delta * world[i]).normalize();
             let old = Quat::from_array(pose[i].rotation);
@@ -299,6 +319,23 @@ mod tests {
         }
         bytes
     }
+    #[test]
+    fn preview_interpolates_between_samples_without_wrapping_the_last_one() {
+        let mut clip = Clip::parse(&fixture()).unwrap();
+        clip.samples[9] = Quat::IDENTITY;
+        let bind = [AndaleSqt {
+            rotation: Quat::IDENTITY.to_array(),
+            translation: [0.; 4],
+            scale: [1.; 4],
+        }; 66];
+        let mut pose = bind;
+        assert!(clip.pose_at(9, 0.5, &mut pose, &bind, &[0; 66]));
+        let midway = Quat::from_array(pose[10].rotation);
+        assert!(midway.dot(Quat::from_rotation_x(0.4)) > 0.99999);
+        assert!(clip.pose_at(19, 0.75, &mut pose, &bind, &[0; 66]));
+        assert!(!clip.pose_at(20, 0., &mut pose, &bind, &[0; 66]));
+    }
+
     #[test]
     fn rejects_corrupt_or_non_gesture_tracks() {
         let mut b = fixture();

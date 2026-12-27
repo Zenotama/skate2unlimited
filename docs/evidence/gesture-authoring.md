@@ -30,6 +30,22 @@ contact can vary with the skater's build. Online receivers see the animation
 as it plays through the normal pose stream. Seeing another skater perform it
 does not put the clip in the receiver's gesture menu or cosmetics cache.
 
+### Motion and hand posing
+
+The revised pack uses a separate shoulder, elbow and wrist solve on each
+side. Curved paths carry velocity through intermediate keys and preserve
+deliberate holds. The chest turns into the reach, the head leads a change
+of focus and the hand can finish turning after the elbow. The two hands
+share timing where contact matters. Disconnected and Lag Spike retain
+their deliberate freezes. In Edit Skater, fractional display frames blend
+the adjacent 60 Hz rotation samples. Gameplay and the online pose stream
+use the same baked samples at simulation ticks.
+
+Each finger bends relative to its own starting direction. The thumb moves
+across the palm for the fist, stays clear during claps and changes pressure
+during the controller mime. The hand shapes are authored for the neutral
+rig. There is no runtime collision solver for different hand or arm sizes.
+
 ### Edit the twelve actions
 
 Open `Unlimited.blend` in Blender 5.2. Select the Unlimited armature and
@@ -40,7 +56,8 @@ action's last key before exporting. The source and the baked clips live in
 
 To regenerate the pack, run these from the repository root. Use an empty
 output folder. The second command verifies the saved actions against the
-bundled clips, including a check for sudden wrist roll.
+bundled clips, including checks for shoulder movement, angular steps and hand spacing
+at each of the three claps.
 
 ```sh
 blender --background --factory-startup --python-exit-code 1 --python tools/make_gesture_pack.py -- output
@@ -102,7 +119,7 @@ presentation skeleton, with one acknowledged pose per frame. For each
 tick, the probe filled the normal scale, rotation and translation lanes,
 used `FrameSender` and `FrameReceiver`, then compared normalized rotations
 on joints 2–16 and 32–65. The maximum error across the twelve actions was
-under 0.102 degrees. This measures quantization alone. Network sampling,
+under 0.107 degrees for the revised gestures. This measures quantization alone. Network sampling,
 packet loss, different rigs and interpolation can change the visible pose.
 
 In three separate loopback Freeskate sessions, an Unlimited host triggered
@@ -111,3 +128,9 @@ spectator with Skate 2 mounted, the stock Rust Port spectator and the
 second Unlimited spectator each showed the arm extension, hold and return
 to idle. This verifies one live gesture on each client. The moves travel
 as part of the skater's pose, independently of any clothing transfers.
+
+After revising the actions, the same three loopback pairings showed Slow
+Clap on the receiving side. Spectator captures confirm the arm motion
+and return to skating. They do not resolve individual finger contacts.
+The Edit Skater comparison uses the same camera and 30 fps sampling
+for Double Bird, Slow Clap, Bankroll and Rage Quit in both builds.
