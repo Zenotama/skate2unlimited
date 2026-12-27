@@ -70,6 +70,7 @@ pub enum Setting {
     VanillaMenus,
     MenuText,
     PantsDrop,
+    Startup,
     // Derived from the persisted fields above. Keep this sentinel last.
     Preset,
 }
@@ -138,6 +139,7 @@ impl Setting {
             Self::Symbols => "Button Icons",
             Self::Type => "Menu Font",
             Self::MenuText => "Menu Text Size",
+            Self::Startup => "Start Game In",
             Self::PantsDrop => "Pants Drop Chance",
             Self::Palette => "Menu Palette",
             Self::Backdrop => "Main Menu Scene",
@@ -173,6 +175,7 @@ impl Setting {
                   ("bl","Bottom left"),("bc","Bottom middle"),("br","Bottom right")],
             Self::Windows => &[("off","Off"),("max","Always largest"),("min","Always smallest"),("custom","Custom set size"),("fit","Fit content")],
             Self::WindowWidth => &[("100","100%"),("105","105%"),("110","110%"),("115","115%"),("120","120%"),("80","80%"),("85","85%"),("90","90%"),("95","95%")],
+            Self::Startup => &[("menu","Main Menu"),("offline","Offline"),("city","Online Hub")],
             Self::PantsDrop => &[("33","33%"),("50","50%"),("75","75%"),("100","100%"),
                 ("0","Off"),("1","1%"),("5","5%"),("10","10%"),("15","15%"),("20","20%"),("25","25%")],
             Self::MenuText => &[("100","100%"),("105","105%"),("110","110%"),("115","115%"),("85","85%"),("90","90%"),("95","95%")],
@@ -268,6 +271,7 @@ impl Setting {
             Self::Symbols => "skate2-menu-symbols.txt",
             Self::Type => "skate2-menu-type.txt",
             Self::MenuText => "skate2-menu-text-size.txt",
+            Self::Startup => "skate2-startup.txt",
             Self::PantsDrop => "skate2-pants-drop-chance.txt",
             Self::Palette => "skate2-menu-palette.txt",
             Self::Backdrop => "skate2-menu-backdrop.txt",
@@ -403,7 +407,7 @@ fn preferences() -> &'static RwLock<Preferences> {
         let root = save_root();
         let settings = [Setting::ScreenEdges, Setting::RevertPop, Setting::Studio, Setting::Menus, Setting::Backdrop, Setting::Palette, Setting::Type, Setting::Symbols, Setting::Anchor, Setting::Opacity, Setting::Scale, Setting::MapIcons, Setting::MinimapStyle, Setting::SongOrder, Setting::Sidekick, Setting::ClockFormat, Setting::CompassStyle,
             Setting::Location, Setting::Case, Setting::AutoCenter, Setting::LookOnly, Setting::IdleView, Setting::IdleDelay, Setting::PhoneZoom,
-            Setting::TrickPosition, Setting::GoalPosition, Setting::PulsePosition, Setting::BailScorePosition, Setting::RadarPosition, Setting::PhonePosition, Setting::BarPosition, Setting::HelperPosition, Setting::EventsPosition, Setting::ClockPosition, Setting::WindowsMusic, Setting::Windows, Setting::WindowWidth, Setting::HudScale, Setting::TrickStyle, Setting::Animation, Setting::MotionSpeed, Setting::RoundFade, Setting::RowStyle, Setting::TimerPosition, Setting::MenuSounds, Setting::MuteReda, Setting::TrickAccent, Setting::ChallengeStyle, Setting::TimerStyle, Setting::PhoneStyle, Setting::MeatStyle, Setting::BarStyle, Setting::ClockStyle, Setting::EventsStyle, Setting::HelperStyle, Setting::PanelPalette, Setting::BarLayout, Setting::OwnedStyle, Setting::KilledStyle, Setting::NewMap, Setting::TrailStyle, Setting::CityLife, Setting::SpotReplay, Setting::LiveMenus, Setting::VanillaMenus, Setting::MenuText, Setting::PantsDrop];
+            Setting::TrickPosition, Setting::GoalPosition, Setting::PulsePosition, Setting::BailScorePosition, Setting::RadarPosition, Setting::PhonePosition, Setting::BarPosition, Setting::HelperPosition, Setting::EventsPosition, Setting::ClockPosition, Setting::WindowsMusic, Setting::Windows, Setting::WindowWidth, Setting::HudScale, Setting::TrickStyle, Setting::Animation, Setting::MotionSpeed, Setting::RoundFade, Setting::RowStyle, Setting::TimerPosition, Setting::MenuSounds, Setting::MuteReda, Setting::TrickAccent, Setting::ChallengeStyle, Setting::TimerStyle, Setting::PhoneStyle, Setting::MeatStyle, Setting::BarStyle, Setting::ClockStyle, Setting::EventsStyle, Setting::HelperStyle, Setting::PanelPalette, Setting::BarLayout, Setting::OwnedStyle, Setting::KilledStyle, Setting::NewMap, Setting::TrailStyle, Setting::CityLife, Setting::SpotReplay, Setting::LiveMenus, Setting::VanillaMenus, Setting::MenuText, Setting::PantsDrop, Setting::Startup];
         debug_assert!(settings.iter().enumerate().all(|(i, &key)| key as usize == i));
         RwLock::new(Preferences(settings.map(|setting| {
             std::fs::read_to_string(root.join(setting.file())).ok()

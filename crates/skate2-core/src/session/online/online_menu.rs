@@ -105,6 +105,7 @@ pub(super) fn notice_text(notice: &OnlineNotice) -> String {
     let with_reason = |text: &str, reason: &str| format!("{text}\n#Reason: {reason}");
     match notice {
         OnlineNotice::SignInFailed { reason, local } => sign_in_failure(reason, *local).to_owned(),
+        OnlineNotice::CityUnavailable => "#Online Hub needs an Unlimited city server. Choose another game or go back to play offline.".to_owned(),
         OnlineNotice::UnsupportedClients => "#This server cannot filter clients. Choose Everyone or use a server with client filters.".to_owned(),
         OnlineNotice::NoMatch => "ID_SIDEKICK_ONLINE_QUICK_MATCH_NO_MATCH".to_owned(),
         OnlineNotice::MatchFailed => "ID_ONLINE_MATCHMAKING_NOSERVER".to_owned(),

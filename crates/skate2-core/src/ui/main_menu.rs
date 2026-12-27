@@ -147,6 +147,7 @@ pub enum Selection {
     SaveProfileName(String),
     /// Row 1: the Online NIS started; the owner reads `online-config.json`.
     Online,
+    StartCity,
     SaveOnlineNickname(String),
     /// Join By Code's Enter on a lobby code (PC port addition): the owner joins its game.
     JoinByCode(u32),
@@ -384,6 +385,7 @@ pub struct Controller {
     pub time: f32,
     pub selected: usize,
     pub play: bool,
+    startup_pending: bool,
     pub settled: bool,
     pub intro_complete: bool,
     pub leaving: bool,
@@ -436,6 +438,7 @@ impl Controller {
             time: if startup { STARTUP_ALLEY_TIME } else { 0. },
             selected: 0,
             play: false,
+            startup_pending: startup,
             settled: false,
             intro_complete: false,
             leaving: false,
@@ -562,6 +565,9 @@ impl Controller {
         input: super::pause_menu::PauseMenuInput,
         focused: bool,
     ) -> Selection {
+        if input.cancel {
+            self.startup_pending = false;
+        }
         if !self.ready || self.leaving {
             return Selection::None;
         }
@@ -655,6 +661,21 @@ impl Controller {
                 UpdatePrompt::Failed { .. } | UpdatePrompt::Downloading { .. } | UpdatePrompt::Installed { .. } => {}
             }
             return Selection::None;
+        }
+        // Only the launch controller owns this request. Wait for the
+        // profile and release prompts, and never re-enter after quitting.
+        if self.startup_pending && self.idle() && focused {
+            self.startup_pending = false;
+            let mode = crate::hud_theme::current().index(crate::hud_theme::Setting::Startup);
+            match mode {
+                1 => return Selection::ContinueCareer,
+                2 if skate2_net::online_play_enabled() => {
+                    self.run_nis(TO_ONLINE, Screen::ToOnline);
+                    self.skate_reel = Some(super::skate_reel::Controller::new());
+                    return Selection::StartCity;
+                }
+                _ => {}
+            }
         }
         if self.screen == Screen::FreeSkate {
             let Some(freeskate) = self.freeskate.as_mut() else {

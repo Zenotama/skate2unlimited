@@ -2426,6 +2426,12 @@ impl<T, C> SelectedLiveSession<T, C> {
                 }
                 match selection {
                     crate::ui::main_menu::Selection::SaveProfileName(name) => self.save_first_profile_name(&name),
+                    crate::ui::main_menu::Selection::StartCity => {
+                        menu.nickname_needed = !crate::ui::online_config::OnlineConfig::load().has_nickname();
+                        if !menu.nickname_needed {
+                            self.start_city_login();
+                        }
+                    }
                     crate::ui::main_menu::Selection::Online => {
                         menu.nickname_needed = !crate::ui::online_config::OnlineConfig::load().has_nickname();
                         self.online_sign_in();

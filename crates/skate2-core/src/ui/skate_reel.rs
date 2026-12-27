@@ -71,6 +71,9 @@ impl Controller {
     /// A failed sign-in or matchmaking: its notice over the Online options.
     pub fn online_notice(&mut self,description:&str) {self.busy=false;
         self.popup(Dialog::Notice,"ID_EANATION",description,&["ID_COMMON_OK"],false);}
+    pub fn city_loading(&mut self) {
+        self.popup(Dialog::Matching, "ID_EANATION", "#Finding a session in All of New San Van...", &[], false);
+    }
     /// `OnlineBackEnd::OpenLoadingPopup` (0x825665e8) while a quick match searches: popup 38,
     /// `ID_ONLINE_MATCHING_SKATERS` with no options, not cancellable.
     pub fn matching(&mut self) {self.popup(Dialog::Matching,"ID_EANATION","ID_ONLINE_MATCHING_SKATERS",&[],false);}

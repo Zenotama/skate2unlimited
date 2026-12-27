@@ -17,6 +17,8 @@ mod lobby_hud;
 mod lobby_browser;
 #[path = "online/online_hub.rs"]
 mod online_hub;
+#[path = "online/startup_city.rs"]
+mod startup_city;
 #[path = "online/online_menu.rs"]
 mod online_menu;
 #[path = "online/public_spots.rs"]
@@ -171,6 +173,7 @@ impl LossReason {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OnlineNotice {
     UnsupportedClients,
+    CityUnavailable,
     /// Keep transport failures separate from the game's update service.
     SignInFailed { reason: Disconnect, local: bool },
     /// A quick match found nothing (`SER_PLAYNOW_NO_MATCH`).
@@ -315,6 +318,7 @@ impl OnlineGame {
 /// The session's online state.
 #[derive(Default)]
 pub(super) struct Online {
+    city_start: Option<startup_city::Pending>,
     pants: crate::online::effects::PantsPose,
     sky: Option<crate::online::effects::Sky>,
     pub(super) spots: public_spots::PublicSpots,
@@ -573,6 +577,7 @@ impl<T, C> SelectedLiveSession<T, C> {
                     let loss = LossReason::of(&reason);
                     let had_game = self.online.game.is_some();
                     self.online.client = None;
+                    self.online.city_start = None;
                     self.online.searching = None;
                     self.online.code_join = None;
                     self.online.sign_in = SignIn::Failed(reason.clone());
@@ -601,6 +606,7 @@ impl<T, C> SelectedLiveSession<T, C> {
                 }
             }
         }
+        self.update_city_login();
         self.dispatch_public_spot()?;
         if std::mem::take(&mut self.online.leave_challenge) {
             self.online_leave_challenge()?;
@@ -973,7 +979,10 @@ impl<T, C> SelectedLiveSession<T, C> {
             ServerMessage::PlayNowResult { result } => {
                 trace(format_args!("play now result {result}"));
                 if result != play_now::JOINED {
-                    if self.online.searching.take().is_some() {
+                    if self.online.city_start.take().is_some() {
+                        self.online.searching = None;
+                        self.online.notices.push(OnlineNotice::MatchFailed);
+                    } else if self.online.searching.take().is_some() {
                         self.online.notices.push(if result == play_now::NO_MATCH { OnlineNotice::NoMatch } else { OnlineNotice::MatchFailed });
                     } else if self.online.code_join.take().is_some() {
                         self.online.notices.push(OnlineNotice::CodeJoinFailed(result));
@@ -982,8 +991,10 @@ impl<T, C> SelectedLiveSession<T, C> {
                     }
                 }
             }
+            ServerMessage::Lobbies(lobbies) if self.city_start_list(&lobbies) => {}
             ServerMessage::Lobbies(lobbies) => self.online_lobbies(&lobbies)?,
             ServerMessage::GameJoined { game, slot, attributes, players, phase, participants, host } => {
+                self.online.city_start = None;
                 self.online_game_joined(game, slot, attributes, players, phase, participants, host)?;
             }
             ServerMessage::GameAttributes(attributes) => {

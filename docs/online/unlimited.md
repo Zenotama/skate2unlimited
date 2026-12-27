@@ -1,8 +1,38 @@
 # Unlimited multiplayer
 
-Open **Play → Online** or choose **Online** directly with Vanilla Menus enabled. Selecting it starts sign-in when a nickname is available. Local footage is under **Online → Skate.Reel**. Launching the game alone does not start a multiplayer session.
+Open **Play → Online** or choose **Online** directly with Vanilla Menus enabled. Selecting it starts sign-in when a nickname is available. Local footage is under **Online → Skate.Reel**. By default the game waits at the main menu.
 
 On sign-in, protocol 20 sends the nickname and stable, game-specific hardware ID digests to the chosen server for moderation. These can link repeated logins from the same machine. See [hardware identifiers](../../crates/skate2-net/src/hardware.rs). Use a trusted server. Check the existing server field in `online-config.json` first. With no override in a local development build the destination is loopback on UDP port 32082.
+
+## Start Game In
+
+Under **Options → Unlimited Settings → Start Game In**, choose what happens
+after the profile and any release prompts on the next launch.
+
+* **Main Menu** is the default. This leaves online sign-in manual.
+* **Offline** takes the usual Continue Career route, including the
+  completed save setup when simplified menus are active.
+* **Online Hub** signs in to the saved server on launch. This sends the
+  same nickname and hardware ID digests as manual sign-in. Set a nickname
+  in Online first. Without one, startup opens the nickname prompt instead.
+  The client looks for a public All of New San Van city lobby with space
+  for a skater. It skips eight-player games and spectator-only openings.
+  If there is no skating seat it requests a new public Unlimited-only city
+  lobby. A compatible Unlimited server is required.
+
+Press Back (B) during the menu intro to skip automatic entry for this
+launch. Returning to the menu after leaving a game also stays there.
+
+To check startup, launch two separate profiles on one empty local
+server, with Online Hub saved and no forced matchmaking commands.
+The first launch should create a public city session and the second
+should join its game ID. Confirm two skating slots, room for 16 skaters
+and four spectators, and the Waterfront walk-up prompt. Repeat with
+Offline and verify there is no sign-in. Also check Back during intro,
+a blank nickname and an unreachable server. Those cases should leave
+the user at the menu, nickname prompt and connection notice respectively.
+The setting is independent of HUD presets. To reset it outside the game,
+write `menu` to `skate2-startup.txt` in the save directory.
 
 ## Walk up to a public lobby
 
