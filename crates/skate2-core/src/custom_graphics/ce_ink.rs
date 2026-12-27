@@ -17,6 +17,7 @@ impl Chart {
         match self.zone {
             0 => [1. / 0.344, 0.244, -0.334],
             1 => [1. / 0.344, -0.244, -0.334],
+            2 => [1. / 0.46, 0.255, 0.29],
             4 => [1. / 0.49, 0.25, -0.247],
             5 => [1. / 0.49, -0.25, -0.247],
             _ => unreachable!(),
@@ -32,6 +33,9 @@ impl Chart {
         let (u, v) = match self.zone {
             0 => (1.619 - 3.917 * u, 2.994 * v - 2.016),
             1 => (3.732 * u - 2.145, 2.983 * v - 1.979),
+            // Whole-torso secondary UVs to surface::upper_body's
+            // normalized bind-space square. Front is the upper left island.
+            2 => return Some([2.176 * u - 0.033, 2.235 * v + 0.076]),
             4 => (2.94 * u - 0.23, 2.30 * v - 1.204),
             5 => (2.94 * (1. - u) - 0.23, 2.29 * v - 1.184),
             _ => unreachable!(),
@@ -92,6 +96,19 @@ impl Chart {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn chest_uses_the_front_island_and_preserves_placement() {
+        let chart = Chart { zone: 2, pose: Placement::default() };
+        let [gain, x, y] = chart.transform();
+        assert!(x > 0.5 / gain && y > 0.5 / gain);
+        let [u, v] = chart.local([0.5, 0.5]).unwrap();
+        assert!((u - 0.5).abs() < 0.01 && (v - 0.5).abs() < 0.05);
+        let frame = image::RgbaImage::from_pixel(128, 128, image::Rgba([80, 10, 90, 255]));
+        let im = chart.moving(&frame, 128).unwrap();
+        assert!(im.pixels[64 * 128 + 64][3] > 0);
+        assert_eq!(im.pixels[0][3], 0);
+    }
+
     #[test]
     fn full_sleeve_reaches_both_ends_without_touching_the_other_arm() {
         for zone in [0, 1] {

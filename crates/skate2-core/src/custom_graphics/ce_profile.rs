@@ -22,6 +22,16 @@ fn attr<'a>(db: &'a CacPartDb, p: &CacPart, i: usize) -> &'a str {
     db.string(p.attributes[i]).unwrap_or("")
 }
 
+// Skate 2 describes an exposed leg as "knee down" or "thigh down".
+// CE omits " down" on both the shorts and the matching leg mesh.
+fn leg_cut(value: &str) -> &str {
+    match value {
+        "knee down" => "knee",
+        "thigh down" => "thigh",
+        other => other,
+    }
+}
+
 fn alternative<'a>(
     db: &'a CacPartDb,
     slot: u8,
@@ -52,7 +62,7 @@ fn alternative<'a>(
         if slot == 2 && field(16) == "hat" && attr(source, original, 16) != "hat" {
             continue;
         }
-        if slot == 15 && field(22) != attr(source, original, 22) {
+        if slot == 15 && leg_cut(field(22)) != leg_cut(attr(source, original, 22)) {
             continue;
         }
         // A matching skin material can appear on wrist-only hands, even
@@ -64,6 +74,9 @@ fn alternative<'a>(
             if field(35) == attr(source, original, 35) {score += 300;}
             if field(34) == attr(source, original, 34) {score += 175;}
             if slot == 1 && field(33) == attr(source, original, 33) { score += 90; }
+        }
+        if slot == 1 && leg_cut(field(23)) == leg_cut(attr(source, original, 23)) {
+            score += 1000;
         }
         if slot == 0 && field(2) == attr(source, original, 2) {
             score += 1000;
@@ -125,10 +138,10 @@ fn alternative<'a>(
 // the entire Leg component even inside a replacement mesh, and transfers
 // its own skin weights. Use the covered cut that leaves just the ankle
 // (or the sock when present). Keep the original if a matching cut is absent.
-fn covered_leg<'a>(db: &'a CacPartDb, source: &CacPartDb, leg: &CacPart, rolled: bool) -> Option<&'a CacPart> {
+fn covered_leg<'a>(db: &'a CacPartDb, source: &CacPartDb, leg: &CacPart, expose_calf: bool) -> Option<&'a CacPart> {
     let socked = !matches!(attr(source, leg, 33), "" | "none");
-    // An ankle-only cut would expose empty space under a raised cuff.
-    if rolled {
+    // An ankle-only cut would expose empty space under a raised cuff or shorts.
+    if expose_calf {
         return db.parts_in_slot(1).filter(|p| {
             matches!(attr(db,p,23), "knee" | "knee down")
                 && attr(db,p,13)==attr(source,leg,13)
@@ -148,6 +161,15 @@ fn covered_leg<'a>(db: &'a CacPartDb, source: &CacPartDb, leg: &CacPart, rolled:
     }).max_by_key(|p| attr(db, p, 34) == attr(source, leg, 34))
 }
 
+// CE's marquee_repeats.hpp excludes mike__bag_mike and mike_prop__bag_mike
+// from Skate 2. A missing foreign ID would switch the *whole* profile to
+// unmounted mode. Use the retained Skate 3 mike_prop mesh and its LOD0
+// material on both paths. No archive data is transferred.
+fn mike_bag(model: u64) -> Option<(u64, u64)> {
+    matches!(model, 0xb81f_b9e3_de0d_a891 | 0xa839_98b0_8103_9f99)
+        .then_some((0x534d_98b0_8103_9f99, 0x0000_0596_03e3_8817))
+}
+
 fn selects(
     recipe: &CharacterRecipe,
     db: &CacPartDb,
@@ -161,6 +183,14 @@ fn selects(
     let mut head = false;
     let mut torso = false;
     let mut pants = false;
+    // Unlimited layers full legs under shorts for local cloth motion.
+    // CE has no corresponding skin mask. Read the opening from the
+    // garment even when no custom fit (belt, cuff or waist) is active.
+    let knee_shorts = recipe.components.iter()
+        .find(|c| c.name == "Pants")
+        .and_then(|c| c.models.first())
+        .and_then(|m| native.parts_in_slot(15).find(|p| p.model_id == m.asset_id))
+        .is_some_and(|p| leg_cut(attr(native, p, 22)) == "knee");
     let covers_thigh = ce_fit::waist(scene).is_some_and(|(id, _)| {
         !crate::pants_fit::is_shorts(id)
     });
@@ -194,8 +224,10 @@ fn selects(
         } else {
             continue;
         };
-        let other = if slot == 1 && covers_thigh
-            && let Some(leg) = local.and_then(|p| covered_leg(db, native, p, crate::pants_cuffs::levels(scene) != [0; 2]))
+        let other = if slot == 1 && (knee_shorts || covers_thigh)
+            && let Some(leg) = local.and_then(|p| {
+                covered_leg(db, native, p, knee_shorts || crate::pants_cuffs::levels(scene) != [0; 2])
+            })
         {
             marked = leg.model_id;
             material = leg.material_id;
@@ -214,6 +246,18 @@ fn selects(
             && let (Some(src), Some(dst)) = (local, other)
             && attr(db, dst, 27).contains("stampable")
             && attr(native, src, 1) == attr(db, dst, 1)
+        {
+            marked = dst.model_id;
+            material = dst.material_id;
+        }
+        // The imported bare model lacks CE's upper body decal channel.
+        // Use the matching native skinned torso for upper-body artwork.
+        if slot == 23 && !recipe.components.iter().any(|p| p.name == "Arm")
+            && let (Some(src), Some(dst)) = (local, other)
+            && attr(native, src, 29).contains("wholetorso")
+            && attr(db, dst, 29) == attr(native, src, 29)
+            && custom.stamps.iter().any(|s| unlimited_tattoos::local_slot(s).is_some()
+                && (s.key - 0x80) % unlimited_tattoos::LAYER <= 3)
         {
             marked = dst.model_id;
             material = dst.material_id;
@@ -290,6 +334,16 @@ fn selects(
             )
             .ok()?;
         }
+    }
+    // The v1 portable recipe omits marquee equipment. Resolve the worn
+    // prop from the local scene without adding a foreign mesh to v1.
+    if !text.lines().any(|line| line.starts_with("select\tEquipment\t"))
+        && let Some(bag) = scene.components.iter().find(|p| p.name == "Equipment")
+            .and_then(|p| p.models.first())
+        && let Some((model, material)) = mike_bag(bag.asset_id)
+    {
+        writeln!(text, "select\tEquipment\t{model:016x}\t{material:016x}").ok()?;
+        writeln!(fallback, "without\t1\tEquipment\t{model:016x}\t{material:016x}").ok()?;
     }
     text.push_str(&fallback);
     (head && torso && pants).then_some(text)
@@ -418,10 +472,15 @@ fn profile(
     let mut printable = recipe.clone();
     super::unpack_online(printable.customizations.as_mut()?);
     prints(&printable, mounts, &mut items, &mut decals);
-    for stamp in &custom.stamps {
-        let Some(index) = unlimited_tattoos::local_slot(stamp) else {
-            continue;
-        };
+    // CE animates the last stamp on each body part. Keep the existing
+    // order among stills and among animations, with motion last.
+    let mut ink: Vec<_> = custom.stamps.iter().filter_map(|stamp| {
+        let index = unlimited_tattoos::local_slot(stamp)?;
+        let image = slots[index].as_ref()?;
+        sharing::matches_local(custom, index, image).then_some((stamp, image))
+    }).collect();
+    ink.sort_by_key(|(_, image)| image.gif.is_some());
+    for (stamp, image) in ink {
         let Some((mut name, zone, [zoom, x, y])) = socket(stamp.key - 0x80, custom.is_male) else {
             continue;
         };
@@ -434,15 +493,9 @@ fn profile(
         if !recipe.components.iter().any(|p| p.name == name) {
             continue;
         }
-        let Some(image) = slots[index].as_ref() else {
-            continue;
-        };
-        if !sharing::matches_local(custom, index, image) {
-            continue;
-        }
         let pos = Placement::read(&stamp.path);
         let region = (stamp.key - 0x80) % unlimited_tattoos::LAYER;
-        let chart = matches!((name, region), ("Arm", 0 | 1) | ("Leg", 4 | 5)).then_some(
+        let chart = matches!((name, region), ("Arm" | "OuterTorso", 0 | 1) | ("OuterTorso", 2) | ("Leg", 4 | 5)).then_some(
             super::ce_ink::Chart {
                 zone: region,
                 pose: pos,
@@ -542,6 +595,23 @@ pub(crate) fn local_recipe(plain: &[u8]) -> Option<(usize, CharacterRecipe, &[u8
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shorts_and_exposed_legs_match_across_catalogues() {
+        assert_eq!(leg_cut("knee down"), leg_cut("knee"));
+        assert_eq!(leg_cut("thigh down"), leg_cut("thigh"));
+        assert_ne!(leg_cut("knee down"), leg_cut("thigh"));
+        assert_ne!(leg_cut(""), leg_cut("knee"));
+        assert_eq!(leg_cut("legs_tight"), "legs_tight");
+    }
+
+    #[test]
+    fn backpack_uses_the_retained_marquee_prop() {
+        let native = Some((0x534d_98b0_8103_9f99, 0x0000_0596_03e3_8817));
+        assert_eq!(mike_bag(0xb81f_b9e3_de0d_a891), native);
+        assert_eq!(mike_bag(0xa839_98b0_8103_9f99), native);
+        assert_eq!(mike_bag(0xbc36_024e_704b_62be), None);
+    }
 
     #[test]
     fn reuse_content_even_at_the_manifest_limit() {

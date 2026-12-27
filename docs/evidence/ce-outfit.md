@@ -167,3 +167,59 @@ became 31,717 bytes. The second Unlimited process and host both reported
 S2U. In a separate check the Rust Port guest built the marked tutorial
 skater with a hoodie, jeans and board on screen. The same guest identified
 by the Unlimited host as S2R still uses the ordinary 31,641-byte recipe.
+
+## Whole torso, equipment and carried boards
+
+The comparison uses unmodified S3CE V.0.5.3, a mounted Skate 2 disc,
+a loopback server and separate scratch profiles. Test the actual save
+first. To test motion independently, equip a moving graphic on the chest
+and one on an exposed leg. If preparing a fixture programmatically, update
+both the closet customizations and the active recipe in the CAC record.
+A motion preview in the v1 trace can also come from another printed
+surface. Check the outgoing CE stamp lines and the receiver's animation
+trace, then compare successive frames after the last puppet rebuild.
+
+* The male whole torso in the Skate 2 catalog has a zero secondary UV
+  on the front. Select its matching native CE cut for upper artwork.
+  On the matching male CE mesh, a fit from secondary UV to Unlimited's
+  chest chart gives approximately (2.176u - 0.033, 2.235v + 0.076).
+  Apply the same brush to stills and animation frames. This is a
+  measured approximation. Other builds and body shapes can differ.
+  CE plays the last moving stamp per part. Earlier layers are stills.
+* The base recipe may omit marquee Equipment. Consult the local scene
+  for Mike's backpack. CE's assets/src/marquee_repeats.hpp excludes both
+  Skate 2 copies. An absent foreign selection invalidates all mounted
+  selections of that game. Use the retained mike_prop Accessory mesh
+  with the CE marquee marker and its LOD0 material in both lists.
+* Skate 2 male shorts name their openings "knee down" or "thigh down".
+  The corresponding Skate 3 models use "knee" and "thigh". Failure to
+  match slot 15 discards the whole CE profile, including unrelated ink.
+  Match the opening in attribute 22 and the leg mesh in attribute 23.
+  Against the two disc catalogues, all 14 shorts entries and 96 leg
+  entries of both genders resolved to the matching opening.
+  Unlimited layers a full leg under some knee-length shorts. In CE that
+  thigh can break through the hips, even without a custom belt. Read
+  the opening from the pants before resolving the visible leg.
+* The skater presentation hierarchy roots the board separately at 25.
+  When off-board physics reports a held deck, measure both hands (12
+  and 16) before applying an Unlimited clip. Translate the deck by the
+  closer hand's displacement in the submitted pose. Preserve deck
+  rotation and the original distance from wrist to board centre.
+  This is a visual adjustment only. Riding, dropped boards and bails
+  continue to use the underlying physics pose. Check a gesture with both
+  hands raised and verify that returning to idle releases the adjustment.
+
+### Release check with CE build 373976
+
+A cold mounted join checked three items (513,782 bytes). A fresh server
+and the same CE cache reused all three on rejoin. Both the mounted view
+and the fallback without Skate 2 showed the backpack and chest stamp.
+The fallback changed shoes. A separate profile displayed moving chest
+and leg stamps (11 and 64 frames). Long jeans can hide the latter.
+The knee mesh cleared the hips with and without a belt. A small patch of
+liner still shows through the front of belted baggy riding-low shorts.
+
+Across the four off-board clips, the transmitted wrist-to-board-centre
+distance stayed between 0.1942 and 0.1978 metres after settling. A riding
+control kept the board at the feet. The correction follows the grip point
+and does not articulate the fingers around the deck.
