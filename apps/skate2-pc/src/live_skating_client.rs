@@ -2552,7 +2552,7 @@ impl LiveSkatingClient {
                         }).unwrap_or(0);
                     }
                 }
-                // SKATE2_DIAGNOSTIC_OPTIONS_PAGE=hdr|physics|weather|display|display_left|control|control_delay:
+                // SKATE2_DIAGNOSTIC_OPTIONS_PAGE=theme|hdr|physics|weather|display|display_left|control|control_delay:
                 // after the presses that open Options, the rows by name down to Physics Settings, Gameplay
                 // Settings' Weather Settings, Display Settings' Brightness or Control Settings' Trigger
                 // Threshold (Polling & Delay); there one right on the first row (the Trigger Threshold's knob),
@@ -2574,7 +2574,8 @@ impl LiveSkatingClient {
                     let group = if target == "improvements" { Group::Improvements } else { Group::Atmosphere };
                     let graphics_control = if target == "improvements" { GraphicsControl::ViewDistance } else { GraphicsControl::FogDensity };
                     let gore = target == "gore";
-                    let hdr = matches!(target.as_str(), "hdr" | "graphics_hud") || graphics || gore;
+                    let theme = target == "theme";
+                    let hdr = matches!(target.as_str(), "hdr" | "graphics_hud") || graphics || gore || theme;
                     let wanted = if hdr {
                         Row::UnlimitedSettings
                     } else if physics {
@@ -2592,6 +2593,24 @@ impl LiveSkatingClient {
                         Page::Hidden if hdr && self.options_page_adjusted
                             && self.session.main_menu_frame()?.is_some_and(|frame| frame.menu_visible && frame.selected != 0) => 0x0002,
                         Page::Options if hdr && row != Some(wanted) => 0x0001,
+                        // Theme diagnostic follows the live menu and cycles the
+                        // roster through its preview styles on a scratch save.
+                        Page::Unlimited if theme => if row == Some(Row::ThemeSettings) { 0x1000 } else { 0x0002 },
+                        Page::Theme if theme => {
+                            use skate2_core::ui::options::ThemeSection;
+                            eprintln!("Theme selection at {tick}: {row:?}");
+                            if self.options_page_adjusted { 0 }
+                            else if row == Some(Row::ThemeSection(ThemeSection::Session)) { 0x1000 }
+                            else { 0x0002 }
+                        }
+                        Page::ThemeSection(_) if theme => {
+                            let style = skate2_core::hud_theme::Setting::LobbyStyle;
+                            eprintln!("Theme preview at {tick}: {row:?} {}", options.hud_theme.label(style));
+                            if tick >= 2310 {
+                                self.options_page_adjusted = true;
+                                0x2000
+                            } else if tick % 120 == 0 { 0x0008 } else { 0 }
+                        }
                         Page::Unlimited if gore && row == Some(Row::GoreSettings) => 0x1000,
                         Page::Unlimited if gore => 0x0002,
                         Page::Gore if gore && options.selected + 1 < options.rows().len() => 0x0001,
@@ -4266,7 +4285,7 @@ impl LiveSkatingClient {
             self.session.online_activity_signup_ready();
         }
         let (lobby_states, lobby_title) = self.session.take_online_lobby_hud();
-        view.update_online_lobby_hud(&lobby_states, &lobby_title)?;
+        view.update_online_lobby_hud(&lobby_states, &lobby_title, self.session.lobby_members())?;
         if let Some(code) = self.session.take_online_code_copy() {
             match self.clipboard.copy(&skate2_core::ui::online_hub::lobby_code_text(code)) {
                 Ok(()) => self.session.online_code_copied(code),

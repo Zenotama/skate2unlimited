@@ -531,17 +531,36 @@ pub(in crate::marker_ui) fn penalty_overlay(
     Ok(())
 }
 
+/// The eight score fields are unused in freeskate. Show the client
+/// identifier there and extend the name / value pairs for a full city.
+pub(super) fn online_players(
+    c: &mut Canvas<'_>,
+    members: &[skate2_core::challenge::leaderboard_hud::LobbyMember],
+) -> Option<()> {
+    let movie = stage(c.assets, "s1-roster")?.cycle();
+    for (i, p) in members.iter().filter(|p| !p.watching).take(16).enumerate() {
+        let column = movie.shift((i / 8) as f32 * 176., 0.);
+        let depth = 1 + (i % 8) as i32;
+        let local = p.local.then_some(WHITE);
+        let tag = if p.host { format!("> {}", p.client) } else { p.client.into() };
+        column.at(depth)?.label(c, &p.name, 71., local)?;
+        column.at(depth + 8)?.label(c, &tag, 71., local)?;
+    }
+    Some(())
+}
+
 pub(super) fn board(
     c: &mut Canvas<'_>,
     movie: &ui::hud_leaderboard_movie::LeaderboardMovie,
 ) -> Option<()> {
     let rows = &movie.studio_rows;
-    let count = rows.len();
+    let lobby = movie.lobby();
+    let count = if lobby { movie.members.len() } else { rows.len() };
     if !(1..=8).contains(&count) {
         return None;
     }
     let skate = rows.iter().any(|row| row.letters.is_some());
-    match style(Setting::ChallengeStyle) {
+    match if lobby { hud_theme::current().lobby_style() } else { style(Setting::ChallengeStyle) } {
         1 if skate && (2..=4).contains(&count) => {
             let root = stage(c.assets, "s1-skate")?.anim(&format!("intro{count}"))?;
             classic::face(c, "studio-tradebldstroke");
@@ -651,27 +670,46 @@ pub(super) fn board(
                 .at(1)?
                 .anim("none")?;
             // mVariant keeps its allocated row only for named contests.
-            let variant = movie.studio_variant.as_deref().filter(|s| !s.is_empty());
+            let variant = if lobby {
+                movie.members.first().map(|p| p.variant).filter(|s| !s.is_empty())
+            } else { None }.or_else(|| movie.studio_variant.as_deref().filter(|s| !s.is_empty()));
             let gap = if variant.is_some() { 24. } else { 0. };
             let h = 54. + gap + 24. * count as f32;
-            bounds(c, [889., 360., 1184., 360. + h]);
-            board_glass(c, table.at(1)?, 284., h)?;
             classic::face(c, "studio-futuraheavy");
+            // Layout 11 omits scores and numeric ranks. Size the glass around
+            // the longest label instead of reserving a match score column.
+            let w = if lobby {
+                let min = (c.measure(&movie.studio_title, 16.72) + 36.)
+                    .max(c.measure(variant.unwrap_or_default(), 13.68) + 36.);
+                movie.members.iter().fold(min, |w, p| w.max(c.measure(&p.name, 14.) + 62.))
+                    .clamp(174., 284.)
+            } else { 284. };
+            bounds(c, [889., 360., 900. + w, 360. + h]);
+            board_glass(c, table.at(1)?, w, h)?;
             for d in [1, 2] {
                 table
                     .shift(16., 0.)
                     .path(&[98, d])?
-                    .label(c, &movie.studio_title, 260., None)?;
+                    .label(c, &movie.studio_title, w - 26., None)?;
             }
             if let Some(variant) = variant {
                 let band = table.at(93)?;
-                band.at(1)?.scale(268. / 16., 1.).art(c);
+                band.at(1)?.scale((w - 16.) / 16., 1.).art(c);
                 for d in [3, 4] {
-                    band.shift(16., 0.).at(d)?.label(c, variant, 244., None)?;
+                    band.shift(16., 0.).at(d)?.label(c, variant, w - 36., None)?;
                 }
             }
-            for (i, row) in rows.iter().enumerate() {
-                let focus = row.active || row.highlight;
+            for i in 0..count {
+                // S3CE layout 11 keeps the host marker independent of the
+                // local highlight. The city movie may have truncated its rows.
+                let (focus, host, slot, label) = if lobby {
+                    let p = &movie.members[i];
+                    (p.local, p.host, i32::from(p.slot % 8), p.name.as_str())
+                } else {
+                    let row = &rows[i];
+                    let focus = row.active || row.highlight;
+                    (focus, focus, row.player, row.name.as_str())
+                };
                 let base = table.shift(0., gap - 24.);
                 let line = base.at(109 + i as i32 * 16)?;
                 let under = base.at(77 + i as i32 * 2)?;
@@ -683,16 +721,21 @@ pub(super) fn board(
                 } else {
                     "bot"
                 };
-                let mut under = under.anim(backer)?.scale(258. / 24., 1.);
+                let mut under = under.anim(backer)?.scale((w - 26.) / 24., 1.);
                 under.colour = under
                     .colour
                     .append(if focus { 0xe0ffffff } else { 0x68ffffff }, 0);
                 under.art(c);
-                line.at(1)?.anim(&row.player.to_string())?.art(c);
-                if focus {
+                line.at(1)?.anim(&slot.to_string())?.art(c);
+                if host {
                     line.path(&[5, 1])?.cycle().art(c);
                 }
-                line.at(7)?.label(c, &row.name, 102., Some(ink))?;
+                if lobby {
+                    line.at(7)?.text_run(c, label, w - 62., Some(ink), true)?;
+                    continue;
+                }
+                let row = &rows[i];
+                line.at(7)?.label(c, label, 102., Some(ink))?;
                 let rank = row.rank.to_string();
                 classic::face(c, "studio-futuraglow");
                 line.path(&[8, 1])?.label(c, &rank, 24., None)?;
@@ -1348,6 +1391,25 @@ pub(super) fn meat(c: &mut Canvas<'_>, score: &str) -> Option<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires SKATE1_GAME_ROOT"]
+    fn mounted_online_players_has_eight_name_value_pairs() {
+        let bank = crate::studio_donors::archive(
+            std::path::Path::new("."), 1, "data/fe/screens.big",
+        ).unwrap();
+        let movie = Movie::load(&bank, r"hud\hud_online_players", true).unwrap();
+        for frame in &movie.tracks[0].frames {
+            for depth in 1..=8 {
+                let at = |d| frame.iter().find(|e| e.depth == d).unwrap();
+                let (name, score) = (at(depth), at(depth + 8));
+                assert_eq!(name.matrix.ty, score.matrix.ty);
+                assert!(score.matrix.tx > name.matrix.tx);
+                assert!(movie.tracks[name.child].text.is_some());
+                assert!(movie.tracks[score.child].text.is_some());
+            }
+        }
+    }
 
     #[test]
     #[ignore = "requires SKATE1_GAME_ROOT and SKATE3_DATA"]

@@ -547,7 +547,12 @@ impl MarkerUi {
     /// The lobby skate HUD's leaderboard ("lobbyhud"): its screen states on the challenge HUD's
     /// leaderboard movie, titled by `Mission.GetTitle()` in lobby skate.
     pub(crate) fn update_online_lobby_hud(&mut self, states: &[(i32, skate2_core::challenge::turn_hud::TurnHudView)],
-        title: &skate2_core::challenge::system::MissionTitle) -> RenderResult<()> {
+        title: &skate2_core::challenge::system::MissionTitle,
+        members: impl Iterator<Item = skate2_core::challenge::leaderboard_hud::LobbyMember>) -> RenderResult<()> {
+        if !states.is_empty() {
+            self.leaderboard.members.clear();
+            self.leaderboard.members.extend(members);
+        }
         for (state, view) in states {
             self.leaderboard.set_state(&self.assets, *state, view, title)?;
         }
@@ -997,7 +1002,7 @@ impl MarkerUi {
                 &mut overlay, bits, &frame.online_nickname);
         }
         if settings_studio {
-            if self.settings.state.page==skate2_core::ui::options::Page::Theme
+            if self.settings.state.page.theme()
                 && !self.textures.contains_key(overhead::IMAGE)
                 && let Some(texture)=overhead::ready() {
                 self.textures.extend(renderer.upload_ui_textures(std::iter::once(texture))?);
@@ -2621,6 +2626,9 @@ impl MarkerUi {
         // The native letter movie already knows the linked 1-Up strip.
         let linked_up = self.leaderboard.shows_skate3_letters() && prefs.index(Setting::ChallengeStyle) == 3;
         let custom_challenge = studio && prefs.index(Setting::ChallengeStyle) != 2 && !linked_up;
+        let custom_board = if studio && self.leaderboard.lobby() {
+            prefs.lobby_style() != 2
+        } else { custom_challenge };
         let custom_timer = studio && prefs.index(Setting::TimerStyle) != 2;
         let objectives=batches.len();
         // ObjectiveHUD's template places hudobjective2 in g3dHUDRight.
@@ -2655,6 +2663,7 @@ impl MarkerUi {
             // LeaderboardHUD's (0x82fdb848), OnlineVotingHUD's (0x82fdb8c8) and DPOHUD's
             // (0x82fdb888) templates place theirs there too.
             for root in [&self.leaderboard.root, &self.voting.root, &self.dpo.root] {
+                if custom_board && std::ptr::eq(root, &self.leaderboard.root) { continue; }
                 let start = layer.len();
                 flatten_projected(&self.assets, root, hud_matrix, Colour::default(), (1280, 720), &mut layer, true, None)?;
                 project_gameplay_hud_right(renderer.dimensions(), &mut layer[start..]);
@@ -2662,7 +2671,13 @@ impl MarkerUi {
             batches.extend(layer);
         }
         dock.objectives=objectives..batches.len();
-        if custom_challenge {
+        if !custom_board && custom_challenge {
+            let start = batches.len();
+            flatten_projected(&self.assets, &self.leaderboard.root, hud_matrix, Colour::default(),
+                (1280, 720), &mut batches, true, None)?;
+            project_gameplay_hud_right(size, &mut batches[start..]);
+        }
+        if custom_board {
             let first=batches.len();
             studio_screens::gameplay::board(&self.assets,size,&mut batches,&self.leaderboard)?;
             dock.board=first..batches.len();

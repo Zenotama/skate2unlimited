@@ -262,6 +262,7 @@ pub(super) fn load(
             ("s1-time", r"screens\hudcomponents\timerhud"),
             ("s1-goal", r"screens\hudcomponents\objectivehud"),
             ("s1-board", r"screens\hudcomponents\leaderboard"),
+            ("s1-roster", r"screens\hud\hud_online_players"),
             ("s1-online", r"screens\hudcomponents\onlinehud"),
             ("s1-skate", r"screens\hudcomponents\skatehud"),
             ("s1-abd", r"screens\hudcomponents\skatetrick"),

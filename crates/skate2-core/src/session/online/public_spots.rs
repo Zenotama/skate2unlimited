@@ -31,7 +31,7 @@ impl Attendance {
     }
 }
 
-fn mode_name(kind: u8) -> &'static str {
+pub(super) fn mode_name(kind: u8) -> &'static str {
     match kind {
         challenge::OWN_THE_SPOT => "Spot Battle",
         challenge::SLAP => "Lap",

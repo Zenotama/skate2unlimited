@@ -217,8 +217,9 @@ impl LiveSkatingView {
         self.marker_ui.as_mut().is_some_and(crate::marker_ui::MarkerUi::take_online_hub_intro)
     }
     pub(crate) fn update_online_lobby_hud(&mut self, states: &[(i32, skate2_core::challenge::turn_hud::TurnHudView)],
-        title: &skate2_core::challenge::system::MissionTitle) -> RenderResult<()> {
-        self.marker_ui.as_mut().ok_or("frontend UI absent")?.update_online_lobby_hud(states, title)
+        title: &skate2_core::challenge::system::MissionTitle,
+        members: impl Iterator<Item = skate2_core::challenge::leaderboard_hud::LobbyMember>) -> RenderResult<()> {
+        self.marker_ui.as_mut().ok_or("frontend UI absent")?.update_online_lobby_hud(states, title, members)
     }
     pub(crate) fn update_public_spot(&mut self, prompt: Option<skate2_core::ui::phonelist::PublicSpotPrompt>) {
         if let Some(ui) = self.marker_ui.as_mut() {

@@ -673,3 +673,16 @@ pub(crate) fn natives() -> Vec<(&'static str, &'static str, NativeFn<World>)> {
         ("HUD2", "ABDHUDClearList", abd_clear_list),
     ]
 }
+
+/// PC-only player list for themed lobby panels. Keep the native eight-seat
+/// leaderboard and the challenge ranking data independent of this list.
+#[derive(Clone, Debug)]
+pub struct LobbyMember {
+    pub slot: u8,
+    pub variant: &'static str,
+    pub name: String,
+    pub client: &'static str,
+    pub local: bool,
+    pub host: bool,
+    pub watching: bool,
+}

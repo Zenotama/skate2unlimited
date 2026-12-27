@@ -106,6 +106,7 @@ pub(super) struct LeaderboardMovie {
     pub(super) studio_title: String,
     pub(super) studio_variant: Option<String>,
     pub(super) studio_rows: Vec<Standing>,
+    pub(super) members: Vec<skate2_core::challenge::leaderboard_hud::LobbyMember>,
     /// Player identity, new penalty count and onset. Lives on the board so
     /// hide/show, sorting and preview rendering cannot replay a penalty.
     pub(super) penalty: Option<(i32, usize, std::time::Instant)>,
@@ -118,6 +119,10 @@ pub(super) struct LeaderboardMovie {
 }
 
 impl LeaderboardMovie {
+    pub(super) fn lobby(&self) -> bool {
+        self.layout_type == 11 && !self.members.is_empty()
+    }
+
     pub fn new(assets: &Assets) -> RenderResult<Self> {
         let mut movie = Self {
             root: Clip::new(assets, ASSET, 0)?,
@@ -138,6 +143,7 @@ impl LeaderboardMovie {
             studio_title: String::new(),
             studio_variant: None,
             studio_rows: Vec::new(),
+            members: Vec::new(),
             penalty: None,
             skate3_letters: false,
             skate3_letters_transform: None,

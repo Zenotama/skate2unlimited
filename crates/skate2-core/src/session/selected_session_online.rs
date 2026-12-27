@@ -2361,6 +2361,24 @@ impl<T, C> SelectedLiveSession<T, C> {
         (self.online.lobby_hud.take_screen_states(), if freeskate { MissionTitle::FreeskateLobby } else { MissionTitle::Lobby })
     }
 
+    /// Called when the native lobby movie refreshes. Don't truncate to its
+    /// row capacity or encode role information into the display name.
+    pub fn lobby_members(&self) -> impl Iterator<Item = crate::challenge::leaderboard_hud::LobbyMember> + '_ {
+        self.online.game.iter().flat_map(move |game| game.players.iter().map(move |player| {
+            crate::challenge::leaderboard_hud::LobbyMember {
+                name: player.name.clone(),
+                slot: player.slot,
+                variant: if game.city() { "All of New San Van" }
+                    else if game.attributes.challenge_type == challenge::ONLINE_FREE_SKATE { "" }
+                    else { public_spots::mode_name(game.attributes.challenge_type) },
+                client: game.families.get(&player.user_id).map_or("?", |f| f.tag()),
+                local: self.online.user_id == Some(player.user_id),
+                host: game.host() == Some(player.user_id),
+                watching: game.city() && player.slot >= skate2_net::clients::CITY_SKATERS,
+            }
+        }))
+    }
+
     /// Whether the local player is the game host peer.
     #[must_use]
     pub fn online_is_host(&self) -> bool {

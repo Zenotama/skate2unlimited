@@ -8,6 +8,8 @@ mod panels;
 #[path="panel_movies.rs"]
 pub(in crate::marker_ui) mod movies;
 use movies::specialized;
+#[path = "studio_roster.rs"]
+mod roster;
 #[path = "studio_gameplay.rs"]
 pub(in crate::marker_ui) mod gameplay;
 use crate::marker_ui::{self as ui, localizer as loc, replay_editor_movie as replay, results_list};

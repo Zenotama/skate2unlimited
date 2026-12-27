@@ -587,7 +587,15 @@ pub(in crate::marker_ui) fn board(
     }
     let mut c = canvas(a, size, out)?;
     let one_up = movie.shows_skate3_letters();
-    if !one_up && movies::attempt(&mut c,|c|movies::board(c,movie)){return Ok(());}
+    if movie.lobby() {
+        let style = hud_theme::current().lobby_style();
+        if style == 3 && movie.members.len() <= 8
+            && movies::attempt(&mut c, |c| movies::board(c, movie)) {
+            return Ok(());
+        }
+        roster::draw(&mut c, style, &movie.studio_title, &movie.members);
+        return Ok(());
+    } else if !one_up && movies::attempt(&mut c,|c|movies::board(c,movie)){return Ok(());}
     let rows = &movie.studio_rows;
     let w = standings_width();
     let x = 1240. - w;

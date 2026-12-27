@@ -8,7 +8,7 @@ impl ui::MarkerUi {
     pub(in crate::marker_ui) fn preview_cover(&self) -> [f32; 4] {
         let state = &self.settings.state;
         let prefs = hud_theme::current();
-        if state.page == Page::Theme
+        if state.page.theme()
             && matches!(
                 state.rows().get(state.selected),
                 Some(Row::Theme(RoundFade))
@@ -36,7 +36,7 @@ impl ui::MarkerUi {
         out: &mut Vec<Batch>,
     ) -> RenderResult<()> {
         let state = &self.settings.state;
-        if state.page != Page::Theme {
+        if !state.page.theme() {
             return Ok(());
         }
         let prefs = hud_theme::current();
@@ -56,6 +56,11 @@ impl ui::MarkerUi {
         let mut meat_split = None;
         let mut scale = 1.;
         match setting {
+            LobbyStyle => {
+                if prefs.lobby_style() == 6 { return Ok(()); }
+                roster::preview(a, size, &mut sample)?;
+                target = Some(9);
+            }
             OwnedStyle | KilledStyle => {
                 let killed = setting == KilledStyle;
                 let elapsed = (t % 3.1).min(2.2);
