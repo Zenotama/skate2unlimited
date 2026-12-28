@@ -570,6 +570,7 @@ impl<Effects: WorldStreamEffects> SelectedSessionTerrain<Effects> {
     /// Selected teleport loading gate: keep the original resident loader and
     /// collision registrations alive while the simulation remains paused.
     pub(crate) fn try_prepare_teleport(&mut self, position: [f32; 3]) -> Result<bool, SelectedSessionTerrainError> {
+        let started = std::time::Instant::now();
         self.try_update_focus(position)?;
         let focus = self.focus.as_ref().ok_or(SelectedSessionTerrainError::Focus("teleport focus missing"))?;
         // An online area holds the focus wherever the skater goes.
@@ -577,7 +578,12 @@ impl<Effects: WorldStreamEffects> SelectedSessionTerrain<Effects> {
             return Err(SelectedSessionTerrainError::Focus("teleport destination has no admitted focus"));
         }
         let ids: Vec<_> = focus.entries().iter().map(|entry| entry.id).collect();
-        Ok(self.terrain.as_ref().ok_or(SelectedSessionTerrainError::Pending)?.focus_resident(&ids))
+        let terrain = self.terrain.as_mut().ok_or(SelectedSessionTerrainError::Pending)?;
+        if let Err(error) = terrain.advance_travel_request(started) {
+            self.failed = true;
+            return Err(error);
+        }
+        Ok(terrain.focus_resident(&ids))
     }
 
     /// Whether a travel can land at `position`: a number at which the simulation focus selects a

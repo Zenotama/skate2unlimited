@@ -412,6 +412,26 @@ impl SelectedTerrainStartup {
     pub(crate) fn static_dmo_chunks(&self) -> Result<Option<dmo::ChallengeDmoChunks>, dmo::DmoPassError> {
         self.dmo.as_ref().map(dmo::SelectedDmoPass::static_dmo_chunks).transpose()
     }
+    /// PC loading screens can advance the queued disk/decompression work
+    /// before the next simulation tick. Never register a collection here.
+    /// The next regular focus pass still owns admission, callbacks and hulls.
+    pub(crate) fn advance_travel_request(
+        &mut self,
+        started: std::time::Instant,
+    ) -> Result<(), crate::selected_session_terrain::SelectedSessionTerrainError> {
+        if self.additional_pending {
+            // A soft budget: a single loader step cannot be interrupted.
+            for _ in 0..2 {
+                if started.elapsed() >= std::time::Duration::from_millis(2)
+                    || self.resident.poll().map_err(crate::selected_session_terrain::SelectedSessionTerrainError::Residency)?
+                {
+                    break;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Actual completed registrations, not requested/in-flight resident loads.
     pub(crate) fn focus_resident(&self, ids: &[u64]) -> bool {
         !ids.is_empty() && !self.additional_pending

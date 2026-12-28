@@ -829,23 +829,21 @@ impl CityStreaming {
                     let mut step = std::time::Instant::now();
                     let mut transition = None;
                     if let Some((selected_pres, selected_tex, pres_streams, tex_streams)) = moved {
-                        transition = Some(crate::move_runtime_presentation_selection(
-                            &mut scene_owner,
-                            &mounts,
-                            position,
-                            &pres_streams,
-                            &selected_pres,
-                        )?);
-                        mark("presentation", &mut step);
-                        crate::move_runtime_texture_selection(
-                            &mut texture_owner,
-                            &mounts,
-                            position,
-                            &tex_streams,
-                            &selected_tex,
-                        )?;
+                        // Keep both jobs inside the existing bounded streaming pool.
+                        // Each owns a different collection list until material binding.
+                        let (pres, tex) = crate::on_stream_load_pool(|| rayon::join(
+                            || crate::move_runtime_presentation_selection(
+                                &mut scene_owner, &mounts, position, &pres_streams, &selected_pres,
+                            ).map_err(|e| e.to_string()),
+                            || crate::move_runtime_texture_selection(
+                                &mut texture_owner, &mounts, position, &tex_streams, &selected_tex,
+                            ).map_err(|e| e.to_string()),
+                        ))?;
+                        transition = Some(pres?);
+                        tex?;
+                        mark("presentation + textures", &mut step);
                         scene_owner.bind_resident_textures(&texture_owner);
-                        mark("textures", &mut step);
+                        mark("binding", &mut step);
                     }
                     if crate::hull_presentation::sync(&mut scene_owner, &mounts, &hulls)? {
                         crate::bind_runtime_material_attributes(&mounts, &mut scene_owner)?;
