@@ -170,6 +170,19 @@ fn trouser_axis(y:f32, side:f32)->vec2<f32> {
 }
 
 fn fit_pants(source:vec3<f32>,uv:vec2<f32>)->vec3<f32> {
+    let hood=stamp.custom[21].x;
+    if stamp.custom[20].w==15. && hood>0. && stamp.injuries[46].w!=27. {
+        // Ease the crown under the hood. Preserve the projecting bill and
+        // release the fit when a bail detaches the hat.
+        let crown=smoothstep(hood-.170,hood-.068,source.y);
+        // Preserve the panel at the forehead but taper its upper corners
+        // where the hood curves inward. Taller hoods leave more headroom.
+        let roof=smoothstep(hood-.065,hood-.026,source.y)*(1.-smoothstep(.087,.123,source.z));
+        let inside=max(1.-smoothstep(.005,.064,source.z),roof);
+        let scale=1.-.135*crown*inside;
+        let y=min(source.y-.014*crown*inside,hood-.018);
+        return vec3<f32>(source.x*scale,y,source.z*scale);
+    }
     if stamp.custom[20].w==9. {
         let layer=stamp.custom[20];
         if layer.z>0. || (layer.x>0. && layer.y>=1.) {return vec3<f32>(0.,1.32,0.);}
@@ -247,9 +260,23 @@ fn fit_pants(source:vec3<f32>,uv:vec2<f32>)->vec3<f32> {
         // shoulders, neck, arm mesh and graphics on the chest stay fixed.
         let side=1.-smoothstep(.196,.258,abs(source.x));
         let weight=side*(1.-smoothstep(hem.y,max(1.21,hem.y+.245),source.y));
-        let crop=clamp(select(.925,.969,mode==3.)-hem.y,0.,.099);
+        let edge=select(max(.925,hem.z+.012),.969,mode==3.);
+        let crop=clamp(edge-hem.y,0.,select(.135,.099,mode==3.));
         let delta=select(crop,-.066,hem.x==2.);
         bind.y+=weight*select(delta,.978-hem.y,mode==17.);
+        if mode==18. && hem.x==2. && hem.z>0. {
+            // Long panels cross the widest part of the hips. Preserve loose
+            // folds and push only the intersections out of the trouser sides.
+            let hip=1.-smoothstep(.86,1.028,bind.y);
+            let half_width=mix(.172,.222,hip);
+            let depth=mix(.139,.167,hip);
+            let offset=bind.xz-vec2<f32>(0.,.003);
+            let r=length(offset/vec2<f32>(half_width,depth));
+            let coverage=(1.-smoothstep(.976,1.073,bind.y))*
+                (1.-smoothstep(.224,.274,abs(source.x)));
+            let lift=clamp(1./max(.75,r)-1.,0.,.19)*coverage;
+            bind+=vec3<f32>(offset.x,0.,offset.y)*lift;
+        }
         if hem.x==1. {
             // Cropped tees hug the ribcage. Keep a little ease for folds
             // and fade back into the original underarm and upper chest.
@@ -259,7 +286,13 @@ fn fit_pants(source:vec3<f32>,uv:vec2<f32>)->vec3<f32> {
             let ribs=smoothstep(1.10,1.34,bind.y);
             let desired=length(hip_contour(bind.xz,bind.y)-axis)+.008+.017*ribs;
             let panel=side*(1.-smoothstep(1.14,1.345,bind.y));
-            let reduction=clamp((radius-desired)*.87,0.,.043)*panel;
+            // Ease over fixed waistbands instead of pinching the back
+            // through them with the adjustable denim contour.
+            let overlap=select(0.,1.-smoothstep(hem.z,hem.z+.062,bind.y),mode==18. && hem.z>0.);
+            let fixed=radial/vec2<f32>(.181,.151);
+            let clearance=radius/max(.001,length(fixed));
+            let regular=clamp((radius-desired)*.87,0.,.043)*panel;
+            let reduction=mix(regular,clamp((radius-clearance)*.88,-.022,.055),overlap*side);
             let fitted=radial*(1.-reduction/radius)+axis;
             bind=vec3<f32>(fitted.x,bind.y,fitted.y);
         }

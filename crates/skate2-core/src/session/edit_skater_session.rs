@@ -44,6 +44,43 @@ pub(crate) struct EditSkaterSession {
     worn: Worn,
 }
 impl EditSkaterSession {
+    fn catalog(mounts: &MountSet) -> Result<(CacPartDb, crate::beta_wardrobe::Wardrobe, bool)> {
+        let (db, beta_wardrobe) = crate::beta_wardrobe::clothing_catalog(mounts)?;
+        // PC port: a linked Skate 3 data folder's clothing joins Slappy's (`crate::skate3`).
+        let skate3_data = crate::skate3::linked();
+        let skate3 = skate3_data.as_ref().and_then(|data| data.clothing_for(&db));
+        let skate3_merchandise = skate3.is_some();
+        let mut db = skate3.unwrap_or(db);
+        crate::underwear::add_catalog_item(&mut db)?;
+        crate::npc_accessories::add_catalog_items(mounts, &mut db)?;
+        Ok((db, beta_wardrobe, skate3_merchandise))
+    }
+
+    // The saved recipe is a snapshot of the switches at the last editor exit.
+    // Recompose just the local outfit on spawn. Never rewrite the closet or
+    // interpret another player's recipe with this machine's switches.
+    pub(crate) fn refresh_outfit(
+        record: &CacRecord,
+        mounts: &MountSet,
+        vault: &Arc<AttributeRuntimeVault>,
+        cvars: &InputCvarReferences,
+    ) -> Result<Option<CacRecord>> {
+        let top = record.installed_parts[23];
+        if top == skate2_formats::skater_profile::CacPartId::invalid() {
+            return Ok(None);
+        }
+        let custom = CharacterCustomizations::parse_prefix(record.customizations_bytes()?)?.0;
+        let fit = crate::appearance_finish::Finish::ShirtFit.read(&custom.colours, custom.is_male).1;
+        let (db, _, _) = Self::catalog(mounts)?;
+        let Some(part) = db.find(23, top.model, top.material) else { return Ok(None) };
+        if fit == 0 && !crate::hoodie::is_hoodie(&db, part)
+            && !crate::hoodie::has_fitted_lining(&db, part)
+        {
+            return Ok(None);
+        }
+        Self::prepare_gameplay_record(record.clone(), &db, vault, cvars).map(Some)
+    }
+
     /// `FrontEndState_CaC::OnEnter` (`0x82659a08`): the new career's skater starts from
     /// `CACRecord::Init`, any other from the profile's record; the editor reads `cash` and the
     /// clothing unlocks. All gesture choices are available as a PC QoL exception.
@@ -56,14 +93,7 @@ impl EditSkaterSession {
         new_unlock: &impl Fn(u32, &str) -> bool,
         new_career: bool,
     ) -> Result<Self> {
-        let (db, beta_wardrobe) = crate::beta_wardrobe::clothing_catalog(mounts)?;
-        // PC port: a linked Skate 3 data folder's clothing joins Slappy's (`crate::skate3`).
-        let skate3_data = crate::skate3::linked();
-        let skate3 = skate3_data.as_ref().and_then(|data| data.clothing_for(&db));
-        let skate3_merchandise = skate3.is_some();
-        let mut db = skate3.unwrap_or(db);
-        crate::underwear::add_catalog_item(&mut db)?;
-        crate::npc_accessories::add_catalog_items(mounts, &mut db)?;
+        let (db, beta_wardrobe, skate3_merchandise) = Self::catalog(mounts)?;
         let db = Arc::new(db);
         edit_skater_record::log_limbs(&db);
         let store = EditSkaterProfileStore::open(EditSkaterProfileStore::default_path()?)?;
@@ -92,7 +122,7 @@ impl EditSkaterSession {
         crate::custom_graphics::publish_slots(frontend.graphics.clone());
         frontend.controller.skate3_merchandise = skate3_merchandise;
         frontend.controller.skate3_beta_merchandise = skate3_merchandise
-            && skate3_data.is_some_and(|data| data.has_beta_wardrobe());
+            && crate::skate3::linked().is_some_and(|data| data.has_beta_wardrobe());
         // PC port: Skate 3's emo hair joined too, so Back Alley Pete's Hair asks which game's.
         frontend.controller.skate3_hair = !frontend.skate3_female()
             && db.skate3_parts_in_slot(2).any(|part| crate::skate3::fits_skate2_head(&db, part));

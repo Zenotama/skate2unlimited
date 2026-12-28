@@ -23,6 +23,9 @@ pub(crate) struct SelectedCharacterGpuBinding {
     object_identity: std::sync::Arc<()>,
     palette: CharacterPaletteIdentity,
     admission: CharacterMeshAdmission,
+    /// Hood or waistband height for this mesh's fixed outfit. Only needed
+    /// for hats and cropped shirts and stable across individual pose updates.
+    pub(crate) layer_height: std::sync::OnceLock<f32>,
 }
 
 #[cfg(test)]
@@ -150,6 +153,7 @@ impl GpuRenderer {
                 object_identity,
                 palette: palette.identity(),
                 admission,
+                layer_height: Default::default(),
             },
         })
     }

@@ -213,7 +213,19 @@ impl SelectedPlayerStartup {
         let profile=crate::edit_skater_profile::EditSkaterProfileStore::open(save_path)
             .map_err(|e|E::Recipe(MountedRecipeError::Scene(Box::new(e))))?;
         let record=profile.load_record().map_err(|e|E::Recipe(MountedRecipeError::Scene(Box::new(e))))?
-            .filter(|r|!r.data.recipe.is_empty());
+            .filter(|r|!r.data.recipe.is_empty())
+            .map(|saved| {
+                match crate::edit_skater_session::EditSkaterSession::refresh_outfit(
+                    &saved, &mounts, &self.owners.services.vault, &self.owners.cvars,
+                ) {
+                    Ok(Some(current)) => current,
+                    Ok(None) => saved,
+                    Err(error) => {
+                        eprintln!("Using saved outfit after wardrobe refresh failed: {error}");
+                        saved
+                    }
+                }
+            });
         let action = self
             .owners
             .recipe_load

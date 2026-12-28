@@ -86,7 +86,7 @@ pub(crate) fn create_objects_with_decals(
     };
     let mut output = Vec::new();
     for (part, mesh) in materials.meshes() {
-        let view = materials.view(palette, part, mesh)?;
+        let mut view = materials.view(palette, part, mesh)?;
         let family = family(view.effect)?;
         let order = bindings
             .get(&view.material_key)
@@ -132,6 +132,7 @@ pub(crate) fn create_objects_with_decals(
             living_world_constants(&view, environment, frame)?,
         )?;
         let (binding, mut object) = object.into_parts();
+        fit_layers(palette, &binding, &mut view);
         if family == CharacterShaderFamily::LivingWorld {
             renderer.bind_living_world_lighting(&mut object, &texture, &cas_inputs(&view, environment, frame, irradiance, camera)?)?;
         } else if let Some(mode) = crate::gpu_renderer::character::cas::mode(view.effect) {
@@ -205,7 +206,8 @@ pub(crate) fn update_object(
     irradiance: skate2_formats::irradiance::Coefficients,
 ) -> RenderResult<()> {
     let (part, mesh) = binding.part_mesh();
-    let view = materials.view(palette, part, mesh)?;
+    let mut view = materials.view(palette, part, mesh)?;
+    fit_layers(palette, binding, &mut view);
     renderer.update_selected_character_binding(
         binding,
         object,
@@ -228,6 +230,41 @@ pub(crate) fn update_object(
     renderer.set_character_fog(object, frame)?;
     Ok(())
 }
+
+// Use the worn meshes, including imported and remote outfits, rather than
+// guessing from catalogue names. Positions use the half-scale CAS bind space.
+fn fit_layers(
+    palette: &CharacterPalette,
+    binding: &SelectedCharacterGpuBinding,
+    view: &mut skate2_core::character::material_admission::CharacterMaterialView<'_>,
+) {
+    let scene = palette.scene();
+    let top = |name: &str| *binding.layer_height.get_or_init(|| {
+        scene.components.iter().filter(|c| c.name == name)
+            .flat_map(|c| &c.models)
+            .filter_map(|m| m.lods.iter().min_by_key(|l| l.level))
+            .flat_map(|l| &l.arena.meshes)
+            .flat_map(|m| &m.geometry.positions)
+            .map(|p| 2. * p[1] + 0.8)
+            .fold(0_f32, f32::max)
+    });
+    match view.finish[13][3] {
+        15. => {
+            let hood = top("OuterTorso");
+            if (1.65..1.95).contains(&hood) {
+                view.finish[14][0] = hood;
+            }
+        }
+        18. if view.finish[14][0] == 1.
+            || scene.customizations.as_ref().is_some_and(|c| !c.is_male) => {
+            // A cut without the adjustable waist still needs to clear the
+            // waistband. Keep the original leg and torso meshes untouched.
+            view.finish[14][2] = top("Pants").clamp(0., 1.06);
+        }
+        _ => {}
+    }
+}
+
 /// Diagnostic (`SKATE2_DIAGNOSTIC_CAS_TEXTURES`): a CAS material's maps, each with its format, size
 /// and the mean of its largest level's alpha and alpha squared (DXT5 decoded, opaque for DXT1).
 fn log_cas_textures(view: &skate2_core::character::material_admission::CharacterMaterialView<'_>) {
