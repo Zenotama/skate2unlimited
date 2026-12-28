@@ -2616,7 +2616,11 @@ fn city_surface(world:vec3<f32>,normal:vec3<f32>,actor_visibility:f32,detail:vec
     // Keep shaded walls cool and pick up a warm bounce toward sunset.
     let low_sun=(1.-rise)*day;
     let bounce_tint=mix(vec3<f32>(1.),vec3<f32>(1.42,1.06,.73),low_sun);
-    let ambient=mix(ground*bounce_tint,upper,wrap)*tint*detail;
+    // A cool hemisphere keeps unlit routes readable without turning
+    // building lights into a requirement for imported maps.
+    let after_dark=1.-smoothstep(-.34,.025,elevation);
+    let fill=mix(vec3<f32>(.060,.065,.077),vec3<f32>(.138,.156,.19),sky_fraction);
+    let ambient=(mix(ground*bounce_tint,upper,wrap)+fill*after_dark)*tint*detail;
     let facing=max(0.,dot(n,sun))*actor_visibility;
     var transmission=1.;
     if facing>0. {transmission=cloud_transmission(world,sun);}

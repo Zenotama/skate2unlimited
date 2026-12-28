@@ -196,7 +196,10 @@ fn travel_source(uv:vec2<f32>,step:vec2<f32>)->vec4<f32>{
     let warm=smoothstep(.08,.30,rgb.r-rgb.b)*smoothstep(.24*.24,.60*.60,luma);
     let tint=mix(vec3(.48,.58,.80),vec3(.99,.88,.82),warm);
     let floor_light=vec3(.014,.019,.038);
-    let moon=rgb*tint*tint+floor_light*floor_light;
+    // Imported baked materials can bypass the dynamic hemisphere. Lift
+    // their shadow detail while keeping black pixels and bright lamps intact.
+    let shadow_fill=(1.-smoothstep(.025,.22,luma))*(1.-warm);
+    let moon=rgb*(tint*tint+vec3(.125,.122,.105)*shadow_fill)+floor_light*floor_light;
     let night=moon+vec3(.16,.135,.095)*smoothstep(.56*.56,.84*.84,luma);
     let sunset=mix(vec3(1.),vec3(1.14,.95,.81),dusk);
     let graded=vec4(mix(night,rgb*(1.32*1.32),day)*sunset*sunset,1.);

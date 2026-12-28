@@ -1152,7 +1152,9 @@ fn irradiance(n:vec3<f32>)->vec3<f32>{
     value+=stamp.sh[1].xyz*n.x;value+=stamp.sh[2].xyz*n.y;value+=stamp.sh[3].xyz*n.z;
     value+=stamp.sh[4].xyz*(n.x*n.z);value+=stamp.sh[5].xyz*(n.z*n.y);value+=stamp.sh[6].xyz*(n.y*n.x);
     value+=stamp.sh[7].xyz*(3.*n.z*n.z-1.);value+=stamp.sh[8].xyz*(n.x*n.x-n.y*n.y);
-    return max(value,vec3<f32>(.036,.040,.042));
+    let night=select(0.,1.-smoothstep(-.34,.025,globals.solar.y),globals.solar.w>0.);
+    let bounce=vec3<f32>(.105,.119,.144)*night*clamp(.8+.2*n.y,0.,1.);
+    return max(value,vec3<f32>(.036,.040,.042))+bounce;
 }
 fn stamp_colour(input:Output)->vec4<f32>{
     dust_cut(input.relative);
