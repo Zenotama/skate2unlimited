@@ -24,6 +24,12 @@ fn stage(out: &mut Vec<Batch>, first: usize, size: Size, rect: [f32; 4], flat: b
     }
 }
 
+// The meter parks its unused wedges beyond the movie frame. Measuring
+// their changing vertices would drag them back into view and move the text.
+pub(super) fn score_stage(out: &mut Vec<Batch>, first: usize, size: Size) {
+    stage(out, first, size, [96., 365., 500., 680.], false);
+}
+
 pub(super) fn timer_stage(out: &mut Vec<Batch>, first: usize, size: Size) {
     // hudtimer.mcTextTimer rests at (650.25,633.65). Leave room for "big".
     stage(out, first, size, [533., 591., 767., 676.], true);

@@ -115,7 +115,7 @@ impl Dock {
             let map = snap(&mut batches[self.navigation], 1., 1., clock);
             let bar = snap(&mut batches[self.session], 0., -1., 0.);
             snap(&mut batches[self.pop], 0., -1., bar);
-            snap(&mut batches[self.score], -1., -1., 0.);
+            snap_group(&mut batches[self.score], -1., -1., 0., true);
             snap(&mut batches[self.objectives], 1., 1., map + clock);
             return;
         }
@@ -304,6 +304,21 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn original_meter_parks_hidden_wedges_outside_the_screen() {
+        for x in [-1.3, -2.1] {
+            let mut stage = panel();
+            stage.vertices = vec![[-0.8,-0.9,0.,1.,0.,0.,0.,0.,0.,0.];6];
+            stage.vertices[1][0] = -0.4;
+            stage.vertices[1][1] = -0.5;
+            let mut group = [stage, panel(), panel()];
+            group[2].vertices[0][0] = x;
+            snap_group(&mut group,-1.,-1.,0.,true);
+            assert!((group[1].vertices[0][0]+0.7).abs()<0.0001);
+            assert!(group[2].vertices[0][0] < -1.);
+        }
+    }
+
     #[test]
     fn hiding_the_stance_tag_does_not_recenter_the_score() {
         for side in [-1., 0., 1.] {

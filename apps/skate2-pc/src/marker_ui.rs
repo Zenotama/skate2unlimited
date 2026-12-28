@@ -2730,7 +2730,9 @@ impl MarkerUi {
                 let start = layer.len();
                 flatten_hud(&self.assets, &self.score.root, hud_matrix, Colour::default(),
                     renderer.dimensions(), &mut layer)?;
-                hud_themes::edge(&mut layer[start..], renderer.dimensions(), -1.);
+                if prefs.screen_edges() {
+                    native_hud::score_stage(&mut layer, start, size);
+                }
             }
             batches.extend(layer);
         }
@@ -2740,14 +2742,16 @@ impl MarkerUi {
             let mut layer = Vec::new();
             // ABDHUD's template (0x82fdb878) places hudabd in HUD layer 5, as the score.
             let start = layer.len();
-            if studio {
+            if studio || prefs.screen_edges() {
                 native_hud::history(&self.assets,&self.abd,hud_matrix,size,&mut layer)?;
             } else {
                 flatten_hud(&self.assets, &self.abd.root, hud_matrix, Colour::default(), renderer.dimensions(), &mut layer)?;
             }
-            hud_themes::edge(&mut layer[start..], renderer.dimensions(), -1.);
+            if studio || score == first {
+                hud_themes::edge(&mut layer[start..], renderer.dimensions(), -1.);
+            }
             batches.extend(layer);
-            if studio { dock.history = first..batches.len(); }
+            if studio || score == first { dock.history = first..batches.len(); }
             else { dock.score.end = batches.len(); }
         }
         if !custom_challenge && let Some((_, callout)) = &self.beta_callout {

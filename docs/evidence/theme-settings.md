@@ -160,3 +160,18 @@ renders with the existing font and movie paths. No game files are bundled.
 - These runs used Unlimited on both sides. Comparison used the local
   Skate 1 movie and previous live CE frames. Full spectator overflow and
   a fresh cross-client match were not exercised in this pass.
+
+## Original score docking
+
+A heelflip with the original UI and HUD at Screen Edges enabled moved
+the score toward center and brought parked meter pieces into the picture.
+The offscreen vertices were included in the bounds used for docking. The
+edge path now uses the same fixed projected reference rectangle as Studio's
+Skate 2 score module. It translates the authored score and active ABD
+history together. The history helper keeps parked labels out of this group.
+Screen edges off retains the original transforms.
+
+Compared against the previous release at 1600×900. Checked the score
+at two points in the animation, with edges off and on, at 120%
+UI scale, and with edges on at 1920×810. The edge-aligned score remained
+in the lower left without exposing the parked meter pieces.

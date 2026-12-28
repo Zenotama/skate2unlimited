@@ -12,12 +12,7 @@ pub(in crate::marker_ui) fn score(
     if hud_theme::current().index(Setting::TrickStyle)==7 {
         let first=out.len();
         ui::flatten_hud(a, &movie.root, matrix, ui::Colour::default(),size,out)?;
-        if out[first..].iter().any(|b|b.vertices.iter().any(|v|v[9]>0.)) {
-            // Keep the authored left-camera tilt and a stable pivot across name
-            // lengths, stance switches and the native ink/glow animations.
-            out.insert(first,Batch {texture:None,wrapped:false,vertices:ui::quad(
-                ui::IDENTITY,[96.,365.,500.,680.],[0.,0.,1.,1.],[0.;4],size,false)});
-        } else {out.truncate(first);}
+        ui::native_hud::score_stage(out, first, size);
         return Ok(());
     }
     let Some((data, switch, fakie, trick, age, fade, points)) = movie.studio(
