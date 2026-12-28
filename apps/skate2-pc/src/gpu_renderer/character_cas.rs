@@ -18,6 +18,7 @@ pub(super) fn cas_vertex_bytes(geometry:&NativeMeshGeometry,palette_count:u16,fa
         // supplies (0,0,0,1) for an absent semantic. Some original CAS cloth
         // meshes omit TEXCOORD1; its zero XY disables the decal branch.
         let uv = declared_uv(geometry, 1)?;
+        let ear = ear_vertices(&geometry.positions, uv_attribute(geometry, 0)?);
         let mut vertices = Vec::with_capacity(geometry.positions.len() * 60);
         for (index, base) in base
             .chunks_exact(if family == CharacterShaderFamily::Hair {
@@ -28,6 +29,11 @@ pub(super) fn cas_vertex_bytes(geometry:&NativeMeshGeometry,palette_count:u16,fa
             .enumerate()
         {
             vertices.extend_from_slice(&base[..28]);
+            // All skinning paths reconstruct W from XYZ. Only the head reads
+            // the spare byte, leaving the UVs (including decal UVs) untouched.
+            if let Some(mask) = &ear {
+                vertices[index * 60 + 23] = u8::from(mask[index]) * 255;
+            }
             vertices.extend(
                 tangent[index]
                     .iter()
@@ -38,6 +44,36 @@ pub(super) fn cas_vertex_bytes(geometry:&NativeMeshGeometry,palette_count:u16,fa
         }
     Ok(vertices)
 }
+// The front of each stock ear occupies a separate UV island. The back
+// belongs to the scalp island. Weld the common perimeter for rotation,
+// without entraining nearby scalp vertices at similar distances.
+fn ear_vertices(positions: &[[f32; 3]], uv: &[[f32; 2]]) -> Option<Vec<bool>> {
+    let key = |p: &[f32; 3]| p.map(f32::to_bits);
+    let mut rim = std::collections::BTreeSet::new();
+    for (p, &[u, v]) in positions.iter().zip(uv) {
+        let [x, y, z] = *p;
+        if (0.028..0.050).contains(&x.abs()) && (0.394..0.434).contains(&y)
+            && (-0.021..0.007).contains(&z) && (0.19..0.35).contains(&(u - 0.5).abs())
+            && (0.85..=1.0).contains(&v)
+        {
+            rim.insert(key(p));
+        }
+    }
+    if rim.is_empty() { return None; }
+    Some(positions.iter().map(|p| rim.contains(&key(p))).collect())
+}
+
+#[cfg(test)]
+mod ear_tests {
+    #[test]
+    fn rotate_both_copies_of_the_rim_but_not_the_scalp() {
+        let rim = [0.04, 0.42, -0.016];
+        let scalp = [0.037, 0.42, -0.015];
+        let ear = super::ear_vertices(&[rim, rim, scalp], &[[0.84, 0.91], [0.81, 0.35], [0.83, 0.35]]);
+        assert_eq!(ear, Some(vec![true, true, false]));
+    }
+}
+
 impl GpuRenderer {
     pub(crate) fn bind_cas_surface(
         &self,
@@ -49,6 +85,7 @@ impl GpuRenderer {
         decal2: Option<&GpuTexture>,
         inputs: &stamp::Inputs,
         custom: [[f32; 4]; 22],
+        reference: &GpuTexture,
     ) -> RenderResult<()> {
         let character = object
             .character
@@ -63,6 +100,7 @@ impl GpuRenderer {
             decal2,
             inputs,
             Some(custom),
+            Some(reference),
         )?;
         object.mesh.vertices = self
             .device
@@ -367,6 +405,9 @@ fn cas_colour(input:Output)->vec4<f32>{
    }
  }
  var spec_mask=select(diffuse_spec_mask,face_spec_mask*face_spec_mask,mode==2. && stamp.custom[4].w>0.);
+ if (mode==1. || mode==2.) && style>=1. && style<=4. {
+    spec_mask=mix(spec_mask,.034,collar_blend(p));
+ }
  let packed=textureSample(normal_map,normal_sampler,input.uv.xy);
  let xy=(packed.ag*2.-vec2<f32>(1.))*select(normal_detail,0.,belt)+skin.slope;let z=sqrt(abs(1.-dot(xy,xy)));
  let n=normalize(xy.x*input.tangent+xy.y*input.binormal+z*input.normal);

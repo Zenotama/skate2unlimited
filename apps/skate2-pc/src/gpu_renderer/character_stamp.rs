@@ -63,7 +63,11 @@ impl Binding {
         self.exposure.apply(uploads, &self.constants, (7 + 9 + 2) * 16 + 8, enabled);
     }
 }
+#[path = "skin_atlas.rs"]
+mod skin_atlas;
+
 pub(super) struct Pipelines {
+    skin_atlas: std::sync::OnceLock<wgpu::TextureView>,
     layout: wgpu::BindGroupLayout,
     normal_sampler: wgpu::Sampler,
     surface_sampler: wgpu::Sampler,
@@ -158,6 +162,8 @@ impl Pipelines {
                 crate::gpu_renderer::cloud_volume::Volume::layout(13),
                 sampler(14),
                 crate::gpu_renderer::lamp_shadows::layout(15),
+                texture(16),
+                texture(17),
             ],
         });
         // No sampler declarations in the manifest: original pass reset is wrap,
@@ -234,6 +240,7 @@ impl Pipelines {
             )
         };
         Self {
+            skin_atlas: std::sync::OnceLock::new(),
             crowd: pipeline(CharacterPass {
                 label: "livingworld_stamp crowd",
                 vertex: "vs_stamp",
@@ -420,7 +427,7 @@ impl GpuRenderer {
         alpha: Option<&GpuTexture>,
         inputs: &Inputs,
     ) -> RenderResult<()> {
-        self.bind_character_lighting_custom(object, normal, alpha, None, None, inputs, None)
+        self.bind_character_lighting_custom(object, normal, alpha, None, None, inputs, None, None)
     }
     pub(super) fn bind_character_lighting_custom(
         &self,
@@ -431,6 +438,7 @@ impl GpuRenderer {
         decal2: Option<&GpuTexture>,
         inputs: &Inputs,
         custom: Option<[[f32; 4]; 22]>,
+        reference: Option<&GpuTexture>,
     ) -> RenderResult<()> {
         if normal.cube {
             return Err("livingworld_stamp normal must be 2D".into());
@@ -519,6 +527,18 @@ impl GpuRenderer {
                 self.clouds.texture(13),
                 self.clouds.sampler(14),
                 crate::gpu_renderer::lamp_shadows::binding(15, &self.shadows.street.depth),
+                wgpu::BindGroupEntry {
+                    binding: 17,
+                    resource: wgpu::BindingResource::TextureView(&reference.unwrap_or(normal).view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 16,
+                    resource: wgpu::BindingResource::TextureView(
+                        if custom.is_some_and(|c| matches!(c[4][0], 1. | 2.)) {
+                            pipelines.skin_atlas.get_or_init(|| skin_atlas::bake(&self.device, &self.queue))
+                        } else { &normal.view }
+                    ),
+                },
             ],
         });
         character.stamp = Some(Binding {
@@ -726,10 +746,10 @@ fn skull_position(p:vec3<f32>)->vec3<f32> {
 
 // Rotate the flesh and hardware together around the front attachment.
 // Keep the bore test in the original local frame, before this bend.
-fn ear_position(p:vec3<f32>,bind:vec3<f32>)->vec3<f32> {
+fn ear_position(p:vec3<f32>,bind:vec3<f32>,ear_vertex:bool)->vec3<f32> {
     let head=stamp.custom[12].w==1.;
     let jewel=stamp.custom[13].w == -11. || stamp.custom[13].w == -12.;
-    if !head && !jewel {return p;}
+    if (head && !ear_vertex) || (!head && !jewel) {return p;}
     let side=sign(bind.x);
     let amount=select(stamp.custom[14].w,stamp.custom[20].y,head);
     if amount<=0. {return p;}
@@ -738,10 +758,14 @@ fn ear_position(p:vec3<f32>,bind:vec3<f32>)->vec3<f32> {
     let mask=select(step(.055,d),smoothstep(.062,.075,d),head)
         *(1.-smoothstep(.024,.047,abs(site.z+.005)))*(1.-smoothstep(.026,.045,abs(site.y-1.631)));
     let bend=amount*mask;
-    let a=bend*1.08;
-    let v=vec2<f32>(side*p.x-.068,p.z-.009);
+    // The upper root is attached much further back than the lobe.
+    // Reduce its lever arm instead of dragging the helix across the scalp.
+    let helix=smoothstep(1.612,1.649,site.y);
+    let a=bend*mix(1.08,.51,helix);
+    let pivot=vec2<f32>(.070,mix(-.003,-.017,helix));
+    let v=vec2<f32>(side*p.x,p.z)-pivot;
     let r=vec2<f32>(v.x*cos(a)-v.y*sin(a),v.x*sin(a)+v.y*cos(a));
-    return vec3<f32>(side*(.068+r.x+.007*bend),p.y,.009+r.y);
+    return vec3<f32>(side*(pivot.x+r.x+mix(.007,.001,helix)*bend),p.y,pivot.y+r.y);
 }
 fn gauge_position(bind:vec3<f32>)->vec3<f32> {
     if stamp.custom[20].w==6. {return bind;}
@@ -796,7 +820,7 @@ fn surface_vertex(position:vec3<f32>,uv:vec2<f32>,stored_weights:vec4<u32>,store
     let n=vec3<f32>(dot(binormal,a),dot(binormal,b),dot(binormal,c));
     let bind=position*2.+vec3<f32>(0.,.8,0.);
     let shaped=fit_pants(gauge_position(bind),uv);
-    let fitted=skull_position(ear_position(shaped,bind));
+    let fitted=skull_position(ear_position(shaped,bind,stored_weights.w==255u));
     var world=fitted_world(position,bind,fitted,uv,stored_weights,stored_indices);
     let fragment_pose=deck_piece(world,fitted,uv,piece,stored_weights,stored_indices);
     world=fragment_pose.world;

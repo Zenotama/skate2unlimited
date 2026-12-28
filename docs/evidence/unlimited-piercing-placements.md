@@ -98,7 +98,7 @@ In scratch runs with the existing mod archives the root list opened with four ca
 
 ## Ear and mouth fitting in Unlimited
 
-Body > Face Modification > Ear Angle rotates the ear around its forward
+Body > Body Shape > Ear Angle rotates the ear around its forward
 attachment. The same transform applies to ear jewelry. The lobe opening
 is tested in the original frame with a shallow depth cutoff so the side
 of the head remains an occluder. Two local subdivision passes split long
@@ -128,3 +128,21 @@ within each piece, each summing to 255. This checks the binding,
 not perfect contact through every facial animation. The editor
 preview covered Ring, Pincher, a lower lip fitting and a stretched
 tunnel in profile.
+
+## Ear Angle and the stock head
+
+The previous distance mask selected a patch of scalp behind each ear.
+For the stock head, the two separate ear islands occupy the lower
+corners of the primary UVs. Filter by both UV and rest position. Match
+the duplicate positions on the reverse side of the seam before rotating
+the rim. The helix pivots farther back than the lobe and bends about
+half as far to avoid pulling the top of the ear into a point.
+Skinning already reconstructs the fourth weight from XYZ, so
+the temporary GPU stream carries the ear flag in the spare byte.
+The editor and the live morph upload use the same vertex builder.
+
+A mounted male head had 70 island vertices plus 18 seam duplicates per
+ear at LOD 0 and 11 plus 11 at LOD 2. The mask selected 176 and 44
+vertices respectively. A regression case includes an adjacent scalp
+vertex and both copies of a rim vertex. Third-party heads with different
+UVs may need their own mapping.

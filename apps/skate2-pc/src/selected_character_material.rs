@@ -46,9 +46,18 @@ pub(crate) fn create_objects_with_decals(
 ) -> RenderResult<Vec<(SelectedCharacterGpuBinding, GpuObject)>> {
     // `CreateEffectListFromMaterialKey` 0x82e203f8: each material's
     // `DrawOrder` RefSpec GUID is the first `InstanceSortKey` byte.
+    // Use one untattooed face reference for the entire skater. The native
+    // colour multiplier, animated ink and damage remain independent.
+    let mut reference = None;
     let keys = materials
         .meshes()
-        .map(|(part, mesh)| Ok(materials.view(palette, part, mesh)?.material_key))
+        .map(|(part, mesh)| {
+            let view = materials.view(palette, part, mesh)?;
+            if view.effect == "cacstamp_face" && view.texture.width >= 256 {
+                reference = Some(view.texture);
+            }
+            Ok(view.material_key)
+        })
         .collect::<RenderResult<BTreeSet<_>>>()?;
     let bindings = crate::load_material_attribute_bindings(mounts, &keys)?;
     let trace = (cache.is_some() && std::env::var_os("SKATE2_DIAGNOSTIC_CAS_MORPH").is_some())
@@ -84,6 +93,7 @@ pub(crate) fn create_objects_with_decals(
         }
         renderer.upload_native_texture(source)
     };
+    let face = reference.map(&mut upload).transpose()?;
     let mut output = Vec::new();
     for (part, mesh) in materials.meshes() {
         let mut view = materials.view(palette, part, mesh)?;
@@ -94,7 +104,10 @@ pub(crate) fn create_objects_with_decals(
             .draw_order;
         let draw_order = u8::try_from(order)
             .map_err(|_| format!("character draw order {order} is not a sort-key byte"))?;
-        let texture = upload(view.texture)?;
+        let texture = match (&face, reference) {
+            (Some(gpu), Some(source)) if std::ptr::eq(source, view.texture) => gpu.clone(),
+            _ => upload(view.texture)?,
+        };
         if let Some(retained) = &mut retained_decals {
             // Torso, face, neck, and hand tattoos are painted on diffuse textures.
             retained.entry(view.texture.guid).or_default().push(texture.clone());
@@ -168,6 +181,7 @@ pub(crate) fn create_objects_with_decals(
                 decal2.as_ref(),
                 &inputs,
                 cas_custom(&view, mode, palette.bail_appearance()),
+                face.as_ref().unwrap_or(&texture),
             )?;
         } else {
             let normal=upload(view.normal.ok_or("character normal channel absent")?)?;
