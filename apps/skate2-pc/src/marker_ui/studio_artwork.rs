@@ -10,8 +10,8 @@ pub(super) const YELLOW: Color = [1., 0.91, 0.015, 1.];
 const INK: Color = [0.018, 0.018, 0.025, 1.];
 const STOCK: Color = [0.97, 0.953, 0.88, 1.];
 const MAGENTA: Color = [1., 0.07, 0.40, 1.];
-const NAVY: Color = [0.018, 0.045, 0.125, 1.];
-const METAL: &[(f32, Color)] = &[
+pub(super) const NAVY: Color = [0.018, 0.045, 0.125, 1.];
+pub(super) const METAL: &[(f32, Color)] = &[
     (0., WHITE),
     (0.18, [0.62, 0.77, 0.94, 1.]),
     (0.41, WHITE),
@@ -20,7 +20,7 @@ const METAL: &[(f32, Color)] = &[
     (0.94, WHITE),
     (1., [0.25, 0.4, 0.55, 1.]),
 ];
-const GLASS: &[(f32, Color)] = &[
+pub(super) const GLASS: &[(f32, Color)] = &[
     (0., [0.32, 0.45, 0.63, 1.]),
     (0.09, [0.17, 0.24, 0.43, 1.]),
     (0.46, [0.08, 0.11, 0.22, 1.]),
@@ -28,7 +28,7 @@ const GLASS: &[(f32, Color)] = &[
     (0.88, [0.04, 0.075, 0.18, 1.]),
     (1., [0.19, 0.27, 0.53, 1.]),
 ];
-const LENS: &[(f32, Color)] = &[
+pub(super) const LENS: &[(f32, Color)] = &[
     (0., WHITE),
     (0.18, [0.78, 1., 1., 1.]),
     (0.44, CYAN),
@@ -39,7 +39,15 @@ const LENS: &[(f32, Color)] = &[
 
 // Interpolate the reflections in vertex colors across a rounded strip.
 // Adjacent strips share their boundary coordinates, including at the caps.
-fn gloss(c: &mut Canvas<'_>, x: f32, y: f32, w: f32, h: f32, r: f32, stops: &[(f32, Color)]) {
+pub(super) fn gloss(
+    c: &mut Canvas<'_>,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    r: f32,
+    stops: &[(f32, Color)],
+) {
     let r = r.min(w * 0.5).min(h * 0.5);
     let inset = |t: f32| {
         let dy = (r - h * t.min(1. - t)).max(0.);
@@ -91,7 +99,7 @@ fn gloss(c: &mut Canvas<'_>, x: f32, y: f32, w: f32, h: f32, r: f32, stops: &[(f
     }
 }
 
-fn sparkle(c: &mut Canvas<'_>, x: f32, y: f32, r: f32) {
+pub(super) fn sparkle(c: &mut Canvas<'_>, x: f32, y: f32, r: f32) {
     for (u, v) in [(r, 0.), (-r, 0.), (0., r), (0., -r)] {
         shape(
             c,
@@ -216,7 +224,15 @@ pub(super) fn button(c: &mut Canvas<'_>, x: f32, y: f32, w: f32, on: bool, focus
 
 // Keep torn edges fixed across frames. A second, coarser frequency breaks
 // the silhouette into big missing pieces with a fine fringe of paper fibres.
-fn tear(c: &mut Canvas<'_>, x: f32, y: f32, w: f32, depth: f32, col: Color, seed: usize) {
+pub(super) fn tear(
+    c: &mut Canvas<'_>,
+    x: f32,
+    y: f32,
+    w: f32,
+    depth: f32,
+    col: Color,
+    seed: usize,
+) {
     let p = |i: usize| {
         let hash =
             |n: usize| ((n * 79 + n * n * 41 + seed * 29 + n * seed * 13) % 113) as f32 / 113.;
@@ -330,36 +346,6 @@ pub(super) fn spread(
     for i in 0..12 {
         c.rect(x + 15. + i as f32 * 8., y + 109., 4., 4., INK);
     }
-}
-
-pub(super) fn clipping(c: &mut Canvas<'_>, x: f32, y: f32, w: f32, index: usize, on: bool) {
-    if on {
-        slash(c, x - 2., y + 3., w + 4., 39., -7., INK);
-        slash(c, x - 5., y, w + 6., 39., 6., YELLOW);
-        tear(c, x + 1., y, w, -4., YELLOW, index);
-        for j in 0..3 {
-            slash(c, x - 9. + j as f32 * 5., y + 6., 3., 26., 7., MAGENTA);
-        }
-    } else {
-        c.rect(x + 9., y + 39., w - 20., 1., [0., 0., 0., 0.35]);
-    }
-    slash(
-        c,
-        x + 13.,
-        y + 7.,
-        37.,
-        25.,
-        4.,
-        if on { MAGENTA } else { INK },
-    );
-    c.text(
-        &format!("{:02}", index + 1),
-        x + 21.,
-        y + 13.,
-        12.,
-        28.,
-        WHITE,
-    );
 }
 
 pub(super) fn caption(c: &mut Canvas<'_>, x: f32, y: f32, w: f32, text: &str) {

@@ -439,6 +439,12 @@ impl ThemeSection {
         use Row::Theme as T;
         use Theme::*;
         match self {
+            Self::Menus if prefs.studio_layout() != 0 && prefs.index(Windows) == 3 => &[
+                T(MenuLayout), T(Windows), T(WindowWidth), T(Opacity), T(RowStyle), T(Animation),
+                T(MotionSpeed), T(MenuSounds), T(Backdrop), T(Palette), T(Type), T(MenuText), T(Case), T(Symbols)],
+            Self::Menus if prefs.studio_layout() != 0 => &[
+                T(MenuLayout), T(Windows), T(Opacity), T(RowStyle), T(Animation),
+                T(MotionSpeed), T(MenuSounds), T(Backdrop), T(Palette), T(Type), T(MenuText), T(Case), T(Symbols)],
             Self::Menus if prefs.index(Windows) == 3 => &[
                 T(MenuLayout), T(Windows), T(WindowWidth), T(Anchor), T(Opacity), T(RowStyle), T(Animation),
                 T(MotionSpeed), T(MenuSounds), T(Backdrop), T(Palette), T(Type), T(MenuText), T(Case), T(Symbols)],

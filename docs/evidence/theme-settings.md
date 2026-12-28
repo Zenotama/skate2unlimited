@@ -187,9 +187,11 @@ Studio presets store this choice. Older version 1 preset files load Classic.
   menus. The D-pad and stick can move left and right. Up and down remain
   available. Paired and value-based lists keep their column for artwork,
   previews and setting changes.
-- Stack draws numbered ticket stubs in layers. The selected ticket moves
-  out from the pile. District uses a cut-paper skyline, winged star, paint
-  marks and slanted rows. The [CARI Urbling collection](https://www.are.na/consumer-aesthetics-research-institute/urbling-mitca3lrqj8)
+- Stack puts the current action on a raised ticket with adjacent stubs
+  on either side. Move left or right to deal the next ticket. District
+  binds destinations to buildings and raises the selected sign over the
+  street. Both support up and down as well. The secondary lists still
+  use ticket stubs and street signs. The [CARI Urbling collection](https://www.are.na/consumer-aesthetics-research-institute/urbling-mitca3lrqj8)
   informed the art direction. The shapes are original vector geometry.
 - The new selection motion respects Menu Animation Off and Animation Speed.
   The live preview uses the same home renderer. Bespoke screens such as
@@ -205,24 +207,27 @@ tests covered legacy and current presets. No live lobby was used.
 
 ### Y2K Chrome and Magazine
 
-The two additional Studio choices follow District. Both use up and down
-to navigate, leaving left and right available to edit the selected value.
+The two additional Studio choices follow District. Home, Play and Pause
+use both axes. In settings, up and down step through the fields and left
+and right edit the selected value.
 Their names in the existing preset format are `chrome` and `magazine`.
 The other game styles still use their own menus.
 
-- Y2K Chrome uses a polished portable music player as its frame. Vertex
-  colors create highlights on the bezel and glass buttons. A glint crosses
-  the lettering and the active button when the selection moves.
-- Magazine uses printed contents, numbered tabs and a tilted cover on
-  home and normal pause screens. Play uses a smaller spread. The cover
-  shrinks to a clipping on settings pages and screens with a detail pane.
-  Menu Animation Off stops the tilt and reflection changes.
+- Y2K Chrome turns a dial around a central readout. The selected action
+  rotates to the bottom. Right or down advances through the ring. Settings
+  use a compact five-row selector with the same glass controls.
+- Magazine prints the home and pause actions in a three-column grid.
+  Left and right step through the cells in reading order. Up and down
+  move to the nearest enabled column on the next available row. Play
+  has a two-tile spread. Settings read down two columns per page, with
+  the selected value beneath its label. The cover shrinks to a clipping
+  beside detail panes. Menu Animation Off stops selection motion.
 - The chrome wordmark and fictional magazine cover are original generated
   artwork embedded as JPEGs in the executable. Neither image holds any
   selectable text. The game supplies the labels, values and button hints.
   No new files are needed in the game data directory.
 
-#### Artwork layout checks
+#### Initial artwork layout checks
 
 - Checked the release on the main, Play and pause menus and navigated
   through Menu Appearance to switch from Chrome to Magazine and back.
@@ -236,6 +241,38 @@ The other game styles still use their own menus.
   pivot kept the full spread on screen. Actual font checks used the game.
 - The focused tests include the two preset round trips. No live lobby
   or full workspace test was run for this visual change.
+
+### Independent menu placement
+
+Menu Anchor now appears only in Classic. Changing Menu Layout preserves
+that choice for the next time Classic is selected. Rail runs along the
+lower third, Stack fans out above the bottom edge, and District grows up
+from the street. The Chrome dial centers on the screen and Magazine opens
+its spread just above center. These scenes handle Home, Play and Pause.
+The map and Edit Skater retain their dedicated controls.
+
+Secondary panels reserve space for a companion preview. Chrome and
+District take the right side when paired. Rail, Stack and Magazine leave
+the right side clear. The stored Classic anchor has no part in this
+decision. Long names on small tickets and signs split at word boundaries.
+
+#### Navigation checks
+
+- Sixteen focused tests covered presets, grid movement, disabled entries
+  and restoring all nine Classic anchor choices. An isolated renderer
+  harness with placeholder text measured 55,296 cases across Stack,
+  District, Chrome and Magazine. It checked finite coordinates, stage
+  bounds and clearance of the other pane on paired screens.
+- Twelve silent release runs used the game fonts. For all five alternatives
+  move from Home to Play, switch Online to Offline and back out. For
+  Magazine also move right, down, left and up from Play before opening it.
+  Verify Chrome stays centered with both default and bottom-right anchor.
+  In Menu Appearance switch Classic to Rail and back with Bottom right
+  saved, then check Chrome to Magazine and back on a separate profile.
+- Check pause in the four new designs, including Stack with animation off
+  and Magazine at 1920×810, minimum window size, 115% text and a saved
+  bottom-right Classic anchor. Scope excludes live lobbies and the full
+  workspace suite.
 
 ## Further UI experiments
 

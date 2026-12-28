@@ -205,10 +205,10 @@ pub(in crate::marker_ui) fn settings(
     let help = match selected {
         Some(Row::Theme(Setting::MenuLayout)) => match hud_theme::current().studio_layout() {
             1 => "Use left and right on the main and pause menus.",
-            2 => "Pull the selected ticket out of a moving stack.",
-            3 => "Street posters, skyline silhouettes and a winged crest.",
-            4 => "Polished chrome controls with a moving light reflection.",
-            5 => "A skate magazine with torn pages, tape and stickers.",
+            2 => "Flip through the tickets with left and right.",
+            3 => "Move across the rooftops to raise a sign.",
+            4 => "Turn the dial with left and right.",
+            5 => "Move across or between rows on the cover.",
             _ => "Studio's original list and window controls.",
         },
         Some(Row::Travel(0)) => "Location changes from the map.",

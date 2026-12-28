@@ -411,7 +411,27 @@ impl Preferences {
     pub fn studio_layout(self) -> usize {
         if self.index(Setting::Menus) == 0 { self.index(Setting::MenuLayout) } else { 0 }
     }
-    pub fn horizontal_hub(self) -> bool { self.studio_layout() == 1 }
+    pub fn horizontal_hub(self) -> bool { self.studio_layout() != 0 }
+
+    /// All root layouts use the same action order. Magazine has a second
+    /// axis. Horizontal travel continues through the next printed row.
+    pub fn hub_target(self, at: usize, count: usize, dx: i32, dy: i32, enabled: impl Fn(usize) -> bool) -> usize {
+        if count < 2 || at >= count || (dx == 0 && dy == 0) { return at; }
+        let step = if dx != 0 { dx.signum() } else { dy.signum() };
+        if self.studio_layout() == 5 && dx == 0 && count > 3 {
+            let height = count.div_ceil(3);
+            for n in 1..height {
+                let row = (at as i32 / 3 + step * n as i32).rem_euclid(height as i32) as usize;
+                let start = row * 3;
+                let end = (start + 3).min(count);
+                if let Some(i) = (start..end).filter(|&i| enabled(i)).min_by_key(|i| i.abs_diff(start + at % 3)) {
+                    return i;
+                }
+            }
+        }
+        (1..count).map(|i| (at as i32 + step * i as i32).rem_euclid(count as i32) as usize)
+            .find(|&i| enabled(i)).unwrap_or(at)
+    }
     pub fn menu_game(self) -> usize {
         match self.index(Setting::Menus) { 2 => 1, 3 => 3, _ => 0 }
     }
@@ -448,7 +468,16 @@ impl Preferences {
     }
     pub fn right(self) -> bool {self.menus() && self.menu_slot()%3==2}
     pub fn menu_slot(self) -> usize {
-        [3,5,0,1,2,4,6,7,8][self.index(Setting::Anchor)]
+        // Secondary panels and previews need to agree about which side
+        // is occupied. Keep Classic's stored anchor independent of them.
+        match self.studio_layout() {
+            1 => 0, // Rail index
+            2 => 6, // ticket tray
+            3 => 8, // street signs
+            4 => 5, // Chrome console
+            5 => 3, // magazine contents
+            _ => [3,5,0,1,2,4,6,7,8][self.index(Setting::Anchor)],
+        }
     }
     pub fn window(self, fit:f32, min:f32, normal:f32, max:f32) -> f32 {
         match self.index(Setting::Windows) {

@@ -1,9 +1,11 @@
-//! Alternate Studio sheets. The visible list is always indexed in controller
-//! order, including disabled items. Only the two root menus use a second axis.
+//! Studio navigation scenes and secondary sheets. Row indices always refer
+//! to controller actions. Value editors keep left/right for adjustments.
 use super::{Canvas, Color, DARK, DIM, Line, Setting, WHITE, accent, hud_theme, screens};
 
 #[path = "studio_artwork.rs"]
 mod artwork;
+#[path = "studio_hubs.rs"]
+mod hubs;
 use artwork::{CHROME, MAGAZINE};
 
 const PAPER: Color = [1., 0.96, 0.83, 1.];
@@ -304,11 +306,7 @@ fn rail(
     let pitch = if play { 290. } else { 218. };
     let width = pitch * count as f32;
     let x = 640. - width * 0.5;
-    let y = match hud_theme::current().menu_slot() / 3 {
-        0 => 134.,
-        2 => 471.,
-        _ => 425.,
-    };
+    let y = 478.;
     c.rect(x, y - 77., width - 5., 48., [0.012, 0.033, 0.05, 0.96]);
     c.text(
         if play { "PLAY" } else { title },
@@ -424,86 +422,78 @@ pub(super) fn draw(
     }
     let play = tag == "SKATE 2" && rows.len() == 2;
     let title = if play { "Play" } else { title };
+    let page = hubs::Page {
+        tag,
+        title,
+        rows,
+        sel,
+        help,
+        back,
+        paired,
+        motion: residual,
+        hub,
+        prompts,
+    };
+    if layout == MAGAZINE {
+        return page.magazine(c);
+    }
+    if hub && prompts.is_none() {
+        match layout {
+            CHROME => return page.orbit(c),
+            2 => return page.tickets(c),
+            3 => return page.street(c),
+            _ => {}
+        }
+    }
     let count = rows.len().min(match layout {
-        2 | CHROME | MAGAZINE => 8,
+        2 => 8,
+        CHROME => 5,
         _ => 9,
     });
     let start = sel.saturating_sub(count / 2).min(rows.len() - count);
-    let slot = prefs.menu_slot();
     let w = if wide {
         prefs.window(474., 430., 490., 526.)
     } else {
         prefs.window(385., 344., 390., 446.)
     };
-    let cover = layout == MAGAZINE && hub && !paired && prompts.is_none();
-    let cover_width = if !cover {
-        0.
-    } else if play {
-        242.
-    } else {
-        358.
-    };
-    let span = w + cover_width;
-    let x = if paired && !prefs.right() {
-        62.
-    } else {
-        [62., 640. - span * 0.5, 1218. - span][slot % 3]
+    let x = match layout {
+        CHROME => 1204. - w,
+        3 => 1198. - w,
+        2 => 72.,
+        _ => 60.,
     };
     let pitch = match layout {
         2 => 49.,
-        CHROME => 46.,
-        MAGAZINE => 44.,
+        CHROME => 60.,
         _ => 42.,
     };
     let top = match layout {
         3 => 161.,
         CHROME => 155.,
-        MAGAZINE => 121.,
         _ => 90.,
     };
     let padding = match layout {
         CHROME => 26.,
-        MAGAZINE => 22.,
         _ => 0.,
     };
     let total = top + count as f32 * pitch + padding + if help.is_empty() { 64. } else { 96. };
-    let total = if cover {
-        total.max(cover_width * 1.25 + 43.)
-    } else {
-        total
+    let y = match layout {
+        CHROME => (720. - total) * 0.5,
+        3 => 684. - total,
+        2 => 664. - total,
+        _ => 52.,
     };
-    let y = [32., (720. - total) * 0.5, 688. - total][slot / 3];
-    let at = y
-        + top
-        + if cover && help.is_empty() {
-            (total - 220. - pitch * count as f32).max(0.) * 0.35
-        } else {
-            0.
-        };
+    let at = y + top;
     let tint = match layout {
         2 => PINK,
         3 => GOLD,
         CHROME => artwork::CYAN,
-        MAGAZINE => artwork::YELLOW,
         _ => accent(),
     };
     let counter_text = format!("{:02} / {:02}", sel + 1, rows.len());
     let base = [0.022, 0.032, 0.044, prefs.opacity()];
     if layout == CHROME {
         artwork::console(c, x, y, w, total, tag, title, &counter_text, residual);
-    } else if layout == MAGAZINE {
-        artwork::spread(
-            c,
-            x,
-            y,
-            w,
-            total,
-            tag,
-            title,
-            &counter_text,
-            cover_width,
-            residual,
-        );
     } else {
         let mut heading = title.to_owned();
         match layout {
@@ -562,27 +552,26 @@ pub(super) fn draw(
         let d = i as f32 - sel as f32 + residual;
         let focus = (1. - d.abs()).max(0.);
         let py = at + (i - start) as f32 * pitch;
+        let py = if layout == CHROME {
+            py + 6. - focus * 4.
+        } else {
+            py
+        };
         let active = i == sel;
         let px = x + match layout {
-            CHROME => 12. + 6. * focus,
-            MAGAZINE => 10. + 16. * focus + if i % 2 == 0 { 1. } else { -1. },
+            CHROME => 13. + 11. * focus + 5. * d.abs().min(3.),
             2 => 26. * focus - 2. * d.abs(),
             3 => 18. * focus + 6. - (i % 3) as f32 * 4.,
             _ => 0.,
         };
         let w = match layout {
-            CHROME => w - 24.,
-            MAGAZINE => w - 20.,
+            CHROME => w - 46.,
             _ => w,
         };
         let pad = match layout {
             CHROME => {
                 artwork::button(c, px, py, w, active, focus);
                 40.
-            }
-            MAGAZINE => {
-                artwork::clipping(c, px, py, w, i, active);
-                61.
             }
             2 => {
                 c.rect(px + 3., py + 5., w, 50., BLACK);
@@ -648,7 +637,7 @@ pub(super) fn draw(
                 27.
             }
         };
-        let light = active || layout == 2 || layout == MAGAZINE;
+        let light = active || layout == 2;
         let ink = match (light, row.disabled) {
             (true, true) => [0.33, 0.28, 0.29, 1.],
             (true, false) => BLACK,
@@ -695,15 +684,8 @@ pub(super) fn draw(
         }
     }
     let fh = if help.is_empty() { 43. } else { 75. };
-    let fy = if layout == MAGAZINE {
-        y + total - fh - 25.
-    } else {
-        at + pitch * count as f32 + 12.
-    };
-    if cover && tag == "SKATE 2" && matches!(rows.len(), 2 | 5) && help.is_empty() {
-        artwork::caption(c, x, fy - 33., w, hub_hint(rows.len(), sel));
-    }
-    let (x, w) = if matches!(layout, CHROME | MAGAZINE) {
+    let fy = at + pitch * count as f32 + 12.;
+    let (x, w) = if layout == CHROME {
         (x + 12., w - 24.)
     } else {
         (x, w)
@@ -712,17 +694,6 @@ pub(super) fn draw(
         counter(c, x + 13., fy - 2., w - 26., rows, sel, tint);
     } else {
         c.rect(x, fy, w, fh, BLACK);
-        if layout == MAGAZINE {
-            for i in 0..14 {
-                c.rect(
-                    x + w - 107. + i as f32 * 7.,
-                    fy - 4. + (i % 2) as f32 * 7.,
-                    7.,
-                    7.,
-                    WHITE,
-                );
-            }
-        }
     }
     if layout == 2 {
         counter(c, x, fy, w, rows, sel, tint);

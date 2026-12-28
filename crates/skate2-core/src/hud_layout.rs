@@ -463,6 +463,40 @@ impl Workspace {
 mod tests {
     use super::*;
     #[test]
+    fn custom_layouts_ignore_but_preserve_the_classic_anchor() {
+        let mut prefs = Preferences::default();
+        for (anchor, slot) in [3,5,0,1,2,4,6,7,8].into_iter().enumerate() {
+            prefs.0[Anchor as usize] = anchor;
+            for (i, fixed) in [0,6,8,5,3].into_iter().enumerate() {
+                prefs.0[MenuLayout as usize] = i+1;
+                assert_eq!(prefs.menu_slot(), fixed);
+                assert_eq!(prefs.right(), fixed%3 == 2);
+            }
+            prefs.0[MenuLayout as usize] = 0;
+            assert_eq!(prefs.menu_slot(),slot);
+        }
+    }
+
+    #[test]
+    fn magazine_moves_between_printed_rows_and_skips_disabled_items() {
+        let mut prefs = Preferences::default();
+        prefs.0[MenuLayout as usize] = 5;
+        assert_eq!(prefs.hub_target(0, 5, 0, 1, |_| true), 3);
+        assert_eq!(prefs.hub_target(2, 5, 0, 1, |_| true), 4);
+        assert_eq!(prefs.hub_target(4, 5, 0, -1, |_| true), 1);
+        assert_eq!(prefs.hub_target(4, 5, 1, 0, |_| true), 0);
+        assert_eq!(prefs.hub_target(0, 7, 0, 1, |i| i != 3), 4);
+        assert_eq!(prefs.hub_target(0, 7, 0, -1, |_| true), 6);
+        assert_eq!(prefs.hub_target(0, 7, 0, 1, |_| false), 0);
+        assert_eq!(prefs.hub_target(1, 2, -1, 0, |_| true), 0);
+        for layout in 1..=4 {
+            prefs.0[MenuLayout as usize] = layout;
+            assert_eq!(prefs.hub_target(0, 5, -1, 0, |i| i != 4), 3);
+            assert_eq!(prefs.hub_target(0, 5, 0, 1, |_| true), 1);
+        }
+    }
+
+    #[test]
     fn artwork_layouts_survive_preset_round_trip() {
         for (index, key) in [(4, "chrome"), (5, "magazine")] {
             let mut prefs = Preferences::default();
@@ -471,7 +505,7 @@ mod tests {
             assert!(data.contains(&format!("skate2-menu-layout.txt={key}\n")));
             let restored = decode(&data, Preferences::default()).unwrap().1;
             assert_eq!(restored.studio_layout(), index as usize);
-            assert!(!restored.horizontal_hub());
+            assert!(restored.horizontal_hub());
         }
     }
 

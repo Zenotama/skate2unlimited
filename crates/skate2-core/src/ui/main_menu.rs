@@ -832,10 +832,23 @@ impl Controller {
             let direction = if (prefs.menu_game() == 3 || prefs.horizontal_hub()) && horizontal != 0 {
                 horizontal
             } else { vertical };
-            let next = (index as i32 + direction).rem_euclid(choices.len() as i32) as usize;
+            let next = if prefs.horizontal_hub() {
+                prefs.hub_target(index, choices.len(), horizontal, vertical, |_| true)
+            } else {
+                (index as i32 + direction).rem_euclid(choices.len() as i32) as usize
+            };
             self.selected = choices[next];
             if index != next {
                 self.sounds.push(if direction < 0 { "FE_SOUND_CORE_NAV_UP" } else { "FE_SOUND_CORE_NAV_DOWN" });
+            }
+        } else if crate::hud_theme::current().horizontal_hub() {
+            let dx = i32::from(input.right || input.right_shift) - i32::from(input.left || input.left_shift);
+            let dy = i32::from(input.down) - i32::from(input.up);
+            let next = crate::hud_theme::current().hub_target(self.selected, LABELS.len(), dx, dy, |_| true);
+            if next != self.selected {
+                self.selected = next;
+                let reverse = if dx != 0 { dx < 0 } else { dy < 0 };
+                self.sounds.push(if reverse { "FE_SOUND_CORE_NAV_UP" } else { "FE_SOUND_CORE_NAV_DOWN" });
             }
         } else if crate::hud_theme::current().menu_game() == 3 {
             let horizontal = i32::from(input.right || input.right_shift) - i32::from(input.left || input.left_shift);
@@ -846,12 +859,11 @@ impl Controller {
                 self.sounds.push(if reverse { "FE_SOUND_CORE_NAV_UP" } else { "FE_SOUND_CORE_NAV_DOWN" });
             }
         } else {
-            let rail = crate::hud_theme::current().horizontal_hub();
-            if input.up || (rail && (input.left || input.left_shift)) {
+            if input.up {
                 self.selected = (self.selected + LABELS.len() - 1) % LABELS.len();
                 self.sounds.push("FE_SOUND_CORE_NAV_UP");
             }
-            if input.down || (rail && (input.right || input.right_shift)) {
+            if input.down {
                 self.selected = (self.selected + 1) % LABELS.len();
                 self.sounds.push("FE_SOUND_CORE_NAV_DOWN");
             }

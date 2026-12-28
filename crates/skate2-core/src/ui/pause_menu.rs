@@ -1094,11 +1094,18 @@ impl PauseMenuController {
             self.state.visible = false;
             return self.state;
         }
-        if crate::hud_theme::current().menu_game() == 3 {
+        let prefs = crate::hud_theme::current();
+        if prefs.menu_game() == 3 || prefs.horizontal_hub() {
             let horizontal = i32::from(input.right || input.right_shift) - i32::from(input.left || input.left_shift);
             let vertical = i32::from(input.down) - i32::from(input.up);
             if horizontal != 0 || vertical != 0 {
-                let next = self.state.crossbar_move(horizontal, vertical);
+                let next = if prefs.horizontal_hub() {
+                    let options = self.options();
+                    prefs.hub_target(self.state.selected, options.len(), horizontal, vertical,
+                        |i| self.state.item_enabled(options[i]))
+                } else {
+                    self.state.crossbar_move(horizontal, vertical)
+                };
                 if self.state.selected != next {
                     self.state.selected = next;
                     let reverse = if horizontal != 0 { horizontal < 0 } else { vertical < 0 };
@@ -1107,10 +1114,7 @@ impl PauseMenuController {
             }
         } else {
             // The original input table dispatches AptUp before AptDown.
-            let rail = crate::hud_theme::current().horizontal_hub();
-            let previous = input.up || (rail && (input.left || input.left_shift));
-            let next = input.down || (rail && (input.right || input.right_shift));
-            for forward in [previous.then_some(false), next.then_some(true)]
+            for forward in [input.up.then_some(false), input.down.then_some(true)]
                 .into_iter()
                 .flatten()
             {
