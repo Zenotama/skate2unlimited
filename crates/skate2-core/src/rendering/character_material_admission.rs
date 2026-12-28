@@ -784,16 +784,30 @@ impl CharacterMaterialAdmission {
                         }
                     }
                 }
-                "Piercings" => if let Some(ear) = GaugeEar::from_model(recipe_model.asset_id)
-                    && let Some(center) = self.gauge_centers[ear as usize]
-                {
-                    finish[12] = ear.read(custom_colours, male).shader(center);
-                } else if GaugeEar::adjustment(recipe_model.asset_id) == Some(GaugeEar::Septum) {
-                    let bounds = &lod.arena.meshes[entry.mesh_index].bounding_box;
-                    let middle = |i: usize| bounds.minimum[i].midpoint(bounds.maximum[i]);
-                    finish[13] = [middle(0), bounds.maximum[1], middle(2), 5.];
-                    finish[14][0] = 0.72 + 0.56 * GaugeEar::Septum.read(custom_colours, male).stretch;
-                },
+                "Piercings" => {
+                    use crate::beta_piercings::{self, Gauge};
+                    let id = recipe_model.asset_id;
+                    let marker = beta_piercings::worn_marker(custom_colours, male, id);
+                    finish[6] = marker.map(beta_piercings::Finish::read).unwrap_or_default().shader();
+                    if let Some(ear) = GaugeEar::from_model(id)
+                        && let Some(center) = self.gauge_centers[ear as usize]
+                    {
+                        finish[12] = ear.read(custom_colours, male).shader(center);
+                    } else if let Some(marker) = marker {
+                        let bounds = &lod.arena.meshes[entry.mesh_index].bounding_box;
+                        let middle = |i: usize| bounds.minimum[i].midpoint(bounds.maximum[i]);
+                        let top = GaugeEar::adjustment(id) == Some(GaugeEar::Septum);
+                        let pivot = if top { bounds.maximum[1] } else { middle(1) };
+                        finish[13] = [middle(0), pivot, middle(2), 5.];
+                        let size = Gauge::from_marker(marker).stretch;
+                        // Older non-adjustable jewelry stored zero for the untouched size.
+                        finish[14][0] = if !top && marker.base_rgb_bits[1] == 0 {
+                            1.
+                        } else {
+                            0.72 + 0.56 * size
+                        };
+                    }
+                }
                 "Leg" | "Sock" if male && crate::underwear::full_legs(&self.scene) => {
                     let [left, right] = crate::pants_cuffs::exposed(&self.scene);
                     let sock = self.scene.components[indices.component_index].name == "Sock";

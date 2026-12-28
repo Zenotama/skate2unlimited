@@ -42,6 +42,41 @@ pub(super) const SHADER:&str=r"
     var result=surface_vertex(position,uv,weights,indices,tangent,binormal,piece);
     result.uv=vec4<f32>(uv,alpha_uv);return result;
 }
+fn is_jewelry()->bool {
+    let tag=stamp.custom[13].w;
+    return tag == -11. || tag == -12.;
+}
+fn jewelry_light(input:Output,world:vec3<f32>,view:vec3<f32>,light:vec3<f32>,
+    ambient:vec3<f32>,key_diffuse:vec3<f32>,shadow:f32)->vec3<f32>{
+    let jewelry=stamp.custom[13];
+    // The tiny curved surfaces need a broad reflected sky and a narrow
+    // highlight. Use the geometry normal so donor texture detail does
+    // not interrupt reflections on the generated plug and septum.
+    var normal=normalize(input.normal);
+    let plug=stamp.custom[19];
+    if plug.w!=0. {
+        // The cap is a triangle fan. Bend its shading normal along the
+        // radial bitangent, with a tighter roll at each machined edge.
+        let offset=input.bind_position-plug.xyz+vec3<f32>(0.,gauge_drop(plug),0.);
+        let axis=ear_axis(plug.xyz);
+        let depth=dot(offset,axis);
+        let r=length(offset-axis*depth)/(.0049*gauge_scale(plug));
+        let outer=smoothstep(.86,1.,r);
+        let inner=select(0.,1.-smoothstep(.71,.81,r),plug.w<0.);
+        let slope=(.32*r+outer*.96-inner*1.08)*smoothstep(.0036,.00378,abs(depth)/(1.+.35*gauge_stretch(plug)));
+        normal=select(-normal,normal,dot(normal,view)>0.);
+        normal=normalize(normal+input.binormal*sign(depth*axis.x)*slope);
+    }
+    let ray=reflect(-view,normal);
+    let edge=pow(1.-clamp(dot(normal,view),0.,1.),4.);
+    let glint=pow(max(0.,dot(ray,light)),36.)*shadow;
+    let local=artificial_light(world,normal,jewelry.rgb);
+    let sky=mix(vec3<f32>(.24,.22,.20),vec3<f32>(.78,.88,1.),smoothstep(-.12,.38,ray.y));
+    let strip=1.-smoothstep(.02,.19,abs(ray.y+.3));
+    let metal=mix(jewelry.rgb,vec3<f32>(1.),edge*.32)*(sky+strip*.81+glint*1.6);
+    let plastic=jewelry.rgb*(ambient+key_diffuse+.09)+vec3<f32>(.28*glint+.07*edge);
+    return select(plastic,metal*clamp(.35+ambient.g+key_diffuse.g,.36,1.3),jewelry.w == -11.)+local;
+}
 fn surface_colour(input:Output,hair:bool,hair_ropa:bool)->vec4<f32>{
     dust_cut(input.relative);
     let sample=albedo_sample(diffuse,diffuse_sampler,grip_uv(input.uv.xy,input.bind_position));
@@ -101,7 +136,10 @@ fn surface_colour(input:Output,hair:bool,hair_ropa:bool)->vec4<f32>{
         return vec4<f32>(p*.5+vec2<f32>(.5),clamp(depth,0.,1.),object.color.a);
     }
     if CHARACTER_LIGHT_VIEW==1u {return vec4<f32>(select(csm_shadow(world),1.,hair),world_shadow_value(world),clamp(dot(n,light),0.,1.),object.color.a);}
-    let lit=colour.xyz*(key_diffuse+ambient+rim_diffuse)+spec+artificial_light(world.xyz,n,colour.xyz);
+    var lit=colour.xyz*(key_diffuse+ambient+rim_diffuse)+spec+artificial_light(world.xyz,n,colour.xyz);
+    if is_jewelry() {
+        lit=jewelry_light(input,world.xyz,view,light,ambient,key_diffuse,shadow);
+    }
     let x=(lit*(stamp.material[0].y*input.fog.a)+input.fog.xyz)*stamp.attributes[2].z;
     var alpha=object.color.a;
     if hair {alpha*=textureSample(surface_alpha,surface_alpha_sampler,input.uv.zw).r;}

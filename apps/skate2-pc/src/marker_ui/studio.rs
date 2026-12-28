@@ -376,6 +376,16 @@ pub(super) fn draw(
             }
             let slider = row.kind == "morph" || row.kind == "slider";
             let value = !row.subtitle.is_empty() || !row.colours.is_empty() || slider;
+            if v.menu.jewelry_group() && !row.subtitle.is_empty() {
+                let label = format!("< {} >", row.subtitle);
+                let right = c.measure(&label, 13.).min(141.);
+                let available = 322. - right;
+                let height = 15. * prefs.menu_text();
+                let h = height * (available / c.measure(name, height).max(1.)).min(1.);
+                c.text(name, 56., y + 11. + (15. - h)*0.5, h, available + 1., fg);
+                c.text(&label, 392. - right, y + 12., 13., right + 1., if active { DARK } else { accent });
+                continue;
+            }
             c.menu_row(name, 56., y + 11., 15., if value { 183. } else { 332. }, fg, active);
             if !row.colours.is_empty() {
                 let index = row.value.max(0) as usize;

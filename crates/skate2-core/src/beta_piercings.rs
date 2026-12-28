@@ -9,7 +9,7 @@ use skate2_formats::{
 
 pub(crate) const SLOT: u8 = 24;
 const FIRST_KEY: i32 = -3360;
-const PLACEMENTS: [&str; 20] = [
+const PLACEMENTS: [&str; 27] = [
     "leftear_",
     "rightear_",
     "leftbrow_",
@@ -30,6 +30,13 @@ const PLACEMENTS: [&str; 20] = [
     "righttragus_",
     "leftsecondlobe_",
     "rightsecondlobe_",
+    "leftconch_",
+    "rightconch_",
+    "leftinnerbrow_",
+    "rightinnerbrow_",
+    "lefthighnostril_",
+    "righthighnostril_",
+    "philtrum_",
 ];
 
 const FIRST_EXPANSION_KEY: i32 = -3376;
@@ -67,6 +74,13 @@ impl Placement {
             O::RightTragus => 17,
             O::LeftSecondLobe => 18,
             O::RightSecondLobe => 19,
+            O::LeftConch => 20,
+            O::RightConch => 21,
+            O::LeftInnerBrow => 22,
+            O::RightInnerBrow => 23,
+            O::LeftHighNostril => 24,
+            O::RightHighNostril => 25,
+            O::Philtrum => 26,
             _ => return None,
         }))
     }
@@ -79,13 +93,16 @@ impl Placement {
         PLACEMENTS.iter().position(|prefix| model.starts_with(prefix)).map(Self)
     }
 
-    fn key(self, male: bool) -> i32 {
+    pub(crate) fn key(self, male: bool) -> i32 {
         if self.0 < LEGACY_PLACEMENT_COUNT {
             FIRST_KEY - if male { 0 } else { 8 } - self.0 as i32
         } else if self.0 < 14 {
             let index = (self.0 - LEGACY_PLACEMENT_COUNT) as i32;
             FIRST_EXPANSION_KEY - if male { 0 } else { 8 } - index
         } else {
+            if self.0 >= 20 {
+                return -3600 - if male { 0 } else { 8 } - (self.0 - 20) as i32;
+            }
             FIRST_EAR_KEY - if male { 0 } else { 8 } - (self.0 - 14) as i32
         }
     }
@@ -103,7 +120,7 @@ impl Placement {
         Ok(self.saved(db, &custom).unwrap_or(legacy))
     }
 
-    fn saved(self, db: &CacPartDb, custom: &CharacterCustomizations) -> Option<CacPartId> {
+    pub(crate) fn saved(self, db: &CacPartDb, custom: &CharacterCustomizations) -> Option<CacPartId> {
         let marker = custom.colours.iter().find(|colour| colour.key == self.key(custom.is_male))?;
         let part = db.find(SLOT, marker.model_id, marker.material_id)?;
         (Self::authored(db, part) == Some(self)).then_some(CacPartId {
@@ -124,16 +141,19 @@ impl Placement {
         let current = custom.colours.iter().find(|colour| colour.key == key);
         let gauge = choice.filter(|id| GaugeEar::adjustment(id.model).is_some())
             .and_then(|id| current.filter(|colour| colour.model_id == id.model))
-            .map_or_else(|| Gauge { stretch: if self.0 == 8 { 0.5 } else { 0. }, tunnel: false }, Gauge::from_marker);
+            .map_or_else(|| Gauge { stretch: if choice.is_some_and(|id| GaugeEar::from_model(id.model).is_some()) { 0. } else { 0.5 }, tunnel: false }, Gauge::from_marker);
+        let finish = current.map(Finish::read).unwrap_or_default();
         custom.colours.retain(|colour| colour.key != key);
         if let Some(id) = choice {
-            custom.colours.push(Colour {
+            let mut marker = Colour {
                 key,
                 model_id: id.model,
                 material_id: id.material,
                 base_rgb_bits: [gauge.stretch.to_bits(), 0, 0],
                 highlight_rgb_bits: [u32::from(gauge.tunnel), 0, 0],
-            });
+            };
+            finish.write(&mut marker);
+            custom.colours.push(marker);
         }
         if custom.colours.len() > before {
             custom.colour_capacity = custom.colour_capacity.saturating_add(1);
@@ -218,7 +238,7 @@ pub(crate) struct Gauge {
 }
 
 impl Gauge {
-    fn from_marker(colour: &Colour) -> Self {
+    pub(crate) fn from_marker(colour: &Colour) -> Self {
         let stretch = f32::from_bits(colour.base_rgb_bits[0]);
         Self { stretch: if stretch.is_finite() { stretch.clamp(0., 1.) } else { 0. }, tunnel: colour.highlight_rgb_bits[0] == 1 }
     }
@@ -229,8 +249,62 @@ impl Gauge {
     }
 }
 
+/// Store the finish in the unused channels of the existing per-site marker.
+/// Channel zero in each triplet remains the legacy size and tunnel setting.
+#[derive(Clone, Copy)]
+pub(crate) struct Finish {
+    pub(crate) material: usize,
+    pub(crate) rgb: [f32; 3],
+}
+
+impl Default for Finish {
+    fn default() -> Self { Self { material: 0, rgb: [0.18, 0.36, 0.85] } }
+}
+
+impl Finish {
+    pub(crate) const NAMES: [&str; 4] = ["#Steel", "#Silver", "#Gold", "#Plastic"];
+
+    pub(crate) fn read(marker: &Colour) -> Self {
+        let [_, tag, r] = marker.base_rgb_bits;
+        let [_, g, b] = marker.highlight_rgb_bits;
+        let material = match tag {
+            1..=4 => tag as usize - 1,
+            _ => return Self::default(),
+        };
+        Self { material, rgb: [r,g,b].map(|v| {
+            let value = f32::from_bits(v);
+            if value.is_finite() { value.clamp(0., 1.) } else { 0. }
+        }) }
+    }
+
+    pub(crate) fn write(self, marker: &mut Colour) {
+        marker.base_rgb_bits[1] = 1 + self.material as u32;
+        let [r,g,b] = self.rgb.map(f32::to_bits);
+        marker.base_rgb_bits[2] = r;
+        marker.highlight_rgb_bits[1..].copy_from_slice(&[g,b]);
+    }
+
+    pub(crate) fn shader(self) -> [f32; 4] {
+        match self.material {
+            0 => [0.38, 0.44, 0.51, -11.],
+            1 => [0.86, 0.88, 0.91, -11.],
+            2 => [1., 0.56, 0.13, -11.],
+            _ => {
+                let [r,g,b] = self.rgb.map(|v| v*v);
+                [r,g,b,-12.]
+            }
+        }
+    }
+}
+
+pub(crate) fn worn_marker(colours: &[Colour], male: bool, model: u64) -> Option<&Colour> {
+    colours.iter().find(|c| c.model_id == model && is_marker(c)
+        && (0..PLACEMENTS.len()).any(|i| Placement(i).key(male) == c.key))
+}
+
 pub(crate) fn is_marker(colour: &Colour) -> bool {
-    (FIRST_KEY - 6..=FIRST_KEY).contains(&colour.key)
+    (-3614..=-3608).contains(&colour.key) || (-3606..=-3600).contains(&colour.key)
+        || (FIRST_KEY - 6..=FIRST_KEY).contains(&colour.key)
         || (FIRST_KEY - 14..=FIRST_KEY - 8).contains(&colour.key)
         || (FIRST_EXPANSION_KEY - 6..=FIRST_EXPANSION_KEY).contains(&colour.key)
         || (FIRST_EXPANSION_KEY - 14..=FIRST_EXPANSION_KEY - 8).contains(&colour.key)
@@ -242,8 +316,7 @@ pub(crate) fn saved_models<'a>(
     db: &'a CacPartDb,
     custom: &'a CharacterCustomizations,
 ) -> impl Iterator<Item = (Placement, CacPartId)> + 'a {
-    // Retain the saved keys for compatibility but never equip retired second lobes.
-    (0..PLACEMENTS.len()).filter(|i| !matches!(*i, 18 | 19)).map(Placement)
+    (0..PLACEMENTS.len()).map(Placement)
         .filter_map(|placement| placement.saved(db, custom).map(|id| (placement, id)))
 }
 
@@ -266,17 +339,31 @@ pub(crate) enum ExpandedPlacement {
     RightSecondLobe,
     LeftPlug,
     RightPlug,
+    LeftConch,
+    RightConch,
+    LeftInnerBrow,
+    RightInnerBrow,
+    LeftHighNostril,
+    RightHighNostril,
+    Philtrum,
+    LeftLobeHoop,
+    RightLobeHoop,
 }
 
 impl ExpandedPlacement {
-    pub(crate) const ALL: [Self; 12] = [
+    pub(crate) const ALL: [Self; 19] = [
         Self::Bridge, Self::Septum, Self::LipBottomLeft, Self::LipBottomRight,
         Self::LipTopLeft, Self::LipTopRight,
         Self::LeftHelix, Self::RightHelix, Self::LeftTragus, Self::RightTragus,
         Self::LeftSecondLobe, Self::RightSecondLobe,
+        Self::LeftConch, Self::RightConch, Self::LeftInnerBrow, Self::RightInnerBrow,
+        Self::LeftHighNostril, Self::RightHighNostril, Self::Philtrum,
     ];
-    pub(crate) const ANCHOR_COUNT: usize = 16;
+    pub(crate) const ANCHOR_COUNT: usize = 23;
     pub(crate) fn anchor_index(self, opposite_bridge_stud: bool) -> usize {
+        // Both styles pierce the same point on the moving lobe.
+        if self == Self::LeftLobeHoop { return Self::LeftPlug.anchor_index(false); }
+        if self == Self::RightLobeHoop { return Self::RightPlug.anchor_index(false); }
         if self == Self::Bridge && opposite_bridge_stud {
             return 7;
         }
@@ -292,6 +379,13 @@ impl ExpandedPlacement {
     }
 
     pub(crate) fn from_model(model: u64) -> Option<Self> {
+        // October wardrobe leftear_lobe_hoop and rightear_lobe_hoop.
+        // The right donor can be authored on the left side of the head.
+        match model {
+            0x891c_be45_b0ca_ee60 | 0xc235_aef4_032b_93e5 => return Some(Self::LeftLobeHoop),
+            0xc431_19a7_b1dc_edcd | 0x83cc_114e_7b59_e7e1 => return Some(Self::RightLobeHoop),
+            _ => {}
+        }
         if let Some(ear) = GaugeEar::from_model(model) {
             return Some(ear.placement());
         }
@@ -305,16 +399,21 @@ impl ExpandedPlacement {
     }
 
     pub(crate) fn model_name(self, style: &str) -> String {
-        format!("{}{}", PLACEMENTS[self as usize], style.to_ascii_lowercase())
+        format!("{}{}", PLACEMENTS[self as usize - if self as u8 >= Self::LeftConch as u8 { 2 } else { 0 }], style.to_ascii_lowercase())
     }
 
     pub(crate) fn style_from_donor(self, name: &str) -> Option<&'static str> {
         match self {
             Self::Bridge => (name == "leftear_lobe_stud").then_some("Studs"),
             Self::Septum => (name == "rightear_lobe_horshoe").then_some("Horseshoe"),
-            Self::SammyEyebrow | Self::LeftPlug | Self::RightPlug => None,
+            Self::SammyEyebrow | Self::LeftPlug | Self::RightPlug
+            | Self::LeftLobeHoop | Self::RightLobeHoop => None,
+            Self::LeftInnerBrow | Self::RightInnerBrow | Self::LeftHighNostril
+            | Self::RightHighNostril | Self::Philtrum | Self::LeftConch | Self::RightConch =>
+                (name == "leftear_lobe_stud").then_some("Stud"),
             Self::LeftHelix | Self::RightHelix | Self::LeftSecondLobe | Self::RightSecondLobe => match name {
                 "leftear_lobe_hoop" => Some("Hoop"),
+                "leftear_lobe_horshoe" => Some("Horseshoe"),
                 "leftear_lobe_stud" => Some("Stud"),
                 _ => None,
             },

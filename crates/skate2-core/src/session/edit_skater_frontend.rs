@@ -16,6 +16,8 @@ use std::sync::Arc;
 
 #[path = "edit_skater_colour_picker.rs"]
 mod custom_colour;
+#[path = "edit_skater_jewelry.rs"]
+mod jewelry;
 #[path = "edit_skater_outfits.rs"]
 mod outfits;
 use custom_colour::ColourPicker;
@@ -1081,6 +1083,11 @@ impl EditSkaterFrontend {
         for action in actions {
             self.action(action, &mut e)?;
         }
+        if self.controller.inline_jewelry() && (previous_menu != self.controller.menu()
+            || previous_option != self.controller.selected_option() || input.left || input.right || input.select)
+        {
+            self.refresh_jewelry()?;
+        }
         if previous_menu == self.controller.menu()
             && matches!(previous_menu, EditSkaterMenu::Outfits)
             && previous_option != self.controller.selected_option()
@@ -1550,6 +1557,15 @@ impl EditSkaterFrontend {
                     e.recipe_changed = true;
                 }
             }
+            A::ActivateOption(o) if self.controller.inline_jewelry() => {
+                if o == O::JewelryColor {
+                    self.open_colour_picker(o)?;
+                } else if Placement::from_option(o).is_some() && self.controller.options().contains(&O::JewelryMaterial) {
+                    self.controller.select_option(O::JewelryMaterial);
+                } else if o != O::GaugeSize {
+                    e.recipe_changed |= self.adjust_jewelry(o, true)?;
+                }
+            }
             A::ActivateOption(o) => match o {
                 o if buckle_index(o).is_some() => {
                     let index = buckle_index(o).expect("buckle row");
@@ -1768,6 +1784,9 @@ impl EditSkaterFrontend {
     }
 
     fn adjust_gauge(&mut self, delta: f32, switch_style: bool) -> RecordResult<(bool, bool)> {
+        if self.controller.inline_jewelry() {
+            return self.resize_jewelry(delta, switch_style);
+        }
         let ear = self.gauge_ear()?;
         let mut custom = CharacterCustomizations::parse_prefix(self.record.customizations_bytes()?)?.0;
         let mut gauge = ear.read(&custom.colours, custom.is_male);
@@ -2155,6 +2174,9 @@ impl EditSkaterFrontend {
         e: &mut EditSkaterEffects,
     ) -> RecordResult<bool> {
         use EditSkaterOption as O;
+        if self.controller.inline_jewelry() {
+            return self.adjust_jewelry(o, forward);
+        }
         if o == O::OutfitSlot {
             self.outfit = (self.outfit + if forward { 1 } else { 5 }) % 6;
             return Ok(self.preview_outfit());
@@ -2864,6 +2886,7 @@ impl EditSkaterFrontend {
                 rows.push(row);
             }
         } else {
+            let jewelry = self.controller.inline_jewelry().then(|| self.jewelry_custom()).transpose()?;
             for &o in self.controller.options() {
                 let d = o.definition();
                 let mut row = EditSkaterRow {
@@ -2872,6 +2895,11 @@ impl EditSkaterFrontend {
                     kind: d.kind.into(),
                     ..Default::default()
                 };
+                if let Some(custom) = &jewelry {
+                    self.jewelry_row(o, &mut row, custom)?;
+                    rows.push(row);
+                    continue;
+                }
                 if let Some(slot) = gesture_slot(o) {
                     let gesture = self.available_gestures[self.gesture_index(slot)];
                     row.subtitle = match self.gesture_settings.selected {
@@ -3149,7 +3177,14 @@ impl EditSkaterFrontend {
         // PC port: the colour picker's own title and buttons; a colour row of tints offers it.
         let picking = self.colour_picker.is_some();
         let adjusting = matches!(menu, EditSkaterMenu::GraphicAdjust | EditSkaterMenu::TattooAdjust);
-        let help_a = if adjusting {
+        let help_a = if self.controller.inline_jewelry() && !picking {
+            match self.controller.selected_option() {
+                Some(EditSkaterOption::JewelryColor) => "#Pick Color",
+                Some(EditSkaterOption::GaugeSize) => "#",
+                Some(o) if Placement::from_option(o).is_some() && self.controller.options().contains(&EditSkaterOption::JewelryMaterial) => "#Customize",
+                _ => "#Change",
+            }
+        } else if adjusting {
             "ID_COMMON_ACCEPT"
         } else if picking {
             "ID_COMMON_ACCEPT"

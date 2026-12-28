@@ -65,7 +65,9 @@ pub enum EditSkaterMenu {
 const MENU_COUNT: usize = EditSkaterMenu::Outfits as usize + 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
+// Editor-only identifiers. Keep the original byte values stable and
+// assign new Unlimited controls above the last legacy option.
+#[repr(u16)]
 pub enum EditSkaterOption {
     BackAlleyPete = 0,
     SlappysMerch = 1,
@@ -326,6 +328,15 @@ pub enum EditSkaterOption {
     ShapeLeftThigh = 191,
     ShapeRightThigh = 192,
     ShapeMuscle = 193,
+    LeftConch = 256,
+    RightConch = 257,
+    LeftInnerBrow = 258,
+    RightInnerBrow = 259,
+    LeftHighNostril = 260,
+    RightHighNostril = 261,
+    Philtrum = 262,
+    JewelryMaterial = 263,
+    JewelryColor = 264,
 
 }
 
@@ -940,6 +951,15 @@ impl EditSkaterOption {
                 submenu: None,
                 kind: "morph",
             },
+            Self::LeftConch => OptionDefinition { title: "#Left Conch", description: "0", submenu: None, kind: "selector" },
+            Self::RightConch => OptionDefinition { title: "#Right Conch", description: "0", submenu: None, kind: "selector" },
+            Self::LeftInnerBrow => OptionDefinition { title: "#Left Inner Brow", description: "0", submenu: None, kind: "selector" },
+            Self::RightInnerBrow => OptionDefinition { title: "#Right Inner Brow", description: "0", submenu: None, kind: "selector" },
+            Self::LeftHighNostril => OptionDefinition { title: "#Left High Nostril", description: "0", submenu: None, kind: "selector" },
+            Self::RightHighNostril => OptionDefinition { title: "#Right High Nostril", description: "0", submenu: None, kind: "selector" },
+            Self::Philtrum => OptionDefinition { title: "#Philtrum", description: "0", submenu: None, kind: "selector" },
+            Self::JewelryMaterial => OptionDefinition { title: "#Material", description: "0", submenu: None, kind: "selector" },
+            Self::JewelryColor => OptionDefinition { title: "#Plastic Color", description: "0", submenu: None, kind: "selector" },
             Self::GaugeSize => OptionDefinition {
                 title: "#Size",
                 description: "#Adjust the size of the jewelry.",
@@ -1581,22 +1601,25 @@ impl EditSkaterMenu {
             ],
             Self::PiercingEars => &[
                 O::PiercingsLE, O::PiercingsRE,
+                O::LeftSecondLobe, O::RightSecondLobe,
+                O::LeftConch, O::RightConch,
 
                 O::LeftHelix, O::RightHelix,
                 O::LeftTragus, O::RightTragus,
             ],
             Self::PiercingEyebrows => &[
                 O::PiercingsLB,
-                O::PiercingsRB,
+                O::PiercingsRB, O::LeftInnerBrow, O::RightInnerBrow,
             ],
             Self::PiercingNose => &[
                 O::PiercingsLN,
                 O::PiercingsRN,
+                O::LeftHighNostril, O::RightHighNostril,
                 O::PiercingsBridge,
                 O::PiercingsSeptum,
             ],
             Self::PiercingMouth => &[
-                O::PiercingsLipBottomMiddle,
+                O::Philtrum, O::PiercingsLipBottomMiddle,
                 O::PiercingsLipBottomLeft,
                 O::PiercingsLipBottomRight,
                 O::PiercingsLipTopLeft,
@@ -1818,6 +1841,8 @@ impl Default for EditSkaterController {
 /// The options `FrontEndState_CaC::ReceiveInput` 0x8268d818 adjusts on AptLeft and AptRight,
 /// sounding core_nav_left or core_nav_right. Colour rows adjust only in a type 3 (morph) menu.
 fn native_adjust(menu: EditSkaterMenu, option: EditSkaterOption) -> bool {
+    if menu.jewelry_group() && (crate::beta_piercings::Placement::from_option(option).is_some()
+        || option == EditSkaterOption::JewelryMaterial) { return true; }
     if crate::unlimited_animations::trick_styles::row(option).is_some() {return true;}
     use EditSkaterOption as O;
     matches!(
@@ -1856,7 +1881,17 @@ fn native_adjust(menu: EditSkaterMenu, option: EditSkaterOption) -> bool {
             | O::Studio | O::OutfitSlot | O::WaistHeight | O::UnderwearStyle | O::LeftCuff | O::RightCuff | O::BeltStyle | O::BeltCut
     ) || option.body_scale().is_some() || menu.movie_mode() == "morph" && option.definition().kind == "color"
 }
+impl EditSkaterMenu {
+    pub fn jewelry_group(self) -> bool {
+        matches!(self, Self::PiercingEars | Self::PiercingEyebrows | Self::PiercingNose | Self::PiercingMouth)
+    }
+}
+
 impl EditSkaterController {
+    pub(crate) fn inline_jewelry(&self) -> bool {
+        self.menu().jewelry_group() && self.stack.contains(&EditSkaterMenu::BackAlleyPete)
+    }
+
     /// OnEnter82659a08 resets all menu indices; OnLoaded8268ae20 opens Back Alley Pete's
     /// for the new career's skater, else menu9.
     pub fn open(&mut self, new_career: bool) -> EditSkaterAction {
@@ -1937,7 +1972,7 @@ impl EditSkaterController {
             self.stack.clear();
         }
         self.stack.push(menu);
-        if matches!(menu, EditSkaterMenu::Outfits) {
+        if menu.jewelry_group() || matches!(menu, EditSkaterMenu::Outfits) {
             self.indices[menu as usize] = 0;
         }
         self.options[menu as usize] = menu.initial_options().to_vec();
@@ -1993,7 +2028,7 @@ impl EditSkaterController {
             use EditSkaterOption as O;
             self.set_options(vec![O::PiercingEars, O::PiercingEyebrows, O::PiercingNose, O::PiercingMouth]);
         }
-        if self.skate2_npc_pool {
+        if self.skate2_npc_pool && !self.stack.contains(&EditSkaterMenu::BackAlleyPete) {
             match menu {
                 EditSkaterMenu::Piercings => self.set_options(vec![EditSkaterOption::PiercingEyebrows]),
                 EditSkaterMenu::PiercingEyebrows => self.set_options(vec![EditSkaterOption::PiercingsLB]),
@@ -2245,6 +2280,10 @@ impl EditSkaterController {
                     out.push(EditSkaterAction::AdjustOption { option, forward });
                 }
                 if input.select {
+                    if self.inline_jewelry() && crate::beta_piercings::Placement::from_option(option).is_some() {
+                        out.push(EditSkaterAction::ActivateOption(option));
+                        return out;
+                    }
                     // PC port: with Skate 3 data linked, Merchandise asks which game's clothing
                     // Slappy's lists first.
                     if menu == EditSkaterMenu::Board && matches!(option,

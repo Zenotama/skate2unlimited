@@ -169,6 +169,12 @@ impl PiercingAnchors {
             ear(1.0, 1.625, 0.012), ear(-1.0, 1.625, 0.012),
             ear(1.0, 1.617, -0.011), ear(-1.0, 1.617, -0.011),
             sleeve(1.), sleeve(-1.),
+            ear(1., 1.633, -0.007), ear(-1., 1.633, -0.007),
+            anchor(0.024, 1.666, 0.091, [0., 0., 0.0007]),
+            anchor(-0.024, 1.666, 0.091, [0., 0., 0.0007]),
+            anchor(0.011, 1.624, 0.100, [0., 0., 0.0006]),
+            anchor(-0.011, 1.624, 0.100, [0., 0., 0.0006]),
+            anchor(0., lip_line + 0.012, 0.100, [0., 0., 0.0008]),
         ];
         // Track the skin just behind the open ends. Some heads have a shallow
         // space above the lip even when the nose anchor itself has room.
@@ -250,7 +256,13 @@ impl Transform {
     fn at(placement: ExpandedPlacement, center: Point) -> Self {
         use ExpandedPlacement as P;
         let (pitch, yaw, roll, scale, mirror) = match placement {
-            P::SammyEyebrow => (0.0, 0.0, 0.0, 1.0, false),
+            P::SammyEyebrow | P::LeftLobeHoop | P::RightLobeHoop => (0.0, 0.0, 0.0, 1.0, false),
+            P::LeftInnerBrow | P::RightInnerBrow =>
+                (0., -1.18, 0., 0.82, placement == P::RightInnerBrow),
+            P::LeftHighNostril | P::RightHighNostril =>
+                (0., -0.83, 0., 0.64, placement == P::RightHighNostril),
+            P::Philtrum => (0., -1.5, 0., 0.78, false),
+            P::LeftConch | P::RightConch => (0., 0., 0., 0.82, placement == P::RightConch),
             P::Bridge => (0.0, -1.13, 0.0, 0.84, false),
             P::Septum => (-0.32, 0.0, 0.0, 1.0, false),
             P::LipTopLeft => (0.0, 0.18, std::f32::consts::PI - 0.23, 1.0, false),
@@ -508,6 +520,14 @@ fn fit_arena(
         let original = bounds(mesh.geometry.positions.iter().copied().map(metres));
         std::array::from_fn(|i| original.minimum[i].midpoint(original.maximum[i]))
     };
+    let mut transform = transform;
+    if matches!(placement, ExpandedPlacement::LeftLobeHoop | ExpandedPlacement::RightLobeHoop) {
+        // Seat the upper arc in the lobe and let the rest hang below.
+        // Inspect each donor so an already sided mesh keeps its winding.
+        transform.mirror = origin[0] * transform.center[0] < 0.;
+        let extent = bounds(mesh.geometry.positions.iter().copied().map(metres));
+        transform.center[1] -= 0.38 * (extent.maximum[1] - extent.minimum[1]);
+    }
     let opposite = opposite.map(|center| (mesh.clone(), *link, center));
     fit_mesh(mesh, transform, origin);
     if plug {

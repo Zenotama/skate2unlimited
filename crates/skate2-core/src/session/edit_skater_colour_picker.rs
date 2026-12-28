@@ -106,6 +106,14 @@ impl EditSkaterFrontend {
 
     /// A on a colour row of tints: the picker opens on the colour worn.
     pub(super) fn open_colour_picker(&mut self, o: EditSkaterOption) -> RecordResult<()> {
+        if o == EditSkaterOption::JewelryColor {
+            let colour = Hsv::from_rgb(self.jewelry_finish()?.rgb);
+            self.colour_picker = Some(ColourPicker {
+                slot: 0, finish: None, colour, start: colour, primary: Primary::Base,
+                own: Vec::new(), original: self.record.clone(), changed: false,
+            });
+            return Ok(());
+        }
         if let Some(finish) = Finish::for_row(o).filter(|&finish| !matches!(finish, Finish::GripStyle | Finish::BoltHead | Finish::GripArt | Finish::WheelArt | Finish::TruckArt | Finish::HatArt | Finish::DeckShape | Finish::DeckWear | Finish::Zipper | Finish::LeftSleeve | Finish::RightSleeve | Finish::ChainLayer | Finish::ShirtFit)) {
             let custom = CharacterCustomizations::parse_prefix(self.record.customizations_bytes()?)?.0;
             let (mut rgb, step) = finish.read(&custom.colours, custom.is_male);
@@ -219,6 +227,10 @@ impl EditSkaterFrontend {
     fn wear_picked_colour(&mut self) -> RecordResult<()> {
         let picker = self.colour_picker.as_mut().ok_or("CAC colour picker absent")?;
         let primary = picker.colour.rgb();
+        if self.controller.selected_option() == Some(EditSkaterOption::JewelryColor) {
+            picker.changed = true;
+            return self.set_jewelry_rgb(primary);
+        }
         if let Some(finish) = picker.finish {
             let mut custom = CharacterCustomizations::parse_prefix(self.record.customizations_bytes()?)?.0;
             let (_, step) = finish.read(&custom.colours, custom.is_male);

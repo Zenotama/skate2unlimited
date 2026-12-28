@@ -343,7 +343,7 @@ fn fit_pants(source:vec3<f32>,uv:vec2<f32>)->vec3<f32> {
         return vec3<f32>(bind.x,y,bind.z);
     }
     if waist.w==5. {
-        // Scale only the septum arc about its contact with the nose.
+        // Scale individual hardware around its attachment or mesh center.
         return waist.xyz+(bind-waist.xyz)*stamp.custom[21].x;
     }
     if waist.w==4. {return bind;}

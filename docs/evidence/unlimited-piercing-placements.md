@@ -1,5 +1,75 @@
 # Unlimited piercing placements
 
+## Current Unlimited editor
+
+From Body, open Piercings and choose Ears, Eyebrows, Nose or Mouth.
+Left and Right on a location cycle the available shapes and None.
+A on an empty location equips the first shape. A on an occupied one
+focuses Material. Only the active site expands. Use Down to reach its
+controls, then continue past the last control to reach the next site.
+Plastic adds a color row. Press A there to open the existing wheel,
+A to keep or B to cancel. Size uses the stick or D-pad. Lobe plugs
+also expose the Plug and Tunnel control. The NPC shop keeps its own
+catalog. The beta wardrobe companion remains required.
+
+The two ear lobes each have Plug, Horseshoe, Stud and Hoop. The second
+lobes and helixes offer Horseshoe, Stud and Hoop. The two conches and
+traguses use studs. Each outer brow has a horseshoe or hoop, and the
+inner brow uses a stud. Each high nostril uses a stud, with a stud or
+hoop at the original nostril site. The remaining nose options are the
+bridge pair and septum horseshoe. A central upper-lip stud (philtrum)
+joins the five existing lip sites. Each retains its own finish and size.
+
+These are PC designs. The new placements reuse the mounted wardrobe's
+stud and ear hardware, fitted against the neutral head and tracked
+through the existing triangle anchors. Site offsets are estimates.
+Anatomy, large plugs and overlapping pieces can still cause clipping.
+The metal reflection uses the camera, key, normal and an approximate
+sky gradient. Plastic uses the selected tint with a softer highlight.
+
+Existing slot keys and model IDs stay intact. Seven new placements
+use keys -3600 through -3606 and -3608 through -3614. The material tag
+uses the second base word (1–4), leaving zero for older profiles. RGB
+uses the remaining three free words. The first base and highlight words
+remain size and tunnel state. Changing only those settings reuses the
+skater. Shape changes still assemble the newly selected mesh.
+
+A real-data probe mounted the original game and beta wardrobe, enumerated
+54 choices at 26 sites for each gender, tested every finish and checked
+size and tunnel fields survived. For each gender it round-tripped all
+26 sites together through a scratch profile and removed them individually.
+The probe also verified the two sets of save keys were disjoint and
+checked the four native lobe hoop IDs against their side's plug anchor.
+
+The male right-ear hoop previously rendered beside the left hoop.
+The mounted catalog identifies the left and right models separately.
+Each now uses the corresponding lobe anchor, with a winding correction
+when the mesh starts on the opposite side. This preserves both original
+item IDs. To check, equip a steel hoop on the left and a large gold one
+on the right. Rotate the skater through both profiles and verify each
+lobe has one hoop. The release capture showed one on each side on
+the test head. The max-size plug and tunnel checks also showed
+separate reflective steel, silver and gold finishes.
+
+## Editor regression checks
+
+Mount the beta wardrobe, use a scratch skater without a hat and open
+Ears. Move to Right Ear and cycle in both directions. None must clear
+only this site. Pick Plug and check the slider, Tunnel and all three
+metals in profile. The cap uses a rounded shading normal at the outer
+edge and at the open bore. Plastic should expose a color swatch value.
+Open the wheel and confirm a different color. Reopen it, change the
+color, cancel and check the previous color survives.
+
+Move to an empty second lobe. Only its shape selector should remain
+on that row. Equip both second lobes and a conch stud, then check the
+long labels fit next to the values. Check the independent inner brow,
+high nostril, bridge and philtrum controls. Return to the group list.
+Repeat with a second skater and check that other sites retain their
+selected finishes. These checks target the PC additions.
+
+## Earlier thumbnail implementation
+
 The Skate 2 Beta wardrobe groups piercings under Ears, Eyebrows, Nose and Mouth. Each placement owns its preview, worn state and Remove row. Lip Bottom Middle keeps the original lip model IDs and save keys.
 
 The existing wardrobe archive supplies two LODs and materials for each donor. The mouth uses the three midlip styles and Bridge uses two mirrored left-ear studs. Septum uses the right-ear donor's material and skinning with an open circular barbell mesh, set just inside the underside of the nose with both ends facing down. The saved asset IDs are retained. [Septum placement reference](https://www.piercingbible.com/blog/septum-piercing-questions) · [Facial placement reference](https://www.allure.com/gallery/guide-to-facial-piercings)

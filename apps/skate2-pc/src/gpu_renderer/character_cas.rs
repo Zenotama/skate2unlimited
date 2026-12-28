@@ -493,6 +493,10 @@ fn cas_colour(input:Output)->vec4<f32>{
  if CHARACTER_LIGHT_VIEW==2u {return vec4<f32>(clamp(key_diffuse*.25,vec3<f32>(0.),vec3<f32>(1.)),object.color.a);}
  if CHARACTER_LIGHT_VIEW==3u {return vec4<f32>(clamp(ambient+rim_diffuse,vec3<f32>(0.),vec3<f32>(1.)),object.color.a);}
  let weave=select(0.,.08*pow(facing,3.)*max(0.,dot(n,light))*shadow,mode==0. && !belt);
+ if is_jewelry() {
+    let hardware=jewelry_light(input,world.xyz,view,light,ambient,key_diffuse,shadow);
+    return vec4<f32>(cas_tone(hardware,input.fog),object.color.a);
+ }
  let lit=colour.xyz*(key_diffuse+ambient+rim_diffuse+vec3<f32>(weave))+spec+artificial_light(world.xyz,n,colour.xyz);
  return vec4<f32>(cas_tone(lit*stamp.material[0].y,input.fog),object.color.a);
 }

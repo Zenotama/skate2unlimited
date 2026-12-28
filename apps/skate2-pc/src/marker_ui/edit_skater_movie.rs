@@ -121,7 +121,8 @@ impl EditSkaterMovie {
         Ok(())
     }
     fn configure(&mut self, assets: &Assets, view: &EditSkaterView) -> RenderResult<()> {
-        let mode = view.menu.movie_mode();
+        let inline = view.menu.jewelry_group() && view.rows.iter().any(|r| r.kind == "selector");
+        let mode = if inline { "morph" } else { view.menu.movie_mode() };
         self.root.named(&["mWallet"])?.visible = view.menu.banner() == "slappys";
         // PC port: the colour picker opening or closing changes the screen as a menu does: the
         // title flickers and the selection plays its mode again.
@@ -409,7 +410,10 @@ impl EditSkaterMovie {
         // Keep even the last slider above the description card. Options
         // occupy 42 units, setup sliders occupy 78 including spacing.
         let mut first = 0;
-        if board {
+        let jewelry = view.menu.jewelry_group();
+        if jewelry {
+            first = view.selected.saturating_sub(3);
+        } else if board {
             let mut used = 0;
             for i in (0..=view.selected).rev() {
                 used += if view.rows[i].kind == "slider" { 78 } else { 42 };
@@ -438,7 +442,7 @@ impl EditSkaterMovie {
                 "color" => (17, 33, 58.),
                 _ => return Err(format!("unknown CAC highlight type {}", row.kind).into()),
             };
-            if board && y + height - start.ty > 252. { break; }
+            if (board || jewelry) && y + height - start.ty > 252. { break; }
             let mut clip = Clip::new(assets, asset, id)?;
             highlight(&mut clip, assets, row, i == view.selected)?;
             attach(menu, i + 100, clip, start.tx, y);

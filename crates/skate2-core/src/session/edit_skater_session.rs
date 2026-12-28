@@ -250,7 +250,7 @@ impl EditSkaterSession {
             custom.colours.iter().filter(|c| crate::beta_piercings::is_marker(c) || crate::hoodie::is_shirt_note(c)
                 || crate::pants_fit::is_cuff_marker(c) || crate::belts::is_marker(c))
                 .cloned().map(|mut colour| {
-                    if crate::beta_piercings::is_marker(&colour) && crate::beta_piercings::GaugeEar::adjustment(colour.model_id).is_some() {
+                    if crate::beta_piercings::is_marker(&colour) {
                         colour.base_rgb_bits = [0; 3];
                         colour.highlight_rgb_bits = [0; 3];
                     }
