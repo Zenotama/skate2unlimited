@@ -1,6 +1,6 @@
 # Studio theme controls and online rosters
 
-In **Options → Unlimited Settings → Theme Settings**, pick Studio as Menu Style
+In **Options → Mods → Theme Settings**, pick Studio as Menu Style
 to mix individual modules. Original, Skate 1 and Skate 3 keep their shorter
 package menus. The main page keeps UI Scale and the transition control, plus
 HUD and minimap visibility during gameplay.
@@ -178,7 +178,7 @@ in the lower left without exposing the parked meter pieces.
 
 ## Studio layouts
 
-Open Options → Unlimited Settings → Theme Settings with Studio selected.
+Open Options → Mods → Theme Settings with Studio selected.
 Menu Appearance → Menu Layout changes the shared browser, leaving the HUD
 modules and the other menu packages independent. Classic is the default.
 Studio presets store this choice. Older version 1 preset files load Classic.

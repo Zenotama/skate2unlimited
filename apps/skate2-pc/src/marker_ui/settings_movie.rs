@@ -225,7 +225,7 @@ impl SettingsMovie {
         // visible APT selector clips. A new window needs a fresh highlight.
         let window = |s: &Snapshot| {
             let count = s.rows().len();
-            if matches!(s.page, Page::Camera | Page::Theme | Page::ThemeSection(_) | Page::Unlimited | Page::Hdr | Page::Graphics | Page::GraphicsGroup(_) | Page::Mods | Page::ModGroup(_) | Page::Gore | Page::Display) {
+            if matches!(s.page, Page::Camera | Page::Theme | Page::ThemeSection(_) | Page::Hdr | Page::Graphics | Page::GraphicsGroup(_) | Page::Mods | Page::ModGroup(_) | Page::Gore | Page::Display) {
                 selector_window(count, s.selected)
             } else {
                 0..count
@@ -236,7 +236,13 @@ impl SettingsMovie {
         let selected = state.selected.saturating_sub(visible.start);
         let rows = state.rows()[visible.clone()]
             .iter()
-            .map(|&row| options_row(assets, &state, row))
+            .map(|&row| -> RenderResult<_> {
+                let mut item = options_row(assets, &state, row)?;
+                if let Some(enabled) = state.mod_enabled(row) {
+                    item.title.push_str(if enabled { "  (On)" } else { "  (Off)" });
+                }
+                Ok(item)
+            })
             .collect::<RenderResult<Vec<_>>>()?;
         // PC port: the Field of View, Brightness, Trigger Threshold and Input Delay rows add X,
         // which puts them back to the game's own (the threshold to its default, the delay to none).
@@ -502,7 +508,7 @@ pub(super) fn options_row(assets: &Assets, state: &Snapshot, row: Row) -> Render
     } else if let Row::Hdr(control) = row {
         (state.hdr.label(control, state.detected_peak), 0)
     } else if let Row::Component(component) = row {
-        (if state.components.enabled(component) { "On" } else { "Off" }.into(), 0)
+        (if state.components.selected(component) { "On" } else { "Off" }.into(), 0)
     } else if let Row::Gore(setting) = row {
         (state.gore.label(setting).to_owned(),0)
     } else if let Row::Theme(setting) = row {

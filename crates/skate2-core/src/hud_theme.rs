@@ -562,7 +562,23 @@ pub fn with_online_panel<R>(draw: impl FnOnce()->R)->R {
 
 pub fn current() -> Preferences {
     let mut prefs = *preferences().read().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if !crate::ui::components::Component::Themes.enabled() {
+    use crate::ui::components::Component;
+    let mods = crate::ui::components::current();
+    if !mods.enabled(Component::Camera) {
+        for key in [Setting::IdleView, Setting::LookOnly, Setting::AutoCenter] {
+            prefs.0[key as usize] = 0;
+        }
+    }
+    if !mods.enabled(Component::Startup) {
+        prefs.0[Setting::Startup as usize] = 0;
+        prefs.0[Setting::VanillaMenus as usize] = 1;
+        prefs.0[Setting::LiveMenus as usize] = 0;
+        prefs.0[Setting::CitySpawn as usize] = 0;
+        prefs.0[Setting::CityReconnect as usize] = 1;
+    }
+    if !mods.enabled(Component::Sound) { prefs.0[Setting::MuteReda as usize] = 0; }
+    if !mods.enabled(Component::Sidekick) { prefs.0[Setting::PhoneZoom as usize] = 0; }
+    if !mods.enabled(Component::Themes) {
         prefs.0[Setting::Menus as usize] = 1;
         for &(setting, values) in STYLES { prefs.0[setting as usize] = values[1]; }
         prefs.0[Setting::Sidekick as usize] = 0;

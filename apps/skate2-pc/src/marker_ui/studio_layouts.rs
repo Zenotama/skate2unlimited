@@ -649,7 +649,7 @@ pub(super) fn draw(
             _ => WHITE,
         };
         let avail = w - pad - 17.;
-        let val = if active && !row.disabled && !row.value.is_empty() {
+        let val = if active && !row.disabled && !row.child && !row.value.is_empty() {
             format!("< {} >", row.value)
         } else {
             row.value.clone()
@@ -714,7 +714,7 @@ pub(super) fn draw(
     }
     let action = if rows[sel].disabled {
         "Unavailable"
-    } else if rows[sel].value.is_empty() {
+    } else if rows[sel].child || rows[sel].value.is_empty() {
         "Select"
     } else {
         "Change"

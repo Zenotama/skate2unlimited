@@ -237,7 +237,7 @@ fn check_map_settings() {
     menu.open(true, VideoScreen::Game, &profile);
     menu.acknowledge_intro();
     for (row, page) in [
-        (Row::UnlimitedSettings, Page::Unlimited),
+        (Row::Mods, Page::Mods),
         (Row::CityMapSettings, Page::CityMap),
     ] {
         for _ in 0..menu.snapshot().rows().len() {
@@ -263,7 +263,11 @@ fn check_map_settings() {
         assert_eq!(menu.snapshot().page, page);
     }
     assert_eq!(
-        menu.snapshot().rows(),
+        menu.snapshot().rows()[0],
+        Row::Component(skate2_core::ui::components::Component::Map)
+    );
+    assert_eq!(
+        &menu.snapshot().rows()[1..],
         [
             Setting::Pedestrians,
             Setting::Traffic,

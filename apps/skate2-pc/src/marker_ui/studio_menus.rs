@@ -196,7 +196,11 @@ pub(in crate::marker_ui) fn settings(
         };
         rows.push(Line {
             text: name,
-            value: reason.map_or(row.subtitle, str::to_owned),
+            value: match state.mod_enabled(key) {
+                Some(true) => "On".into(),
+                Some(false) => "Off".into(),
+                None => reason.map_or(row.subtitle, str::to_owned),
+            },
             disabled: reason.is_some(),
             child: row.kind == "option" && reason.is_none(),
         });
@@ -211,14 +215,22 @@ pub(in crate::marker_ui) fn settings(
             5 => "Move across or between rows on the cover.",
             _ => "Studio's original list and window controls.",
         },
-        Some(Row::Mods) => "Turn optional features on or off without losing your settings.",
+        Some(Row::Mods) => "Open Mods to change switches and settings.",
+        Some(Row::ThemeSettings) => "Menu styles, HUD editor, custom presets and interface options.",
+        Some(Row::CameraSettings) => "Stick controls, idle behavior and linked camera options.",
+        Some(Row::TravelStyle) => "Configure map trips, time travel and loading effects.",
+        Some(Row::GoreSettings) => "Injuries, recovery and Hall of Meat effects.",
+        Some(Row::CityMapSettings) => "Traffic, pedestrians, rosters and gates.",
         Some(Row::ModGroup(group)) => {
             use skate2_core::ui::options::ModGroup;
             match group {
-                ModGroup::Skater => "Clothing movement, scuffs and pants drop controls.",
-                ModGroup::World => "Travel effects, the map and online challenge markers.",
-                ModGroup::Hud => "Screen edges, trick help, replay and pause behavior.",
-                ModGroup::Sound => "Choose linked soundtracks and control Reda's voice.",
+                ModGroup::Startup => "Choose the start screen, hub spawn and pause behavior.",
+                ModGroup::Skater => "Artwork, clothing motion, deck wear, breakage and pants drops.",
+                ModGroup::Clothing => "Fit, layers and hats. Rebuild your outfit in Edit Skater to apply.",
+                ModGroup::Sidekick => "Handset, swivel sounds and zoom.",
+                ModGroup::Sound => "Linked soundtracks and Reda's voice.",
+                ModGroup::Nodes => "Choose online events and show or hide world arrows.",
+                ModGroup::Graphics => "Remastered graphics, lighting and time of day.",
             }
         }
         Some(Row::Component(c)) => c.hint(),
@@ -507,7 +519,9 @@ fn sheet(
         let scroll_value = active && w > 0. && label_width <= available - w;
         c.menu_row(&label, left, line_y + 11., 15., available - w, color, active && !scroll_value);
         if w > 0. {
-            let value = if active && !row.disabled {
+            let value = if active && row.child {
+                format!("{}  >", row.value)
+            } else if active && !row.disabled {
                 format!("< {} >", row.value)
             } else {
                 row.value.clone()
@@ -548,7 +562,7 @@ fn sheet(
     }
     let action = match rows.get(selected) {
         Some(r) if r.disabled => "Unavailable",
-        Some(r) if !r.value.is_empty() => "Change",
+        Some(r) if !r.child && !r.value.is_empty() => "Change",
         _ => "Select",
     };
     for (i, (button, label)) in [("A", action), ("B", "Back")]

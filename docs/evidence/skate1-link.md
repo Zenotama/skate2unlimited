@@ -11,7 +11,7 @@ The first link builds a small index next to the save configuration. It no longer
 - In Career, choose **Own the Spot** on the Skate 1 tab. The 20 single-player spots use Skate 1’s own targets, locators and volumes with Unlimited’s existing progression and personal-best rules.
 - In Party Play, choose **Skate 1** in the map selector. The linked game supplies all 26 Spot Battles and nine games of S.K.A.T.E. Unlimited adds Hall of Meat at Mega Compound and Mini Mega.
 - Hold LB and press B where **Time Travel** appears. A background check compares the two cities’ collision geometry, including the corresponding ramps at Mega Compound and Mini Mega. The action stays hidden until the check finishes or where there is no safe landing.
-- **Unlimited Settings → Map Settings** controls pedestrian and traffic density, both rosters and gate access. Re-enter the city to apply a gate change. The native Skate 1 roster uses the disc’s population groups with compatible character and vehicle models. Mixed alternates groups by city block.
+- **Mods → Map Settings** controls pedestrian and traffic density, both rosters and gate access. Re-enter the city to apply a gate change. The native Skate 1 roster uses the disc’s population groups with compatible character and vehicle models. Mixed alternates groups by city block.
 - Without a linked disc, Unlimited can still use the older standalone `custom/Skate 1 San Vanelona.big`. A linked disc takes precedence, even when the old archive is present.
 
 ## Recovery

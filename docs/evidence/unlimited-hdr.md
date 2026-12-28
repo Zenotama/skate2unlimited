@@ -2,10 +2,10 @@
 
 Unlimited presentation enhancement, independent of the original console reference.
 
-## Independent switches in Unlimited Settings
+## Independent switches in Mods
 
-**Graphics Mod** selects Remastered lighting and exposes Advanced Graphics
-and Lighting Settings. Switching it off restores Vanilla, removes those
+**Graphics & Lighting** opens the **Graphics Mod** switch. It selects Remastered lighting and exposes Advanced Graphics
+and Lighting Settings. Switching it off restores Vanilla, locks those
 pages and returns control to the player's saved PostFX choice. Remastered
 suppresses the Vanilla PostFX stack. The renderer rebuilds at the switch.
 Time selects the hour. Static holds it, Dynamic starts there and runs at

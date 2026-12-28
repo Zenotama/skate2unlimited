@@ -66,7 +66,6 @@ pub enum Page {
     #[default]
     Hidden,
     Options,
-    Unlimited,
     Mods,
     ModGroup(ModGroup),
     Gore,
@@ -125,7 +124,6 @@ pub enum Row {
     MusicPlayer,
     AudioSettings,
     VideoSettings,
-    UnlimitedSettings,
     GraphicsSettings,
     GraphicsPreset,
     Improvements,
@@ -246,7 +244,7 @@ impl Row {
             Self::MusicPlayer | Self::AudioSettings | Self::VideoSettings | Self::ControlSettings | Self::DisplaySettings
             | Self::OnlineSettings | Self::StickSettings | Self::LeftStick | Self::RightStick | Self::ResetSticks
             | Self::PhysicsSettings | Self::WeatherSettings | Self::PollingDelay
-            | Self::GraphicsSettings | Self::GraphicsGroup(_) | Self::HdrCalibration | Self::PostFxMenu | Self::LightingPage(_) | Self::UnlimitedSettings | Self::Mods | Self::ModGroup(_) | Self::InstalledContent | Self::GoreSettings | Self::TravelStyle | Self::CameraSettings | Self::ThemeSettings | Self::HudEditor | Self::HudProfiles | Self::ThemeSection(_) | Self::CityMapSettings => "option",
+            | Self::GraphicsSettings | Self::GraphicsGroup(_) | Self::HdrCalibration | Self::PostFxMenu | Self::LightingPage(_) | Self::Mods | Self::ModGroup(_) | Self::InstalledContent | Self::GoreSettings | Self::TravelStyle | Self::CameraSettings | Self::ThemeSettings | Self::HudEditor | Self::HudProfiles | Self::ThemeSection(_) | Self::CityMapSettings => "option",
             Self::SfxVolume | Self::DialogueVolume | Self::MusicVolume | Self::RainVolume => "slider",
             Self::StickDeadzone | Self::StickAntiDeadzone | Self::TriggerThreshold | Self::InputDelay
             | Self::FieldOfView | Self::Brightness => "morph",
@@ -265,7 +263,6 @@ impl Row {
             Self::MusicPlayer => "ID_GAMESETTINGS_MUSICPLAYER",
             Self::AudioSettings => "ID_GAMESETTINGS_AUDIO_SETTINGS",
             Self::VideoSettings => "Gameplay Settings",
-            Self::UnlimitedSettings => "Unlimited Settings",
             Self::GraphicsSettings => "Advanced Graphics",
             Self::Improvements => "Improvements",
             Self::GraphicsPreset => "Quality Preset",
@@ -355,7 +352,7 @@ const FRONT_END: &[Row] = &[
     Row::ControlSettings,
     Row::DisplaySettings,
     Row::OnlineSettings,
-    Row::UnlimitedSettings,
+    Row::Mods,
     Row::PhysicsSettings,
 ];
 const IN_GAME: &[Row] = &[
@@ -365,7 +362,7 @@ const IN_GAME: &[Row] = &[
     Row::ControlSettings,
     Row::DisplaySettings,
     Row::OnlineSettings,
-    Row::UnlimitedSettings,
+    Row::Mods,
     Row::PhysicsSettings,
 ];
 const FRONT_END_LINKED: &[Row] = &[
@@ -375,7 +372,7 @@ const FRONT_END_LINKED: &[Row] = &[
     Row::ControlSettings,
     Row::DisplaySettings,
     Row::OnlineSettings,
-    Row::UnlimitedSettings,
+    Row::Mods,
 ];
 const IN_GAME_LINKED: &[Row] = &[
     Row::MusicPlayer,
@@ -385,7 +382,7 @@ const IN_GAME_LINKED: &[Row] = &[
     Row::ControlSettings,
     Row::DisplaySettings,
     Row::OnlineSettings,
-    Row::UnlimitedSettings,
+    Row::Mods,
 ];
 const PHYSICS_SKATE2: &[Row] = &[Row::PhysicsMode];
 const PHYSICS_SKATE3: &[Row] = &[Row::PhysicsMode, Row::Difficulty, Row::ShuvBounce];
@@ -395,10 +392,10 @@ const REMASTERED_LIGHTING: &[Row] =
     &[Row::ClockHour, Row::Timecycle, Row::Timescale, Row::Theme(Theme::CityLife), Row::Theme(Theme::Skate1Sky)];
 
 use crate::skate1_city::settings::Setting as CitySetting;
-const AUDIO: &[Row] = &[Row::SfxVolume, Row::DialogueVolume, Row::MusicVolume, Row::Theme(Theme::MuteReda),
+const AUDIO: &[Row] = &[Row::SfxVolume, Row::DialogueVolume, Row::MusicVolume,
     Row::CityMap(CitySetting::PositionalAmbience)];
-const CAMERA: &[Row] = &[Row::Theme(Theme::AutoCenter), Row::Theme(Theme::LookOnly),
-    Row::Theme(Theme::IdleView), Row::Theme(Theme::IdleDelay), Row::Theme(Theme::PhoneZoom),
+const CAMERA: &[Row] = &[Row::Component(super::components::Component::Camera), Row::Theme(Theme::AutoCenter), Row::Theme(Theme::LookOnly),
+    Row::Theme(Theme::IdleView), Row::Theme(Theme::IdleDelay),
     Row::CityMap(CitySetting::FollowCamera), Row::CityMap(CitySetting::Lens)];
 /// `gGameOptionsScreens` rows 7, 3 and 5 without `eSk8FEGameOption_VideoCalibration`, whose
 /// FE state 0 calibration screen is not ported. The PC Field of View row is last, in a game only.
@@ -427,37 +424,46 @@ use crate::hud_theme::Setting as Theme;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ModGroup {
+    Startup,
     Skater,
-    World,
-    Hud,
+    Clothing,
+    Sidekick,
     Sound,
+    Nodes,
+    Graphics,
 }
 
 impl ModGroup {
-    const fn title(self) -> &'static str {
+    pub const fn title(self) -> &'static str {
         match self {
+            Self::Startup => "Menus & Startup",
             Self::Skater => "Skater Effects",
-            Self::World => "World & Camera",
-            Self::Hud => "HUD & Menus",
+            Self::Clothing => "Clothing",
+            Self::Sidekick => "Sidekick",
             Self::Sound => "Sound & Music",
+            Self::Nodes => "Online Challenge Nodes",
+            Self::Graphics => "Graphics & Lighting",
         }
     }
 
-    // Reuse the actual settings rows so both menus edit the same preferences.
     fn rows(self) -> &'static [Row] {
         use super::components::Component::*;
-        use Row::{Component as Switch, Theme as Setting};
+        use Row::{Component as C, Theme as T};
         match self {
-            Self::Skater => &[Switch(TrouserMotion), Switch(ChainMotion), Switch(DeckWear),
-                Switch(PantsDrop), Setting(Theme::PantsDrop)],
-            Self::World => &[Switch(MapFlight), Switch(TimeFlight), Switch(LoadingCover),
-                Setting(Theme::PhoneZoom), Setting(Theme::NewMap), Switch(PublicSpots), Setting(Theme::CityLife)],
-            Self::Hud => &[Setting(Theme::ScreenEdges), Setting(Theme::RevertPop),
-                Setting(Theme::LiveMenus), Setting(Theme::SpotReplay)],
-            Self::Sound => &[Switch(Skate1Music), Switch(Skate3Music), Setting(Theme::MuteReda)],
+            Self::Startup => &[C(Startup), T(Theme::VanillaMenus), T(Theme::LiveMenus),
+                T(Theme::Startup), T(Theme::CitySpawn), T(Theme::CityReconnect)],
+            Self::Skater => &[C(Skater), C(Animated), C(TrouserMotion), C(ChainMotion),
+                C(DeckWear), C(DeckBreak), C(PantsDrop), T(Theme::PantsDrop)],
+            Self::Clothing => &[C(Wardrobe), C(ShirtFits), C(Layering), C(HoodHats)],
+            Self::Sidekick => &[C(Sidekick), C(PhoneSound), T(Theme::PhoneZoom)],
+            Self::Sound => &[C(Sound), C(Music), C(Skate1Music), C(Skate3Music), T(Theme::MuteReda)],
+            Self::Nodes => &[C(PublicSpots), C(NodeArrows), C(Spot), C(Skate), C(BestTrick),
+                C(Jam), C(OneUp), C(Lap), C(Race), C(Meat)],
+            Self::Graphics => &[Row::DayCycle, Row::GraphicsSettings, Row::WeatherSettings],
         }
     }
 }
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ThemeSection {
     Menus,
@@ -514,7 +520,7 @@ fn theme_rows(prefs: crate::hud_theme::Preferences, in_game: bool) -> &'static [
     // Keep Menu Style at the same index even if switching hides the Studio groups.
     static PAGES: std::sync::LazyLock<[Vec<Row>; 6]> = std::sync::LazyLock::new(||
         std::array::from_fn(|index| {
-            let mut rows = Vec::new();
+            let mut rows = vec![Row::Component(super::components::Component::Themes)];
             if index % 2 == 1 { rows.extend([Row::Hud, Row::MiniMap]); }
             rows.push(Row::Theme(Theme::Menus));
             if index < 2 {
@@ -535,6 +541,7 @@ fn theme_rows(prefs: crate::hud_theme::Preferences, in_game: bool) -> &'static [
     &PAGES[usize::from(in_game) + 2 * prefs.index(Theme::Menus).min(2)]
 }
 const CITY_MAP: &[Row] = &[
+    Row::Component(super::components::Component::Map),
     Row::CityMap(crate::skate1_city::settings::Setting::Pedestrians),
     Row::CityMap(crate::skate1_city::settings::Setting::Traffic),
     Row::CityMap(crate::skate1_city::settings::Setting::Gates),
@@ -640,6 +647,27 @@ pub struct Snapshot {
     pub city_map: crate::skate1_city::settings::Preferences,
 }
 impl Snapshot {
+    /// The directory shows the same switch that heads each subpage.
+    pub fn mod_enabled(&self, row: Row) -> Option<bool> {
+        use super::components::Component;
+        if self.page != Page::Mods { return None; }
+        Some(match row {
+            Row::ThemeSettings => self.components.enabled(Component::Themes),
+            Row::TravelStyle => self.components.enabled(Component::Travel),
+            Row::CameraSettings => self.components.enabled(Component::Camera),
+            Row::CityMapSettings => self.components.enabled(Component::Map),
+            Row::GoreSettings => self.gore.on(crate::gore::Setting::Master),
+            Row::GraphicsGroup(super::graphics::Group::Improvements) => self.improvements,
+            Row::HdrCalibration => self.hdr.enabled,
+            Row::ModGroup(group) => match group.rows()[0] {
+                Row::Component(c) => self.components.enabled(c),
+                Row::DayCycle => self.clock.dynamic(),
+                _ => return None,
+            },
+            _ => return None,
+        })
+    }
+
     #[must_use]
     pub fn physics(&self) -> PhysicsMode {
         super::gameplay_modes::effective_physics(self.modes.physics, self.skate3_linked)
@@ -647,17 +675,21 @@ impl Snapshot {
 
     pub fn disabled_reason(&self, row: Row) -> Option<&'static str> {
         use super::components::Component;
-        if (row == Row::ThemeSettings && !self.components.enabled(Component::Themes))
-            || (row == Row::TravelStyle && !self.components.enabled(Component::Travel)) {
-            return Some("#Enable this in Mods first.");
+        if self.page == Page::Mods {
+            return None;
+        }
+        if let Some(Row::Component(master)) = self.rows().first()
+            && !self.components.enabled(*master)
+            && !matches!(row, Row::Hud | Row::MiniMap)
+            && row != Row::Component(*master)
+        {
+            return Some("Mod off");
         }
         match row {
-            Row::Component(Component::MapFlight | Component::TimeFlight | Component::LoadingCover)
-                if !self.components.enabled(Component::Travel) => Some("Travel Camera off"),
-            Row::Component(Component::Skate1Music | Component::Skate3Music)
-                if !self.components.enabled(Component::Music) => Some("Disc Music off"),
-            Row::Theme(Theme::PhoneZoom) if !self.components.enabled(Component::Sidekick) => Some("Sidekick Prop off"),
+            Row::Component(c) if c.parent().is_some_and(|p| !self.components.enabled(p)) => Some("Disc Music off"),
+            Row::Travel(i) if [Component::MapFlight, Component::TimeFlight, Component::LoadingCover].get(i).is_some_and(|&c| !self.components.enabled(c)) => Some("Off"),
             Row::Theme(Theme::PantsDrop) if !self.components.enabled(Component::PantsDrop) => Some("Pants Drop off"),
+            Row::WeatherSettings if !self.clock.dynamic() => Some("Vanilla"),
             Row::Weather => Some("Vanilla"),
             Row::PostFx | Row::PostFxMenu | Row::LightingPage(_) | Row::Lighting(_)
                 if self.clock.dynamic() => Some("Vanilla Lighting only"),
@@ -708,33 +740,24 @@ impl Snapshot {
                   Row::Graphics(super::graphics::Control::Capture)]
             }
             Page::Mods => {
-                use super::components::Component::*;
+                use ModGroup::*;
+                use Row::ModGroup as Group;
                 const ROWS: &[Row] = &[
-                    Row::Gore(crate::gore::Setting::Master), Row::Component(Themes),
-                    Row::Component(Travel), Row::Component(Sidekick), Row::Component(Music),
-                    Row::ModGroup(ModGroup::Skater), Row::ModGroup(ModGroup::World),
-                    Row::ModGroup(ModGroup::Hud), Row::ModGroup(ModGroup::Sound),
-                    Row::InstalledContent,
+                    Row::ThemeSettings, Group(Startup), Row::CameraSettings, Row::TravelStyle,
+                    Group(Skater), Group(Clothing), Row::GoreSettings, Group(Sidekick),
+                    Group(Sound), Group(Nodes), Group(Graphics),
+                    Row::GraphicsGroup(super::graphics::Group::Improvements), Row::HdrCalibration,
+                    Row::CityMapSettings, Row::InstalledContent,
                 ];
-                if self.in_game { &ROWS[..ROWS.len()-1] } else { ROWS }
+                static UNLINKED: std::sync::LazyLock<Vec<Row>> = std::sync::LazyLock::new(||
+                    ROWS.iter().copied().filter(|r| *r != Row::CityMapSettings).collect());
+                let rows = if self.city_map_installed { ROWS } else { UNLINKED.as_slice() };
+                &rows[..rows.len() - usize::from(self.in_game)]
             }
             Page::ModGroup(group) => group.rows(),
             Page::Gore => {
                 static ROWS:std::sync::LazyLock<[Row;crate::gore::ALL.len()]>=std::sync::LazyLock::new(||crate::gore::ALL.map(Row::Gore));
                 &*ROWS
-            }
-            Page::Unlimited => {
-                use super::graphics::Group;
-                static MENUS: std::sync::LazyLock<[Vec<Row>; 4]> = std::sync::LazyLock::new(||
-                    std::array::from_fn(|mask| {
-                        let mut rows = vec![Row::DayCycle, Row::Mods];
-                        if mask & 1 != 0 { rows.extend([Row::GraphicsSettings, Row::WeatherSettings]); }
-                        rows.extend([Row::GraphicsGroup(Group::Improvements), Row::HdrCalibration, Row::ThemeSettings]);
-                        if mask & 2 != 0 { rows.push(Row::CityMapSettings); }
-                        rows.extend([Row::CameraSettings, Row::TravelStyle, Row::GoreSettings, Row::Theme(Theme::PantsDrop), Row::Theme(Theme::LiveMenus), Row::Theme(Theme::VanillaMenus), Row::Theme(Theme::Startup), Row::Theme(Theme::CitySpawn), Row::Theme(Theme::CityReconnect)]);
-                        rows
-                    }));
-                &MENUS[usize::from(self.clock.dynamic()) + 2 * usize::from(self.city_map_installed)]
             }
             Page::Options if self.in_game && self.skate3_linked => IN_GAME_LINKED,
             Page::Options if self.in_game => IN_GAME,
@@ -746,7 +769,11 @@ impl Snapshot {
                 VideoScreen::Game => VIDEO_GAME,
                 VideoScreen::FreeSkate => VIDEO_FREESKATE,
             },
-            Page::Travel => &[Row::Travel(0),Row::Travel(1),Row::Travel(2)],
+            Page::Travel => {
+                use super::components::Component::*;
+                &[Row::Component(Travel), Row::Component(MapFlight), Row::Travel(0),
+                    Row::Component(TimeFlight), Row::Travel(1), Row::Component(LoadingCover), Row::Travel(2)]
+            }
             Page::Camera => linked(CAMERA, 2),
             Page::Theme => theme_rows(self.hud_theme, self.in_game),
             Page::ThemeSection(group) => group.rows(self.hud_theme),
@@ -818,7 +845,6 @@ impl Snapshot {
             Page::Mods => "Mods",
             Page::ModGroup(group) => group.title(),
             Page::Gore => "Gore Settings",
-            Page::Unlimited => "Unlimited Settings",
             Page::Weather => "Lighting Settings",
             Page::Hidden | Page::Options => "ID_GAMESETTINGS_TITLE",
         }
@@ -1061,6 +1087,11 @@ impl Controller {
         self.state.page = Page::Mods;
     }
 
+    fn mods_focus(&self, row: Row) -> (Page, usize) {
+        let rows = Snapshot { page: Page::Mods, ..self.state }.rows();
+        (Page::Mods, rows.iter().position(|&r| r == row).unwrap_or(0))
+    }
+
     pub fn direct_mods(&self) -> bool {
         self.direct_mods
     }
@@ -1179,43 +1210,32 @@ impl Controller {
             let (page, selected) = match self.state.page {
                 Page::Options => return Action::Exit,
                 Page::Mods if self.direct_mods => return Action::Exit,
-                Page::ModGroup(group) => {
-                    let rows = Snapshot { page: Page::Mods, ..self.state }.rows();
-                    (Page::Mods, rows.iter().position(|&row| row == Row::ModGroup(group)).unwrap_or(0))
-                }
                 Page::StickSettings => (Page::Control, CONTROL.iter().position(|&row| row == Row::StickSettings).unwrap_or(0)),
                 Page::LeftStick => (Page::StickSettings, 0),
                 Page::RightStick => (Page::StickSettings, 1),
                 Page::PollingDelay => (Page::Control, CONTROL.iter().position(|&row| row == Row::PollingDelay).unwrap_or(0)),
-                Page::GraphicsGroup(super::graphics::Group::Improvements) | Page::Hdr => {
-                    let row = if self.state.page == Page::Hdr { Row::HdrCalibration }
-                        else { Row::GraphicsGroup(super::graphics::Group::Improvements) };
-                    let rows = Snapshot { page: Page::Unlimited, ..self.state }.rows();
-                    (Page::Unlimited, rows.iter().position(|&r| r == row).unwrap_or(0))
-                }
+                Page::GraphicsGroup(super::graphics::Group::Improvements) => self.mods_focus(Row::GraphicsGroup(super::graphics::Group::Improvements)),
+                Page::Hdr => self.mods_focus(Row::HdrCalibration),
+                Page::ModGroup(group) => self.mods_focus(Row::ModGroup(group)),
+                Page::Gore => self.mods_focus(Row::GoreSettings),
+                Page::Travel => self.mods_focus(Row::TravelStyle),
+                Page::Camera => self.mods_focus(Row::CameraSettings),
+                Page::Theme => self.mods_focus(Row::ThemeSettings),
+                Page::CityMap => self.mods_focus(Row::CityMapSettings),
+                Page::Graphics => (Page::ModGroup(ModGroup::Graphics), 1),
+                Page::Weather => (Page::ModGroup(ModGroup::Graphics), 2),
                 Page::ThemeSection(group) => {
                     let rows = theme_rows(self.state.hud_theme, self.state.in_game);
                     (Page::Theme, rows.iter().position(|&r| r == Row::ThemeSection(group)).unwrap_or(0))
                 }
-                Page::GraphicsGroup(group) => (Page::Graphics, 1 + group as usize),
-                Page::Graphics | Page::Mods | Page::Gore | Page::Travel | Page::Camera | Page::Theme | Page::CityMap | Page::Weather => {
-                    let row = match self.state.page {
-                        Page::Graphics => Row::GraphicsSettings,
-                        Page::Mods => Row::Mods,
-                        Page::Gore => Row::GoreSettings,
-                        Page::Travel => Row::TravelStyle,
-                        Page::Camera => Row::CameraSettings,
-                        Page::Theme => Row::ThemeSettings,
-                        Page::CityMap => Row::CityMapSettings,
-                        _ => Row::WeatherSettings,
-                    };
-                    let rows = Snapshot { page: Page::Unlimited, ..self.state }.rows();
-                    (Page::Unlimited, rows.iter().position(|&entry| entry == row).unwrap_or(0))
+                Page::GraphicsGroup(group) => {
+                    let rows = Snapshot { page: Page::Graphics, ..self.state }.rows();
+                    (Page::Graphics, rows.iter().position(|&r| r == Row::GraphicsGroup(group)).unwrap_or(0))
                 }
                 Page::PostFx => (Page::Display, 0),
                 Page::Lighting(section) => (Page::PostFx, 1 + crate::skate_lighting::Section::ALL.iter().position(|&page| page == section).unwrap_or(0)),
-                Page::Unlimited | Page::Physics => {
-                    let row = if self.state.page == Page::Unlimited { Row::UnlimitedSettings } else { Row::PhysicsSettings };
+                Page::Mods | Page::Physics => {
+                    let row = if self.state.page == Page::Mods { Row::Mods } else { Row::PhysicsSettings };
                     let rows = Snapshot { page: Page::Options, ..self.state }.rows();
                     (Page::Options, rows.iter().position(|&entry| entry == row).unwrap_or(0))
                 }
@@ -1261,7 +1281,6 @@ impl Controller {
                 Row::AudioSettings => {
                     self.state.page = Page::Audio;
                 }
-                Row::UnlimitedSettings => self.state.page = Page::Unlimited,
                 Row::GraphicsSettings => self.state.page = Page::Graphics,
                 Row::GraphicsGroup(group) => self.state.page = Page::GraphicsGroup(group),
                 Row::HdrCalibration => self.state.page = Page::Hdr,
@@ -1749,8 +1768,8 @@ mod tests {
         let mut controls = Vec::new();
         for (i, in_game) in [false, true].into_iter().enumerate() {
             let root = theme_rows(prefs, in_game);
-            assert_eq!(root[i * 2], Row::Theme(Theme::Menus));
-            assert_eq!(root[i * 2 + 1], Row::Theme(Theme::Preset));
+            assert_eq!(root[i * 2 + 1], Row::Theme(Theme::Menus));
+            assert_eq!(root[i * 2 + 2], Row::Theme(Theme::Preset));
             for group in ThemeSection::ALL {
                 assert!(root.contains(&Row::ThemeSection(group)));
             }
@@ -1788,7 +1807,7 @@ mod tests {
             assert!(menu.rows().contains(&row));
             menu.page = Page::CityMap;
             assert!(!menu.rows().contains(&row));
-            assert_eq!(menu.rows().len(), 5);
+            assert_eq!(menu.rows().len(), 6);
         }
     }
     fn press(f: impl FnOnce(&mut PauseMenuInput)) -> PauseMenuInput {
@@ -1826,15 +1845,24 @@ mod tests {
         let rows = menu.snapshot().rows();
         assert_eq!(rows.last(), Some(&Row::InstalledContent));
         for (index, row) in rows.iter().enumerate() {
-            if let Row::ModGroup(group) = *row {
-                menu.state.selected = index;
-                menu.update(press(|i| i.select = true), &mut settings);
-                assert_eq!(menu.snapshot().page, Page::ModGroup(group));
-                assert!(!menu.snapshot().rows().is_empty());
-                menu.update(press(|i| i.cancel = true), &mut settings);
-                assert_eq!(menu.snapshot().page, Page::Mods);
-                assert_eq!(menu.snapshot().selected, index);
-            }
+            if *row == Row::InstalledContent { continue; }
+            let enabled = menu.snapshot().mod_enabled(*row).unwrap();
+            menu.state.selected = index;
+            menu.update(press(|i| i.select = true), &mut settings);
+            let state = menu.snapshot();
+            assert_eq!(state.selected, 0);
+            let actual = match state.rows()[0] {
+                Row::Component(c) => state.components.enabled(c),
+                Row::Gore(setting) => state.gore.on(setting),
+                Row::Improvements => state.improvements,
+                Row::Hdr(super::super::hdr::Control::Output) => state.hdr.enabled,
+                Row::DayCycle => state.clock.dynamic(),
+                other => panic!("Missing switch for {row:?}, found {other:?}"),
+            };
+            assert_eq!(enabled, actual);
+            menu.update(press(|i| i.cancel = true), &mut settings);
+            assert_eq!(menu.snapshot().page, Page::Mods);
+            assert_eq!(menu.snapshot().selected, index);
         }
         menu.state.selected = rows.len() - 1;
         assert_eq!(menu.update(press(|i| i.select = true), &mut settings), Action::InstalledContent);
@@ -1848,7 +1876,8 @@ mod tests {
         menu.state.page = Page::Mods;
         assert_eq!(menu.snapshot().rows(), &rows[..rows.len() - 1]);
         menu.update(press(|i| i.cancel = true), &mut settings);
-        assert_eq!(menu.snapshot().page, Page::Unlimited);
+        assert_eq!(menu.snapshot().page, Page::Options);
+        assert_eq!(menu.snapshot().rows()[menu.snapshot().selected], Row::Mods);
     }
 
     #[test]
@@ -2103,8 +2132,8 @@ mod tests {
         // Both visibility toggles moved to the in-game Theme page.
         assert!(!menu.snapshot().rows().contains(&Row::MiniMap));
         menu.state.page = Page::Theme;
-        menu.state.selected = 0;
-        assert!(menu.snapshot().rows().starts_with(&[Row::Hud, Row::MiniMap]));
+        menu.state.selected = 1;
+        assert!(menu.snapshot().rows()[1..].starts_with(&[Row::Hud, Row::MiniMap]));
         assert!(menu.snapshot().rows().contains(&Row::Theme(Theme::RoundFade)));
         menu.update(press(|i| i.down = true), &mut settings);
         menu.update(press(|i| i.right = true), &mut settings);

@@ -109,6 +109,13 @@ fn selected(settings: &Settings, setting: Setting) -> u8 {
 }
 
 pub(super) fn value(setting: Setting) -> u8 {
+    use crate::ui::components::Component;
+    match setting {
+        Setting::Lens | Setting::FollowCamera if !Component::Camera.enabled() => return 1,
+        Setting::Pedestrians | Setting::Traffic | Setting::Gates | Setting::PedestrianRoster
+        | Setting::TrafficRoster if !Component::Map.enabled() => return selected(&Settings::default(), setting),
+        _ => {}
+    }
     selected(&values().read().unwrap_or_else(std::sync::PoisonError::into_inner), setting)
 }
 

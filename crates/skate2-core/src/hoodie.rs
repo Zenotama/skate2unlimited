@@ -148,6 +148,7 @@ pub(crate) fn remember_shirt(db: &CacPartDb, custom: &mut CharacterCustomization
 
 // The Hoodie ASI reads its save records before composing the character recipe.
 pub(crate) fn bare_lining(db: &CacPartDb, custom: &CharacterCustomizations) -> bool {
+    if !crate::ui::components::Component::Layering.enabled() { return false; }
     let key = shirt_key(custom.is_male);
     let shirt = pinned(custom).or_else(|| custom.colours.iter().find(|c| c.key == key).map(noted_shirt));
     !shirt.is_some_and(|id| part(db, OUTER, id).is_some_and(|p| is_shirt(db, p))
@@ -164,6 +165,7 @@ pub(crate) fn take_lining_texture(
     let saved = custom.colours.iter().find(|c| c.key == key && c.model_id != u64::MAX
         && Some(noted_shirt(c)) == shirt).cloned();
     custom.colours.retain(|colour| !is_shirt_note(colour) && colour.key != LINING_COLOUR);
+    if !crate::ui::components::Component::Layering.enabled() { return None; }
     if !part(db, OUTER, parts[OUTER]).is_some_and(|p| has_fitted_lining(db, p)) {
         return None;
     }

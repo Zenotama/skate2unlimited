@@ -94,6 +94,21 @@ fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
     (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)
 }
 
+fn event_enabled(flags: crate::ui::components::Disabled, kind: u8) -> bool {
+    use crate::ui::components::Component as C;
+    flags.enabled(match kind {
+        challenge::OWN_THE_SPOT => C::Spot,
+        challenge::SLAP => C::Lap,
+        challenge::BEST_TRICK => C::BestTrick,
+        challenge::JAM => C::Jam,
+        challenge::ONE_UP => C::OneUp,
+        challenge::SKATE => C::Skate,
+        challenge::DEATH_RACE => C::Race,
+        challenge::HALL_OF_MEAT => C::Meat,
+        _ => return false,
+    })
+}
+
 impl PublicSpots {
     pub(super) fn clear_activity(&mut self) {
         self.attendance.clear();
@@ -128,7 +143,9 @@ impl PublicSpots {
     fn locate(&mut self, position: [f32; 3]) {
         self.nearby.clear();
         self.choices.clear();
+        let flags = crate::ui::components::current();
         for (index, spot) in self.spots.iter().enumerate() {
+            if !event_enabled(flags, spot.kind) { continue; }
             let d = distance(spot.at, position);
             if d <= 60. * 60. {
                 self.nearby.push((d, index));
@@ -399,6 +416,7 @@ impl<T, C> SelectedLiveSession<T, C> {
         if !spots.visible || !crate::ui::components::Component::PublicSpots.enabled() {
             return;
         }
+        if !crate::ui::components::Component::NodeArrows.enabled() { return; }
         let start = frame.location_ribbons.len();
         for &(_, i) in &spots.nearby {
             if frame.location_ribbons.len() >= (start + 6).min(vd::MAX_LOCATION_RIBBONS) {

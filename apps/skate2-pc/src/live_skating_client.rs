@@ -2565,7 +2565,7 @@ impl LiveSkatingClient {
                 if matches!(demo,ControlsDemo::MainMenu) && tick > 600 && tick % 30 == 0
                     && let Ok(target) = std::env::var("SKATE2_DIAGNOSTIC_OPTIONS_PAGE")
                 {
-                    use skate2_core::ui::options::{Page, Row};
+                    use skate2_core::ui::options::{ModGroup, Page, Row};
                     let options = self.session.options_snapshot();
                     let row = options.rows().get(options.selected).copied();
                     let physics = target == "physics";
@@ -2582,7 +2582,7 @@ impl LiveSkatingClient {
                     let theme = target == "theme" || layout || packages;
                     let hdr = matches!(target.as_str(), "hdr" | "graphics_hud") || graphics || gore || theme;
                     let wanted = if hdr {
-                        Row::UnlimitedSettings
+                        Row::Mods
                     } else if physics {
                         Row::PhysicsSettings
                     } else if display {
@@ -2597,11 +2597,12 @@ impl LiveSkatingClient {
                     sample.buttons = match options.page {
                         Page::Hidden if hdr && self.options_page_adjusted
                             && self.session.main_menu_frame()?.is_some_and(|frame| frame.menu_visible && frame.selected != 0) => 0x0002,
-                        Page::Options | Page::Unlimited | Page::Theme if (layout || packages) && self.options_page_adjusted => 0x2000,
+                        Page::Options | Page::Mods | Page::Theme if (layout || packages) && self.options_page_adjusted => 0x2000,
                         Page::Options if hdr && row != Some(wanted) => 0x0001,
                         // Theme diagnostic follows the live menu and cycles the
                         // roster through its preview styles on a scratch save.
-                        Page::Unlimited if theme => if row == Some(Row::ThemeSettings) { 0x1000 } else { 0x0002 },
+                        Page::Mods if theme => if row == Some(Row::ThemeSettings) { 0x1000 } else { 0x0002 },
+                        Page::Theme if packages && row != Some(Row::Theme(skate2_core::hud_theme::Setting::Menus)) => 0x0002,
                         Page::Theme if packages => {
                             use skate2_core::hud_theme::Setting;
                             eprintln!("Package at {tick}: {}",options.hud_theme.label(Setting::Menus));
@@ -2642,8 +2643,8 @@ impl LiveSkatingClient {
                                 0x2000
                             } else if tick % 120 == 0 { 0x0008 } else { 0 }
                         }
-                        Page::Unlimited if gore && row == Some(Row::GoreSettings) => 0x1000,
-                        Page::Unlimited if gore => 0x0002,
+                        Page::Mods if gore && row == Some(Row::GoreSettings) => 0x1000,
+                        Page::Mods if gore => 0x0002,
                         Page::Gore if gore && options.selected + 1 < options.rows().len() => 0x0001,
                         Page::Gore if gore => {
                             self.options_page_adjusted = true;
@@ -2651,11 +2652,14 @@ impl LiveSkatingClient {
                             if tick % 60 == 0 { eprintln!("Gore Settings row {} of {}", options.selected+1, options.rows().len()); }
                             if tick >= 1260 { 0x0010 } else { 0 }
                         }
-                        Page::Unlimited if target == "improvements" => {
+                        Page::Mods if target == "improvements" => {
                             if row == Some(Row::GraphicsGroup(group)) { 0x1000 } else { 0x0002 }
                         }
-                        Page::Unlimited if graphics && row == Some(Row::GraphicsSettings) => 0x1000,
-                        Page::Unlimited if graphics => 0x0002,
+                        Page::Mods if graphics && row == Some(Row::ModGroup(ModGroup::Graphics)) => 0x1000,
+                        Page::ModGroup(ModGroup::Graphics) if graphics => {
+                            if row == Some(Row::GraphicsSettings) { 0x1000 } else { 0x0002 }
+                        }
+                        Page::Mods if graphics => 0x0002,
                         Page::Graphics if graphics && target != "graphics" => {
                             if row == Some(Row::GraphicsGroup(group)) { 0x1000 }
                             else { 0x0002 }
@@ -2671,8 +2675,8 @@ impl LiveSkatingClient {
                             if tick % 60 == 0 { eprintln!("Advanced Graphics: {:?}", options.graphics); }
                             if tick >= 1260 { 0x0010 } else { 0 }
                         }
-                        Page::Unlimited if hdr && row == Some(Row::HdrCalibration) => 0x1000,
-                        Page::Unlimited if hdr => 0x0002,
+                        Page::Mods if hdr && row == Some(Row::HdrCalibration) => 0x1000,
+                        Page::Mods if hdr => 0x0002,
                         Page::Hdr if target == "graphics_hud" && row != Some(Row::Graphics(GraphicsControl::Hud)) => 0x0002,
                         Page::Hdr if hdr && options.selected == 0 => 0x0002,
                         Page::Hdr if hdr && !self.options_page_adjusted => {
@@ -4142,11 +4146,11 @@ impl LiveSkatingClient {
                             _ => 0,
                         }
                     } else if options.page == Page::Mods {
-                        if tick == 600 { 0x0002 } else if tick == 680 || tick == 840 { 0x1000 } else { 0 }
-                    } else if matches!(options.page, Page::Unlimited | Page::Options) {
-                        let row = if components {
-                            if options.page == Page::Options { Row::UnlimitedSettings } else { Row::Mods }
-                        } else { Row::MusicPlayer };
+                        if tick >= 560 { 0x1000 } else { 0 }
+                    } else if options.page == Page::Theme && components {
+                        if tick == 680 || tick == 840 { 0x1000 } else { 0 }
+                    } else if options.page == Page::Options {
+                        let row = if components { Row::Mods } else { Row::MusicPlayer };
                         if options.rows().get(options.selected) == Some(&row) { 0x1000 } else { 2 }
                     } else if pause.visible && pause.popup.is_none() {
                         if pause.options().get(pause.selected) == Some(&PauseMenuOption::Settings) { 0x1000 } else { 2 }

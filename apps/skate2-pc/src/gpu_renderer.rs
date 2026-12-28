@@ -3624,7 +3624,11 @@ impl GpuObject {
     }
 
     pub(crate) fn set_deck_break(&mut self, mut pose:skate2_core::deck_break::Pose, eye:[f32;3]) {
-        if !skate2_core::ui::components::Component::DeckWear.enabled() { pose.wear = 0.; }
+        use skate2_core::ui::components::{self, Component};
+        let mods = components::current();
+        if !mods.enabled(Component::DeckWear) { pose.wear = 0.; }
+        // Replay and peer poses can still have two moving pieces.
+        if !mods.enabled(Component::DeckBreak) { pose.broken = false; }
         for p in &mut pose.pieces {
             for i in 0..3 { p[i]-=eye[i]; }
         }

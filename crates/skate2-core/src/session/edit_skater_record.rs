@@ -941,7 +941,8 @@ pub(crate) fn assemble_parts(
             }
         }
     }
-    if crate::hoodie::is_hoodie(db, outer) && part(db, &record.installed_parts, 18).is_some() {
+    if crate::ui::components::Component::HoodHats.enabled()
+        && crate::hoodie::is_hoodie(db, outer) && part(db, &record.installed_parts, 18).is_some() {
         ids[18] = record.installed_parts[18];
         apply_colour(&mut custom, 0, ids[18]);
     }

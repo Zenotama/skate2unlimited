@@ -826,7 +826,8 @@ impl EditSkaterFrontend {
 
     fn layering(&self) -> bool {
         let outer = self.record.installed_parts[23];
-        self.controller.category == Some(EditSkaterOption::TShirts)
+        crate::ui::components::Component::Layering.enabled()
+            && self.controller.category == Some(EditSkaterOption::TShirts)
             && self.db.find(23, outer.model, outer.material).is_some_and(|p| crate::hoodie::has_fitted_lining(&self.db, p))
     }
 
@@ -880,7 +881,8 @@ impl EditSkaterFrontend {
         }
         if part.slot == 18 { options.push(O::HatArt); }
         if part.slot == 25 { options.push(O::ChainLayer); }
-        if part.slot == 23 && !crate::beta_wardrobe::imported(part.model_id, 23) && crate::hoodie::is_shirt(&self.db, part) {
+        if crate::ui::components::Component::ShirtFits.enabled() && part.slot == 23
+            && !crate::beta_wardrobe::imported(part.model_id, 23) && crate::hoodie::is_shirt(&self.db, part) {
             options.push(O::ShirtFit);
         }
         if part.slot == 23 && (crate::hoodie::has_fitted_lining(&self.db, part)

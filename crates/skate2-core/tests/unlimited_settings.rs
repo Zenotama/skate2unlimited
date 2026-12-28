@@ -13,14 +13,14 @@ fn unlimited_pages_return_to_their_parent() {
                     ..Default::default()
                 };
                 // Physics is always listed. Without the optional game it
-                // follows Unlimited and only exposes the base physics row.
+                // follows Mods and only exposes the base physics row.
                 let rows = s.rows();
                 let physics = rows.iter().position(|&r| r == Row::PhysicsSettings).unwrap();
                 if skate3_linked {
                     assert_eq!(rows[physics - 1], Row::VideoSettings);
-                    assert_eq!(rows.last(), Some(&Row::UnlimitedSettings));
+                    assert_eq!(rows.last(), Some(&Row::Mods));
                 } else {
-                    assert_eq!(rows[physics - 1], Row::UnlimitedSettings);
+                    assert_eq!(rows[physics - 1], Row::Mods);
                     assert_eq!(physics + 1, rows.len());
                 }
                 for nested in [
@@ -33,20 +33,26 @@ fn unlimited_pages_return_to_their_parent() {
                 }
                 s.page = Page::Video;
                 assert!(!s.rows().contains(&Row::WeatherSettings));
-                s.page = Page::Unlimited;
-                assert_eq!(s.title(), "Unlimited Settings");
-                assert!(s.rows().contains(&Row::ThemeSettings));
-                assert_eq!(s.rows().first(), Some(&Row::DayCycle));
+                s.page = Page::Mods;
+                assert_eq!(s.title(), "Mods");
+                assert_eq!(s.rows().first(), Some(&Row::ThemeSettings));
                 assert_eq!(s.rows().contains(&Row::CityMapSettings), city_map_installed);
-                assert_eq!(s.rows().contains(&Row::GraphicsSettings), s.clock.dynamic());
-                assert_eq!(s.rows().contains(&Row::WeatherSettings), s.clock.dynamic());
+                assert_eq!(s.rows().contains(&Row::InstalledContent), !in_game);
+                for &row in s.rows() {
+                    assert_eq!(s.mod_enabled(row).is_some(), row != Row::InstalledContent);
+                }
                 assert!(s.rows().contains(&Row::HdrCalibration));
                 assert!(s.rows().contains(&Row::GraphicsGroup(Group::Improvements)));
                 assert!(s.rows().contains(&Row::TravelStyle));
-                assert!(s.rows().ends_with(&[
-                    Row::GoreSettings,
-                    Row::Theme(skate2_core::hud_theme::Setting::LiveMenus),
-                ]));
+                assert!(s.rows().contains(&Row::GoreSettings));
+                for group in [
+                    ModGroup::Startup, ModGroup::Skater, ModGroup::Clothing, ModGroup::Sidekick,
+                    ModGroup::Sound, ModGroup::Nodes, ModGroup::Graphics,
+                ] {
+                    assert!(s.rows().contains(&Row::ModGroup(group)));
+                    let child = Snapshot { page: Page::ModGroup(group), ..s };
+                    assert!(matches!(child.rows()[0], Row::Component(_) | Row::DayCycle));
+                }
             }
         }
         let mut p = ProfileSettings::default();
@@ -62,7 +68,7 @@ fn unlimited_pages_return_to_their_parent() {
             ..Default::default()
         };
         for (row, page) in [
-            (Row::UnlimitedSettings, Page::Unlimited),
+            (Row::Mods, Page::Mods),
             (Row::HdrCalibration, Page::Hdr),
             (
                 Row::GraphicsGroup(Group::Improvements),
@@ -93,9 +99,9 @@ fn unlimited_pages_return_to_their_parent() {
                 assert_eq!(c.snapshot().title(), "HDR Settings");
                 assert_eq!(c.snapshot().rows().len(), 8);
             }
-            if page != Page::Unlimited {
+            if page != Page::Mods {
                 c.update(back, &mut p);
-                assert_eq!(c.snapshot().page, Page::Unlimited);
+                assert_eq!(c.snapshot().page, Page::Mods);
                 assert_eq!(c.snapshot().rows()[c.snapshot().selected], row);
             }
         }
@@ -103,7 +109,7 @@ fn unlimited_pages_return_to_their_parent() {
         assert_eq!(c.snapshot().page, Page::Options);
         assert_eq!(
             c.snapshot().rows()[c.snapshot().selected],
-            Row::UnlimitedSettings
+            Row::Mods
         );
     }
 }
@@ -163,7 +169,7 @@ fn independent_graphics_switches() {
         }
         panic!("Missing {row:?}");
     };
-    go(&mut c, &mut settings, Row::UnlimitedSettings);
+    go(&mut c, &mut settings, Row::Mods);
     assert!(!c.snapshot().rows().contains(&Row::GraphicsSettings));
     go(
         &mut c,
@@ -193,6 +199,7 @@ fn independent_graphics_switches() {
             .is_some()
     );
     c.update(back, &mut settings);
+    go(&mut c, &mut settings, Row::ModGroup(ModGroup::Graphics));
     go(&mut c, &mut settings, Row::DayCycle);
     assert!(c.snapshot().clock.dynamic());
     assert!(c.snapshot().disabled_reason(Row::PostFx).is_some());
@@ -220,7 +227,8 @@ fn independent_graphics_switches() {
         Row::WeatherSettings
     );
     go(&mut c, &mut settings, Row::DayCycle);
-    assert!(!c.snapshot().rows().contains(&Row::WeatherSettings));
+    assert!(c.snapshot().disabled_reason(Row::WeatherSettings).is_some());
+    c.update(back, &mut settings);
     assert_eq!(c.snapshot().disabled_reason(Row::PostFx), None);
     go(
         &mut c,
@@ -259,13 +267,15 @@ fn postfx_master_precedes_and_gates_every_child() {
 }
 #[test]
 fn travel_camera_has_independent_rows() {
+    use skate2_core::ui::components::Component::*;
     let page = Snapshot {
         page: Page::Travel,
         ..Default::default()
     };
     assert_eq!(
         page.rows(),
-        &[Row::Travel(0), Row::Travel(1), Row::Travel(2)]
+        &[Row::Component(Travel), Row::Component(MapFlight), Row::Travel(0),
+          Row::Component(TimeFlight), Row::Travel(1), Row::Component(LoadingCover), Row::Travel(2)]
     );
     assert_eq!(Row::TravelStyle.kind(), "option");
 }
@@ -307,6 +317,13 @@ fn theme_visibility_and_scale_follow_menu_style() {
                 ..Default::default()
             };
             assert!(theme.rows().contains(&Row::Theme(Setting::Scale)));
+            let mut visible = theme.rows().to_vec();
+            for &row in theme.rows() {
+                if let Row::ThemeSection(section) = row {
+                    let submenu = Snapshot { page: Page::ThemeSection(section), ..theme };
+                    visible.extend_from_slice(submenu.rows());
+                }
+            }
             assert_eq!(prefs.label(Setting::OwnedStyle), "Skate 1");
             assert_eq!(prefs.label(Setting::KilledStyle), "Skate 3");
             assert_eq!(prefs.label(Setting::NewMap), "On");
@@ -315,7 +332,7 @@ fn theme_visibility_and_scale_follow_menu_style() {
                 Setting::RoundFade, Setting::OwnedStyle, Setting::KilledStyle,
                 Setting::NewMap,
             ] {
-                assert_eq!(theme.rows().iter().filter(|&&row| row == Row::Theme(key)).count(), 1);
+                assert_eq!(visible.iter().filter(|&&row| row == Row::Theme(key)).count(), 1);
             }
             assert_eq!(theme.rows().contains(&Row::Hud), in_game);
             for key in [
@@ -323,7 +340,6 @@ fn theme_visibility_and_scale_follow_menu_style() {
                 Setting::Windows,
                 Setting::WindowWidth,
                 Setting::TrickStyle,
-                Setting::TimerPosition,
                 Setting::HudScale,
                 Setting::Opacity,
                 Setting::Type,
@@ -334,7 +350,11 @@ fn theme_visibility_and_scale_follow_menu_style() {
                 Setting::MinimapStyle,
                 Setting::CompassStyle,
             ] {
-                assert_eq!(theme.rows().contains(&Row::Theme(key)), studio);
+                assert_eq!(visible.contains(&Row::Theme(key)), studio, "{key:?}");
+            }
+            assert!(!visible.contains(&Row::Theme(Setting::TimerPosition)));
+            if studio {
+                assert!(visible.contains(&Row::HudEditor));
             }
         }
         return;
@@ -384,14 +404,20 @@ fn studio_radar_and_camera_defaults() {
     let prefs = Preferences::default();
     let mut menu = Snapshot { page: Page::Theme, hud_theme: prefs, ..Default::default() };
     assert_eq!(prefs.window(196.,196.,288.,450.),prefs.window(445.,196.,288.,450.));
+    assert!(menu.rows().contains(&Row::ThemeSection(ThemeSection::Menus)));
+    menu.page = Page::ThemeSection(ThemeSection::Menus);
     assert!(menu.rows().contains(&Row::Theme(Setting::Windows)));
     assert!(!menu.rows().contains(&Row::Theme(Setting::WindowWidth)));
+    assert!(menu.rows().contains(&Row::Theme(Setting::Case)));
+    menu.page = Page::ThemeSection(ThemeSection::Navigation);
     assert!(menu.rows().contains(&Row::Theme(Setting::Location)));
     assert!(!menu.rows().contains(&Row::Theme(Setting::CompassStyle)));
-    assert!(menu.rows().contains(&Row::Theme(Setting::Case)));
     menu.page = Page::Camera;
-    assert_eq!(menu.rows(), &[Setting::AutoCenter, Setting::LookOnly, Setting::IdleView,
-        Setting::IdleDelay, Setting::PhoneZoom].map(Row::Theme));
+    assert_eq!(menu.rows()[0], Row::Component(skate2_core::ui::components::Component::Camera));
+    assert_eq!(&menu.rows()[1..], &[Setting::AutoCenter, Setting::LookOnly, Setting::IdleView,
+        Setting::IdleDelay].map(Row::Theme));
+    menu.page = Page::ModGroup(ModGroup::Sidekick);
+    assert!(menu.rows().contains(&Row::Theme(Setting::PhoneZoom)));
     assert_eq!(prefs.label(Setting::AutoCenter), "On");
     assert_eq!(prefs.label(Setting::PhoneZoom), "Off");
     assert_eq!(prefs.label(Setting::IdleView), "Off");

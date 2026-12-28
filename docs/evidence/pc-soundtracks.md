@@ -2,7 +2,7 @@
 
 ## Player controls
 
-Open Mods directly from the main menu or through Unlimited Settings in Options or Pause. The Gore switch
+Open Mods directly from the main menu or through Options > Mods, including while paused. The Gore switch
 uses the existing master setting. UI Themes switches back to Original
 (Skate 2) while retaining the chosen layout. Disabling Travel Camera uses
 the normal fade on the next map trip or Time Travel. Sidekick Prop hides

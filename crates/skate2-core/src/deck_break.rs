@@ -67,6 +67,15 @@ impl BreakState {
         self.forced_held = pressed;
     }
     pub(crate) fn advance_with_world(&mut self, input: Option<Contact>, mut sweep: impl FnMut(V, V, f32) -> Sweep) {
+        let breakage = crate::ui::components::Component::DeckBreak.enabled();
+        if !breakage {
+            self.force_ticks = 0;
+            self.pending = None;
+            if self.visual.broken {
+                self.visual = Pose { wear: self.wear, ..Pose::default() };
+                self.last = None;
+            }
+        }
         let Some(Contact { p, force, wheels }) = input else {
             // A stream or actor reset does not replace the deck.
             self.force_ticks = 0;
@@ -109,6 +118,7 @@ impl BreakState {
             self.wear = (self.wear + scraped + impact).min(1.);
             self.visual.wear = self.wear;
         }
+        if !breakage { return; }
         // A velocity change is only an impact when the board touched the world.
         // Retain a landing for four ticks while the wipeout state catches up.
         if contact && mag(old) > 5.5 && shock > 4.2 && shock + force * 2.4 > 6.7 - 1.2 * self.visual.wear {

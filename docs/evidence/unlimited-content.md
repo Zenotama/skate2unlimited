@@ -777,7 +777,7 @@ Release SHA-256
 
 ### Live menus and travel
 
-* Unpaused Menus in Unlimited Settings defaults to Off. An offline
+* Unpaused Menus in Mods > Menus & Startup defaults to Off. An offline
   StartHub uses the same simulation continuation and input focus split
   as the network-resumed front end. Only the hub's FRONTEND pause is
   omitted. Changing the preference under Options reconciles that state on

@@ -375,6 +375,9 @@ impl Sidekick {
         if trace() {
             eprintln!("Sidekick: swivel {}", if open { "open" } else { "close" });
         }
+        if !skate2_core::ui::components::Component::PhoneSound.enabled() {
+            return Ok(None);
+        }
         Ok(Some(Arc::clone(&assets.sounds[usize::from(!open)])))
     }
 }

@@ -1144,7 +1144,8 @@ impl LiveSkatingView {
         if dust > 0. {
             local.ghost = CharacterGhostState {opacity: 1.,ghosted:false};
         }
-        let broken = retained.deck_break.broken;
+        let show_breakage = skate2_core::ui::components::Component::DeckBreak.enabled();
+        let broken = show_breakage && retained.deck_break.broken;
         if broken && !self.snapped && !retained.in_replay && let Some(audio)=&self.audio {
             audio.play_gameplay_one_shot(deck_crack());
         }
@@ -1509,7 +1510,7 @@ impl LiveSkatingView {
             .filter(|skater| !skater.lobby_ghost && drawn(skater.entity_type, 0, skater.players_recipe))
             .flat_map(|skater| {
                 use crate::gpu_renderer::deck_ao::{deck_box, piece_matrix};
-                let decks = if let Some(fx) = skater.effects.filter(|fx| fx.deck.broken) {
+                let decks = if let Some(fx) = skater.effects.filter(|fx| show_breakage && fx.deck.broken) {
                     [0, 1].map(|i| Some(piece_matrix(fx.deck, i)))
                 } else {
                     [skater.palette.deck_world(), None]
@@ -1916,7 +1917,8 @@ impl LiveSkatingView {
             let phone = objects.sidekick.pose(skater.palette, &self.mounts)?;
             // The owner sends a complete target pose so joining mid-animation
             // or losing a packet never requires predicting a bail locally.
-            let tug = fx.filter(|f| (f.pants.reach > 0. || f.pants.drop > 0.)
+            let tug = fx.filter(|f| skate2_core::ui::components::Component::PantsDrop.enabled()
+                && (f.pants.reach > 0. || f.pants.drop > 0.)
                 && has_drop_legs(skater.palette.scene())).map(|f| f.pants).unwrap_or_default();
             let arms = if phone.is_none() && tug.reach > 0. {
                 sidekick::tug_pose(skater.palette, tug)?

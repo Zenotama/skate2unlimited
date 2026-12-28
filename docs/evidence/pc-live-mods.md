@@ -1,49 +1,60 @@
 # Unlimited Mods
 
-The main menu and Unlimited Settings open the same options controller.
-Back returns to the calling row. Installed Content is a front-end inventory
-of linked data and optional files. DLC handles linking. The file indicators
-do not claim that a mounted asset can be unloaded during play.
+Choose **Mods** on the main menu or **Options > Mods** before or during play.
+Each entry shows its current state. Select it to open its settings and use
+the first row as the master switch. Back returns to that same mod.
+The old Unlimited Settings page has been retired.
 
-## When changes take effect
+Turning a mod off keeps its saved choices. A disabled parent takes priority
+over the switches inside it. For example, turning Sound & Music back on
+respects both Disc Music and each game's previous selection.
 
-| Group | Controls | Behavior |
-| --- | --- | --- |
-| Mods | Gore, UI Themes, Travel Camera, Sidekick Prop, Disc Music | Reuses the existing gore master and its online restrictions. Original UI leaves the selected theme intact. Camera changes apply to the next trip. The phone controls still work without its prop. Music switches update the player lists. |
-| Skater Effects | Baggy Pants Physics, Chain Physics, Board Scuffs, Pants Drop, Pants Drop Chance | Movement switches reset the motion history for local and remote rendering. Static fit and cuffs remain. Scuffs hide accumulated wear without clearing it. Disabling the gag clears the local pose and trick lock, leaving the saved chance alone. |
-| World & Camera | Map Travel Camera, Time Travel Camera, Travel Cover, Sidekick Zoom, New Map, Online Challenge Nodes, City Activity | Map and time travel can independently fall back to fade. Cover controls the transition effect. Map and phone options apply when opened. Disabling nodes hides prompts and arrows and skips new proximity checks. It leaves an accepted join and normal lobby browsing alone. City activity applies as the game updates population. |
-| HUD & Menus | HUD at Screen Edges, Revert Pop Helper, Unpaused Menus, Owned/Killed Replay | Uses the existing HUD, simulation and award preferences. Replay applies on the next award. Online rules still take priority. |
-| Sound & Music | Skate 1 Music, Skate 3 Music, Mute Reda | Linked banks can be selected independently and are included in All Songs. Voice changes affect subsequent cues. See [disc soundtracks](pc-soundtracks.md). |
+## Where to find each control
 
-The component flags in `unlimited-components.txt` use a decimal disabled
-mask. Bits 0 through 3 keep the existing order for themes, travel, Sidekick
-and disc music. New switches default to enabled. Parent switches leave child
-values intact. Shared options use the same files as their detailed settings
-pages. Game data, graphics device setup and network protocol negotiation
-remain outside this switch system.
+| Mod | What changes |
+| --- | --- |
+| Theme Settings | UI Themes switches to Original and retains the chosen layout. Open the Studio sections for HUD editing, map style, screen edges, revert help and award replays. The base HUD and minimap remain available during play. |
+| Menus & Startup | Off restores the original menu flow, manual startup and normal pause behavior. Startup, hub spawn and reconnect preferences take effect on their next use. |
+| Camera Settings | Off restores the default look controls and disables custom idle views. Skate 1 camera options appear when the city is available. |
+| Travel Camera | Choose separate map and time travel cameras and a loading cover. Disabling either camera uses a fade on the next trip of that type. |
+| Skater Effects | Animated Graphics freezes artwork on a still frame. Pants and chain motion are independent of static fit. Scuffs control visible wear separately from board breakage. Turning off Pants Drop clears the gag and its trick lock. Set just the chance to Off to keep the shortcut. |
+| Clothing | Enable shirt fits, shirt layering and hats under hoods separately. Rebuild the outfit in Edit Skater for changes to appear. Shirt fits control the existing cropped, long and tucked choices. |
+| Gore | Uses the existing master and detail controls. Online match rules still apply. |
+| Sidekick | Toggle the prop, its opening and closing sounds, and zoom. Phone controls remain available without the prop. |
+| Sound & Music | Includes Mute Reda, Disc Music, Skate 1 Music and Skate 3 Music. The player updates linked playlists during play. See [disc soundtracks](pc-soundtracks.md). |
+| Online Challenge Nodes | Choose Spot Battle, S.K.A.T.E., Best Trick, Jam, 1-Up, Lap, Death Race and Hall of Meat separately. World Arrows can be hidden while keeping proximity prompts. Filtering affects discovery in the online hub and leaves lobby browsing alone. |
+| Graphics & Lighting | Graphics Mod selects Vanilla or Remastered. Remastered enables Advanced Graphics and Lighting Settings, including city activity. Vanilla restores the saved PostFX choice. |
+| Graphics Improvements and HDR | Each has its own existing switch and calibration or quality settings, independent of the lighting mode. |
+| Map Settings | Requires linked Skate 1 or the standalone city. Off uses the default city population, rosters and gate access. Re-enter the city for roster and gate changes. |
 
-## Validation
+Installed Content is a read-only inventory on the main menu. Use DLC to
+link discs. Mounting archives, device setup and network negotiation still
+follow the normal game lifecycle.
 
-A release-linked controller probe changed and restored all 24 values, checked
-the two entry points, parent locks, and focus on return from each group and
-the inventory. A separate process loaded a legacy mask of 15, changed a
-mix of old and new flags and checked the results after relaunch. Map travel
-fell back to fade, Time Travel kept Taxi and the saved cover was unchanged.
+## Compatibility and validation
 
-Targeted tests covered removing both the playing and a different music
-bank, preserving exclusions, avoiding a restart for a retained song and
-keeping World mode quiet. The real-disc integration test passed. Clothing
-checks covered trouser movement, the drop shortcut, trick unlock and
-resetting the chain solver on disable.
+The decimal disabled mask in `unlimited-components.txt` now uses 64 bits.
+Positions 0 through 13 retain their previous meanings. New switches start
+enabled. Existing preferences for graphics, HDR, gore, travel, camera and
+theme details stay in their original files.
 
-Silent release runs with isolated profiles traversed the four groups in
-Studio and Original, changed Baggy Pants Physics and Skate 1 Music and
-returned to Mods. A separate run checked Installed Content and Back.
-In the main-menu diagnostic, navigate back up to Play before ending the
-test because the final camera check requires row zero. In game the UI
-switched from Studio to Original and back during pause. With both discs
-linked and All Songs selected, disabling Skate 1 Music changed the active
-queue from 166 to 98. Re-enabling it restored 166 without restarting.
+The release-linked controller check exercised the main and pause routes,
+with and without the Skate 1 disc. It toggled every master, made 50 child
+switch round trips per run and checked parent locks and Back navigation.
+The eight settings integration tests cover linked and unlinked menus,
+graphics, PostFX, travel, themes, camera, music and saved menu positions.
+Focused checks covered older masks, high bits, playlist changes, freezing
+and resuming animation, disabling an active deck split and filtering
+challenges at shared locations. The native link integration test passed
+against the Skate 1 and Skate 2 discs.
 
-Coverage is high for menu routing and queue contents. No connected
-multiplayer session or in-progress travel sequence was used for this check.
+Five silent release runs used isolated profiles. Studio and Original showed
+the directory and individual controls. Turning Skater Effects off and on
+restored the saved drop chance. Turning challenge nodes off and on preserved
+the Hall of Meat exclusion. The Theme Settings route reached HUD Layout.
+From pause, UI Themes switched between Studio and Original and back. With
+both imported discs linked, Sound Mods changed the All Songs queue from
+166 to 52 and restored 166 without a restart.
+
+These checks did not include a connected multiplayer match, a full clothing
+catalogue pass or an HDR display calibration.

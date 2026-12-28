@@ -179,6 +179,10 @@ impl Playback {
     }
 
     pub(crate) fn poll(&self) -> Option<Arc<DecalUpdate>> {
+        // Stop requesting work. Keep the last texture (or the initial poster) bound.
+        if !skate2_core::ui::components::Component::Animated.enabled() {
+            return None;
+        }
         let _ = self.clock.try_send(Instant::now());
         self.ready.lock().ok()?.try_recv().ok()
     }

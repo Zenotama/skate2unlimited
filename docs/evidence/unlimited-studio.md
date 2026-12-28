@@ -2,7 +2,7 @@
 
 ## Menus
 
-Open **Options → Unlimited Settings → Theme Settings** to switch between
+Open **Options → Mods → Theme Settings** to switch between
 Studio, Original (Skate 2), Skate 1 and Skate 3. See [Theme settings](theme-settings.md)
 for the Studio sections, preset recall and lobby controls. All styles offer **UI Scale** from 75% to 120%.
 Display lists scale together, with enlargement limited by available space.
@@ -92,8 +92,8 @@ live movie text, with the target ratio on one line. The Revert Pop cue
 follows the theme. Hall of Meat defaults to a score at bottom left and
 a monitor at bottom right. A fatal bail flattens the trace over 0.9 seconds.
 
-**Unlimited Settings → Camera Settings** controls off-board auto-centering,
-camera-only right stick, Sidekick Zoom, and an idle view with a delay.
+**Mods → Camera Settings** controls off-board auto-centering,
+camera-only right stick and an idle view with a delay. Sidekick Zoom lives in Mods > Sidekick.
 First person and Scenic both end on movement or control input. The orbit
 and input overrides are local to single-player gameplay. The Sidekick pose
 uses the local skater and checks the palette identity. No remote animation
@@ -205,7 +205,7 @@ banks leave the usual effects in place.
 
 ## Travel Camera
 
-Set **Map Travel** and **Time Travel** separately in Unlimited Settings →
+Set **Map Travel** and **Time Travel** separately in Mods →
 Travel Camera. Full Flight and Quick Flight take an aerial route.
 Dust dissolves the skater, hides the held Sidekick and rebuilds the skater
 at the destination. Off keeps the original travel transition.

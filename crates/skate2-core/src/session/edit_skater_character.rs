@@ -42,6 +42,10 @@ pub fn compose_recipe(db:&CacPartDb,parts:&[CacPartId;26],
         let layer=Finish::ChainLayer.read(&customizations.colours,customizations.is_male).1;
         Finish::ChainLayer.write(&mut customizations,[1.,0.,0.],layer);
     }
+    // Filter the render copy only. Keep the closet record intact when a mod is off.
+    if !crate::ui::components::Component::ShirtFits.enabled() {
+        Finish::set_shirt_fit(&mut customizations, parts[23].model, 0);
+    }
     let bare = open && crate::hoodie::bare_lining(db, &customizations);
     let imported_top = customizations.is_male && crate::beta_wardrobe::imported(parts[23].model, 23);
     let rolled = [Finish::LeftSleeve, Finish::RightSleeve].into_iter()
