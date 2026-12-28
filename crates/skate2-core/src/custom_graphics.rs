@@ -25,6 +25,7 @@ pub mod ce_picture;
 pub(crate) mod ce_profile;
 pub mod outfit_preview;
 mod ce_fit;
+mod ce_ear;
 mod ce_fabric;
 mod ce_board;
 mod ce_ink;

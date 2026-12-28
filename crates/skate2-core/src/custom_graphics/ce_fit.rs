@@ -246,9 +246,22 @@ pub(super) fn wearable(
     image: &[u8],
     mesh: &[u8],
 ) -> Option<(u64, Vec<u8>)> {
+    placed(base, title, image, mesh, "", "")
+}
+
+pub(super) fn placed(
+    base: u64,
+    title: &str,
+    image: &[u8],
+    mesh: &[u8],
+    slot: &str,
+    location: &str,
+) -> Option<(u64, Vec<u8>)> {
     let key = format!(
         "fit-{:x}",
         Sha256::new()
+            .chain_update(slot)
+            .chain_update(location)
             .chain_update(image)
             .chain_update(mesh)
             .finalize()
@@ -262,7 +275,7 @@ pub(super) fn wearable(
     out.raw(b"S3CI");
     out.u16(1);
     out.u16(0);
-    for s in [pack, &key, title, "", ""] {
+    for s in [pack, &key, title, slot, location] {
         out.u8(s.len() as u8);
         out.raw(s.as_bytes());
     }

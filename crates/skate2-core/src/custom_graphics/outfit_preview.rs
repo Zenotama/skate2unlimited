@@ -53,6 +53,7 @@ fn ce_status(ce: Option<&ce_profile::Look>, name: &str, id: u64, mounted: bool) 
             return match name {
                 "Pants" => "Fitted download",
                 "SkateBoard" => "Custom download",
+                "Piercings" => "Plug/tunnel download",
                 _ => "Download",
             };
         }
@@ -108,7 +109,10 @@ impl SourceRef {
                 _ if name == "Pants" && super::ce_fit::waist(&scene).is_some() => "Standard fit",
                 _ => "Base model",
             };
-            let local = if exact {
+            let jewelry = name == "Piercings" && custom.colours.iter().any(crate::beta_piercings::is_marker);
+            let local = if jewelry {
+                "Wardrobe required"
+            } else if exact {
                 "Full selection"
             } else if portable == "Standard fit" {
                 "Fitted pants"
@@ -125,6 +129,30 @@ impl SourceRef {
                 ],
                 sample: Sample::Mesh(name.to_owned()),
             });
+        }
+        // A downloaded deck or head does not imply the remote engine
+        // implements the extra geometry or the Unlimited skin shader.
+        use crate::appearance_finish::Finish;
+        for (key, label) in [
+            (Finish::Complexion, "Complexion"),
+            (Finish::HeadShape, "Head shape"),
+            (Finish::EarAngle, "Ear angle"),
+            (Finish::DeckRails, "Deck rails"),
+            (Finish::RiserPads, "Riser pads"),
+        ] {
+            let (rgb, step) = key.read(&custom.colours, custom.is_male);
+            let active = match key {
+                Finish::HeadShape => rgb != key.default_colour(),
+                Finish::EarAngle => rgb[0] > 0.,
+                _ => step != 0,
+            };
+            if active {
+                rows.push(Row {
+                    label: label.into(),
+                    status: ["Shared setting", "Not supported", "Not supported", "Not supported"],
+                    sample: Sample::Empty,
+                });
+            }
         }
         rows.sort_by_key(|r| match r.label.as_str() {
             "Top" => 0,
@@ -439,6 +467,11 @@ mod tests {
             "Fitted download"
         );
         assert_eq!(ce_status(Some(&ce), "Hat", 1, false), "No selection");
+        let mut jewelry = ce;
+        jewelry.manifest = "select\tPiercings\t34\t91\nwithout\t1\tPiercings\t34\t91\n".into();
+        for mounted in [true, false] {
+            assert_eq!(ce_status(Some(&jewelry), "Piercings", 1, mounted), "Plug/tunnel download");
+        }
         assert_eq!(ce_status(None, "Hair", 1, true), "No CE profile");
         assert_eq!(
             View::new("Peer".into(), Some(Family::Community), None, -1, 1).client,

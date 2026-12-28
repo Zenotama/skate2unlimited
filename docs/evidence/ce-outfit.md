@@ -223,3 +223,38 @@ Across the four off-board clips, the transmitted wrist-to-board-centre
 distance stayed between 0.1942 and 0.1978 metres after settling. A riding
 control kept the board at the feet. The correction follows the grip point
 and does not articulate the fingers around the deck.
+
+### Checking stock CE with no clothing packs
+
+The local clothing database includes DLC and beta models. In a clean CE
+lobby the remote builder reported missing Hair and OuterTorso, even with
+Skate 2 mounted. Loading the pictures still succeeded, leaving the torso
+stamp with no surface. Retain the number of disc entries in each slot
+before appending packs. Limit both CE selection lists to retail candidates
+for imported clothes, while preserving native Skate 2 references on the
+mounted path. This deliberately chooses a substitute even if a particular
+peer has the same additional pack. The two lists distinguish a Skate 2
+mount, not ownership of individual DLC. Do not change the local recipe.
+
+With the beta catalogue appended, all 26 beta tops resolved to disc
+entries with the same arm opening. Check the actual puppet log too.
+A completed download alone does not prove that CE could draw a part.
+
+Both fitted lobe pieces travel as one optional head-weighted CE item.
+A mixed pair added 960 vertices and a pair of tunnels added 1,024.
+A plug has end caps. A tunnel has an inner wall instead of caps.
+These pieces use the worn diameter and colour. CE applies its own head
+weights and material response. It does not stretch or cut the stock
+earlobe or apply Unlimited's ear angle. The other piercing sites are
+not included in this item. Check both lists in the outfit preview.
+
+A local stock CE client with zero clothing packs and an empty item
+cache joined twice, once with Skate 2 mounted and once without it.
+The worn look contained two tunnels, fitted pants, a deck, a 64-frame
+shirt picture and an 11-frame arm picture. Both clients resolved all
+five items. The final puppet had 12,719 vertices mounted and 12,527
+unmounted, both with nine textures. Neither reported a missing part.
+The side view confirmed the torso, hair and changing arm picture.
+The shirt picture loaded but the camera did not show its front.
+The fallback changed hat and shoes. The downloaded hardware does
+not by itself guarantee that hair or the stock lobe leaves it visible.

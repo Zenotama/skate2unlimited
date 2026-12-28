@@ -579,6 +579,9 @@ pub struct Skate3Data {
     locators: HashMap<u32, [f32; 16]>,
     /// Skate 3's clothing database.
     pub(crate) clothing: Option<Arc<CacPartDb>>,
+    /// Each pack appends to the corresponding slot. Preserve the disc
+    /// boundary for remote looks on clients with no matching packs.
+    pub(crate) retail_clothing_counts: [usize; 26],
     female_morph_vault: std::sync::OnceLock<Result<Arc<crate::attribute_runtime::AttributeRuntimeVault>, String>>,
     beta_wardrobe: beta_wardrobe::Wardrobe,
     /// The local data's shared records ([`LOCAL_DATA_FRAMEWORK`] and the packs' frameworks),
@@ -1102,6 +1105,9 @@ impl Skate3Data {
             },
             Err(_) => None,
         };
+        let retail_clothing_counts = ALL_SLOTS.map(|slot| {
+            clothing.as_ref().map_or(0, |db| db.slot_range(slot).len())
+        });
         // The packs' clothing, each database's parts after each slot's own (as Skate 2's take
         // Skate 3's, [`Self::clothing_for`]). A pack's database also holds the parts of the packs
         // before it, whose files only those packs carry: a pack joins the parts whose files Skate
@@ -1160,6 +1166,7 @@ impl Skate3Data {
             lots,
             locators,
             clothing,
+            retail_clothing_counts,
             female_morph_vault: std::sync::OnceLock::new(),
             beta_wardrobe,
             framework_locals,

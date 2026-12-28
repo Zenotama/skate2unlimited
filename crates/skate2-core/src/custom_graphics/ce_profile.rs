@@ -38,6 +38,7 @@ fn alternative<'a>(
     male: bool,
     source: &CacPartDb,
     original: &CacPart,
+    retail: usize,
 ) -> Option<&'a CacPart> {
     // Hair can be worn across catalogs. Match the worn model's cut
     // before considering a different style from the body's catalog.
@@ -51,7 +52,7 @@ fn alternative<'a>(
         .flatten();
     let mut best = None;
     let mut rank = 0;
-    for p in db.parts_in_slot(slot) {
+    for p in db.parts_in_slot(slot).take(retail) {
         let field = |i| attr(db, p, i);
         if matches!(field(13), "male" | "female") && field(13) != gender {
             continue;
@@ -83,6 +84,12 @@ fn alternative<'a>(
         }
         if slot == 23 && field(1) == attr(source, original, 1) {
             score += 120;
+            if p.material_id == original.material_id {
+                score += 160;
+            }
+            if field(27).starts_with("shortsleeve_tshirt") && attr(source, original, 27).starts_with("shortsleeve_tshirt") {
+                score += 60;
+            }
         }
         if slot == 3 {
             for i in [8, 9, 12, 14, 15] {
@@ -138,11 +145,11 @@ fn alternative<'a>(
 // the entire Leg component even inside a replacement mesh, and transfers
 // its own skin weights. Use the covered cut that leaves just the ankle
 // (or the sock when present). Keep the original if a matching cut is absent.
-fn covered_leg<'a>(db: &'a CacPartDb, source: &CacPartDb, leg: &CacPart, expose_calf: bool) -> Option<&'a CacPart> {
+fn covered_leg<'a>(db: &'a CacPartDb, source: &CacPartDb, leg: &CacPart, expose_calf: bool, retail: usize) -> Option<&'a CacPart> {
     let socked = !matches!(attr(source, leg, 33), "" | "none");
     // An ankle-only cut would expose empty space under a raised cuff or shorts.
     if expose_calf {
-        return db.parts_in_slot(1).filter(|p| {
+        return db.parts_in_slot(1).take(retail).filter(|p| {
             matches!(attr(db,p,23), "knee" | "knee down")
                 && attr(db,p,13)==attr(source,leg,13)
                 && attr(db,p,35)==attr(source,leg,35)
@@ -150,7 +157,7 @@ fn covered_leg<'a>(db: &'a CacPartDb, source: &CacPartDb, leg: &CacPart, expose_
                     || (!socked && matches!(attr(db,p,33), "" | "none")))
         }).max_by_key(|p| attr(db,p,34)==attr(source,leg,34));
     }
-    db.parts_in_slot(1).filter(|p| {
+    db.parts_in_slot(1).take(retail).filter(|p| {
         attr(db, p, 23) == "legs_tight"
             && attr(db, p, 35) == attr(source, leg, 35)
             && if socked {
@@ -172,15 +179,17 @@ fn mike_bag(model: u64) -> Option<(u64, u64)> {
 
 fn selects(
     recipe: &CharacterRecipe,
-    db: &CacPartDb,
+    game: &crate::skate3::Skate3Data,
     native: &CacPartDb,
     scene: &CharacterScene,
     items: &mut Vec<(u64, Vec<u8>)>,
 ) -> Option<String> {
+    let db = game.clothing.as_deref()?;
+    let disc = &game.retail_clothing_counts;
     let custom = recipe.customizations.as_ref()?;
     let mut text = format!("male\t{}\n", u8::from(custom.is_male));
     let mut fallback = String::new();
-    let mut head = false;
+    let mut head = None;
     let mut torso = false;
     let mut pants = false;
     // Unlimited layers full legs under shorts for local cloth motion.
@@ -196,6 +205,7 @@ fn selects(
     });
     for part in &recipe.components {
         let slot = SLOT_NAMES.iter().position(|&name| name == part.name)? as u8;
+        let retail = disc[usize::from(slot)];
         let m = part.models.first()?;
         let model = m.asset_id;
         let mat = m
@@ -211,14 +221,28 @@ fn selects(
             .find(slot, model, mat)
             .or_else(|| native.parts_in_slot(slot).find(|p| p.model_id == model));
         let (mut marked, mut material, other) = if let Some(original) = local {
-            let other = alternative(db, slot, custom.is_male, native, original);
+            let other = alternative(db, slot, custom.is_male, native, original, retail);
             (
                 (model & 0x0000_ffff_ffff_ffff) | 0x5332_0000_0000_0000,
                 original.material_id,
                 other,
             )
-        } else if let Some(p) = db.find(slot, model, mat) {
-            (model, mat, Some(p))
+        } else if let Some((index, p)) = db.parts_in_slot(slot).enumerate()
+            .find(|(_, p)| p.model_id == model && p.material_id == mat)
+        {
+            // The linked catalogue also holds DLC and local beta
+            // models. A CE puppet drops the entire torso on an unknown
+            // ID, even when Skate 2 is mounted. Match a retail cut for
+            // both lists and keep the original sleeve opening.
+            if index < retail {
+                (model, mat, Some(p))
+            } else if let Some(dst) = alternative(db, slot, custom.is_male, db, p, retail) {
+                (dst.model_id, dst.material_id, Some(dst))
+            } else if matches!(slot, 0 | 1 | 3 | 5 | 15 | 23) {
+                return None;
+            } else {
+                continue;
+            }
         } else if matches!(slot, 3 | 5 | 15 | 23 | 1 | 0) {
             return None;
         } else {
@@ -226,7 +250,7 @@ fn selects(
         };
         let other = if slot == 1 && (knee_shorts || covers_thigh)
             && let Some(leg) = local.and_then(|p| {
-                covered_leg(db, native, p, knee_shorts || crate::pants_cuffs::levels(scene) != [0; 2])
+                covered_leg(db, native, p, knee_shorts || crate::pants_cuffs::levels(scene) != [0; 2], retail)
             })
         {
             marked = leg.model_id;
@@ -298,7 +322,7 @@ fn selects(
         }
         writeln!(text, "select\t{name}\t{marked:016x}\t{material:016x}").ok()?;
         if let Some(p) = other {
-            head |= slot == 3;
+            if slot == 3 { head = Some(p.model_id); }
             torso |= slot == 23;
             pants |= slot == 15;
             writeln!(
@@ -345,8 +369,18 @@ fn selects(
         writeln!(text, "select\tEquipment\t{model:016x}\t{material:016x}").ok()?;
         writeln!(fallback, "without\t1\tEquipment\t{model:016x}\t{material:016x}").ok()?;
     }
+    let head = head?;
+    // A custom CE piercing borrows the CE head skeleton even when the
+    // displayed face comes from the mounted Skate 2 catalogue.
+    if !text.lines().any(|line| line.starts_with("select\tPiercings\t"))
+        && let Some((id, data)) = super::ce_ear::build(scene, head)
+        && include(items, (id, String::new(), data)).is_some()
+    {
+        writeln!(text, "select\tPiercings\t{head:016x}\t{id:016x}").ok()?;
+        writeln!(fallback, "without\t1\tPiercings\t{head:016x}\t{id:016x}").ok()?;
+    }
     text.push_str(&fallback);
-    (head && torso && pants).then_some(text)
+    (torso && pants).then_some(text)
 }
 
 // CE uses rotation in radians, inverse scale and offsets on a two-zone chart.
@@ -464,9 +498,8 @@ fn profile(
     let mut decals = String::new();
     let mut items = Vec::new();
     let game = crate::skate3::linked()?;
-    let db = game.clothing.as_deref()?;
     let native = CacPartDb::parse(&mounts.read_path(DATABASE_PATH).ok()?).ok()?;
-    let mut text = selects(recipe, db, &native, scene, &mut items)?;
+    let mut text = selects(recipe, &game, &native, scene, &mut items)?;
     // Decal preparation can sample a thumbnail when a stamp is material-only.
     // Expand in a working copy, keeping the transmitted recipe compact.
     let mut printable = recipe.clone();
