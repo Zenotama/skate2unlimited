@@ -456,6 +456,10 @@ pub(super) fn options_row(assets: &Assets, state: &Snapshot, row: Row) -> Render
         };
         return Ok(EditSkaterRow { kind: row.kind().into(), title, subtitle, value, ..Default::default() });
     }
+    if row == Row::NightAmbient {
+        let pct = state.clock.ambient_percent();
+        return Ok(EditSkaterRow { kind: row.kind().into(), title: format!("{title} {pct}%"), value: pct/2, ..Default::default() });
+    }
     let volume = match row {
         Row::SfxVolume => Some(state.volumes[0]),
         Row::DialogueVolume => Some(state.volumes[1]),

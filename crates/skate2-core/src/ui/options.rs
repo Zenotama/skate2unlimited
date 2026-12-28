@@ -225,6 +225,7 @@ pub enum Row {
     DayCycle,
     Timecycle,
     ClockHour,
+    NightAmbient,
     Timescale,
     RainVolume,
     SnowCover,
@@ -246,6 +247,7 @@ impl Row {
             | Self::PhysicsSettings | Self::WeatherSettings | Self::PollingDelay
             | Self::GraphicsSettings | Self::GraphicsGroup(_) | Self::HdrCalibration | Self::PostFxMenu | Self::LightingPage(_) | Self::Mods | Self::ModGroup(_) | Self::InstalledContent | Self::GoreSettings | Self::TravelStyle | Self::CameraSettings | Self::ThemeSettings | Self::HudEditor | Self::HudProfiles | Self::ThemeSection(_) | Self::CityMapSettings => "option",
             Self::SfxVolume | Self::DialogueVolume | Self::MusicVolume | Self::RainVolume => "slider",
+            Self::NightAmbient => "morph",
             Self::StickDeadzone | Self::StickAntiDeadzone | Self::TriggerThreshold | Self::InputDelay
             | Self::FieldOfView | Self::Brightness => "morph",
             Self::PostFx | Self::Fisheye | Self::FrameRateCap | Self::VSync | Self::ResolutionScale | Self::Msaa
@@ -334,6 +336,7 @@ impl Row {
             Self::DayCycle => "Graphics Mod",
             Self::Timecycle => "Timecycle",
             Self::ClockHour => "Time",
+            Self::NightAmbient => "Night Ambient",
             Self::Timescale => "Timescale",
             Self::RainVolume => "Rain Volume",
             Self::SnowCover => "Snow Cover",
@@ -389,7 +392,7 @@ const PHYSICS_SKATE3: &[Row] = &[Row::PhysicsMode, Row::Difficulty, Row::ShuvBou
 // Keep Vanilla presets saved while Dynamic owns the sky and grade.
 const VANILLA_LIGHTING: &[Row] = &[Row::DayCycle, Row::Weather];
 const REMASTERED_LIGHTING: &[Row] =
-    &[Row::ClockHour, Row::Timecycle, Row::Timescale, Row::Theme(Theme::CityLife), Row::Theme(Theme::Skate1Sky)];
+    &[Row::ClockHour, Row::Timecycle, Row::Timescale, Row::NightAmbient, Row::Theme(Theme::CityLife), Row::Theme(Theme::Skate1Sky)];
 
 use crate::skate1_city::settings::Setting as CitySetting;
 const AUDIO: &[Row] = &[Row::SfxVolume, Row::DialogueVolume, Row::MusicVolume,
@@ -1314,11 +1317,11 @@ impl Controller {
             self.state.selected = 0;
             return Action::None;
         }
-        if matches!(row, Row::DayCycle | Row::Timecycle | Row::Timescale | Row::ClockHour) {
+        if matches!(row, Row::DayCycle | Row::Timecycle | Row::Timescale | Row::ClockHour | Row::NightAmbient) {
             if input.left != input.right || input.select {
                 use super::world_clock::Change;
                 let change=match row {
-                    Row::Timecycle=>Change::Cycle, Row::ClockHour=>Change::Hour, Row::Timescale=>Change::Timescale, _=>Change::Mode,
+                    Row::NightAmbient=>Change::Ambient, Row::Timecycle=>Change::Cycle, Row::ClockHour=>Change::Hour, Row::Timescale=>Change::Timescale, _=>Change::Mode,
                 };
                 match super::world_clock::adjust(change, !input.left) {
                     Ok(value) => {

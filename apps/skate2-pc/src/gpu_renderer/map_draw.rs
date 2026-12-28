@@ -1483,6 +1483,8 @@ impl GpuMap {
         let quality = skate2_core::ui::graphics::active();
         envattributes2[1] = if self.outdoors() { quality.baked_detail() } else { 0. };
         envattributes2[2] = if self.outdoors() { (quality.view_distance() - 1.) * 0.5 } else { 0. };
+        // A zero offset keeps the default fill for old captures and probes.
+        envattributes2[3] = skate2_core::ui::world_clock::current().night_fill() - 1.;
         let lighting = [
             self.frame.light_direction,
             self.frame.fog_colour,

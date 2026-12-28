@@ -507,8 +507,10 @@ impl FinalPass {
         let hour = if projection[0]>0. {crate::weather::hour()} else {None};
         let daylight = hour.map_or(0., |h| ((h-12.)*std::f32::consts::TAU/24.).cos().clamp(0.,1.));
         self.adaptation.record(encoder,queue,hour);
-        let grade = crate::render_postfx_math::colour_matrix(1.+0.05*daylight, 0.25*0.25,
+        let mut grade = crate::render_postfx_math::colour_matrix(1.+0.05*daylight, 0.25*0.25,
             1.+0.13*daylight, [0.;3], [(1.+0.025*daylight).powi(2),1.,(1.-0.025*daylight).powi(2)]);
+        // The first colour row has no bias. Carry the same night gain as the map.
+        grade[0][3] = skate2_core::ui::world_clock::current().night_fill();
         let mut fade = noise.map_or([1.0, 0.0, 0.0, 0.0], |n| n.fade);
         fade[3] = if hdr { 1.0 } else { 0.0 };
         let values = [

@@ -6,10 +6,10 @@ const SCALES: [(usize,&str,f32);5] = [
     (3,"6x",6.), (4,"12x",12.), (5,"24x",24.), (6,"60x",60.), (1,"PC Clock",0.)
 ];
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Settings { dynamic: bool, fixed: bool, scale: usize, hour: u8 }
+pub struct Settings { dynamic: bool, fixed: bool, scale: usize, hour: u8, fill_steps: i8 }
 
 #[derive(Clone, Copy)]
-pub enum Change { Mode, Cycle, Timescale, Hour }
+pub enum Change { Mode, Cycle, Timescale, Hour, Ambient }
 
 impl Settings {
     fn decode(raw:&str)->Self {
@@ -22,12 +22,16 @@ impl Settings {
         // Old two/three-column files always ran the selected timescale.
         let fixed=parts.next()==Some("static");
         let scale=SCALES.iter().position(|s|s.0==saved).unwrap_or(0);
-        Self{dynamic,fixed,scale,hour}
+        let fill_steps=raw.split_whitespace().find_map(|v|v.strip_prefix("ambient=")?.parse::<i8>().ok())
+            .unwrap_or(0).clamp(-20,20);
+        Self{dynamic,fixed,scale,hour,fill_steps}
     }
     fn encode(self)->String {
         let code=SCALES[self.scale].0;
-        format!("{} {} {}{}\n",if self.dynamic{code}else{0},self.hour,code,if self.fixed{" static"}else{""})
+        format!("{} {} {}{} ambient={}\n",if self.dynamic{code}else{0},self.hour,code,if self.fixed{" static"}else{""},self.fill_steps)
     }
+    pub const fn ambient_percent(self) -> i32 { 100 + self.fill_steps as i32 * 5 }
+    pub fn night_fill(self) -> f32 { self.ambient_percent() as f32 / 100. }
     pub const fn dynamic(self)->bool { self.dynamic }
     pub const fn local(self)->bool { !self.fixed && SCALES[self.scale].0==1 }
     pub const fn fixed(self)->bool { self.fixed }
@@ -37,6 +41,7 @@ impl Settings {
     pub fn start(self)->String { format!("{:02}:00",self.hour) }
     fn step(mut self,change:Change,forward:bool)->Self {
         match change {
+            Change::Ambient => self.fill_steps=(self.fill_steps+if forward {1} else {-1}).clamp(-20,20),
             Change::Mode=>self.dynamic=!self.dynamic,
             Change::Cycle if self.dynamic=>self.fixed=!self.fixed,
             Change::Timescale if self.dynamic && !self.fixed=>{
@@ -76,6 +81,10 @@ pub fn adjust(change:Change,forward:bool)->io::Result<Settings> {
     let file=path();
     std::fs::create_dir_all(file.parent().unwrap())?;
     std::fs::write(file,next.encode())?;
+    if matches!(change,Change::Ambient) {
+        lock.settings=next;
+        return Ok(next);
+    }
     // Changing speed mid-session must not jump back to the configured start.
     let offset=if matches!(change,Change::Timescale) && !next.local() && !lock.settings.local(){
         lock.scaled_hour()
@@ -90,6 +99,20 @@ pub fn hour(local:impl FnOnce()->[u16;6])->Option<f32>{
         let [_,_,_,h,m,s]=local();
         Some(h as f32+m as f32/60.+s as f32/3600.)
     } else { Some(clock.scaled_hour()) }
+}
+
+#[test]
+fn ambient_is_independent_of_time() {
+    for raw in ["3 0 3 static", "4 12", "0 18 5"] {
+        let mut s=Settings::decode(raw);
+        assert_eq!(s.ambient_percent(),100);
+        for up in [true,false] {
+            for _ in 0..50 { s=s.step(Change::Ambient,up); }
+            assert_eq!(s.ambient_percent(),if up {200} else {0});
+            assert_eq!(s,Settings::decode(&s.encode()));
+            assert_eq!(s.fixed(),raw.ends_with("static"));
+        }
+    }
 }
 
 #[test]

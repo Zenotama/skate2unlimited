@@ -2620,7 +2620,7 @@ fn city_surface(world:vec3<f32>,normal:vec3<f32>,actor_visibility:f32,detail:vec
     // building lights into a requirement for imported maps.
     let after_dark=1.-smoothstep(-.34,.025,elevation);
     let fill=mix(vec3<f32>(.060,.065,.077),vec3<f32>(.138,.156,.19),sky_fraction);
-    let ambient=(mix(ground*bounce_tint,upper,wrap)+fill*after_dark)*tint*detail;
+    let ambient=(mix(ground*bounce_tint,upper,wrap)+fill*after_dark*(1.+globals.envattributes2.w))*tint*detail;
     let facing=max(0.,dot(n,sun))*actor_visibility;
     var transmission=1.;
     if facing>0. {transmission=cloud_transmission(world,sun);}

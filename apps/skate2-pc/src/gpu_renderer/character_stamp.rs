@@ -634,7 +634,8 @@ const SHADER: &str = concat!(include_str!("injury_surface.wgsl"), include_str!("
 // Mirror the time and local-light fields of Globals in the shared camera buffer.
 struct LampFrame {
     @size(64) reserved:vec4<f32>,
-    @size(192) view_position:vec4<f32>,
+    @size(64) view_position:vec4<f32>,
+    @size(128) envattributes2:vec4<f32>,
     @size(208) animation_time:vec4<f32>,
     solar:vec4<f32>,
     lamps:array<vec4<f32>,256>,
@@ -1153,7 +1154,7 @@ fn irradiance(n:vec3<f32>)->vec3<f32>{
     value+=stamp.sh[4].xyz*(n.x*n.z);value+=stamp.sh[5].xyz*(n.z*n.y);value+=stamp.sh[6].xyz*(n.y*n.x);
     value+=stamp.sh[7].xyz*(3.*n.z*n.z-1.);value+=stamp.sh[8].xyz*(n.x*n.x-n.y*n.y);
     let night=select(0.,1.-smoothstep(-.34,.025,globals.solar.y),globals.solar.w>0.);
-    let bounce=vec3<f32>(.105,.119,.144)*night*clamp(.8+.2*n.y,0.,1.);
+    let bounce=vec3<f32>(.105,.119,.144)*night*(1.+globals.envattributes2.w)*clamp(.8+.2*n.y,0.,1.);
     return max(value,vec3<f32>(.036,.040,.042))+bounce;
 }
 fn stamp_colour(input:Output)->vec4<f32>{

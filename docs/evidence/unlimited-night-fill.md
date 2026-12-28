@@ -23,5 +23,21 @@ Mean 8-bit Y from FFmpeg signalstats increased from 38.13 to 47.70 on
 Cougar Mountain at midnight and from 66.32 to 71.55 on Waterfront.
 Waterfront at noon measured 174.57 and 174.78. These are single-frame
 comparisons with some simulation variation. The scenes showed more
-visible ground, fence and skater detail at night. Imported maps were
-not individually evaluated.
+visible ground, fence and skater detail at night. The first pass covered the original city.
+
+## Intensity
+
+The Night Ambient slider in Lighting Settings sets a 0–200% multiplier
+in five-point increments. The default is 100%. Only the additional
+nighttime fill is scaled. Moonlight, practical lights, sky selection and
+time of day stay independent. The existing clock record accepts an
+optional trailing ambient offset in slider steps. Adjusting the slider
+does not reset a running clock.
+
+At midnight, separate release runs at Matrix Plaza (Skate 1) and
+The Carvatron (Skate 3) compared 0% and 200% with dynamic skies.
+In the ninth 3840×2160 captures, a 2800×500 lower crop at (500,1620)
+measured mean Y of 30.90 and 31.47 at Matrix Plaza, 48.59 and 67.35 at
+The Carvatron. Both high captures showed more visible skater detail.
+The demo and streaming varied between runs, especially the ground
+at Matrix Plaza. These are observations, not calibrated exposure ratios.
