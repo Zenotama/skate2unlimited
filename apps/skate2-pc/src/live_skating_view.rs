@@ -33,6 +33,14 @@ mod city_arrival;
 #[path="studio_camera.rs"]
 mod studio_camera;
 
+struct StudioBackdrop {
+    index: usize,
+    // Inactive backdrop, or the original park if it was actually visited.
+    standby: Option<(Inspection, GpuScene)>,
+    start: Instant,
+    candidate: studio_camera::Shot,
+}
+
 /// Keeps the inspection map in the scene's retained map draw list, the
 /// selected character objects in its object list and spawned DMOs/vehicles in
 /// the shared dynamic draw list. Vehicles use the existing character palette
@@ -68,7 +76,7 @@ pub(crate) struct LiveSkatingView {
     retained_trick_guide_scene:Option<GpuScene>,
     retained_world_scene: Option<GpuScene>,
     main_menu: Option<Inspection>,
-    studio_scene: Option<(usize,Inspection,GpuScene,Instant,studio_camera::Shot)>,
+    studio_scene: Option<StudioBackdrop>,
     studio_active: bool,
     retained_main_scene: Option<GpuScene>,
     /// The FreeSkate viewer's skater in the front end scene's objects, and the last front end
@@ -455,6 +463,21 @@ impl LiveSkatingView {
             audio.request(request);
         }
         audio.music_player(playlist, music);
+        // Studio shows a district instead of the front-end skate park. Submit an
+        // empty roster so the mixer also detaches any previously looping wheels.
+        let mut world = world;
+        if self.studio_active && let Some(input) = world.as_mut().filter(|w| w.front_end) {
+            if let Some(skaters) = &mut input.skaters {
+                static TRACED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                if !skaters.is_empty() && !TRACED.load(std::sync::atomic::Ordering::Relaxed)
+                    && std::env::var_os("SKATE2_TRACE_FRONTEND_AUDIO").is_some()
+                {
+                    TRACED.store(true, std::sync::atomic::Ordering::Relaxed);
+                    eprintln!("Studio backdrop: removed {} hidden skaters from audio", skaters.len());
+                }
+                skaters.clear();
+            }
+        }
         audio.update(dt, state, world);
         Some(audio.music_player_song())
     }
@@ -596,12 +619,17 @@ impl LiveSkatingView {
         self.editor=None;
     }
     fn leave_studio(&mut self, scene:&mut GpuScene) {
-        if std::mem::take(&mut self.studio_active)
-            && let Some((_,standby,previous,_,_))=self.studio_scene.as_mut()
-            && let Some(shot)=self.main_menu.as_mut() {
-            std::mem::swap(scene,previous);
-            std::mem::swap(shot,standby);
-        }
+        if !std::mem::take(&mut self.studio_active) { return; }
+        let backdrop = self.studio_scene.as_mut().expect("active Studio backdrop");
+        let shot = self.main_menu.take().expect("visible Studio scene");
+        let previous = match backdrop.standby.take() {
+            Some((park, previous)) => {
+                self.main_menu = Some(park);
+                previous
+            }
+            None => self.retained_main_scene.take().expect("retained world"),
+        };
+        backdrop.standby = Some((shot, std::mem::replace(scene, previous)));
     }
     pub(crate) fn close_main_menu(&mut self,scene:&mut GpuScene)->RenderResult<()>{
         if let Some(world)=self.retained_main_scene.take(){*scene=world;}
@@ -618,26 +646,12 @@ impl LiveSkatingView {
         focus:[f32;3],choices:impl FnOnce()->Vec<studio_camera::Destination>,frame:&skate2_core::ui::main_menu::Frame,freeskate_states:&[u32],party_play_states:&[u32],
         viewer:&[skate2_core::SelectedSceneCharacterVisual<'_>],
         ai:&[skate2_core::SelectedSkaterVisual<'_>])->RenderResult<(bool,bool,bool)>{
-        if self.main_menu.is_none(){
-            let presentation=crate::load_runtime_presentation_scene_at(&self.mounts,"frontend",focus)?;
-            let textures=crate::load_runtime_texture_scene_at(&self.mounts,"frontend",focus)?;
-            let mut menu=Inspection::from_assets(&self.mounts,presentation,textures,
-                crate::render_environment::EnvironmentLighting::load(&self.mounts)?)?;
-            let mut next=menu.initialize(renderer)?;
-            let vignette=menu.vignette_texture(renderer)?;
-            next.postfx_overlay=Some(menu.xray_texture(renderer)?);
-            let parameters=crate::gpu_renderer::final_pass::FisheyeParameters::load(&self.mounts)?;
-            skate2_core::ui::options::set_fisheye_edge_scale(parameters.edge_scale());
-            next.final_blit=Some((parameters,vignette));
-            self.retained_main_scene=Some(std::mem::replace(scene,next));
-            self.main_menu=Some(menu);
-        }
         let style=skate2_core::hud_theme::current();
         let studio_world = style.menus() && !frame.package_camera;
-        if self.studio_active && (!studio_world || self.studio_scene.as_ref().is_some_and(|s|s.0!=style.index(skate2_core::hud_theme::Setting::Backdrop))) {self.leave_studio(scene);}
+        if self.studio_active && (!studio_world || self.studio_scene.as_ref().is_some_and(|s|s.index!=style.index(skate2_core::hud_theme::Setting::Backdrop))) {self.leave_studio(scene);}
         if studio_world {
             let index=style.index(skate2_core::hud_theme::Setting::Backdrop);
-            if self.studio_scene.as_ref().is_none_or(|s|s.0!=index) {
+            if self.studio_scene.as_ref().is_none_or(|s|s.index!=index) {
                 self.studio_scene=None;
                 for candidate in studio_camera::choices(index,choices()) {
                     let focus=candidate.focus;
@@ -653,39 +667,63 @@ impl LiveSkatingView {
                         }
                         let mut target=shot.initialize(renderer)?;
                         target.postfx_overlay=Some(shot.xray_texture(renderer)?);
-                        target.final_blit=Some((crate::gpu_renderer::final_pass::FisheyeParameters::load(&self.mounts)?,shot.vignette_texture(renderer)?));
+                        let parameters=crate::gpu_renderer::final_pass::FisheyeParameters::load(&self.mounts)?;
+                        skate2_core::ui::options::set_fisheye_edge_scale(parameters.edge_scale());
+                        target.final_blit=Some((parameters,shot.vignette_texture(renderer)?));
                         Ok((shot,target))
                     };
                     match load() {
                         Ok((shot,target))=>{
                             eprintln!("Studio scene {} {focus:?}",candidate.world);
-                            self.studio_scene=Some((index,shot,target,now,candidate));
+                            self.studio_scene=Some(StudioBackdrop {
+                                index, standby: Some((shot, target)), start: now, candidate,
+                            });
                             break;
                         }
                         Err(e)=>eprintln!("Studio skipped {} {focus:?}: {e}",candidate.world),
                     }
                 }
             }
-            if let Some((_,standby,previous,start,candidate))=self.studio_scene.as_mut() {
-            let focus=candidate.focus;
-            let shot=self.main_menu.as_mut().unwrap();
-            if !self.studio_active {
-                std::mem::swap(scene,previous);
-                std::mem::swap(shot,standby);
-                self.studio_active=true;
+            if let Some(StudioBackdrop { standby, start, candidate, .. }) = self.studio_scene.as_mut() {
+                let focus = candidate.focus;
+                if !self.studio_active {
+                    let (next, target) = standby.take().ok_or("missing Studio scene")?;
+                    let previous = std::mem::replace(scene, target);
+                    if let Some(park) = self.main_menu.replace(next) {
+                        *standby = Some((park, previous));
+                    } else {
+                        self.retained_main_scene = Some(previous);
+                    }
+                    self.studio_active = true;
+                }
+                let shot = self.main_menu.as_mut().ok_or("missing active backdrop")?;
+                let (camera,clip)=studio_camera::view(candidate,now.saturating_duration_since(*start).as_secs_f32(),frame);
+                let eye=[camera[12],camera[13],camera[14]];
+                let dt=self.main_menu_previous.map_or(0.,|last|now.saturating_duration_since(last).as_secs_f32().min(0.05));
+                self.main_menu_previous=Some(now);
+                let clip=window_clip_from_world(clip,renderer.dimensions());
+                shot.set_frontend_world_view(clip,eye,std::array::from_fn(|j|std::array::from_fn(|i|camera[j*4+i])),dt);
+                shot.set_frontend_shadow_casters(crate::render_shadows::ShadowCasterInputs{
+                    camera_position:eye,camera_forward:[camera[8],camera[9],camera[10]],skater_hips:focus,skater_bounds:[focus;2]});
+                shot.frame(renderer,scene,now)?;
+                let result=self.marker_ui.as_mut().ok_or("frontend UI absent")?.update_main_menu(renderer,scene,now,frame,freeskate_states,party_play_states)?;
+                return Ok(result);
             }
-            let (camera,clip)=studio_camera::view(candidate,now.saturating_duration_since(*start).as_secs_f32(),frame);
-            let eye=[camera[12],camera[13],camera[14]];
-            let dt=self.main_menu_previous.map_or(0.,|last|now.saturating_duration_since(last).as_secs_f32().min(0.05));
-            self.main_menu_previous=Some(now);
-            let clip=window_clip_from_world(clip,renderer.dimensions());
-            shot.set_frontend_world_view(clip,eye,std::array::from_fn(|j|std::array::from_fn(|i|camera[j*4+i])),dt);
-            shot.set_frontend_shadow_casters(crate::render_shadows::ShadowCasterInputs{
-                camera_position:eye,camera_forward:[camera[8],camera[9],camera[10]],skater_hips:focus,skater_bounds:[focus;2]});
-            shot.frame(renderer,scene,now)?;
-            let result=self.marker_ui.as_mut().ok_or("frontend UI absent")?.update_main_menu(renderer,scene,now,frame,freeskate_states,party_play_states)?;
-            return Ok(result);
-            }
+        }
+        // Load the original park only when visible or if all backdrop choices failed.
+        if self.main_menu.is_none(){
+            let presentation=crate::load_runtime_presentation_scene_at(&self.mounts,"frontend",focus)?;
+            let textures=crate::load_runtime_texture_scene_at(&self.mounts,"frontend",focus)?;
+            let mut menu=Inspection::from_assets(&self.mounts,presentation,textures,
+                crate::render_environment::EnvironmentLighting::load(&self.mounts)?)?;
+            let mut next=menu.initialize(renderer)?;
+            let vignette=menu.vignette_texture(renderer)?;
+            next.postfx_overlay=Some(menu.xray_texture(renderer)?);
+            let parameters=crate::gpu_renderer::final_pass::FisheyeParameters::load(&self.mounts)?;
+            skate2_core::ui::options::set_fisheye_edge_scale(parameters.edge_scale());
+            next.final_blit=Some((parameters,vignette));
+            self.retained_main_scene=Some(std::mem::replace(scene,next));
+            self.main_menu=Some(menu);
         }
         let camera=frame.camera;
         let clip=window_clip_from_world(frame.clip,renderer.dimensions());

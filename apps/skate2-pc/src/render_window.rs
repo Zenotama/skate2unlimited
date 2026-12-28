@@ -266,6 +266,7 @@ pub fn run_with_options(
     let mut scene = client.initialize(&renderer)?;
     let mut profile = profile::FrameProfile::from_environment();
     let profile_redraw = std::env::var_os("SKATE2_PROFILE_REDRAW").is_some();
+    let profile_start = Instant::now();
     let failure = Arc::new(std::sync::Mutex::new(None::<String>));
     let event_failure = Arc::clone(&failure);
     let mut presented = 0_u64;
@@ -567,7 +568,7 @@ pub fn run_with_options(
                         if profile_redraw {
                             let last = renderer.last_frame();
                             eprintln!(
-                                "diagnostic redraw {presented}: client={}ms present={}ms acquire={}ms record={}ms submit={}ms map_objects={}/{} map_islands={}",
+                                "diagnostic redraw {presented}: client={}ms present={}ms acquire={}ms record={}ms submit={}ms map_objects={}/{} map_islands={} elapsed_ms={:.3}",
                                 client_time.as_secs_f64() * 1000.0,
                                 redraw_start
                                     .elapsed()
@@ -580,6 +581,7 @@ pub fn run_with_options(
                                 last.map.drawn_objects,
                                 last.map.objects,
                                 last.map.drawn_islands,
+                                profile_start.elapsed().as_secs_f64() * 1000.,
                             );
                         }
                         if options.frame_limit == Some(presented)

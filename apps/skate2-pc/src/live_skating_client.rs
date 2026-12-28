@@ -4167,6 +4167,33 @@ impl LiveSkatingClient {
             if let Some(buttons) = diagnostic_press(self.frontend_demo_ticks) {
                 sample.buttons = buttons;
             }
+            // Allow a running main-menu diagnostic to schedule presses past a
+            // variable-length sign-in, level stream or character rebuild.
+            if matches!(demo, ControlsDemo::MainMenu)
+                && let Some(path) = std::env::var_os("SKATE2_DIAGNOSTIC_ROUTE")
+            {
+                let tick = self.frontend_demo_ticks;
+                if tick % 60 == 0 {
+                    let pause = self.session.pause_menu_snapshot();
+                    eprintln!("route {tick} sim {} menu {:?} pause {:?} map {} editor {}",
+                        self.completed_frames, self.session.main_menu_frame()?.map(|f| f.selected),
+                        pause.visible.then(|| pause.options().get(pause.selected).copied()),
+                        self.session.map_menu_snapshot().visible, self.session.edit_skater_view()?.is_some());
+                }
+                if tick % 6 == 0 && let Ok(script) = std::fs::read_to_string(path) {
+                    for line in script.lines() {
+                        if let Some((at, key)) = line.split_once(':')
+                            && at.parse::<u64>() == Ok(tick)
+                        {
+                            if key == "capture" {
+                                crate::render_window::request_diagnostic_capture();
+                            } else if let Ok(buttons) = u16::from_str_radix(key, 16) {
+                                sample.buttons = buttons;
+                            }
+                        }
+                    }
+                }
+            }
             if let Some(probe)=self.replay_probe.as_mut() {sample=probe.input(&self.session,self.completed_frames)?;}
             self.pad.demo_sample = Some(sample);
         } else if let Some(hands) = self.ground_grab {

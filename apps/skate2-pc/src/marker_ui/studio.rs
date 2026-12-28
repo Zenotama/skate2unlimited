@@ -425,16 +425,11 @@ pub(super) fn draw(
         } else {
             row.description.as_str()
         };
-        let mut lines = vec![String::new()];
-        for word in desc.split_whitespace() {
-            if lines.last().unwrap().len() + word.len() > 48 && lines.len() < 3 {
-                lines.push(String::new());
-            }
-            let line = lines.last_mut().unwrap();
-            if !line.is_empty() {
-                line.push(' ');
-            }
-            line.push_str(word);
+        let mut lines = c.lines(desc, 12., 348.);
+        if lines.len() > 3 {
+            let tail = lines[2..].join(" ");
+            lines.truncate(2);
+            lines.push(text_layout::shorten(&tail, 348., |t| c.measure(t, 12.)));
         }
         let info = bottom + 16.;
         let height = if grid { 44. } else { 8. }

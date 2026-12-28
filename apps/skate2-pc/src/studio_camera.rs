@@ -27,6 +27,14 @@ pub(super) fn choices(mode: usize, locations: Vec<Destination>) -> Vec<Shot> {
         if dot(focus, focus) < 1. {
             continue;
         }
+        // The Industrial pier points out of the loaded district, exposing
+        // a flat clear colour beyond the boat. Only skip this menu shot.
+        if world.eq_ignore_ascii_case("DIST_Industrial")
+            && (focus[0] + 440.58).abs() < 1.
+            && (focus[2] - 36.45).abs() < 1.
+        {
+            continue;
+        }
         groups
             .entry(world.clone())
             .or_insert_with(Vec::new)
