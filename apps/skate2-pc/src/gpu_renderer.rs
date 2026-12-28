@@ -615,7 +615,7 @@ impl GpuRenderer {
         self.refresh = Some((now, interval));
         interval
     }
-    pub async fn new(window: Arc<Window>) -> RenderResult<Self> {
+    pub async fn new(window: Arc<Window>, initial_samples: u32) -> RenderResult<Self> {
         let profile = skate2_core::ui::graphics::Profile::selected();
         profile.bind();
         let size = window.inner_size();
@@ -739,9 +739,8 @@ impl GpuRenderer {
         };
         let mut hdr = hdr::Output::new(&caps);
         hdr.configure(&surface, &device, &config);
-        // Presentation-only enhancement: MSAA, up to 4x where both the scene and depth formats
-        // support it on this device. Display Settings' Anti-Aliasing picks the count from the
-        // first frame (`rebuild_pipelines`); SKATE2_NO_MSAA keeps 1x.
+        // Use the profile before creating pipelines and the initial city draw list.
+        // Later display changes still go through rebuild_pipelines.
         let no_msaa = std::env::var_os("SKATE2_NO_MSAA").is_some();
         // WebGPU guarantees 1 and 4 samples; 2 needs the adapter's own format features, which the
         // device has with TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES.
@@ -754,7 +753,7 @@ impl GpuRenderer {
             .into_iter()
             .filter(|&samples| samples == 1 || (supported(SCENE_FORMAT, samples) && supported(DEPTH_FORMAT, samples)))
             .collect();
-        let sample_count = if no_msaa { 1 } else { supported_samples.last().copied().unwrap_or(1) };
+        let sample_count = Self::choose_samples(no_msaa, &supported_samples, initial_samples);
         skate2_core::ui::options::set_supported_msaa(&supported_samples);
         eprintln!("diagnostic MSAA samples: {sample_count} (supported {supported_samples:?})");
         let (depth, depth_sample, stencil_sample) = depth_view(&device, &config, sample_count);
@@ -795,27 +794,31 @@ impl GpuRenderer {
             &[Some(&object_layout), Some(&texture_layout)],
             "fs_textured",
         );
-        let character_pipelines = character::CharacterPipelines::new(
-            &device,
-            format,
-            sample_count,
-            &object_layout,
-            &texture_layout,
-        );
-        let map_pipelines = Arc::new(map_draw::MapPipelines::new(
-            &device,
-            format,
-            sample_count,
-            &texture_layout,
-        ));
+        // Both sets of pipelines depend on the device and layouts, but not
+        // on each other. Keep the same graphics profile on the helper.
+        let dynamic_object_layout = Arc::new(dynamic_object::object_layout(&device));
+        let (character_pipelines, shadows, map_pipelines) = std::thread::scope(|scope| {
+            let build_map = || {
+                profile.bind();
+                Arc::new(map_draw::MapPipelines::new(&device, format, sample_count, &texture_layout))
+            };
+            let job = std::thread::Builder::new()
+                .name("initial-map-pipelines".into())
+                .spawn_scoped(scope, build_map);
+            let characters = character::CharacterPipelines::new(
+                &device, format, sample_count, &object_layout, &texture_layout,
+            );
+            let shadows = shadow_map::ShadowMaps::new(
+                &device, characters.row_layout(), &dynamic_object_layout,
+            );
+            let map = match job {
+                Ok(job) => job.join().map_err(|_| "initial map pipeline worker panicked")?,
+                Err(_) => build_map(),
+            };
+            Ok::<_, &'static str>((characters, shadows, map))
+        })?;
         let lamp_glow = light_grid::glow(&device, format, sample_count, map_pipelines.camera_layout());
         let clouds = cloud_volume::Volume::for_weather(&device, &queue, crate::weather::needs_cloud_volume());
-        let dynamic_object_layout = Arc::new(dynamic_object::object_layout(&device));
-        let shadows = shadow_map::ShadowMaps::new(
-            &device,
-            character_pipelines.row_layout(),
-            &dynamic_object_layout,
-        );
         let reflections = reflection_history::History::new(&device, sample_count > 1, &texture_layout,
             character_pipelines.row_layout(), &dynamic_object_layout, &shadows.street.depth);
         let (camera, camera_binding) =
@@ -979,11 +982,12 @@ impl GpuRenderer {
     /// Display Settings' Anti-Aliasing as this device can draw it: its samples, else the most it
     /// supports below them; one with `SKATE2_NO_MSAA`.
     fn wanted_sample_count(&self) -> u32 {
-        if self.no_msaa {
-            return 1;
-        }
-        let wanted = self.display_settings.get().msaa.samples();
-        self.supported_samples.iter().copied().filter(|&samples| samples <= wanted).max().unwrap_or(1)
+        Self::choose_samples(self.no_msaa, &self.supported_samples, self.display_settings.get().msaa.samples())
+    }
+
+    fn choose_samples(disabled: bool, supported: &[u32], wanted: u32) -> u32 {
+        if disabled { return 1; }
+        supported.iter().copied().filter(|&samples| samples <= wanted).max().unwrap_or(1)
     }
 
     /// PC port: Display Settings' Anti-Aliasing changed: the scene's targets and every main-pass
@@ -2946,6 +2950,16 @@ mod tests {
     use skate2_formats::material::{
         LinearTextureLevel, PIXEL_FORMAT_DXT1, TextureEndian, TextureType,
     };
+
+    #[test]
+    fn first_frame_uses_the_supported_profile_samples() {
+        let select = super::GpuRenderer::choose_samples;
+        assert_eq!(select(false, &[1, 4], 1), 1);
+        assert_eq!(select(false, &[1, 4], 2), 1);
+        assert_eq!(select(false, &[1, 2, 4], 2), 2);
+        assert_eq!(select(false, &[1, 4], 4), 4);
+        assert_eq!(select(true, &[1, 4], 4), 1);
+    }
 
     #[test]
     fn camera_relative_clip_matches_the_world_clip() {

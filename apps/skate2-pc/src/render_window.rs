@@ -85,6 +85,7 @@ use winit::{
 
 /// Host owns input mapping, fixed-step scheduling and actual retained scene/pose.
 pub trait RenderWindowClient {
+    fn initial_samples(&self) -> u32 { 4 }
     fn frame_timings(&self) -> ClientFrameTimings {
         ClientFrameTimings::default()
     }
@@ -262,11 +263,16 @@ pub fn run_with_options(
         builder = builder.with_position(position).with_active(false);
     }
     let window = Arc::new(builder.build(&event_loop)?);
-    let mut renderer = pollster::block_on(GpuRenderer::new(Arc::clone(&window)))?;
+    let graphics_start = Instant::now();
+    let mut renderer = pollster::block_on(GpuRenderer::new(Arc::clone(&window), client.initial_samples()))?;
+    let graphics_elapsed = graphics_start.elapsed();
     let mut scene = client.initialize(&renderer)?;
     let mut profile = profile::FrameProfile::from_environment();
     let profile_redraw = std::env::var_os("SKATE2_PROFILE_REDRAW").is_some();
     let profile_start = Instant::now();
+    if profile_redraw {
+        eprintln!("Startup GPU {graphics_elapsed:?}, initial scene {:?}", graphics_start.elapsed() - graphics_elapsed);
+    }
     let failure = Arc::new(std::sync::Mutex::new(None::<String>));
     let event_failure = Arc::clone(&failure);
     let mut presented = 0_u64;

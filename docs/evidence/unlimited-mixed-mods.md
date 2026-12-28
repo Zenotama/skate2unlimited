@@ -314,3 +314,81 @@ It reused the skater on the first and third exits and rebuilt on the
 second after enabling Clothing. Both clients left and the lobby closed.
 Frame captures showed both returned menus. Cold caches, slower storage,
 and immediate confirmation can change these results.
+
+## Loading follow-up
+
+These are PC scheduling changes. They retain the game data and completion
+checks. The timings below measure a local pair of clients with warm storage.
+
+- The window asks for the initial display sample count before compiling
+  graphics pipelines. Startup and live changes share the same supported
+  sample selection. Map pipelines can build alongside character pipelines
+  and shadow setup on the same device and graphics profile.
+- City streaming runs the presentation and texture collection moves in
+  the existing bounded Rayon pool. Binding and proxy registration wait for
+  both. During teleport preparation, after the normal focus pass, the
+  resident loader can take two further steps if less than 2 ms have
+  elapsed. A step is indivisible. Registration and the terrain, hull and
+  presentation gates still run on the regular passes. Free skating keeps
+  its normal update rate.
+- Confirming Edit Skater in pause starts a worker with the catalogue,
+  mounts, vault and shop inputs. It reads the profile and builds the skater
+  during the fade. The worker scopes artwork to the preview thread.
+  Acceptance checks registration and mounted sources before publishing.
+  A lobby cancellation drops the pending result. New career creation
+  and the fallback still use the synchronous path.
+- The theme page prepares the other menu environment when absent. Cycling
+  packages on Menu Style also anticipates the base-city override for Beta
+  and Dev Kit. The same single worker and resource checks apply. Immediate
+  switching can still wait for an unfinished scene.
+
+### Test route
+
+Repeat the two-client procedure above at the default 4× MSAA with
+`SKATE2_TRACE_CITY_STREAM=1` and `SKATE2_TRACE_TRAVEL=1`. Time terrain
+from the first location wait until the teleport or presentation gate.
+Measure the fully covered period separately using consecutive presented
+fade values. The route ends by switching UI Themes off and on at the
+main menu. In a separate scratch session use
+`SKATE2_DIAGNOSTIC_MSAA=0:1` and cycle right on Menu Style every 144
+ticks through Original, Skate 1, Skate 3, Beta, Dev Kit and Studio. Check
+for a single initial sample-count selection and a complete menu after
+every change. Redraw time starts after renderer and client initialization.
+
+### Measured results
+
+One scripted pass per release on the same machine, with captures and
+different random camera shots. The first three rows time the fully
+covered screen. The remaining rows measure the longest redraw interval.
+
+| Phase | Previous (ms) | Updated (ms) |
+| --- | ---: | ---: |
+| Join full city, covered | 888 | 713 |
+| Teleport to The Stacks, covered | 708 | 594 |
+| Open Edit Skater, covered | 398 | 171 |
+| Open Edit Skater, peak | 243.6 | 36.1 |
+| Editor exit without changes, peak | 82.4 | 81.6 |
+| Toggle UI Themes off and on, peak | 197.7 | 29.4 |
+| Return to Studio, peak | 43.0 | 49.1 |
+| Initial Studio backdrop, peak | 368.7 | 401.6 |
+
+The joining client spent 30 ms on shop data and 182 ms preparing
+the profile and outfit during the fade. The menu worker prepared the
+original park in 187 ms. The default 4× first presentation stayed close
+to 27 ms on both releases. Initial GPU setup took 5.86 s on the new
+build before the redraw trace began. The older trace did not measure
+that stage independently. The first Studio draw remains a bottleneck.
+
+A second 4× run without screenshot capture measured 724, 581 and
+180 ms covered for joining, teleport and editor entry respectively.
+Peak intervals were 75 ms for joining, 58 ms for teleport, 19 ms
+entering the editor, 82 ms leaving it, 17 ms returning to Studio and
+9 ms toggling themes. Initial GPU setup took 4.89 s and the initial
+Studio backdrop peaked at 352 ms. The new timing trace separates
+these costs from presenting the first frame.
+
+The 1× run selected 1× immediately and took 23 ms in the first
+presentation, avoiding the previous 4× to 1× rebuild. Peak intervals
+for the six menu switches in the order above were 13, 8, 23, 34,
+22 and 41 ms. All six rendered. These are local observations with
+time to prepare between selections, not worst-case bounds.

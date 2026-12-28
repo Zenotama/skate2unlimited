@@ -4985,6 +4985,7 @@ impl LiveSkatingClient {
             let ai=self.session.frontend_ai_skater_visuals()?;
             let (intro,freeskate_intro,party_play_intro)=
                 view.update_main_menu(renderer,scene,now,focus,||self.session.studio_locations(),&frame,&states,&party_play_states,&viewer,&ai)?;
+            view.prepare_theme(renderer, now, focus, &self.session.options_snapshot(), || self.session.studio_location_loader());
             view.release_left_additional_world(renderer, self.session.map_travel_stream_policy()?.1)?;
             self.session.acknowledge_main_menu(intro);
             let (extras, credits, done) = view.take_extras_events();
@@ -5527,6 +5528,13 @@ fn run_sim_thread(shared: &SimShared) {
 }
 
 impl RenderWindowClient for LiveSkatingWindow {
+    fn initial_samples(&self) -> u32 {
+        self.shared.slot.lock().map_or(4, |slot| {
+            diagnostic_display(slot.client.session.options_snapshot().values, slot.client.completed_frames)
+                .msaa.samples()
+        })
+    }
+
     fn toggle_fullscreen(&mut self) {
         let toggled = match self.shared.slot.lock() {
             Ok(mut slot) => slot.client.session.toggle_fullscreen().map_err(|error| error.to_string()),

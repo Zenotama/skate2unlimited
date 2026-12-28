@@ -14,14 +14,16 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Target {
     Studio(usize),
+    Park([f32; 3]),
     Editor,
 }
 
 pub(super) enum Ready {
     Studio(StudioBackdrop),
+    Park(Inspection, GpuScene),
     Editor(EditSkaterRoomView, GpuScene),
 }
 
@@ -109,6 +111,50 @@ impl LiveSkatingView {
             && let Some(target) = studio_target()
         {
             self.start_preview(renderer, now, target, locations, || false);
+        }
+    }
+
+    // The inactive world is already retained after the first switch.
+    // Only prepare the other family while the theme controls are open.
+    pub(crate) fn prepare_theme<L>(
+        &mut self,
+        renderer: &GpuRenderer,
+        now: Instant,
+        focus: [f32; 3],
+        options: &skate2_core::ui::options::Snapshot,
+        locations: impl FnOnce() -> L,
+    ) where
+        L: FnOnce() -> Vec<studio_camera::Destination> + Send + 'static,
+    {
+        use skate2_core::hud_theme::{self, Setting};
+        use skate2_core::ui::options::Row;
+
+        let target = if !options.page.theme() {
+            None
+        } else if self.studio_active && self.studio_scene.as_ref().is_some_and(|s| s.standby.is_none()) {
+            Some(Target::Park(focus))
+        } else if !self.studio_active && self.studio_scene.is_none() {
+            Some(Target::Studio(options.hud_theme.index(Setting::Backdrop)))
+        } else if matches!(options.rows().get(options.selected), Some(Row::Theme(Setting::Menus))) {
+            // Beta and Dev Kit force the base city. While cycling styles,
+            // prepare the other backdrop family for the next boundary.
+            // Resolve Studio without writing through the package overrides.
+            let next = match options.hud_theme.index(Setting::Menus) {
+                2 | 3 => Some(1),
+                4 | 5 => Some(hud_theme::with_studio_map(hud_theme::current).index(Setting::Backdrop)),
+                _ => None,
+            };
+            next.filter(|&index| self.studio_scene.as_ref().is_some_and(|s| s.index != index))
+                .map(Target::Studio)
+        } else {
+            None
+        };
+        match target {
+            None => self.preview.pending_reset(),
+            Some(t) if self.preview.pending.as_ref().is_none_or(|p| p.target != t) => {
+                self.start_preview(renderer, now, t, locations, || false);
+            }
+            _ => {}
         }
     }
 
@@ -205,6 +251,10 @@ impl LiveSkatingView {
                         choices.expect("Studio locations")(),
                     )
                     .map(Ready::Studio),
+                    Target::Park(focus) => park(&mounts, &gpu, dimensions, focus)
+                        .map(|(menu, scene)| Ready::Park(menu, scene))
+                        .map_err(|e| eprintln!("Park prepare failed: {e}"))
+                        .ok(),
                     Target::Editor => {
                         let load = || -> RenderResult<_> {
                             let mut editor = EditSkaterRoomView::load(&mounts, male, start)?;
@@ -239,6 +289,28 @@ impl LiveSkatingView {
             });
         }
     }
+}
+
+pub(super) fn park(
+    mounts: &MountSet,
+    gpu: &GpuResourceBuilder,
+    dimensions: (u32, u32),
+    focus: [f32; 3],
+) -> RenderResult<(Inspection, GpuScene)> {
+    let (presentation, textures) = load_pair(
+        || crate::load_runtime_presentation_scene_at(mounts, "frontend", focus),
+        || crate::load_runtime_texture_scene_at(mounts, "frontend", focus),
+    )?;
+    let mut menu = Inspection::from_assets(
+        mounts, presentation, textures, crate::render_environment::EnvironmentLighting::load(mounts)?,
+    )?;
+    let mut scene = menu.initialize_resident(gpu, dimensions)?;
+    scene.postfx_overlay = Some(menu.resident_texture(gpu, "xray.Texture")?);
+    scene.final_blit = Some((
+        FisheyeParameters::load(mounts)?,
+        menu.resident_texture(gpu, "vignette_gradient.Texture")?,
+    ));
+    Ok((menu, scene))
 }
 
 pub(super) fn studio(

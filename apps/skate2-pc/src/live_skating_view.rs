@@ -667,7 +667,10 @@ impl LiveSkatingView {
         backdrop.standby = Some((shot, std::mem::replace(scene, previous)));
     }
     pub(crate) fn close_main_menu(&mut self,scene:&mut GpuScene)->RenderResult<()>{
-        if let Some(world)=self.retained_main_scene.take(){*scene=world;}
+        if let Some(world)=self.retained_main_scene.take(){
+            self.preview.pending_reset();
+            *scene=world;
+        }
         self.main_menu=None;
         self.studio_active=false;
         self.studio_scene=None;
@@ -730,22 +733,15 @@ impl LiveSkatingView {
                 return Ok(result);
             }
         }
-        // Load the original park only when visible or if all backdrop choices failed.
-        self.preview.pending_reset();
-        if self.main_menu.is_none(){
-            let mounts = &*self.mounts;
-            let (presentation, textures) = load_pair(
-                || crate::load_runtime_presentation_scene_at(mounts, "frontend", focus),
-                || crate::load_runtime_texture_scene_at(mounts, "frontend", focus),
-            )?;
-            let mut menu=Inspection::from_assets(&self.mounts,presentation,textures,
-                crate::render_environment::EnvironmentLighting::load(&self.mounts)?)?;
-            let mut next=menu.initialize(renderer)?;
-            let vignette=menu.vignette_texture(renderer)?;
-            next.postfx_overlay=Some(menu.xray_texture(renderer)?);
-            let parameters=crate::gpu_renderer::final_pass::FisheyeParameters::load(&self.mounts)?;
-            skate2_core::ui::options::set_fisheye_edge_scale(parameters.edge_scale());
-            next.final_blit=Some((parameters,vignette));
+        if self.main_menu.is_none() {
+            let ready = self.preview.take(pause_scene::Target::Park(focus), renderer, &self.mounts);
+            let (menu, next) = match ready.map(|r| *r) {
+                Some(pause_scene::Ready::Park(menu, next)) => (menu, next),
+                _ => pause_scene::park(&self.mounts, &renderer.resource_builder(), renderer.dimensions(), focus)?,
+            };
+            if let Some((parameters, _)) = &next.final_blit {
+                skate2_core::ui::options::set_fisheye_edge_scale(parameters.edge_scale());
+            }
             self.retained_main_scene=Some(std::mem::replace(scene,next));
             self.main_menu=Some(menu);
         }
