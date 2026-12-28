@@ -21,6 +21,7 @@ pub(crate) enum Finish {
     WheelArt, TruckArt, HatArt,
     // Reserve the next 29 IDs. Older profiles may have imported cosmetics
     // stored at those keys and must never select new finishes by accident.
+    EarAngle = 80, RiserPads, DeckRails, Complexion, HeadShape,
 }
 
 pub(crate) const FACE: [Finish; 4] = [Finish::Freckles, Finish::Scar, Finish::Eyeliner, Finish::FacePaint];
@@ -49,6 +50,9 @@ impl Finish {
             Row::ChainLayer => Self::ChainLayer,
             Row::ShirtFit => Self::ShirtFit,
             Row::Sideburns => Self::Sideburns,
+            Row::RiserPads => Self::RiserPads,
+            Row::DeckRails => Self::DeckRails,
+            Row::Complexion => Self::Complexion,
             Row::DeckWear => Self::DeckWear,
             Row::Stubble => Self::Stubble,
             Row::GripArt => Self::GripArt,
@@ -69,6 +73,9 @@ impl Finish {
     }
 
     fn key(self, male: bool) -> i32 {
+        if self as u8 >= Self::EarAngle as u8 {
+            return -3660 - 2 * i32::from(self as u8 - Self::EarAngle as u8) - i32::from(!male);
+        }
         // The first 16 extended keys are full. Keep the existing female offsets stable.
         if self as u8 >= Self::Zipper as u8 { return -3550 - 2 * i32::from(self as u8 - Self::Zipper as u8) - i32::from(!male); }
         if self == Self::DeckWear { return if male { -3542 } else { -3543 }; }
@@ -83,7 +90,8 @@ impl Finish {
             Self::Blush => [0.78,0.34,0.29],
             Self::LipTint => [0.55,0.11,0.19],
             Self::Brows => [0.13,0.09,0.06],
-            Self::BoltHead => [0.;3],
+            Self::HeadShape => [0.5;3],
+            Self::Complexion | Self::EarAngle | Self::RiserPads | Self::DeckRails | Self::BoltHead => [0.;3],
             Self::Iris => [0.40, 0.32, 0.23],
             Self::Freckles => [0.36, 0.20, 0.13],
             Self::Scar => [0.69, 0.38, 0.35],
@@ -108,7 +116,7 @@ impl Finish {
         let step = (entry.highlight_rgb_bits[0] as u8).min(max);
         let step = match self {
             Self::Scar => 0,
-            Self::ShirtFit => step.min(3),
+            Self::ShirtFit | Self::RiserPads => step.min(3),
             Self::ChainLayer | Self::Freckles => step.min(1),
             Self::FacePaint if step > 0 => 4,
             _ => step,
@@ -161,7 +169,11 @@ impl Finish {
 }
 
 pub(crate) fn is_marker(colour: &Colour) -> bool {
-    [true, false].into_iter().any(|male| (Finish::HatArt.key(false)..=Finish::Zipper.key(true)).contains(&colour.key) || colour.key == Finish::DeckWear.key(male) || colour.key == Finish::UndershirtTint.key(male) || (Finish::Stubble.key(male)..=Finish::SecondIris.key(male)).contains(&colour.key) || (Finish::Bolts.key(male)..=Finish::Iris.key(male)).contains(&colour.key))
+    [true, false].into_iter().any(|male| (Finish::HeadShape.key(false)..=Finish::EarAngle.key(true)).contains(&colour.key) || (Finish::HatArt.key(false)..=Finish::Zipper.key(true)).contains(&colour.key) || colour.key == Finish::DeckWear.key(male) || colour.key == Finish::UndershirtTint.key(male) || (Finish::Stubble.key(male)..=Finish::SecondIris.key(male)).contains(&colour.key) || (Finish::Bolts.key(male)..=Finish::Iris.key(male)).contains(&colour.key))
+}
+
+pub(crate) fn hardware_marker(c: &Colour) -> bool {
+    (Finish::DeckRails.key(false)..=Finish::RiserPads.key(true)).contains(&c.key)
 }
 
 pub(crate) fn outer_fit(c: &Colour) -> bool {
@@ -170,14 +182,14 @@ pub(crate) fn outer_fit(c: &Colour) -> bool {
 
 pub(crate) fn board_marker(c: &Colour) -> bool {
     use Finish::*;
-    [Rails, GripStyle, Bolts, BoltHead, FrontLeft, FrontRight, RearLeft, RearRight, GripArt, WheelArt, TruckArt, DeckShape, DeckWear]
+    [Rails, GripStyle, Bolts, BoltHead, FrontLeft, FrontRight, RearLeft, RearRight, GripArt, WheelArt, TruckArt, DeckShape, DeckWear, RiserPads, DeckRails]
         .into_iter().any(|f| [true, false].into_iter().any(|male| c.key == f.key(male)))
 }
 
 pub(crate) fn face_marker(c: &Colour) -> bool {
     use Finish::*;
     [Iris, Freckles, Scar, Eyeliner, FacePaint, SecondIris, Brows, Blush, LipTint, Stubble,
-        EyeShadow, Moustache, Goatee, Sideburns]
+        EyeShadow, Moustache, Goatee, Sideburns, EarAngle, Complexion, HeadShape]
         .into_iter().any(|f| [true, false].into_iter().any(|male| c.key == f.key(male)))
 }
 

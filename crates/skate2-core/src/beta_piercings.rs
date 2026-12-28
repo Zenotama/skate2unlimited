@@ -197,7 +197,7 @@ impl GaugeEar {
     }
 
     pub(crate) fn adjustment(model: u64) -> Option<Self> {
-        if ExpandedPlacement::from_model(model) == Some(ExpandedPlacement::Septum) {
+        if ExpandedPlacement::from_model(model).is_some_and(ExpandedPlacement::septum) {
             Some(Self::Septum)
         } else {
             Self::from_model(model)
@@ -348,19 +348,28 @@ pub(crate) enum ExpandedPlacement {
     Philtrum,
     LeftLobeHoop,
     RightLobeHoop,
+    SeptumRing,
+    SeptumPincher,
+    LipBottomMiddle,
 }
 
 impl ExpandedPlacement {
-    pub(crate) const ALL: [Self; 19] = [
+    pub(crate) const ALL: [Self; 21] = [
         Self::Bridge, Self::Septum, Self::LipBottomLeft, Self::LipBottomRight,
         Self::LipTopLeft, Self::LipTopRight,
         Self::LeftHelix, Self::RightHelix, Self::LeftTragus, Self::RightTragus,
         Self::LeftSecondLobe, Self::RightSecondLobe,
         Self::LeftConch, Self::RightConch, Self::LeftInnerBrow, Self::RightInnerBrow,
         Self::LeftHighNostril, Self::RightHighNostril, Self::Philtrum,
+        Self::SeptumRing, Self::SeptumPincher,
     ];
-    pub(crate) const ANCHOR_COUNT: usize = 23;
+    pub(crate) fn septum(self) -> bool {
+        matches!(self, Self::Septum | Self::SeptumRing | Self::SeptumPincher)
+    }
+    pub(crate) const ANCHOR_COUNT: usize = 24;
     pub(crate) fn anchor_index(self, opposite_bridge_stud: bool) -> usize {
+        if self == Self::LipBottomMiddle {return 23;}
+        if self.septum() { return 1; }
         // Both styles pierce the same point on the moving lobe.
         if self == Self::LeftLobeHoop { return Self::LeftPlug.anchor_index(false); }
         if self == Self::RightLobeHoop { return Self::RightPlug.anchor_index(false); }
@@ -382,6 +391,8 @@ impl ExpandedPlacement {
         // October wardrobe leftear_lobe_hoop and rightear_lobe_hoop.
         // The right donor can be authored on the left side of the head.
         match model {
+            0xc0bb149e803c94d2 | 0x8e81305ad50b725d | 0xaad85ddd86982612 |
+            0x912a675143156c42 | 0x9597f384dd6afef2 | 0xc6ca2aa08c324287 => return Some(Self::LipBottomMiddle),
             0x891c_be45_b0ca_ee60 | 0xc235_aef4_032b_93e5 => return Some(Self::LeftLobeHoop),
             0xc431_19a7_b1dc_edcd | 0x83cc_114e_7b59_e7e1 => return Some(Self::RightLobeHoop),
             _ => {}
@@ -399,12 +410,15 @@ impl ExpandedPlacement {
     }
 
     pub(crate) fn model_name(self, style: &str) -> String {
+        if self.septum() { return format!("septum_{}", style.to_ascii_lowercase()); }
         format!("{}{}", PLACEMENTS[self as usize - if self as u8 >= Self::LeftConch as u8 { 2 } else { 0 }], style.to_ascii_lowercase())
     }
 
     pub(crate) fn style_from_donor(self, name: &str) -> Option<&'static str> {
         match self {
             Self::Bridge => (name == "leftear_lobe_stud").then_some("Studs"),
+            Self::SeptumRing => (name == "rightear_lobe_horshoe").then_some("Ring"),
+            Self::SeptumPincher => (name == "rightear_lobe_horshoe").then_some("Pincher"),
             Self::Septum => (name == "rightear_lobe_horshoe").then_some("Horseshoe"),
             Self::SammyEyebrow | Self::LeftPlug | Self::RightPlug
             | Self::LeftLobeHoop | Self::RightLobeHoop => None,

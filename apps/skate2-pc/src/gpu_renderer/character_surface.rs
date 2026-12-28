@@ -137,6 +137,7 @@ fn surface_colour(input:Output,hair:bool,hair_ropa:bool)->vec4<f32>{
     }
     if CHARACTER_LIGHT_VIEW==1u {return vec4<f32>(select(csm_shadow(world),1.,hair),world_shadow_value(world),clamp(dot(n,light),0.,1.),object.color.a);}
     var lit=colour.xyz*(key_diffuse+ambient+rim_diffuse)+spec+artificial_light(world.xyz,n,colour.xyz);
+    lit=hardware_light(input,key_diffuse,ambient,rim_diffuse,spec,lit);
     if is_jewelry() {
         lit=jewelry_light(input,world.xyz,view,light,ambient,key_diffuse,shadow);
     }

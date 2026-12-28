@@ -95,3 +95,36 @@ The Windows editor test loaded all 18 companion archives. It exercised the slide
 The October collection is now below Tattoos in Body Modification. The NPC eyebrow entry remains separate. The closer camera starts on the Piercings list. The retired second-lobe rows are hidden and their saved markers are ignored. Plug stretching uses lower-lobe and depth limits. The septum control scales the jewelry about the top of the arc and leaves the face alone.
 
 In scratch runs with the existing mod archives the root list opened with four categories. The right plug and tunnel were previewed at two sizes and the horseshoe opened a single Size slider. Its range was tested from 0 through 100. Exact jewelry contact still depends on face shape.
+
+## Ear and mouth fitting in Unlimited
+
+Body > Face Modification > Ear Angle rotates the ear around its forward
+attachment. The same transform applies to ear jewelry. The lobe opening
+is tested in the original frame with a shallow depth cutoff so the side
+of the head remains an occluder. Two local subdivision passes split long
+edges near each plug before stretching. The retained neutral head and
+authored morph deltas receive the same splits. The decoded cache keeps
+the original geometry.
+
+For lip and philtrum attachments, use the three skin samples of the
+neutral hit triangle. Merge their bone influences by barycentric weight
+and use the four strongest for the entire fitting, with the head model's
+inverse bind transforms. This keeps each ring rigid as the mouth moves.
+An unavailable sample leaves the donor binding in place. The septum's
+three choices share a mount and resize about the top of the jewelry.
+Ring and Pincher are new generated shapes. Sizes describe visual scale.
+
+The stock multiplayer envelope retains its original per-component limit.
+Unlimited reconstructs the extended set from the saved placement markers
+on the receiving client with the beta wardrobe mounted. Unknown or
+unavailable catalog entries are skipped. No remote meshes are installed.
+A saved local replay can carry 26 placements plus an NPC accessory.
+
+A catalog probe round-tripped 56 choices per gender across 26 sites.
+A local two-client match restored six and 26 fittings in opposite
+directions. The face draw gained 1,483 vertices at LOD 0 and 397 at
+LOD 2 on the test head. All six mouth fittings had uniform weights
+within each piece, each summing to 255. This checks the binding,
+not perfect contact through every facial animation. The editor
+preview covered Ring, Pincher, a lower lip fitting and a stretched
+tunnel in profile.

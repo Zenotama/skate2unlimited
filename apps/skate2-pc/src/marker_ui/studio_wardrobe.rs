@@ -46,7 +46,7 @@ fn controls(c: &mut Canvas<'_>, v: &EditSkaterView, i: usize, cell: Cell, adjust
     } else if matches!(row.kind.as_str(), "morph" | "slider") {
         let range = if row.kind == "slider" { 10. } else { 100. };
         let t = (row.value as f32 / range).clamp(0., 1.);
-        c.menu_row(name, x, mid - 7., 14., w * 0.55, ink, on);
+        c.slider_label(name, x, mid - 7., 14., w * 0.55, ink, on);
         let left = x + w * 0.60;
         if on {
             let knob = left + w * 0.38 * t;

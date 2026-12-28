@@ -1898,6 +1898,13 @@ impl MarkerUi {
             row.subtitle=if row.subtitle.starts_with("ID_CAC_PART_") {
                 localize(&row.subtitle).unwrap_or_else(|_|"T-Shirt".to_owned())
             } else {localize(&row.subtitle)?};
+            // Resolve localized labels before adding precision. Material sliders have
+            // ten detents, while continuous morph controls already use 0..100.
+            if matches!(row.kind.as_str(), "slider" | "morph") && !row.title.contains('%') {
+                let unit = if row.kind == "slider" { 10 } else { 1 };
+                let percent = row.value.clamp(0, 100 / unit) * unit;
+                row.title.push_str(&format!("  {percent}%"));
+            }
             row.description=if let Some(description)=selected {description}else{localize(&row.description)?};
         }
         // UpdateSponsorLogo's LoadRX2Texture of the selected part's brand logo (screens.big);

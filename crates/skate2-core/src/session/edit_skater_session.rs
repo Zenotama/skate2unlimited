@@ -248,7 +248,7 @@ impl EditSkaterSession {
     fn colours_alone(then: &Worn, now: &Worn) -> bool {
         let markings = |custom: &CharacterCustomizations| -> Vec<_> {
             custom.colours.iter().filter(|c| crate::beta_piercings::is_marker(c) || crate::hoodie::is_shirt_note(c)
-                || crate::pants_fit::is_cuff_marker(c) || crate::belts::is_marker(c))
+                || crate::appearance_finish::hardware_marker(c) || crate::pants_fit::is_cuff_marker(c) || crate::belts::is_marker(c))
                 .cloned().map(|mut colour| {
                     if crate::beta_piercings::is_marker(&colour) {
                         colour.base_rgb_bits = [0; 3];

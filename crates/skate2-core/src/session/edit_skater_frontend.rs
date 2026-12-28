@@ -1165,6 +1165,10 @@ impl EditSkaterFrontend {
                         let skate3_female = self.skate3_female();
                         self.body_scales.for_appearance_mut(self.record.data.is_male, skate3_female)
                             .adjust(dimension, normalized_delta)
+                    } else if let Some(axis) = o.head_axis() {
+                        self.adjust_skull(axis, normalized_delta)?
+                    } else if o == EditSkaterOption::EarAngle {
+                        self.adjust_ear_angle(normalized_delta)?
                     } else if o == EditSkaterOption::GaugeSize {
                         self.adjust_gauge(normalized_delta, false)?
                     } else if o == EditSkaterOption::WaistHeight {
@@ -1183,7 +1187,7 @@ impl EditSkaterFrontend {
                         adjusting_baked_morph = !clamped
                             && self.gender_confirmation.is_none() && self.exit_confirmation.is_none();
                         self.baked_morph_pending |= changed;
-                    } else if matches!(o, EditSkaterOption::GaugeSize | EditSkaterOption::WaistHeight) {
+                    } else if o.head_axis().is_some() || matches!(o, EditSkaterOption::GaugeSize | EditSkaterOption::EarAngle | EditSkaterOption::WaistHeight) {
                         e.recipe_changed |= changed;
                     } else if o.body_scale().is_none() {
                         e.face_morph_changed |= changed;
@@ -2185,6 +2189,12 @@ impl EditSkaterFrontend {
             crate::hud_theme::adjust(crate::hud_theme::Setting::Studio, forward)?;
             return Ok(false);
         }
+        if let Some(axis)=o.head_axis(){
+            return Ok(self.adjust_skull(axis, if forward {0.01} else {-0.01})?.0);
+        }
+        if o == O::EarAngle {
+            return Ok(self.adjust_ear_angle(if forward {0.05} else {-0.05})?.0);
+        }
         if o == O::WaistHeight {
             return Ok(self.adjust_waist(if forward { 0.05 } else { -0.05 })?.0);
         }
@@ -2248,6 +2258,8 @@ impl EditSkaterFrontend {
                         if next==0 || self.graphics[(next-1)%8].is_some(){break next as u8;}
                     }
                 }
+                Finish::RiserPads => cycle(usize::from(old), 4, forward) as u8,
+                Finish::Complexion | Finish::DeckRails => cycle(usize::from(old), 5, forward) as u8,
                 Finish::DeckWear => cycle(usize::from(old), 6, forward) as u8,
                 Finish::DeckShape | Finish::BoltHead => cycle(usize::from(old), 5, forward) as u8,
                 Finish::GripStyle => cycle(usize::from(old), GRIP_STYLES.len(), forward) as u8,
@@ -2981,6 +2993,9 @@ impl EditSkaterFrontend {
                         Finish::GripArt | Finish::WheelArt | Finish::TruckArt | Finish::HatArt => row.subtitle=if step==0 {
                             if self.graphics.iter().all(Option::is_none){"#Add graphics first"}else{"#Off"}.into()
                         }else{format!("#{} {}",if step<=8{"Print"}else{"Cutout"},(step-1)%8+1)},
+                        Finish::RiserPads => row.subtitle = ["#None","#1/8 inch","#1/4 inch","#1/2 inch"][usize::from(step)].into(),
+                        Finish::Complexion => row.subtitle = ["#Original", "#Natural", "#Smooth", "#Sun-kissed", "#Weathered"][usize::from(step)].into(),
+                        Finish::DeckRails => row.subtitle = ["#None","#White","#Black","#Red","#Lime"][usize::from(step)].into(),
                         Finish::DeckWear => row.subtitle = ["#Automatic","#Fresh","#25%","#50%","#75%","#100%"][usize::from(step)].into(),
                         Finish::ShirtFit => {
                             let (_, _, active) = self.shirt_fit_state(&custom);
@@ -3081,6 +3096,15 @@ impl EditSkaterFrontend {
                             "ID_CAC_STANCE_REGULAR"
                         }
                         .into()
+                    }
+                    EditSkaterOption::SkullWidth | EditSkaterOption::SkullHeight | EditSkaterOption::SkullDepth => {
+                        let custom = self.jewelry_custom()?;
+                        let (shape, _) = Finish::HeadShape.read(&custom.colours, custom.is_male);
+                        row.value = (100. * shape[o.head_axis().unwrap()]).round() as i32;
+                    }
+                    EditSkaterOption::EarAngle => {
+                        let custom = self.jewelry_custom()?;
+                        row.value = (100. * Finish::EarAngle.read(&custom.colours, custom.is_male).0[0]).round() as i32;
                     }
                     EditSkaterOption::WaistHeight => {
                         let model = self.record.installed_parts[crate::pants_fit::PANTS].model;
@@ -3188,7 +3212,7 @@ impl EditSkaterFrontend {
             "ID_COMMON_ACCEPT"
         } else if picking {
             "ID_COMMON_ACCEPT"
-        } else if self.controller.selected_option().and_then(Finish::for_row).is_some_and(|finish| !matches!(finish,Finish::GripStyle|Finish::BoltHead|Finish::GripArt|Finish::WheelArt|Finish::TruckArt|Finish::HatArt|Finish::DeckShape|Finish::DeckWear|Finish::Zipper|Finish::LeftSleeve|Finish::RightSleeve|Finish::ChainLayer|Finish::ShirtFit)) {
+        } else if self.controller.selected_option().and_then(Finish::for_row).is_some_and(|finish| !matches!(finish,Finish::GripStyle|Finish::BoltHead|Finish::GripArt|Finish::WheelArt|Finish::TruckArt|Finish::HatArt|Finish::DeckShape|Finish::DeckWear|Finish::RiserPads|Finish::DeckRails|Finish::Complexion|Finish::Zipper|Finish::LeftSleeve|Finish::RightSleeve|Finish::ChainLayer|Finish::ShirtFit)) {
             "#Pick Color"
         } else if matches!(menu.movie_mode(), "list" | "thumbs")
             || self

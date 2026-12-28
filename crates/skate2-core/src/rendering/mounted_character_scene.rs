@@ -1,6 +1,8 @@
 //! Reusable mounted character/arena producers extracted from the existing PC host.
 //! This preserves host decoding policy; it does not complete native asynchronous
 //! asset registration or create presentation entity/model membership.
+#[path="board_hardware.rs"]
+mod board_hardware;
 use crate::{
     character::{
         CharacterComponentAsset, CharacterLodAsset, CharacterModelAsset, CharacterScene,
@@ -388,6 +390,20 @@ fn decode_character_scene(
         crate::skate3::head_fit::fit_heads(&mut scene.components);
     }
     let male = scene.customizations.as_ref().is_none_or(|custom| custom.is_male);
+    // Refine private copies only. The preview cache retains stock topology.
+    if fit_piercings && scene.components.iter().filter(|p|p.name=="Piercings").flat_map(|p|&p.models)
+        .any(|m|crate::beta_piercings::GaugeEar::from_model(m.asset_id).is_some()) {
+        for lod in scene.components.iter_mut().filter(|c|c.name=="Rostral")
+            .flat_map(|c|&mut c.models).flat_map(|m|&mut m.lods) {
+            for mesh in &mut lod.arena.meshes {
+                let source = if lod.level==0 { neutral_face.get_mut(&mesh.dictionary_index) } else { None };
+                crate::character_morph::ear_detail::refine(&mut mesh.geometry,source);
+            }
+            if lod.level==0 && let Some(retained)=live_morphs.as_deref_mut().and_then(|m|m.get_mut(&lod.arena_asset_id)){
+                retained.extend(neutral_face.clone());
+            }
+        }
+    }
     crate::beta_piercings::fit_expanded(&mut scene.components, &neutral_face, male)?;
     // Gameplay clone3 normally receives the already rebound resident CAC copy.
     // This host reloads original arena bytes, so perform that same binding on
@@ -406,6 +422,7 @@ fn decode_character_scene(
         crate::pants_cuffs::apply(&mut scene);
         crate::shirt_yoke::apply(&mut scene);
         crate::belts::apply(&mut scene);
+        board_hardware::apply(&mut scene);
         crate::underwear::fit_layers(mounts, &mut scene)?;
         crate::pants_fit::add_swatches(mounts, &mut scene);
     }

@@ -72,11 +72,14 @@ mod tests {
 }
 
 /// Bind-pose positions and authored deltas retained only for the editor's visible LOD.
+#[derive(Clone)]
 pub(crate) struct MorphPositions {
     base: Vec<[f32; 3]>,
     targets: Vec<(Driver, Vec<[f32; 3]>)>,
 }
 
+#[path="ear_detail.rs"]
+pub(crate) mod ear_detail;
 pub(crate) type MorphMeshes = BTreeMap<u32, Arc<MorphPositions>>;
 
 impl MorphPositions {

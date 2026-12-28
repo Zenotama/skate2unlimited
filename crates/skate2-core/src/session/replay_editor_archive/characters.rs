@@ -124,7 +124,7 @@ fn check_look(recipe:&CharacterRecipe,recorded_cac:bool)->Result<()> {
     let mut extra=0;
     for part in &recipe.components {
         if part.models.len()<=MOST_MODELS {continue;}
-        if !recorded_cac || part.name!="Piercings" || extra!=0 || part.models.len()>21 {
+        if !recorded_cac || part.name!="Piercings" || extra!=0 || part.models.len()>27 {
             return Err("replay character model limit".into());
         }
         extra=part.models.len()-MOST_MODELS;
@@ -442,7 +442,7 @@ mod tests {
         look.components[0].name="Piercings".into();
         assert!(admissible(&look).is_err());
         assert!(check_look(&look,true).is_ok());
-        look.components[0].models=vec![look.components[0].models[0].clone();22];
+        look.components[0].models=vec![look.components[0].models[0].clone();28];
         assert!(check_look(&look,true).is_err());
     }
 

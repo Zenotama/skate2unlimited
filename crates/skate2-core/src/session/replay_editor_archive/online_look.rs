@@ -74,7 +74,7 @@ pub(super) fn send(
             !(0xe0..0xe0 + crate::custom_graphics::COUNT as u8).contains(&stamp.key)
         });
     }
-    let original = recipe.clone();
+    let mut original = recipe.clone();
     // First handle the special donor meshes and the stock model caps.
     let map = OnlineParts::project(recipe, category, |_| true)?;
     if category != CAC {
@@ -120,6 +120,12 @@ pub(super) fn send(
             replaced
         );
     }
+    // Jewelry is already described by compact per-site colour records.
+    // Keep the extended look within the stock model limit even with all
+    // sites occupied. The receiver resolves the hardware in its own catalog.
+    if original.customizations.as_ref().is_some_and(|c| c.colours.iter().any(crate::beta_piercings::is_marker)) {
+        original.components.retain(|c| c.name != "Piercings");
+    }
     if detail && original.components != recipe.components {
         attach(recipe, original);
     }
@@ -127,7 +133,9 @@ pub(super) fn send(
 }
 
 pub(super) fn receive(mounts: &MountSet, recipe: &CharacterRecipe) -> Option<Arc<CharacterScene>> {
-    let mut exact = selections(recipe)?;
+    let full = selections(recipe);
+    let projected = full.is_none();
+    let mut exact = full.unwrap_or_else(|| recipe.clone());
     exact.customizations = recipe.customizations.clone().map(super::shared);
     exact.has_customizations = true;
     if !exact
@@ -137,8 +145,13 @@ pub(super) fn receive(mounts: &MountSet, recipe: &CharacterRecipe) -> Option<Arc
     {
         return None;
     }
+    let count = restore_jewelry(mounts, &mut exact).unwrap_or(0);
+    if projected && count == 0 { return None; }
     let scene =
         crate::mounted_character_scene::own_character_scene_category(mounts, &exact, CAC).ok()?;
+    if count != 0 && std::env::var_os("SKATE2_TRACE_ONLINE").is_some() {
+        eprintln!("online: restored {count} local jewelry models");
+    }
     if std::env::var_os("SKATE2_TRACE_ONLINE").is_some() {
         eprintln!(
             "online: matched extended look ({} slots)",
@@ -146,4 +159,36 @@ pub(super) fn receive(mounts: &MountSet, recipe: &CharacterRecipe) -> Option<Arc
         );
     }
     Some(Arc::new(scene))
+}
+
+// Only local database rows can expand the four-model wire component.
+// Resolve at most one item per site and preserve a legacy unmarked item.
+fn restore_jewelry(mounts: &MountSet, exact: &mut CharacterRecipe) -> Option<usize> {
+    use crate::beta_piercings::{is_marker, saved_models};
+    let custom = exact.customizations.as_ref()?;
+    if !custom.colours.iter().any(is_marker) || !crate::beta_wardrobe::installed(mounts) {
+        return None;
+    }
+    let (db, wardrobe) = crate::beta_wardrobe::clothing_catalog(mounts).ok()?;
+    let source = db.master.components.iter().find(|p| p.name == "Piercings")?;
+    let gender = if custom.is_male { "male" } else { "female" };
+    let models: Vec<_> = saved_models(&db, custom).filter_map(|(_, id)| {
+        let part = db.find(crate::beta_piercings::SLOT, id.model, id.material)?;
+        if !wardrobe.display(part)?.selectable || db.attribute(part, 15).ok()? != gender {
+            return None;
+        }
+        crate::edit_skater_character::compose_model(&db, source, id, custom).ok()
+    }).collect();
+    let count = models.len();
+    if count == 0 { return None; }
+    if let Some(p) = exact.components.iter_mut().find(|p| p.name=="Piercings") {
+        p.models.retain(|m| !models.iter().any(|item| item.asset_id == m.asset_id));
+        p.models.truncate(1);
+        p.models.extend(models);
+    } else {
+        exact.components.push(skate2_formats::recipe::CharacterComponent {
+            name: "Piercings".into(), models,
+        });
+    }
+    Some(count)
 }

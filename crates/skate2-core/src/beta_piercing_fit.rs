@@ -1,5 +1,8 @@
 //! Fit copies of the beta piercing meshes to new face sites in bind space.
 use super::ExpandedPlacement;
+#[path="lip_binding.rs"]
+mod lip_binding;
+use lip_binding::LipBinding;
 use crate::{
     character::CharacterComponentAsset,
     presentation::{PresentationArena, PresentationMesh},
@@ -51,6 +54,14 @@ pub(crate) fn fit_expanded(
     }), male);
     let positions: Vec<_> = face.iter().map(|mesh| mesh.geometry.positions.as_slice()).collect();
     let centers = anchors.centers(&positions);
+    let bindings = anchors.sites.each_ref().map(|site| {
+        let point = site.skin.as_ref()?;
+        let mesh = *face.get(point.mesh)?;
+        let arena = components.iter().filter(|component| component.name == "Rostral")
+            .flat_map(|component| &component.models).flat_map(|model| &model.lods)
+            .map(|lod| &lod.arena).find(|arena| arena.meshes.iter().any(|m| std::ptr::eq(m, mesh)))?;
+        LipBinding::sample(point, mesh, arena)
+    });
 
     let triangles: Vec<_> = face.iter().enumerate()
         .flat_map(|(i, mesh)| face_triangles(i, &mesh.geometry, positions[i]))
@@ -78,6 +89,11 @@ pub(crate) fn fit_expanded(
         }
         for lod in &mut model.lods {
             fit_arena(&mut lod.arena, transform, opposite, placement, lod.level);
+            if matches!(placement, P::LipBottomLeft | P::LipBottomRight | P::LipTopLeft |
+                P::LipTopRight | P::Philtrum | P::LipBottomMiddle)
+                && let Some(binding) = &bindings[placement.anchor_index(false)] {
+                binding.apply(&mut lod.arena);
+            }
         }
     }
     Ok(())
@@ -175,6 +191,7 @@ impl PiercingAnchors {
             anchor(0.011, 1.624, 0.100, [0., 0., 0.0006]),
             anchor(-0.011, 1.624, 0.100, [0., 0., 0.0006]),
             anchor(0., lip_line + 0.012, 0.100, [0., 0., 0.0008]),
+            anchor(0., lip_line - 0.0065, 0.093, [0., 0., 0.001]),
         ];
         // Track the skin just behind the open ends. Some heads have a shallow
         // space above the lip even when the nose anchor itself has room.
@@ -256,7 +273,7 @@ impl Transform {
     fn at(placement: ExpandedPlacement, center: Point) -> Self {
         use ExpandedPlacement as P;
         let (pitch, yaw, roll, scale, mirror) = match placement {
-            P::SammyEyebrow | P::LeftLobeHoop | P::RightLobeHoop => (0.0, 0.0, 0.0, 1.0, false),
+            P::LipBottomMiddle | P::SammyEyebrow | P::LeftLobeHoop | P::RightLobeHoop => (0.0, 0.0, 0.0, 1.0, false),
             P::LeftInnerBrow | P::RightInnerBrow =>
                 (0., -1.18, 0., 0.82, placement == P::RightInnerBrow),
             P::LeftHighNostril | P::RightHighNostril =>
@@ -264,7 +281,7 @@ impl Transform {
             P::Philtrum => (0., -1.5, 0., 0.78, false),
             P::LeftConch | P::RightConch => (0., 0., 0., 0.82, placement == P::RightConch),
             P::Bridge => (0.0, -1.13, 0.0, 0.84, false),
-            P::Septum => (-0.32, 0.0, 0.0, 1.0, false),
+            P::Septum | P::SeptumRing | P::SeptumPincher => (-0.32, 0.0, 0.0, 1.0, false),
             P::LipTopLeft => (0.0, 0.18, std::f32::consts::PI - 0.23, 1.0, false),
             P::LipTopRight => (0.0, 0.18, std::f32::consts::PI - 0.23, 1.0, true),
             P::LipBottomLeft => (0.0, 0.18, 0.23, 1.0, false),
@@ -357,7 +374,7 @@ fn fit_mesh(mesh: &mut PresentationMesh, transform: Transform, origin: Point) {
 
 /// An open circular barbell with two round ends. Use the ear donor's metal
 /// material and skin palette, and preserve the donor IDs used by existing saves.
-fn septum_geometry(geometry: &mut NativeMeshGeometry, lod: u8) {
+fn septum_geometry(geometry: &mut NativeMeshGeometry, lod: u8, style: ExpandedPlacement) {
     use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
     let mut positions = Vec::new();
@@ -365,10 +382,15 @@ fn septum_geometry(geometry: &mut NativeMeshGeometry, lod: u8) {
     let mut tangents = Vec::new();
     let mut bitangents = Vec::new();
     let mut indices = Vec::new();
-    let (arc_steps, tube_steps, ball_steps) = if lod == 0 { (20, 8, 8) } else { (12, 6, 6) };
+    let (arc_steps, tube_steps, ball_steps) = if lod == 0 { (48, 14, 12) } else { (24, 8, 8) };
     let radius = 0.0046;
-    let start = -FRAC_PI_2 + 0.72;
-    let sweep = TAU - 1.44;
+    let gap = match style {
+        ExpandedPlacement::SeptumRing => 0.,
+        ExpandedPlacement::SeptumPincher => 0.36,
+        _ => 0.72,
+    };
+    let start = -FRAC_PI_2 + gap;
+    let sweep = TAU - 2. * gap;
 
     let mut append = |rows: u32, cols: u32, sample: &dyn Fn(f32, f32) -> (Point, Point, Point, Point)| {
         let first = positions.len() as u32;
@@ -392,11 +414,16 @@ fn septum_geometry(geometry: &mut NativeMeshGeometry, lod: u8) {
     append(arc_steps, tube_steps, &|t, u| {
         let (sin, cos) = (start + sweep * t).sin_cos();
         let (z, radial) = (u * TAU).sin_cos();
-        let width = radius + 0.00068 * radial;
-        ([cos * width, sin * width, z * 0.00068], [cos * radial, sin * radial, z],
+        let tube = match style {
+            ExpandedPlacement::SeptumPincher => 0.00004 + 0.00172 * (t * PI).sin().max(0.).powf(0.8),
+            ExpandedPlacement::SeptumRing => 0.00105,
+            _ => 0.00068,
+        };
+        let width = radius + tube * radial;
+        ([cos * width, sin * width, z * tube], [cos * radial, sin * radial, z],
             [-sin, cos, 0.0], [-cos * z, -sin * z, radial])
     });
-    for end in [start, start + sweep] {
+    for end in [start, start + sweep].into_iter().filter(|_| style == ExpandedPlacement::Septum) {
         let (sin, cos) = end.sin_cos();
         append(ball_steps, ball_steps, &|t, u| {
             let (r, z) = (t * PI).sin_cos();
@@ -417,7 +444,7 @@ fn plug_geometry(geometry: &mut NativeMeshGeometry, lod: u8) {
     let mut tangents = Vec::new();
     let mut bitangents = Vec::new();
     let mut indices = Vec::new();
-    let steps = if lod == 0 { 32 } else { 20 };
+    let steps = if lod == 0 { 64 } else { 40 };
     let mut band = |(start_x, start_radius): (f32, f32), (end_x, end_radius): (f32, f32)| {
         let dx = end_x - start_x;
         let dr = end_radius - start_radius;
@@ -513,8 +540,8 @@ fn fit_arena(
     let origin = if plug {
         plug_geometry(&mut mesh.geometry, lod);
         [0.0; 3]
-    } else if placement == ExpandedPlacement::Septum {
-        septum_geometry(&mut mesh.geometry, lod);
+    } else if placement.septum() {
+        septum_geometry(&mut mesh.geometry, lod, placement);
         [0.0; 3]
     } else {
         let original = bounds(mesh.geometry.positions.iter().copied().map(metres));

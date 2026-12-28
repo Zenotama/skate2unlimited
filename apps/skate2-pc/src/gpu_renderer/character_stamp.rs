@@ -690,6 +690,59 @@ fn ear_axis(center:vec3<f32>)->vec3<f32> {
     return vec3<f32>(sign(center.x)*.921061,0.,.389418);
 }
 
+// Deck fittings use a reserved constant UV for each material.
+fn hardware_light(input:Output,key:vec3<f32>,ambient:vec3<f32>,rim:vec3<f32>,spec:vec3<f32>,base:vec3<f32>)->vec3<f32>{
+ if abs(input.uv.y-16.)<.01 && input.uv.x>16.5 && input.uv.x<22.5 {
+    var rail=vec3<f32>(.8,.79,.73);
+    switch u32(round(input.uv.x-16.)) {
+      case 2u: {rail=vec3<f32>(.025,.026,.03);}
+      case 3u: {rail=vec3<f32>(.77,.024,.012);}
+      case 4u: {rail=vec3<f32>(.42,.86,.025);}
+      case 5u: {rail=vec3<f32>(.015);}
+      case 6u: {rail=vec3<f32>(.32,.34,.35);}
+      default: {}
+    }
+    return rail*(key+ambient+rim)+spec*select(.16,1.,input.uv.x>21.5);
+ }
+ return base;
+}
+
+// Head controls operate in character bind space, before skeletal animation.
+// Anchor the sockets around the independent eye meshes. Hair, beard
+// and accessory vertices use the same transform as the surrounding skin.
+fn skull_position(p:vec3<f32>)->vec3<f32> {
+    var code=0.;
+    if stamp.custom[12].w==1. {code=stamp.custom[20].z;}
+    else if stamp.custom[18].z== -42. {code=stamp.custom[18].x;}
+    if code<=0. {return p;}
+    let bits=u32(code-1.);
+    let axes=vec3<f32>(vec3<u32>(bits,bits>>7u,bits>>14u)&vec3<u32>(127u))*.02-vec3<f32>(1.);
+    let socket=smoothstep(.048,.071,p.z)*(1.-smoothstep(.012,.041,abs(p.y-1.644)))
+        *(1.-smoothstep(.044,.070,abs(p.x)));
+    let base=smoothstep(1.515,1.597,p.y)*(1.-socket);
+    let crown=smoothstep(1.65,1.76,p.y);
+    return p+axes*vec3<f32>(p.x*.078*base,.013*crown,(p.z-.015)*.073*base);
+}
+
+// Rotate the flesh and hardware together around the front attachment.
+// Keep the bore test in the original local frame, before this bend.
+fn ear_position(p:vec3<f32>,bind:vec3<f32>)->vec3<f32> {
+    let head=stamp.custom[12].w==1.;
+    let jewel=stamp.custom[13].w == -11. || stamp.custom[13].w == -12.;
+    if !head && !jewel {return p;}
+    let side=sign(bind.x);
+    let amount=select(stamp.custom[14].w,stamp.custom[20].y,head);
+    if amount<=0. {return p;}
+    let site=select(bind,stamp.custom[20].xyz,jewel && stamp.custom[20].w==5.);
+    let d=abs(site.x);
+    let mask=select(step(.055,d),smoothstep(.062,.075,d),head)
+        *(1.-smoothstep(.024,.047,abs(site.z+.005)))*(1.-smoothstep(.026,.045,abs(site.y-1.631)));
+    let bend=amount*mask;
+    let a=bend*1.08;
+    let v=vec2<f32>(side*p.x-.068,p.z-.009);
+    let r=vec2<f32>(v.x*cos(a)-v.y*sin(a),v.x*sin(a)+v.y*cos(a));
+    return vec3<f32>(side*(.068+r.x+.007*bend),p.y,.009+r.y);
+}
 fn gauge_position(bind:vec3<f32>)->vec3<f32> {
     if stamp.custom[20].w==6. {return bind;}
     let jewelry=stamp.custom[19];
@@ -729,7 +782,9 @@ fn gauge_opening(bind:vec3<f32>)->bool {
     let depth=dot(delta,axis);
     let plane=delta-depth*axis;
     let radius=select(.00438,.00349,jewelry.w!=0.)*gauge_scale(gauge);
-    return depth>-.006 && depth<.009 && dot(plane,plane)<radius*radius;
+    // Only open the lobe. A coincident cheek or skull must still occlude it.
+    let near=select(-.0036,-.006,jewelry.w!=0.);
+    return depth>near && depth<.009 && dot(plane,plane)<radius*radius;
 }
 
 fn surface_vertex(position:vec3<f32>,uv:vec2<f32>,stored_weights:vec4<u32>,stored_indices:vec4<u32>,
@@ -740,7 +795,8 @@ fn surface_vertex(position:vec3<f32>,uv:vec2<f32>,stored_weights:vec4<u32>,store
     let t=vec3<f32>(dot(tangent,a),dot(tangent,b),dot(tangent,c));
     let n=vec3<f32>(dot(binormal,a),dot(binormal,b),dot(binormal,c));
     let bind=position*2.+vec3<f32>(0.,.8,0.);
-    let fitted=fit_pants(gauge_position(bind),uv);
+    let shaped=fit_pants(gauge_position(bind),uv);
+    let fitted=skull_position(ear_position(shaped,bind));
     var world=fitted_world(position,bind,fitted,uv,stored_weights,stored_indices);
     let fragment_pose=deck_piece(world,fitted,uv,piece,stored_weights,stored_indices);
     world=fragment_pose.world;
@@ -763,7 +819,7 @@ fn surface_vertex(position:vec3<f32>,uv:vec2<f32>,stored_weights:vec4<u32>,store
         n_world=basis*binormal;
     }
     return Output(object.world_to_clip*world,vec4<f32>(sock_uv(uv),0.,0.),t_world,n_world,cross(t_world,n_world),world.xyz,
-        palette.living_world[3]*amount+vec4<f32>(0.,0.,0.,1.),select(fitted,bind,stamp.injuries[50].w>0. && bind.y>1.50),fracture);
+        palette.living_world[3]*amount+vec4<f32>(0.,0.,0.,1.),select(shaped,bind,stamp.injuries[50].w>0. && bind.y>1.50),fracture);
 }
 
 fn iris_finish(rgb:vec3<f32>,uv:vec2<f32>,x:f32)->vec3<f32> {
@@ -1177,7 +1233,7 @@ fn stamp_colour(input:Output)->vec4<f32>{
     let key_spec=pow(clamp(dot(view,reflect(-light,n)),0.,1.),stamp.material[2].w)*shadow;
     let rim_spec=pow(clamp(dot(view,reflect(-rim,n)),0.,1.),stamp.material[3].w);
     let spec=clamp((key_spec*stamp.material[2].xyz*key_fresnel+rim_spec*stamp.material[3].xyz*rim_fresnel)*normal.y,vec3<f32>(0.),vec3<f32>(1.));
-    let lit=colour*(key_diffuse+ambient+rim_diffuse)+spec;
+    let lit=hardware_light(input,key_diffuse,ambient,rim_diffuse,spec,colour*(key_diffuse+ambient+rim_diffuse)+spec);
     let far=colour*.3*clamp(world_shadow+.1,0.,1.);
     let blended=lit+(far-lit)*stamp.camera_lod.w+artificial_light(world.xyz,n,colour);
     let x=(blended*(stamp.material[0].y*input.fog.a)+input.fog.xyz)*stamp.attributes[2].z;

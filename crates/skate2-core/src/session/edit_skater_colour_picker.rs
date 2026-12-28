@@ -76,7 +76,7 @@ impl EditSkaterFrontend {
     /// picker on. Eye presets still select authored parts on the color row.
     pub(super) fn colour_pickable(&self, o: EditSkaterOption) -> RecordResult<bool> {
         if let Some(finish) = Finish::for_row(o) {
-            return Ok(!matches!(finish, Finish::GripStyle | Finish::BoltHead | Finish::GripArt | Finish::WheelArt | Finish::TruckArt | Finish::HatArt | Finish::DeckShape | Finish::DeckWear | Finish::Zipper | Finish::LeftSleeve | Finish::RightSleeve | Finish::ChainLayer | Finish::ShirtFit));
+            return Ok(!matches!(finish, Finish::GripStyle | Finish::BoltHead | Finish::GripArt | Finish::WheelArt | Finish::TruckArt | Finish::HatArt | Finish::DeckShape | Finish::DeckWear | Finish::RiserPads | Finish::DeckRails | Finish::Complexion | Finish::Zipper | Finish::LeftSleeve | Finish::RightSleeve | Finish::ChainLayer | Finish::ShirtFit));
         }
         if o.definition().kind != "color" {
             return Ok(false);

@@ -80,6 +80,19 @@ impl Canvas<'_> {
             self.row_text(s,x,top,height,max,color,active);
         }
     }
+    // Keep the numeric reading stationary, even when a long translation scrolls.
+    fn slider_label(&mut self, s:&str, x:f32, y:f32, base:f32, max:f32, ink:Color, active:bool) {
+        let Some((label, value)) = s.rsplit_once("  ").filter(|(_, v)| v.ends_with('%')) else {
+            self.menu_row(s, x, y, base, max, ink, active);
+            return;
+        };
+        let target = base * skate2_core::hud_theme::current().menu_text();
+        let digits = self.measure("100%", target).max(self.measure(value, target)).max(1.);
+        let h = target * (max * 0.32 / digits).min(1.);
+        let width = self.measure(value, h);
+        self.menu_row(label, x, y, base, max - digits * h / target.max(1.) - 6., ink, active);
+        self.text(value, x + max - width, y + (base - h) * 0.5, h, width + 1., ink);
+    }
     fn lines(&self,s:&str,h:f32,max:f32)->Vec<String> {
         text_layout::wrap(s,max,|t| self.measure(t,h))
     }
@@ -386,7 +399,11 @@ pub(super) fn draw(
                 c.text(&label, 392. - right, y + 12., 13., right + 1., if active { DARK } else { accent });
                 continue;
             }
-            c.menu_row(name, 56., y + 11., 15., if value { 183. } else { 332. }, fg, active);
+            if slider {
+                c.slider_label(name, 56., y + 11., 15., 188., fg, active);
+            } else {
+                c.menu_row(name, 56., y + 11., 15., if value { 183. } else { 332. }, fg, active);
+            }
             if !row.colours.is_empty() {
                 let index = row.value.max(0) as usize;
                 let first = index

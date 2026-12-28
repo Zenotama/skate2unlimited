@@ -7,6 +7,8 @@ fn shape(model: &str) -> &'static str {
     match model.rsplit('_').next().unwrap_or_default() {
         "plug" => "#Plug",
         "horshoe" | "horseshoe" => "#Horseshoe",
+        "ring" => "#Ring",
+        "pincher" => "#Pincher",
         "hoop" => "#Hoop",
         "studs" => "#Studs",
         _ => "#Stud",
@@ -14,6 +16,30 @@ fn shape(model: &str) -> &'static str {
 }
 
 impl EditSkaterFrontend {
+    pub(super) fn adjust_skull(&mut self, axis: usize, delta: f32) -> RecordResult<(bool, bool)> {
+        let mut custom = self.jewelry_custom()?;
+        let (mut axes, _) = Finish::HeadShape.read(&custom.colours, custom.is_male);
+        let old = axes[axis];
+        let next = (old + delta).clamp(0., 1.);
+        if next != old {
+            axes[axis] = next;
+            Finish::HeadShape.write(&mut custom, axes, 1);
+            self.record.replace_customizations(&custom.encode()?)?;
+        }
+        Ok((next != old, next == 0. || next == 1.))
+    }
+
+    pub(super) fn adjust_ear_angle(&mut self, delta: f32) -> RecordResult<(bool, bool)> {
+        let mut custom = self.jewelry_custom()?;
+        let current = Finish::EarAngle.read(&custom.colours, custom.is_male).0[0];
+        let next = (current + delta).clamp(0., 1.);
+        if next != current {
+            Finish::EarAngle.write(&mut custom, [next, 0., 0.], 1);
+            self.record.replace_customizations(&custom.encode()?)?;
+        }
+        Ok((next != current, next == 0. || next == 1.))
+    }
+
     fn jewelry_site(&self) -> RecordResult<Placement> {
         self.controller
             .category
@@ -135,7 +161,8 @@ impl EditSkaterFrontend {
                 let order = match shape(self.db.attribute(part, 38)?) {
                     "#Plug" => 0,
                     "#Horseshoe" => 1,
-                    "#Hoop" => 3,
+                    "#Hoop" | "#Ring" => 3,
+                    "#Pincher" => 4,
                     _ => 2,
                 };
                 choices.push((order, id));

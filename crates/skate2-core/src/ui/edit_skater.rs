@@ -337,6 +337,13 @@ pub enum EditSkaterOption {
     Philtrum = 262,
     JewelryMaterial = 263,
     JewelryColor = 264,
+    EarAngle = 265,
+    RiserPads = 266,
+    DeckRails = 267,
+    Complexion = 268,
+    SkullWidth = 269,
+    SkullHeight = 270,
+    SkullDepth = 271,
 
 }
 
@@ -945,6 +952,13 @@ impl EditSkaterOption {
                 submenu: None,
                 kind: "selector",
             },
+            Self::Complexion => OptionDefinition { title:"#Complexion", description:"#Choose the skin surface across the face and body.", submenu:None, kind:"selector" },
+            Self::SkullWidth => OptionDefinition { title:"#Head Width", description:"#Adjust the width across the temples and cheeks.", submenu:None, kind:"morph" },
+            Self::SkullHeight => OptionDefinition { title:"#Crown Height", description:"#Raise or lower the top of the head.", submenu:None, kind:"morph" },
+            Self::SkullDepth => OptionDefinition { title:"#Head Depth", description:"#Adjust the length of the head from front to back.", submenu:None, kind:"morph" },
+            Self::EarAngle => OptionDefinition { title:"#Ear Angle", description:"#Turn the ears out and aim the tunnel openings toward the back.", submenu:None, kind:"morph" },
+            Self::RiserPads => OptionDefinition { title:"#Riser Pads", description:"#Add rubber pads between the deck and truck baseplates.", submenu:None, kind:"selector" },
+            Self::DeckRails => OptionDefinition { title:"#Deck Rails", description:"#Fit a pair of slide rails to the underside.", submenu:None, kind:"selector" },
             Self::WaistHeight => OptionDefinition {
                 title: "#Waist Height",
                 description: "#Lower the bottoms or raise them back to their original height.",
@@ -1647,14 +1661,14 @@ impl EditSkaterMenu {
                 O::FacialHair,
                 O::FaceMod,
             ],
-            Self::Skin => &[O::SkinColourDarkness, O::PartUndo],
+            Self::Skin => &[O::SkinColourDarkness, O::Complexion, O::PartUndo],
             Self::BodyShape => &[
                 O::BodyShapeSize, O::BodyShapeHeight, O::BodyShapeWidth, O::BodyShapeDepth,
                 O::BodyShapeHead, O::ShapeShoulders, O::ShapeLeftArm, O::ShapeRightArm, O::ShapeLeftThigh, O::ShapeRightThigh, O::ShapeMuscle, O::MorphingUndo, O::RestoreBodyDefaults,
             ],
             Self::Hair => &[O::HairStyle, O::HatHairs, O::HairColour, O::PartUndo],
             Self::FacialHair => &[O::FacialHairStyle, O::PartUndo],
-            Self::FaceMod => &[O::Eyes, O::Brow, O::Nose, O::Jaw, O::Mouth, O::Chin],
+            Self::FaceMod => &[O::Eyes, O::Brow, O::Nose, O::Jaw, O::Mouth, O::Chin, O::SkullWidth, O::SkullHeight, O::SkullDepth, O::EarAngle],
             Self::FaceDetails => &[O::Freckles, O::Eyeliner, O::FacePaint, O::SecondIris, O::Brows, O::Blush, O::LipTint, O::Stubble, O::Moustache, O::Goatee, O::Sideburns, O::EyeShadow, O::PartUndo],
             Self::EarStretch => &[O::GaugeSize, O::GaugeStyle],
             Self::Underwear => &[O::UnderwearStyle],
@@ -1689,7 +1703,7 @@ impl EditSkaterMenu {
             Self::Filters => &[],
             Self::BrandFilters => &[],
             Self::MerchandisePools => &[O::Skate2Merchandise, O::Skate3Merchandise],
-            Self::Board => &[O::Boards, O::Grips, O::Trucks, O::Wheels, O::DeckShape, O::DeckWear, O::EditTrucks, O::EditWheels, O::BoardLength, O::BoardWidth],
+            Self::Board => &[O::Boards, O::Grips, O::Trucks, O::Wheels, O::DeckShape, O::DeckWear, O::EditTrucks, O::EditWheels, O::BoardLength, O::BoardWidth, O::RiserPads, O::DeckRails],
             Self::Skate3Physics => &[O::Skate3Posture, O::Skate3Style, O::Skate3Trucks, O::Skate3Wheels],
             Self::HairPools => &[O::Skate2Hair, O::Skate3Hair],
         }
@@ -1875,7 +1889,7 @@ fn native_adjust(menu: EditSkaterMenu, option: EditSkaterOption) -> bool {
             | O::Freckles | O::FaceScar | O::Eyeliner | O::FacePaint
             | O::GripPattern | O::PlyColour | O::BoltColour | O::GaugeStyle | O::GaugeSize
             | O::SecondIris | O::Brows | O::Blush | O::LipTint | O::GripArt | O::WheelArt | O::TruckArt | O::HatArt | O::BoltHead | O::FrontLeftWheel | O::FrontRightWheel | O::RearLeftWheel | O::RearRightWheel | O::WalkBank | O::RunBank | O::RestBank
-            | O::DeckWear | O::UndershirtTint
+            | O::DeckWear | O::RiserPads | O::DeckRails | O::Complexion | O::SkullWidth | O::SkullHeight | O::SkullDepth | O::EarAngle | O::UndershirtTint
             | O::ShirtFit | O::ChainLayer | O::Zipper | O::LeftSleeve | O::RightSleeve | O::EyeShadow | O::Moustache | O::Goatee | O::Sideburns
             | O::RunMount | O::AirMount | O::DeckShape | O::Stubble
             | O::Studio | O::OutfitSlot | O::WaistHeight | O::UnderwearStyle | O::LeftCuff | O::RightCuff | O::BeltStyle | O::BeltCut
@@ -2660,6 +2674,15 @@ pub fn sort_clothing_parts(
 }
 
 impl EditSkaterOption {
+    pub(crate) fn head_axis(self) -> Option<usize> {
+        match self {
+            Self::SkullWidth => Some(0),
+            Self::SkullHeight => Some(1),
+            Self::SkullDepth => Some(2),
+            _ => None,
+        }
+    }
+
     pub(crate) fn body_scale(self) -> Option<crate::body_scale::Dimension> {
         use crate::body_scale::Dimension;
         match self {

@@ -775,6 +775,7 @@ impl CharacterMaterialAdmission {
                     let sideburns = Finish::Sideburns.shader(custom_colours,male);
                     finish[5][..3].copy_from_slice(&sideburns[..3]);
                     finish[13][0]=sideburns[3];
+                    finish[13][1]=Finish::EarAngle.read(custom_colours,male).0[0];
                     finish[7]=Finish::Stubble.shader(custom_colours,male);
                     finish[6]=Finish::Blush.shader(custom_colours,male);
                     finish[9]=Finish::LipTint.shader(custom_colours,male);
@@ -787,6 +788,7 @@ impl CharacterMaterialAdmission {
                 "Piercings" => {
                     use crate::beta_piercings::{self, Gauge};
                     let id = recipe_model.asset_id;
+                    finish[7][3]=Finish::EarAngle.read(custom_colours,male).0[0];
                     let marker = beta_piercings::worn_marker(custom_colours, male, id);
                     finish[6] = marker.map(beta_piercings::Finish::read).unwrap_or_default().shader();
                     if let Some(ear) = GaugeEar::from_model(id)
@@ -803,6 +805,8 @@ impl CharacterMaterialAdmission {
                         // Older non-adjustable jewelry stored zero for the untouched size.
                         finish[14][0] = if !top && marker.base_rgb_bits[1] == 0 {
                             1.
+                        } else if top {
+                            0.62 + 0.76 * size + 0.68 * (size - 0.5).max(0.) * 2.
                         } else {
                             0.72 + 0.56 * size
                         };
@@ -983,6 +987,23 @@ impl CharacterMaterialAdmission {
             if matches!(finish[13][3],1. | 2. | 7. | 17. | 19.) || finish[14][3] == 1. && finish[14][0] == 1. && matches!(finish[13][3], 3. | 18.) {
                 finish[..5].copy_from_slice(&self.rim);
                 finish[9][3] = self.scene.waist_size;
+            }
+            // Shared bind-space proportions for skin, facial features, hair and fittings.
+            // Three 7-bit slider readings occupy one exactly representable float.
+            let part = self.scene.components[indices.component_index].name.as_str();
+            let style = f32::from(Finish::Complexion.read(custom_colours, male).1);
+            if matches!(part, "Rostral" | "Beard" | "Hair" | "Hat" | "Glasses" | "Piercings") {
+                let (shape, _) = Finish::HeadShape.read(custom_colours, male);
+                let [x,y,z] = shape.map(|v| (100. * v).round());
+                let packed = if [x,y,z] == [50.; 3] { 0. } else { 1. + x + y*128. + z*16384. };
+                if part == "Rostral" {
+                    finish[13][2] = packed;
+                    finish[12][0] = style;
+                } else if packed > 0. {
+                    finish[11] = [packed, 0., -42., 0.];
+                }
+            } else if entry.effect == "cacstamp_skin" {
+                finish[12][0] = style;
             }
             // PC port: Edit Griptape's colour goes on the deck drawn, whichever of the installed
             // deck's parts that is (`assemble_parts` wears another in the game).

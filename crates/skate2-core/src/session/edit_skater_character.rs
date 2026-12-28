@@ -387,7 +387,7 @@ impl EditSkaterCharacter {
                 // line_heel and line_waist append fitted interiors even with
                 // no cuffs or belt. The live stream only covers original vertices.
                 let extra = geometry.positions.len().checked_sub(native.len());
-                if component.name == "Feet" && extra.is_some()
+                if matches!(component.name.as_str(), "Feet" | "SkateBoard") && extra.is_some()
                     || component.name == "Pants" && crate::belts::accepts(model.asset_id)
                         && extra == Some(crate::belts::LINING_VERTICES)
                 {

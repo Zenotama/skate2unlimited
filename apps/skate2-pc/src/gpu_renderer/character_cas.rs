@@ -93,7 +93,7 @@ impl GpuRenderer {
         Ok(())
     }
 }
-pub(super) const SHADER: &str = r"
+pub(super) const SHADER: &str = concat!(include_str!("complexion.wgsl"),r"
 const CHARACTER_LIGHT_VIEW:u32=0u;
 @group(3) @binding(10) var cas_decal:texture_2d<f32>;
 @group(3) @binding(11) var cas_decal2:texture_2d<f32>;
@@ -317,7 +317,17 @@ fn cas_colour(input:Output)->vec4<f32>{
    fabric=boxer_tailoring(fabric,p,band_u,input.uv.y*.281,cloth_style,fabric_px);
    sample=vec4<f32>(fabric*fabric,.08);
  }
- let normal_detail=select(1.,0.,replace_underwear);
+ // Generate a complete skin material in bind space. Tiny face submaterials
+ // (eyes, mouth) and unrelated clothing share the shader but keep their maps.
+ var skin=SkinSurface(sample.rgb,vec2<f32>(0.),1.,1.);
+ let style=stamp.custom[19].x;
+ if (mode==1. || mode==2.) && style>=1. && style<=4. && textureDimensions(diffuse,0).x>=128u {
+    var pigment=sample.rgb;
+    if fabric_px<.00165 {pigment=skin_pigment(input.uv.xy,pigment,fabric_px,style);}
+    skin=skin_surface(pigment,p,fabric_px,style);
+    sample=vec4<f32>(skin.albedo,sample.a);
+ }
+ let normal_detail=select(skin.relief,0.,replace_underwear);
  // PC port: custom[4].z, when set, stands for a diffuse with no specular mask in its alpha
  // (a linked Skate 3 data folder's skin, `cas_custom`).
  var colour=vec4<f32>(sample.xyz,1.);
@@ -358,7 +368,7 @@ fn cas_colour(input:Output)->vec4<f32>{
  }
  var spec_mask=select(diffuse_spec_mask,face_spec_mask*face_spec_mask,mode==2. && stamp.custom[4].w>0.);
  let packed=textureSample(normal_map,normal_sampler,input.uv.xy);
- let xy=(packed.ag*2.-vec2<f32>(1.))*select(normal_detail,0.,belt);let z=sqrt(abs(1.-dot(xy,xy)));
+ let xy=(packed.ag*2.-vec2<f32>(1.))*select(normal_detail,0.,belt)+skin.slope;let z=sqrt(abs(1.-dot(xy,xy)));
  let n=normalize(xy.x*input.tangent+xy.y*input.binormal+z*input.normal);
  let view=normalize(-input.relative);let light=stamp.light.xyz;
  let world=vec4<f32>(input.relative+stamp.camera_lod.xyz,1.);
@@ -455,7 +465,7 @@ fn cas_colour(input:Output)->vec4<f32>{
     let core=mix(marrow,tissue,smoothstep(.135,.18,radius));
     colour=vec4<f32>(mix(core,colour.rgb,smoothstep(.72,.98,r)),colour.a);
  }
- spec_mask=mix(spec_mask,.71,injury.w);
+ spec_mask=mix(spec_mask*skin.gloss,.71,injury.w);
  // cacstamp_shift_defaultPS pc22/54 uses depth+1 and pc36..53 uses
  // fixed +/-one-texel offsets. Cloth/skin/face instead read charattributes.
  // The original shift HLSL also passes scalar -1 as the entire bias vector.
@@ -498,7 +508,7 @@ fn cas_colour(input:Output)->vec4<f32>{
     return vec4<f32>(cas_tone(hardware,input.fog),object.color.a);
  }
  let lit=colour.xyz*(key_diffuse+ambient+rim_diffuse+vec3<f32>(weave))+spec+artificial_light(world.xyz,n,colour.xyz);
- return vec4<f32>(cas_tone(lit*stamp.material[0].y,input.fog),object.color.a);
+ return vec4<f32>(cas_tone(hardware_light(input,key_diffuse,ambient,rim_diffuse,spec,lit)*stamp.material[0].y,input.fog),object.color.a);
 }
 @fragment fn fs_cas(input:Output)->@location(0) vec4<f32>{
  let colour=cas_colour(input);
@@ -511,4 +521,4 @@ fn cas_colour(input:Output)->vec4<f32>{
  if object.color.a<.0039215689 || fractured(input) || gauge_opening(input.bind_position) {discard;}
  return colour;
 }
-";
+");
