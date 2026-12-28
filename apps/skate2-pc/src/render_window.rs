@@ -311,6 +311,7 @@ pub fn run_with_options(
         && std::env::var_os("SKATE2_DIAGNOSTIC_BACKGROUND_WINDOW").is_some();
     // When the window thread last began a frame's redraw (`REDRAW_WATCHDOG`).
     let mut last_redraw = Instant::now();
+    let mut pointer_visible = true;
     event_loop.run(move |event, target| {
         target.set_control_flow(ControlFlow::Wait);
         if let Event::WindowEvent { window_id, event } = event {
@@ -611,13 +612,15 @@ pub fn run_with_options(
             let minimized = window.inner_size().width == 0 || window.inner_size().height == 0;
             // The Fullscreen display setting: a borderless window over its monitor, switched
             // between frames. The swapchain takes the new size before the next frame presents;
-            // the Resized events of the switch wait in winit's queue until the next input. The
-            // game takes no mouse input, so fullscreen hides the cursor over the window (winit
-            // shows it again outside it).
+            // the Resized events of the switch wait in winit's queue until the next input.
             let fullscreen = renderer.fullscreen();
+            let visible = !fullscreen || crate::desktop::cursor();
+            if pointer_visible != visible {
+                window.set_cursor_visible(visible);
+                pointer_visible = visible;
+            }
             if !minimized && fullscreen != window.fullscreen().is_some() {
                 window.set_fullscreen(fullscreen.then_some(winit::window::Fullscreen::Borderless(None)));
-                window.set_cursor_visible(!fullscreen);
                 let size = window.inner_size();
                 renderer.resize(size.width, size.height);
                 window.request_redraw();

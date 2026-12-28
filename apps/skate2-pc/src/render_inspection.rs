@@ -690,6 +690,7 @@ impl RenderWindowClient for Inspection {
         self.install_map_build(build);
         Ok(GpuScene {
             studio: false,
+            studio_backdrop: 0,
             stereoscopy: false,
             stereo_planes: None,
             pip: None,

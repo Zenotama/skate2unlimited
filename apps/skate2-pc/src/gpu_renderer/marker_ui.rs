@@ -373,6 +373,8 @@ impl GpuRenderer {
     pub(crate) fn upload_ui_batches(
         &self, textures: &Textures, batches: Vec<Batch>,
     ) -> RenderResult<Option<DrawList>> {
+        let mut batches = batches;
+        crate::desktop::publish(&mut batches, self.dimensions());
         let mut bytes = Vec::new();
         let mut draws = Vec::new();
         let mut count = 0;

@@ -166,15 +166,27 @@ impl Controller {
         }
         match self.page {
             Page::Online=>{
-                for (pressed,up) in [(input.up,true),(input.down,false)] {if pressed {
-                    // The picker steps over the rows OnMenuGetItemEnabled826436b0 disables.
-                    let count=ONLINE_LABELS.len();
-                    for step in 1..count {
-                        let row=if up {(self.selected+count*step-step)%count} else {(self.selected+step)%count};
-                        if self.enabled(row) {self.selected=row;break;}
+                let prefs=crate::hud_theme::current();
+                if prefs.horizontal_hub() {
+                    let dx=i32::from(input.right || input.right_shift)-i32::from(input.left || input.left_shift);
+                    let dy=i32::from(input.down)-i32::from(input.up);
+                    let next=prefs.hub_target(self.selected,ONLINE_LABELS.len(),dx,dy,|i| self.enabled(i));
+                    if next!=self.selected {
+                        self.selected=next;
+                        let reverse=if dx!=0 {dx<0} else {dy<0};
+                        self.sounds.push(if reverse {"FE_SOUND_CORE_NAV_UP"} else {"FE_SOUND_CORE_NAV_DOWN"});
                     }
-                    self.sounds.push(if up {"FE_SOUND_CORE_NAV_UP"} else {"FE_SOUND_CORE_NAV_DOWN"});
-                }}
+                } else {
+                    for (pressed,up) in [(input.up,true),(input.down,false)] {if pressed {
+                        // The picker steps over the rows OnMenuGetItemEnabled826436b0 disables.
+                        let count=ONLINE_LABELS.len();
+                        for step in 1..count {
+                            let row=if up {(self.selected+count*step-step)%count} else {(self.selected+step)%count};
+                            if self.enabled(row) {self.selected=row;break;}
+                        }
+                        self.sounds.push(if up {"FE_SOUND_CORE_NAV_UP"} else {"FE_SOUND_CORE_NAV_DOWN"});
+                    }}
+                }
                 if input.select && self.enabled(self.selected) {self.sounds.push("FE_SOUND_CORE_A_BUTTON");self.online_selected=self.selected;
                     // OnMenuSelect82674b58.
                     match self.selected {

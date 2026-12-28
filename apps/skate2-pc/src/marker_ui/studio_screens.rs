@@ -66,6 +66,9 @@ pub(super) fn motion(batches:&mut [Batch], elapsed:f32, replay:bool) {
     let phase=(1.-elapsed/speed).max(0.).powi(3);
     let style=prefs.index(Setting::Animation);
     if phase==0. || style==4 {return;}
+    if style==0 && !replay && prefs.studio_layout()!=0 {
+        return layouts::sections::entrance(batches,phase,prefs.studio_layout());
+    }
     let dx=if prefs.right() {0.04} else {-0.04};
     for v in batches.iter_mut().flat_map(|b| &mut b.vertices) {
         match style {
@@ -105,8 +108,18 @@ pub(super) fn prompts(c: &mut Canvas<'_>, x: f32, y: f32, width: f32, items: &[(
     let pitch = (width / items.len().max(1) as f32).min(205.);
     for (i, (button, label)) in items.iter().enumerate() {
         let at = x + pitch * i as f32;
-        c.prompt(button, at, y, if *button == "B" { DIM } else { accent() });
-        let dx = if button.len() > 1 { 45. } else { 25. };
+        let action = match *button {
+            "A"=>4096,"B"=>8192,"X"=>16384,"Y"=>32768,"LB"=>256,"RB"=>512,"START"|"Start"=>16,_=>0
+        };
+        if action!=0 { c.hit(at,y-8.,pitch,34.,usize::MAX,action); }
+        let dx = if *button=="LT / RT" {
+            c.prompt("LT",at,y,accent());
+            c.prompt("RT",at+34.,y,accent());
+            70.
+        } else {
+            c.prompt(button, at, y, if *button == "B" { DIM } else { accent() });
+            if button.len() > 1 { 45. } else { 25. }
+        };
         c.text(
             &localized(c.assets, label),
             at + dx,
@@ -141,6 +154,9 @@ fn heading(c: &mut Canvas<'_>, x: f32, y: f32, w: f32, h: f32, tag: &str, title:
         && movies::attempt(c, |c| specialized::inset(c, [x, y, w, h], tag, title))
     {
         return;
+    }
+    if hud_theme::current().studio_layout()!=0 {
+        return layouts::sections::heading(c,[x,y,w,h],tag,title);
     }
     if super::packages::surface(c, [x,y,w,h]) {
         c.text(tag,x+24.,y+16.,11.,w-48.,accent());
@@ -434,12 +450,15 @@ fn map_tabs(c: &mut Canvas<'_>, atlas: &skate2_core::ui::region::Atlas, left: f3
     c.rect(left, 24., right - left, 44., paper());
     c.prompt("LB", left + 16., 40., WHITE);
     c.prompt("RB", right - 46., 40., WHITE);
+    c.hit(left,24.,60.,44.,usize::MAX,256);
+    c.hit(right-60.,24.,60.,44.,usize::MAX,512);
     let available = [1, 2, 3].into_iter().filter(|&game| atlas.available(game));
     let pitch = (right - left - 124.) / available.clone().count() as f32;
     for (index, game) in available.enumerate() {
         let x = left + 62. + index as f32 * pitch;
         let text = ["Skate 1", "Skate 2", "Skate 3"][game as usize - 1];
         let active = atlas.tab == game;
+        if !active { c.hit(x,24.,pitch,44.,usize::MAX,if (game+3-atlas.tab)%3==1 {512} else {256}); }
         if active {
             c.rect(x + 2., 29., pitch - 4., 34., accent());
         }
@@ -474,22 +493,26 @@ pub(in crate::marker_ui) fn atlas(
     preview:&ui::overhead::Preview,
 ) -> RenderResult<PageKey> {
     use ui::overhead::IMAGE;
+    crate::desktop::page("CHALLENGE MAP", &map.title, map.previous_selected.unwrap_or(0), 1);
     let mut c = canvas(a, size, out)?;
     let right = hud_theme::current().right();
     use survey_view::CompactMap;
-    let x = side(CompactMap::PICKER, false);
+    let design = layouts::sections::atlas::MapPanel::current();
+    let x = design.map_or_else(||side(CompactMap::PICKER, false), |page|page.detail());
     let full = facts.snapshot.expanded;
     let frame = CompactMap::beside(x, right);
     let package = specialized::Atlas::open(a);
     let tabs = facts.snapshot.atlas.as_ref();
     let mut compact = package.as_ref().map_or(frame.bounds, |p|p.bounds);
-    if tabs.is_some() {
+    if let Some(page)=design {
+        compact=page.bounds;
+    } else if tabs.is_some() {
         compact[1] = 84.;
     }
     let mid = (compact[0] + compact[2]) * 0.5;
     let center = [
         if full {
-            if right { 456. } else { 824. }
+            design.map_or(if right { 456. } else { 824. }, |page| page.center())
         } else {
             mid
         },
@@ -512,7 +535,11 @@ pub(in crate::marker_ui) fn atlas(
     };
     if let Some(p)=&package && !full { p.background(&mut c); }
     let start=c.out.len();
-    c.rect(l-rim, t-rim, r-l+2.*rim, b-t+2.*rim, paper());
+    if let Some(page)=design && !full {
+        page.rim(&mut c);
+    } else {
+        c.rect(l-rim, t-rim, r-l+2.*rim, b-t+2.*rim, paper());
+    }
     c.rect(l, t, r - l, b - t, [22. / 255., 34. / 255., 38. / 255., 1.]);
     let main=preview.world=="BAM";
     let here=preview.world==preview.active;
@@ -622,7 +649,7 @@ pub(in crate::marker_ui) fn atlas(
         let info = a.map(facts.snapshot.map.as_ref());
         let [w, h] = info.pixels.map(|v| v.max(1) as f32);
         let scale =
-            ((if full { 836. } else { 540. }) / w).min((if full { 628. } else { 600. }) / h);
+            ((if full { 836. } else { r-l }) / w).min((if full { 628. } else { b-t }) / h);
         c.image(
             &info.texture,
             center[0] - w * scale / 2.,
@@ -642,11 +669,18 @@ pub(in crate::marker_ui) fn atlas(
         }
     }
     let [bar, top, end, height] = if full { [54., 651., 1226., 48.] } else { frame.footer };
-    if let Some(atlas) = tabs {
-        map_tabs(&mut c, atlas, bar, end);
+    if let Some(page)=design {
+        page.navigation(&mut c,tabs,&buttons,map,full);
+        if map.previous_info.is_none() && map.previous_hom.is_none() {
+            return Ok(PageKey::Map);
+        }
+    } else {
+        if let Some(atlas) = tabs {
+            map_tabs(&mut c, atlas, bar, end);
+        }
+        c.rect(bar, top, end - bar, height, paper());
+        prompts(&mut c, bar + 22., top + 19., end - bar - 44., &buttons);
     }
-    c.rect(bar, top, end - bar, height, paper());
-    prompts(&mut c, bar + 22., top + 19., end - bar - 44., &buttons);
     if let Some(info) = &map.previous_info {
         let mut lines = vec![];
         let mut image = None;
@@ -732,6 +766,7 @@ pub(in crate::marker_ui) fn atlas(
     }
     for (i, (title, enabled)) in rows.iter().skip(start).take(n).enumerate() {
         let top = y + 97. + 37. * i as f32;
+        if *enabled { c.hit(x+10.,top,292.,34.,i+start,0x1000); }
         let focus = start + i == selected;
         if focus {
             super::packages::select(&mut c, [x+10.,top,292.,34.]);
@@ -777,6 +812,7 @@ pub(in crate::marker_ui) fn dialog(
 ) -> RenderResult<()> {
     let mut c = canvas(a, size, out)?;
     let buttons = [("A", "Select"), ("B", "Back")];
+    crate::desktop::page("DIALOG",title,selected,1);
     let begin = usize::from(options.is_empty());
     let end = 1 + usize::from(cancel);
     let message = localized(a, description).replace('^', "\n");
@@ -792,21 +828,26 @@ pub(in crate::marker_ui) fn dialog(
     let start = selected.saturating_sub(3).min(options.len() - count);
     let pitch = ((448. - count as f32 * 38.) / lines.len().max(1) as f32).min(22.);
     let h = 157. + pitch * lines.len() as f32 + 38. * count as f32;
-    let y = 360. - h / 2.;
-    heading(&mut c, 342., y, 596., h, "UNLIMITED", &localized(a, title));
+    let layout=hud_theme::current().studio_layout();
+    let y = match layout {1=>62.,2=>654.-h,3=>682.-h,5=>86.,_=>360.-h/2.};
+    let x=match layout {1=>94.,2=>183.,3=>592.,4=>568.,5=>123.,_=>342.};
+    let first=c.out.len();
+    if layout!=0 { c.out.push(Batch{texture:None,wrapped:false,vertices:Vec::new()}); }
+    heading(&mut c, x, y, 596., h, "UNLIMITED", &localized(a, title));
     let mut top = y + 98.;
     for line in lines {
-        c.text(&line, 366., top, (pitch * 0.8).min(body_size), 548., DIM);
+        c.text(&line, x+24., top, (pitch * 0.8).min(body_size), 548., DIM);
         top += pitch;
     }
     for (i, opt) in options.iter().skip(start).take(count).enumerate() {
         let active = start + i == selected;
+        c.hit(x+12.,top,572.,35.,start+i,0x1000);
         if active {
-            super::packages::select(&mut c, [354.,top,572.,35.]);
+            super::packages::select(&mut c, [x+12.,top,572.,35.]);
         }
         c.menu_row(
             &localized(a, opt.as_ref()),
-            366.,
+            x+24.,
             top + 10.,
             15.,
             548.,
@@ -814,7 +855,8 @@ pub(in crate::marker_ui) fn dialog(
         );
         top += 38.;
     }
-    prompts(&mut c, 366., y + h - 31., 548., &buttons[begin..end]);
+    prompts(&mut c, x+24., y + h - 31., 548., &buttons[begin..end]);
+    if layout!=0 {super::enter(a,"DIALOG",title,&mut c.out[first..]);}
     Ok(())
 }
 pub(in crate::marker_ui) fn popup(

@@ -17,6 +17,7 @@ const EMPTY_SLOT_RECHECK: Duration = Duration::from_secs(1);
 pub(crate) struct WindowsPadPlatform {
     /// Explicit diagnostic replay sample for controller zero; None reads XInput.
     pub(crate) gag: crate::pants_drop::State,
+    pub(crate) desktop: crate::desktop::Input,
     pub(crate) demo_sample: Option<XboxPadSample>,
     /// Pads XInput does not list, in the slots it leaves empty.
     sdl: Option<SdlPads>,
@@ -37,7 +38,7 @@ pub(crate) struct WindowsPadPlatform {
 impl WindowsPadPlatform {
     pub(crate) fn new(demo_sample: Option<XboxPadSample>, sdl: Option<SdlPads>) -> Self {
         Self {
-            gag: Default::default(), demo_sample,
+            gag: Default::default(), desktop: Default::default(), demo_sample,
             sdl,
             requested: [STILL; 4],
             focused: false,
@@ -145,7 +146,7 @@ impl PadPlatform for WindowsPadPlatform {
             if let Some(sample) = self.demo_sample {
                 return Ok(PadStateResult {
                     status: 0,
-                    state: Some((7, self.gag.filter(index,sample))),
+                    state: Some((7, self.desktop.merge(index, self.gag.filter(index,sample)))),
                 });
             }
         }
@@ -186,6 +187,9 @@ impl PadPlatform for WindowsPadPlatform {
                 }
                 None => {
                     self.sticks.clear(index);
+                    if self.desktop.virtual_pad(index) {
+                        return Ok(PadStateResult { status: 0, state: Some((7, self.desktop.idle())) });
+                    }
                     return Ok(PadStateResult {
                         status,
                         state: None,
@@ -195,7 +199,7 @@ impl PadPlatform for WindowsPadPlatform {
         };
         Ok(PadStateResult {
             status: 0,
-            state: Some((state.0, self.gag.filter(index,state.1))),
+            state: Some((state.0, self.desktop.merge(index, self.gag.filter(index,state.1)))),
         })
     }
     fn get_capabilities(
@@ -211,7 +215,7 @@ impl PadPlatform for WindowsPadPlatform {
         // as the original-data pad corpus. Pair synthetic state with synthetic
         // capabilities so a disconnected physical pad cannot leave guitar
         // classification unknown; ordinary XInput remains unchanged.
-        if index == 0 && self.demo_sample.is_some() {
+        if self.desktop.virtual_pad(index) || (index == 0 && self.demo_sample.is_some()) {
             return Ok(PadCapabilitiesResult {
                 status: 0,
                 device_type: Some(1),

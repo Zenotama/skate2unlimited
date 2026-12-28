@@ -67,6 +67,7 @@ impl ui::MarkerUi {
                 let sel = if prefs.index(Animation)==4 { 0 } else { (t/1.6) as usize % rows.len() };
                 let mut preview = canvas(a, size, &mut sample)?;
                 layouts::draw(&mut preview, "SKATE 2", "Unlimited", &rows, sel, "", false, false, false, None);
+                crate::desktop::discard(&mut sample);
             }
             Visibility => {
                 let mode=prefs.index(Visibility);

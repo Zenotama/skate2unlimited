@@ -214,7 +214,7 @@ impl Player {
                 depth,
                 batches: batches
                     .iter()
-                    .filter(|b| !b.vertices.is_empty())
+                    .filter(|b| !b.vertices.is_empty() && !crate::desktop::is_target(b))
                     .map(copy)
                     .collect(),
             });

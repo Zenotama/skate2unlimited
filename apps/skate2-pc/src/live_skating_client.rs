@@ -1292,6 +1292,8 @@ impl LiveSkatingClient {
             self.ctrl_held = modifiers.state().control_key();
             self.alt_held = modifiers.state().alt_key();
         }
+        crate::desktop::event(event, self.focused && !self.alt_held && !self.ctrl_held
+            && !self.session.extras_text_entry_active());
         if self.focused && self.session.extras_text_entry_active()
             && let WindowEvent::KeyboardInput { event, .. } = event
             && event.state == winit::event::ElementState::Pressed
@@ -4169,6 +4171,8 @@ impl LiveSkatingClient {
         // vanilla polling rate (`crate::pad_delay`). The debt left after this tick's period is
         // how long ago that instant was when the clock last advanced.
         let late = since_timer(self.accumulator.saturating_add(tick_start.saturating_duration_since(self.previous)), self.step);
+        self.pad.desktop = crate::desktop::tick(self.session.controller_slot().unwrap_or(0) as u32,
+            self.session.extras_text_entry_active(), self.controls_demo.is_some());
         self.pad.set_poll_slot(tick_start.checked_sub(late));
         trace_pad_poll(tick_start, late);
         skate2_core::diagnostics::lean_trace::begin_tick();
@@ -4270,7 +4274,8 @@ impl LiveSkatingClient {
             view.close_editor(scene);
         }
         if self.session.trick_guide_snapshot().is_none(){view.close_trick_guide(scene);}
-        if self.session.main_menu_frame()?.is_none(){view.close_main_menu(scene)?;}
+        let in_main = self.session.main_menu_frame()?.is_some();
+        if !in_main { view.close_main_menu(scene)?; }
         let (audio_state,audio_world)=self.audio_inputs();
         let local = audio_world.as_ref().and_then(|w| w.skaters.as_ref())
             .and_then(|skaters| skaters.iter().find(|skater| skater.local)).map(|s| &s.phys_out);
@@ -4336,6 +4341,10 @@ impl LiveSkatingClient {
         let hub = self.session.online_hub_snapshot();
         let hub_screen = self.session.online_hub_match_snapshot();
         let hub_popup = self.session.online_hub_popup();
+        crate::desktop::context(editor_open || in_main || self.session.pause_menu_snapshot().visible
+            || self.session.online_hub_open() || self.session.public_spot_open()
+            || hub_popup.is_some()
+            || options_menu.page != skate2_core::ui::options::Page::Hidden, editor_open);
         let central = self.session.take_online_central_messages();
         view.update_online_hub(renderer, hub.as_ref(), hub_opened, &hub_calls, hub_screen.as_ref(), hub_popup.as_ref(), &self.session.online_nickname(), &central)?;
         if view.take_online_hub_intro() {
@@ -5492,7 +5501,12 @@ impl RenderWindowClient for LiveSkatingWindow {
 
     fn window_event(&mut self, event: &WindowEvent) -> RenderResult<()> {
         // The modifiers too: Ctrl+A in a text prompt reads the client's held Ctrl and Alt.
-        if !matches!(event, WindowEvent::Focused(_) | WindowEvent::KeyboardInput { .. } | WindowEvent::ModifiersChanged(_)) {
+        if matches!(event, WindowEvent::CursorMoved { .. }) && !crate::desktop::cursor() {
+            return Ok(());
+        }
+        if !matches!(event, WindowEvent::Focused(_) | WindowEvent::KeyboardInput { .. } | WindowEvent::ModifiersChanged(_)
+            | WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. }
+            | WindowEvent::CursorLeft { .. } | WindowEvent::CursorMoved { .. }) {
             return Ok(());
         }
         if matches!(event, WindowEvent::Focused(_)) {

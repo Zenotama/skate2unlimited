@@ -30,6 +30,11 @@ fn type_width()->f32 {
     }
 }
 impl Canvas<'_> {
+    fn hit(&mut self, x:f32, y:f32, w:f32, h:f32, row:usize, action:u16) {
+        let x=x+self.offset;
+        let vertices=quad(IDENTITY,[x,y,x+w,y+h],[0.;4],[0.;4],self.size,true);
+        self.out.push(crate::desktop::target(vertices,row,action));
+    }
     fn paint(&mut self, mut b: [f32; 4], uv: [f32; 4], c: Color, key: Option<&str>) {
         b[0] += self.offset;
         b[2] += self.offset;
@@ -224,7 +229,6 @@ pub(super) fn draw(
         out,
     };
     let side = if prefs.right() { 828. + 2. * super::hud_themes::extra(size) } else { 0. };
-    c.offset = side;
     let count = v.rows.len();
     let grid = v.menu.movie_mode() == "thumbs";
     let adjusting = matches!(v.menu, Menu::GraphicAdjust | Menu::TattooAdjust);
@@ -258,6 +262,12 @@ pub(super) fn draw(
         Menu::BackAlleyPete => "Body",
         _ => &v.title,
     };
+    crate::desktop::page("EDIT SKATER", title, v.selected, if grid {4} else {1});
+    if prefs.studio_layout()!=0 {
+        menus::layouts::sections::skater(&mut c,v,title);
+        return;
+    }
+    c.offset = side;
     c.assets.package_motion.focus("picker",v.selected);
     let package = menus::screens::movies::specialized::Skater::open(&mut c, title);
     if let Some(page)=&package {
@@ -307,6 +317,7 @@ pub(super) fn draw(
             let y = top + step * (if grid { k / 4 } else { k }) as f32;
             if grid {
                 let x = 50. + 88. * (k % 4) as f32;
+                c.hit(x, y, 84., 84., k+start, 0x1000);
                 c.rect(x, y, 84., 84., if active { accent } else { PANEL });
                 if let Some(page) = &package {
                     let _ = page.tile(&mut c, x, y, active);
@@ -329,6 +340,7 @@ pub(super) fn draw(
                 }
                 continue;
             }
+            if !adjusting && row.status != "disabled" { c.hit(44.,y,363.,37.,k+start,0x1000); }
             if active && !adjusting {
                 if prefs.menu_game()!=0 {
                     menus::packages::select(&mut c, [44.,y,363.,37.]);
@@ -855,4 +867,26 @@ pub(super) fn name_picker(assets: &Assets, font: &Font, size: (u32,u32), out: &m
     c.text("LS / D-pad   Color", 374., 267., 16., 246., DIM);
     c.text("LT / RT   Brightness", 374., 295., 16., 246., DIM);
     c.text("A   Save      B   Cancel      X   Automatic", 64., 438., 16., 555., WHITE);
+}
+
+pub(super) fn preview_controls(assets:&Assets, font:&Font, size:(u32,u32), out:&mut Vec<Batch>) {
+    use crate::desktop::{preview, CAMERA, SET, LIGHT, RESET, SHOTS, SETS, LIGHTS};
+    let prefs = skate2_core::hud_theme::current();
+    let right = prefs.right();
+    let mut c = Canvas {offset:0.,assets,font:menus::font(assets).unwrap_or(font),size,out};
+    let p = preview();
+    let mut x = if right {32.} else {774.};
+    for (key,title,action,width) in [
+        ("F1  CAMERA", SHOTS[p.shot], CAMERA, 118.),
+        ("F2  SCENE", SETS[p.background], SET, 118.),
+        ("F3  LIGHT", LIGHTS[p.light], LIGHT, 118.),
+        ("HOME", "Reset", RESET, 95.),
+    ] {
+        c.rect(x,22.,width,51.,[0.012,0.018,0.025,0.92]);
+        c.rect(x,22.,width,2.,menus::accent());
+        c.text(key,x+9.,31.,10.,width-18.,menus::accent());
+        c.text(title,x+9.,48.,14.,width-18.,WHITE);
+        c.hit(x,22.,width,51.,usize::MAX,action);
+        x+=width+5.;
+    }
 }

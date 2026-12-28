@@ -40,6 +40,7 @@ mod environment_shading;
 mod fps;
 mod frame_uploads;
 pub(crate) mod marker_ui;
+mod studio_backdrop;
 pub(crate) mod final_pass;
 mod ground;
 mod outdoor;
@@ -177,6 +178,7 @@ pub(crate) enum PartyBackdrop {
 pub struct GpuScene {
     pub(crate) party_backdrop: PartyBackdrop,
     pub(crate) studio: bool,
+    pub(crate) studio_backdrop: usize,
     pub(crate) stereoscopy: bool,
     pub(crate) stereo_planes: Option<[f32;2]>,
     /// PC port addition, Skate During Turn Wait: the local skater's own camera, drawn into the
@@ -427,6 +429,7 @@ pub struct GpuRenderer {
     character_uploads: frame_uploads::FrameUploads,
     fps: fps::Fps,
     marker_ui: marker_ui::Pipeline,
+    studio_background: wgpu::RenderPipeline,
     visual_indicators: visual_indicator::Pipelines,
     particles: particles::Pipelines,
     crowd: crowd::Pipelines,
@@ -830,6 +833,7 @@ impl GpuRenderer {
         let fps = fps::Fps::default();
         let pip_composite = pip::Composite::new(&device, config.format);
         let marker_ui = marker_ui::Pipeline::new(&device, &queue, config.format, sample_count);
+        let studio_background = studio_backdrop::pipeline(&device, sample_count);
         let visual_indicators = visual_indicator::Pipelines::new(&device, format, sample_count);
         let particles = particles::Pipelines::new(&device, format, sample_count);
         let crowd = crowd::Pipelines::new(&device, format, sample_count, &object_layout, &texture_layout);
@@ -848,6 +852,7 @@ impl GpuRenderer {
             gpu_profile,
             fps,
             marker_ui,
+            studio_background,
             visual_indicators,
             particles,
             crowd,
@@ -1032,6 +1037,7 @@ impl GpuRenderer {
             self.shadows.world_rows(),
         ));
         self.marker_ui = marker_ui::Pipeline::new(&self.device, &self.queue, self.config.format, samples);
+        self.studio_background = studio_backdrop::pipeline(&self.device, samples);
         self.visual_indicators = visual_indicator::Pipelines::new(&self.device, format, samples);
         self.particles = particles::Pipelines::new(&self.device, format, samples);
         self.crowd = crowd::Pipelines::new(&self.device, format, samples, &self.object_layout, &self.texture_layout);
@@ -1731,6 +1737,11 @@ impl GpuRenderer {
                 timestamp_writes: None,
             });
             let objects_start = Instant::now();
+            if scene.studio && scene.studio_backdrop >= 2 && !cleared {
+                pass.set_pipeline(&self.studio_background);
+                let set = scene.studio_backdrop as u32;
+                pass.draw(0..3, set..set+1);
+            }
             // SceneRenderView::Sort82839b38 stable-sorts every mesh context by
             // `InstanceSortKey`, whose first byte is the material draw order
             // (skater 9, hair 10); RenderMeshes82850670 then draws single-pass

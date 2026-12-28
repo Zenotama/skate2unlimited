@@ -240,6 +240,7 @@ mod live_skating_client;
 mod live_skating_view;
 mod live_injuries;
 mod movie_playback;
+mod desktop;
 mod edit_skater_room;
 mod game_audio;
 mod studio_donors;

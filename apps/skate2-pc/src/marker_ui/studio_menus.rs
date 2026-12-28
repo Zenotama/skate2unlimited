@@ -320,7 +320,7 @@ pub(super) fn font(assets: &Assets) -> Option<&super::Font> {
 }
 
 #[path = "studio_layouts.rs"]
-mod layouts;
+pub(super) mod layouts;
 
 #[path = "menu_packages.rs"]
 pub(super) mod packages;
@@ -370,21 +370,28 @@ fn sheet(
     };
     if prefs.menu_game() != 0 {
         if !paired || matches!(tag, "SLAPPY'S BLOG"|"HALL OF MEAT"|"PARTY PLAY") || title=="Free Skate" {
+            crate::desktop::page(tag,title,selected,1);
             use screens::movies;
             if movies::attempt(&mut c, |c| movies::specialized::list(c,tag,title,rows,selected,help,prompts)) {
                 return Ok(());
             }
         }
+        crate::desktop::page(tag,title,selected,1);
         packages::list(&mut c, tag, title, rows, selected, help, back, wide, paired, prompts);
         return Ok(());
     }
-    if prefs.studio_layout() != 0 && selected < rows.len() && tag != "CONTACTS" {
+    if prefs.studio_layout() != 0 && (selected < rows.len() || rows.is_empty()) {
+        let hub = tag == "SKATE 2" || (matches!(title, "Paused" | "Online") && tag == "UNLIMITED");
+        let page=if tag=="SKATE 2" && rows.len()==2 {"Play"}else{title};
+        crate::desktop::page(tag, page, selected, if hub {0} else {1});
+        c.out.push(Batch { texture: None, wrapped: false, vertices: Vec::new() });
         let first = c.out.len();
         layouts::draw(&mut c, tag, title, rows, selected, help, back, wide, paired, prompts);
-        enter(assets, tag, title, &mut c.out[first..]);
+        enter(assets, tag, page, &mut c.out[first..]);
         return Ok(());
     }
     let n = rows.len().min(10);
+    crate::desktop::page(tag, title, selected, 1);
     let start = selected.saturating_sub(5).min(rows.len() - n);
     let first=c.out.len();
     let limit=if wide {530.}else{414.};
@@ -439,6 +446,7 @@ fn sheet(
     for (i, row) in rows.iter().skip(start).take(n).enumerate() {
         let active = i + start == selected;
         let line_y = y + 96. + i as f32 * pitch;
+        if !row.disabled { c.hit(x+10.,line_y,width-20.,37.,i+start,0x1000); }
         if !active {
             match prefs.index(Setting::RowStyle) {
                 0 if i>0=>c.rect(left,line_y-2.,width-48.,1.,[0.77,0.87,1.,0.14]),
@@ -537,6 +545,7 @@ fn sheet(
         .enumerate()
     {
         let bx = left + 132. * i as f32;
+        c.hit(bx,base-9.,122.,32.,usize::MAX,if i==0 {4096}else{8192});
         let fill = if i == 0 { accent } else { DIM };
         c.prompt(button, bx, base, fill);
         c.text(label, bx + 25., base, 11., 96., WHITE);
@@ -546,13 +555,19 @@ fn sheet(
 }
 
 // Re-enter on navigation, never as a selection moves or a label changes.
-fn enter(assets:&Assets,tag:&str,title:&str,out:&mut [Batch]){
+pub(super) fn enter(assets:&Assets,tag:&str,title:&str,out:&mut [Batch]){
     use std::time::Instant;
-    thread_local! {static LAST:std::cell::RefCell<(String,String,Instant,Instant)>=
-        std::cell::RefCell::new((String::new(),String::new(),Instant::now(),Instant::now()));}
+    type Transition=(String,String,Instant,Instant,usize);
+    thread_local! {static LAST:std::cell::RefCell<[Transition;3]>=
+        std::cell::RefCell::new(std::array::from_fn(|_|(String::new(),String::new(),Instant::now(),Instant::now(),0)));}
     LAST.with(|slot|{
-        let mut last=slot.borrow_mut();
-        if last.0!=tag || last.1!=title || last.3.elapsed().as_secs_f32()>0.6 {
+        let layout=hud_theme::current().studio_layout();
+        // A popup and its underlying menu can both draw in one frame.
+        let lane=match tag {"DIALOG"=>1,"NAME COLOR"=>2,_=>0};
+        let mut slots=slot.borrow_mut();
+        let last=&mut slots[lane];
+        if last.0!=tag || last.1!=title || last.4!=layout || last.3.elapsed().as_secs_f32()>0.6 {
+            last.4=layout;
             last.0=tag.into();last.1=title.into();last.2=Instant::now();
         }
         last.3=Instant::now();
@@ -714,7 +729,7 @@ pub(in crate::marker_ui) fn front(
             State::Loading => "Finding games".into(),
             State::Joining => "Joining game".into(),
             State::List => s.lobbies.get(s.selected.saturating_sub(s.first)).map_or_else(
-                || "No rooms found    X  Refresh".into(),
+                || if hud_theme::current().studio_layout()==0 {"No rooms found    X  Refresh".into()} else {"No rooms found".into()},
                 |room| {
                     use skate2_core::ui::lobby_browser::LobbyPhase;
                     let phase = match room.phase {Some(LobbyPhase::PreGame) => "Lobby", Some(_) => "In game", None => "Freeskate"};
@@ -741,9 +756,12 @@ pub(in crate::marker_ui) fn front(
                     1 => "Enter a lobby code from the host.".into(),
                     2 => "Join a freeskate or create a public or private room.".into(),
                     3 => "Quick Match or Custom Match. Choose Custom to host.".into(),
-                    7 => "Set your name and map arrow color in Unlimited.".into(),
+                    7 => "Choose the color of your name and map arrow.".into(),
                     _ => frame.online_nickname.clone()
                 };
+                if hud_theme::current().studio_layout()!=0 {
+                    help.clear();
+                }
                 ("Online".into(), s.selected)
             }
             skate_reel::Page::General => {

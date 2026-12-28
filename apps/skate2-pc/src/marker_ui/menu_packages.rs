@@ -334,6 +334,7 @@ pub(super) fn list(
     for (i, row) in rows.iter().skip(start).take(count).enumerate() {
         let active = i + start == selected;
         let cy = y + (if card { 104. } else { 84. }) + pitch * (i as f32 + 0.5);
+        if !row.disabled { c.hit(x, cy-pitch*0.5, w, pitch, i+start, 0x1000); }
         let left = if one {
             x + 32.
         } else if icons {

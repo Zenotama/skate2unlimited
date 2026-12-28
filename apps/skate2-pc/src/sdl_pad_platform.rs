@@ -16,6 +16,7 @@ const STILL: PadVibration = PadVibration { left: 0, right: 0 };
 pub(crate) struct SdlPadPlatform {
     /// Explicit diagnostic replay sample for controller zero; None reads SDL.
     pub(crate) gag: crate::pants_drop::State,
+    pub(crate) desktop: crate::desktop::Input,
     pub(crate) demo_sample: Option<XboxPadSample>,
     sdl: Option<SdlPads>,
     /// The vibration the game last set on each slot.
@@ -30,7 +31,7 @@ pub(crate) struct SdlPadPlatform {
 }
 impl SdlPadPlatform {
     pub(crate) fn new(demo_sample: Option<XboxPadSample>, sdl: Option<SdlPads>) -> Self {
-        Self { gag: Default::default(), demo_sample, sdl, requested: [STILL; 4], focused: false, sticks: PadSticks::default(), read: Default::default() }
+        Self { gag: Default::default(), desktop: Default::default(), demo_sample, sdl, requested: [STILL; 4], focused: false, sticks: PadSticks::default(), read: Default::default() }
     }
     /// The stick settings, the polling rate and the input delay the next samples take.
     pub(crate) fn set_stick_settings(&mut self, settings: skate2_core::stick_settings::ControllerSettings) {
@@ -90,13 +91,16 @@ impl PadPlatform for SdlPadPlatform {
             if let Some(sample) = self.demo_sample {
                 return Ok(PadStateResult {
                     status: 0,
-                    state: Some((7, self.gag.filter(index,sample))),
+                    state: Some((7, self.desktop.merge(index, self.gag.filter(index,sample)))),
                 });
             }
         }
         let then = self.read.instant(std::time::Instant::now());
         let Some((packet, sample)) = self.sdl.as_mut().and_then(|sdl| sdl.claim(index, then)) else {
             self.sticks.clear(index);
+            if self.desktop.virtual_pad(index) {
+                return Ok(PadStateResult { status: 0, state: Some((7, self.desktop.idle())) });
+            }
             return Ok(PadStateResult {
                 status: DEVICE_NOT_CONNECTED,
                 state: None,
@@ -107,7 +111,7 @@ impl PadPlatform for SdlPadPlatform {
         }
         Ok(PadStateResult {
             status: 0,
-            state: Some((packet, self.gag.filter(index,self.sticks.apply(index, sample)))),
+            state: Some((packet, self.desktop.merge(index, self.gag.filter(index,self.sticks.apply(index, sample))))),
         })
     }
     fn get_capabilities(
@@ -120,7 +124,7 @@ impl PadPlatform for SdlPadPlatform {
         }
         // A diagnostic sample advertises the original-data pad corpus's controller-0
         // capabilities, as on Windows.
-        if index == 0 && self.demo_sample.is_some() {
+        if self.desktop.virtual_pad(index) || (index == 0 && self.demo_sample.is_some()) {
             return Ok(PadCapabilitiesResult {
                 status: 0,
                 device_type: Some(1),

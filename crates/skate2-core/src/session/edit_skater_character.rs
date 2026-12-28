@@ -380,7 +380,17 @@ impl EditSkaterCharacter {
             let native = source.positions(&preview_morph_weights)?;
             let geometry = &view.geometry.geometry;
             if native.len() != geometry.positions.len() {
-                return Err("CAS preview morph stream does not match the retained mesh".into());
+                // line_heel and line_waist append fitted interiors even with
+                // no cuffs or belt. The live stream only covers original vertices.
+                let extra = geometry.positions.len().checked_sub(native.len());
+                if component.name == "Feet" && extra.is_some()
+                    || component.name == "Pants" && crate::belts::accepts(model.asset_id)
+                        && extra == Some(crate::belts::LINING_VERTICES)
+                {
+                    continue;
+                }
+                return Err(format!("CAS preview morph stream for {} has {} vertices, retained mesh has {}",
+                    component.name, native.len(), geometry.positions.len()).into());
             }
             let offsets: Vec<_> = geometry.positions.iter().zip(native)
                 .map(|(fitted, base)| std::array::from_fn(|axis| fitted[axis] - base[axis]))

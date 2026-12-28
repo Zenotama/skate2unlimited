@@ -109,6 +109,8 @@ impl EditSkaterRoomView {
         self.animation.set_face_preview(editor_view.face_preview);
         self.animation.set_push_preview(editor_view.push_preview);
         let board = editor_view.grip_view || camera_key == 0xa9a4_a1c4_34a3_e055;
+        let preview = crate::desktop::preview();
+        let turn = turn + preview.yaw;
         self.animation.set_board_rotation(if board { turn } else { 0.0 });
         const STANDING: u64 = 0xad45_4a0e_cd0e_2edf;
         let standing = !board && matches!(body_key, 0xb5c3_cac4_b3dc_0165 | 0xe986_20ed_39c8_3b7a);
@@ -125,6 +127,7 @@ impl EditSkaterRoomView {
         } else {
             standing_shot(camera_key, editor_view.face_preview, editor_view.tattoo_camera)
         };
+        let shot = if board { None } else { preview.shot().or(shot) };
         let mut camera = self.attributes.camera(if standing || shot.is_some() { STANDING } else { camera_key })?;
         if let Some([distance, height, pitch]) = shot {
             let dx = camera.look_position[0] - camera.position[0];
@@ -139,6 +142,21 @@ impl EditSkaterRoomView {
         }
         if !board {
             StandingCameraBlend::sample(&mut self.camera_blend, &mut camera, now);
+        }
+        // Apply direct manipulation after shot easing. Scale the lateral
+        // composition offset with the lens distance, keeping the model in frame.
+        if preview.zoom != 0. || preview.height != 0. {
+            let mut pivot = camera.look_position;
+            if shot.is_some() { pivot[0] = 0.5; pivot[2] = 0.3; }
+            let distance = (camera.position[0] - camera.look_position[0])
+                .hypot(camera.position[2] - camera.look_position[2]);
+            let factor = (-preview.zoom).exp().max((0.36 / distance.max(0.01)).min(1.));
+            let pan = if board { preview.height.clamp(-0.45, 0.45) }
+                else { (pivot[1] + preview.height).clamp(0.06, 1.91) - pivot[1] };
+            for p in [&mut camera.position, &mut camera.look_position] {
+                for k in 0..3 { p[k] = pivot[k] + (p[k] - pivot[k]) * factor; }
+                p[1] += pan;
+            }
         }
         let projection = self.attributes.project_camera(&camera, near)?;
         // Sample the actual selected preview at 30 fps for offline diagnostics,
@@ -197,8 +215,10 @@ impl EditSkaterRoomView {
                     skater_hips: hips, skater_bounds: bounds,
                 }, self.csm[&camera.postfx_csm_collection]);
         self.room.frame(renderer, scene, now)?;
-        scene.studio = editor_view.studio;
+        scene.studio_backdrop = preview.background;
+        scene.studio = match preview.background { 0 => editor_view.studio, 1 => false, _ => true };
         self.lighting.update_frontend(self.room.light_probe_at(hips), dt);
+        let lighting = preview.coefficients(self.lighting.coefficients);
         let relative = CameraRelativeClip::new(&clip, camera.position);
         let ghost = CharacterGhostState {
             opacity: 1.0,
@@ -237,7 +257,7 @@ impl EditSkaterRoomView {
                 ghost,
                 self.room.environment(),
                 self.room.frame_environment(),
-                    self.lighting.coefficients,
+                    lighting,
                 Some(&mut self.live_decals),
                 Some(&mut self.wardrobe_textures),
             )?;
@@ -306,7 +326,7 @@ impl EditSkaterRoomView {
                     ghost,
                     self.room.environment(),
                     self.room.frame_environment(),
-                    self.lighting.coefficients,
+                    lighting,
                 )?;
             }
         }

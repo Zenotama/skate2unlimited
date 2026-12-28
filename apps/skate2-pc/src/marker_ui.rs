@@ -1954,7 +1954,12 @@ impl MarkerUi {
                 .unwrap_or(&self.assets.fonts[&self.fps_font]);
             let start=batches.len();
             studio::draw(&self.assets,font,renderer.dimensions(),&mut batches,localized);
-            hud_themes::edge(&mut batches[start..],renderer.dimensions(),-1.);
+            if skate2_core::hud_theme::current().studio_layout()==0 {
+                hud_themes::edge(&mut batches[start..],renderer.dimensions(),-1.);
+            }
+            if crate::desktop::show_tools() {
+                studio::preview_controls(&self.assets,font,renderer.dimensions(),&mut batches);
+            }
         }
         }
         self.assets.package_motion.finish(&self.assets,&mut batches);
@@ -1964,6 +1969,7 @@ impl MarkerUi {
                 renderer.dimensions(),&mut batches,true,None)?;
         }
         if let Some(popup) = &self.editor.popup {
+            crate::desktop::discard(&mut batches);
             flatten_projected(&self.assets,popup,IDENTITY,Colour::default(),
                 renderer.dimensions(),&mut batches,true,None)?;
         }

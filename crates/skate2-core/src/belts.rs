@@ -94,6 +94,9 @@ pub(crate) fn apply(scene: &mut CharacterScene) {
 }
 
 const RING_SAMPLES: usize = 72;
+// line_waist appends four vertices at each sample including the closed seam.
+// This lining exists even when the player selected no belt.
+pub(crate) const LINING_VERTICES: usize = 4 * (RING_SAMPLES + 1);
 const LOOP_ANGLES: [f32; 6] = [0.55, 1.56, 2.60, 3.68, 4.72, 5.73];
 const LOOP_HALF_WIDTH: f32 = 0.046;
 // The distant cargo mesh shares its denim rim (V=0.0938) with the

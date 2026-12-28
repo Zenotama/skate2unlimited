@@ -296,6 +296,7 @@ pub(super) fn picker(
         };
         let h = pitch * (0.5 + 0.3 * amount);
         let cy = y + pitch * ((i - top) as f32 + 0.4);
+        if !line.disabled { c.hit(x-12., cy-pitch*0.5, width+12., pitch, i, 0x1000); }
         let value_width = if line.value.is_empty() {
             0.
         } else {
@@ -451,11 +452,13 @@ fn reel_column(c: &mut Canvas<'_>, column: Node<'_>, parent: Node<'_>, selected:
     sub.matrix.tx = parent.matrix.tx + 50.;
     sub.matrix.ty = (parent.matrix.ty - (30. * rows.len() as f32 / 2. + 6.)).max(top);
     let picker = stage(c.assets, "s3-picker")?.path(&[1, 1])?;
+    crate::desktop::page("REEL","Folders",selected,1);
     for (i, line) in rows.iter().enumerate() {
         let mut slot = picker.at(1 + 2 * i as i32)?;
         slot.matrix = sub.shift(0., i as f32 * 30.).matrix;
         slot.colour = sub.colour;
         slot.time = motion.age("reel-folder", Some(i));
+        if !line.disabled { c.hit(slot.matrix.tx,slot.matrix.ty-12.,340.,30.,i,0x1000); }
         crossbar_label(c, slot.at(1)?, line, i == selected)?;
     }
     Some(())
@@ -522,6 +525,10 @@ pub(in crate::marker_ui::studio::menus) fn core_menu(
         }
     }
     let section = columns.iter().position(|group| group.contains(&selected))?;
+    // The visible crossbar column can have a different order to the
+    // action table. Navigate by the displayed rank within that column.
+    let rank = columns[section].iter().position(|&i| i==selected)?;
+    crate::desktop::page(if main {"MAIN"} else {"PAUSE"}, CATEGORIES[section].1, rank, 1);
     player.focus("picker", selected);
     player.focus("category", section);
     let title = scene.at(43)?;
@@ -595,6 +602,9 @@ pub(in crate::marker_ui::studio::menus) fn core_menu(
         }
         let label = row.at(9)?;
         let saved = begin(c);
+        if !item.disabled && let Some(pos) = columns[section].iter().position(|&i| i == index) {
+            c.hit(label.matrix.tx-46.,label.matrix.ty-10.,428.,46.,pos,0x1000);
+        }
         if crossbar_label(c, label, item, active).is_none() {
             c.out.truncate(saved);
             let m = label.matrix;

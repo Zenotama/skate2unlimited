@@ -291,6 +291,7 @@ fn rows(
     for (i, row) in items.iter().skip(first).take(n).enumerate() {
         let top = y + pitch * i as f32;
         let active = first + i == selected;
+        if !row.disabled { c.hit(x, top, w, pitch, i+first, 0x1000); }
         let film = game() == 1;
         if !film
             && let Some(picker) = stage(c.assets, "s3-picker")
@@ -491,6 +492,7 @@ fn phone_songs(
             "unhighlight"
         })?;
         let t = cell.matrix.ty;
+        if !row.disabled { c.hit(x+22., t, 714., pitch, i+start, 0x1000); }
         if active {
             c.rect(x + 20., t, 720., pitch - 1., [0.1, 0.34, 0.52, 1.]);
         }
@@ -546,6 +548,7 @@ fn songs(
         first.time = c.assets.package_motion.age("songs", Some(i + start));
         let active = i + start == selected;
         let dy = dy + i as f32 * pitch;
+        if !row.disabled { c.hit(x-32., y+dy, 730., pitch, i+start, 0x1000); }
         let cell = first
             .shift(0., dy)
             .anim(if active { "selected" } else { "unselected" })?;
@@ -875,6 +878,7 @@ fn settings3(
         let text = instance.at(if pitch == 36. { 1 } else { 3 })?;
         let tx = text.matrix.tx;
         let right = x + width - 36.;
+        if !item.disabled { c.hit(left, pos, right-left, pitch, i, 0x1000); }
         if active {
             glow(c, [left - 13., pos, right - left + 17., pitch])?;
         }

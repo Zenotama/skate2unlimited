@@ -274,6 +274,82 @@ decision. Long names on small tickets and signs split at word boundaries.
   bottom-right Classic anchor. Scope excludes live lobbies and the full
   workspace suite.
 
+### Deeper Studio menus
+
+The root, Play, pause and Online screens share each layout's navigation.
+Use either axis to browse the hubs. Magazine moves vertically by column and
+horizontally in reading order. Inside a list, up and down still move between
+settings and left and right still change values. Empty lobby browsers retain
+their actions. An explicit Online Panel override still takes precedence.
+
+- Rail puts the index along the left of the map or character and uses a
+  moving selection band.
+- Stack opens the selected ticket in a pile and gives the detail panel
+  room to its right.
+- District uses right-hand street signs and places the map on the left.
+- Chrome puts a chapter selector beside its spindle. The map and skater
+  occupy the opposite side of the screen.
+- Magazine uses two columns for chapter cards and staggered photo tiles.
+
+The viewport determines the projection for the map, location pins, player
+and compass. The full map keeps the large viewport. Page changes restart
+the entry motion. Selection changes move focus separately. Changing the
+layout preserves Classic's saved anchor. The Play screen omits the redundant
+choice explanation. Contextual help stays on pages that explain an action.
+
+### Desktop controls
+
+| Input | Action |
+| --- | --- |
+| Arrows or WASD | Navigate or change values |
+| Enter or Space | Select |
+| Escape | Pause in gameplay or go back in a menu |
+| Backspace or right click | Back |
+| Wheel | Move through menu rows or zoom in Edit Skater |
+| Left click | Activate a Studio row, tile or supported prompt |
+| Q and E or Page Up and Page Down | LB and RB, including map tabs |
+| Z and C | LT and RT |
+| X and Y | Corresponding face buttons |
+| F10 and Tab | Start and Back |
+| R, F, G, H and numpad directions | Left and right stick menu controls |
+| V and B | Stick clicks |
+| Middle click outside Edit Skater | Confirm current selection |
+
+Clicks use the bounds after the UI has animated and scaled. A click on a
+different row moves the real selector and waits for that row to be shown
+as selected before confirming. A change of page or loss of focus cancels
+the pending request. Native movie controls and special editors without
+click regions still use the controller navigation keys. Text prompts keep
+their typing controls. The keyboard does not drive the skater in gameplay.
+
+### Edit Skater preview
+
+Drag on the clear part of the preview to turn and raise or lower the view.
+Use J and L to turn, I and K to move vertically and plus or minus to zoom.
+The wheel zooms about the model. The following shortcuts also appear as
+clickable controls during desktop use.
+
+| Key | Preview |
+| --- | --- |
+| F1 | Auto framing, full body, face, torso or shoes |
+| F2 | Saved scene, Pete's, Slate, Paper, Sunset or Lagoon |
+| F3 | Room lighting, Daylight, Warm, Cool or Softbox |
+| Home or middle click | Reset the preview |
+
+The board keeps its own framing. The additional studio backgrounds are
+procedural sweeps drawn before the skater. The light controls adjust the
+room's irradiance coefficients for the skater only. Leaving the editor
+clears all preview overrides and preserves the saved room preference.
+The preview retains the fitted shoe mesh where the sock lining has added
+vertices that the original shoe morph stream cannot address.
+
+Six silent controlled runs checked the Stack framing and Sunset, the
+Chrome gesture list and Lagoon, the District editor and Paper, mouse
+navigation into the Rail map, keyboard navigation into the Magazine map
+and the last Rail Online tile. The fresh profile also exercised the waist
+lining, whose generated vertices are outside the original morph stream.
+These checks used scripted input and did not enter a public lobby.
+
 ## Further UI experiments
 
 These are proposals. None is enabled by this release.

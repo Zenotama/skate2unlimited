@@ -6,6 +6,8 @@ use super::{Canvas, Color, DARK, DIM, Line, Setting, WHITE, accent, hud_theme, s
 mod artwork;
 #[path = "studio_hubs.rs"]
 mod hubs;
+#[path = "studio_sections.rs"]
+pub(in crate::marker_ui::studio) mod sections;
 use artwork::{CHROME, MAGAZINE};
 
 const PAPER: Color = [1., 0.96, 0.83, 1.];
@@ -272,22 +274,6 @@ fn emblem(c: &mut Canvas<'_>, id: usize, x: f32, y: f32, col: Color) {
     }
 }
 
-fn hub_hint(count: usize, sel: usize) -> &'static str {
-    if count == 5 {
-        [
-            "Choose online or offline",
-            "Manage downloaded content",
-            "Manage installed mods",
-            "Adjust gameplay and display",
-            "Return to desktop",
-        ][sel]
-    } else if count == 2 {
-        ["Join a session or host one", "Skate New San Van"][sel]
-    } else {
-        ""
-    }
-}
-
 fn rail(
     c: &mut Canvas<'_>,
     rows: &[Line],
@@ -338,6 +324,9 @@ fn rail(
             WHITE
         };
         c.rect(at, top, pitch - 5., 112. + 17. * focus, fill);
+        if !row.disabled {
+            c.hit(at, top, pitch - 5., 112. + 17. * focus, i, 0x1000);
+        }
         if main && rows.len() == 5 {
             emblem(c, i, at + 15., top + 15., ink);
         } else {
@@ -352,22 +341,23 @@ fn rail(
                 ink,
             );
         }
-        c.menu_row(
+        hubs::sign(
+            c,
             &label(&row.text),
             at + 14.,
-            top + 65.,
+            top + 73.,
             16.,
             pitch - 32.,
             ink,
-            i == sel,
         );
     }
-    c.rect(x, y + 118., width - 5., 65., [0.012, 0.033, 0.05, 0.96]);
-    let hint = if main && matches!(rows.len(), 2 | 5) {
-        hub_hint(rows.len(), sel)
+
+    let hint = help;
+    if !hint.is_empty() {
+        c.rect(x, y + 118., width - 5., 65., BLACK);
     } else {
-        help
-    };
+        c.rect(x + width - 265., y + 127., 260., 43., BLACK);
+    }
     c.menu_row(
         hint,
         x + 16.,
@@ -414,8 +404,19 @@ pub(super) fn draw(
 ) {
     let prefs = hud_theme::current();
     let layout = prefs.studio_layout();
+    let hub = tag == "SKATE 2" || (matches!(title, "Paused" | "Online") && tag == "UNLIMITED");
+    // Long selectors, room lists and subcategories keep native directional
+    // controls. Paired settings must leave the preview column untouched.
+    if rows.is_empty()
+        || !hub
+            && (title == "Lobby Browser"
+                || matches!(tag, "ONLINE" | "FREESKATE")
+                || layout != MAGAZINE
+                    && (tag != "SETTINGS" || rows.iter().all(|r| r.value.is_empty())))
+    {
+        return sections::list(c, tag, title, rows, sel, help, back, prompts);
+    }
     let residual = movement(tag, title, sel, rows.len(), layout);
-    let hub = tag == "SKATE 2" || (title == "Paused" && tag == "UNLIMITED");
     if layout == 1 && hub && !paired && prompts.is_none() {
         rail(c, rows, sel, tag, title, help, back, residual);
         return;
@@ -638,6 +639,9 @@ pub(super) fn draw(
             }
         };
         let light = active || layout == 2;
+        if !row.disabled {
+            c.hit(px, py, w, pitch - 2., i, 0x1000);
+        }
         let ink = match (light, row.disabled) {
             (true, true) => [0.33, 0.28, 0.29, 1.],
             (true, false) => BLACK,

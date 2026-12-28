@@ -3,7 +3,7 @@
 //! reserve the opposing column for the game preview or challenge details.
 use super::{
     BLACK, Canvas, Color, DIM, GOLD, Line, PAPER, PINK, RED, WHITE, artwork, district, emblem,
-    hub_hint, hud_theme, label, screens, shape, slash, star,
+    hud_theme, label, screens, shape, slash, star,
 };
 use artwork::{CYAN, GLASS, LENS, METAL, NAVY, YELLOW, gloss};
 
@@ -34,7 +34,15 @@ fn center(c: &mut Canvas<'_>, s: &str, x: f32, y: f32, h: f32, w: f32, col: Colo
 
 // Balance a two-line label at an actual word boundary. A short label keeps
 // the same center line when the card above or below it grows.
-fn sign(c: &mut Canvas<'_>, text: &str, x: f32, mid: f32, base: f32, w: f32, ink: Color) {
+pub(super) fn sign(
+    c: &mut Canvas<'_>,
+    text: &str,
+    x: f32,
+    mid: f32,
+    base: f32,
+    w: f32,
+    ink: Color,
+) {
     let h = (base * hud_theme::current().menu_text()).min(20.);
     let fit = |s: &str| h * (w / c.measure(s, h).max(1.)).min(1.);
     let single = fit(text);
@@ -88,13 +96,6 @@ impl Page<'_> {
             .trim_start_matches('#')
             .to_uppercase()
     }
-    fn hint(&self) -> &str {
-        if self.tag == "SKATE 2" {
-            hub_hint(self.rows.len(), self.sel)
-        } else {
-            self.help
-        }
-    }
     fn prompts(&self, c: &mut Canvas<'_>, x: f32, y: f32, w: f32) {
         let row = &self.rows[self.sel];
         let action = if row.disabled {
@@ -120,15 +121,21 @@ impl Page<'_> {
         );
     }
     fn footer(&self, c: &mut Canvas<'_>, x: f32, y: f32, w: f32) {
-        c.rect(x, y, w, 48., [0.012, 0.017, 0.028, 0.96]);
         let keys = if self.back || self.title == "Play" {
             223.
         } else {
             123.
         };
+        if self.help.is_empty() {
+            let left = x + (w - keys) * 0.5;
+            c.rect(left, y, keys, 43., BLACK);
+            self.prompts(c, left + 12., y + 15., keys - 16.);
+            return;
+        }
+        c.rect(x, y, w, 48., BLACK);
         self.prompts(c, x + 16., y + 17., keys);
         c.menu_row(
-            self.hint(),
+            self.help,
             x + keys + 19.,
             y + 18.,
             12.,
@@ -232,6 +239,9 @@ impl Page<'_> {
             let focus = (1. - (offset as f32 + self.motion).abs()).max(0.);
             let w = width * 0.207 + focus * 27.;
             let h = 49. + focus * 15.;
+            if !self.rows[i].disabled {
+                c.hit(px - w / 2., py - h / 2., w, h, i, 0x1000);
+            }
             gloss(
                 c,
                 px - w / 2. - 3.,
@@ -359,6 +369,9 @@ impl Page<'_> {
             let py = y + 125. + dy * row as f32 - 6. * focus;
             let w = dx - 8. + focus * 9.;
             let h = dy - 9. + focus * 9.;
+            if !self.rows[i].disabled {
+                c.hit(px, py, w, h, i, 0x1000);
+            }
             let fill = if active {
                 YELLOW
             } else {
@@ -433,12 +446,17 @@ impl Page<'_> {
                 }
             }
         }
-        if !self.hint().is_empty() {
-            artwork::caption(c, x, fy - 33., width, self.hint());
+        if !self.help.is_empty() {
+            artwork::caption(c, x, fy - 33., width, self.help);
         }
         c.rect(x + 14., fy, width - 28., 43., BLACK);
-        self.prompts(c, x + 28., fy + 14., width - 60.);
-        for i in 0..14 {
+        self.prompts(
+            c,
+            x + 28.,
+            fy + 14.,
+            width - if self.prompts.is_some() { 60. } else { 146. },
+        );
+        for i in 0..if self.prompts.is_some() { 0 } else { 14 } {
             c.rect(
                 x + width - 126. + i as f32 * 7.,
                 fy - 4. + (i % 2) as f32 * 7.,
@@ -478,6 +496,9 @@ impl Page<'_> {
                 .clamp(x, x + w - tw);
             let py = y + 41. + 24. * pos.abs() - focus * 27.;
             let th = 212. + focus * 48.;
+            if !self.rows[i].disabled {
+                c.hit(px, py, tw, th, i, 0x1000);
+            }
             let col = if active { PINK } else { PAPER };
             c.rect(px + 6., py + 7., tw, th, BLACK);
             c.rect(px, py, tw, th, col);
@@ -571,6 +592,9 @@ impl Page<'_> {
             let h = 122. + ((i * 47 + 9) % 44) as f32 + level * 62.;
             let px = x + (i - first) as f32 * dx;
             let py = y + 375. - h;
+            if !self.rows[i].disabled {
+                c.hit(px + 4., py, dx - 7., h, i, 0x1000);
+            }
             let col = if active { GOLD } else { [0.65, 0.12, 0.02, 1.] };
             c.rect(px + 4., py, dx - 7., h, BLACK);
             c.rect(px + 11., py - 14., dx * 0.3, 14., BLACK);
