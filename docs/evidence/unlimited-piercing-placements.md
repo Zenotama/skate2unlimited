@@ -51,6 +51,23 @@ lobe has one hoop. The release capture showed one on each side on
 the test head. The max-size plug and tunnel checks also showed
 separate reflective steel, silver and gold finishes.
 
+## Two-inch lobe hardware
+
+The editor measures diameter at the wearable sleeve. The visible flares
+are wider. The neutral profile has a 4.55 mm sleeve radius and 4.9 mm
+outer lip radius. An extension of 1 in the save still means 24.115 mm.
+Only the four left and right plug model IDs accept larger extensions.
+The slider maps the old units to a 9.1–50.8 mm range. Older Unlimited
+receivers clamp the extended values to their previous maximum.
+
+The extra width grows down and away from the jaw. Thickness stops growing
+at the old limit. Ear Angle evaluates the attachment once per rigid plug.
+The skin stretch requires the stock ear vertex mask. Project the posed
+ear onto the plane of the rigid sleeve before clipping the opening.
+The interpolated mask keeps the cut off the adjacent scalp and cheek.
+Keep a little clearance
+around second-lobe, tragus and conch pieces when fitting extreme sizes.
+
 ## Editor regression checks
 
 Mount the beta wardrobe, use a scratch skater without a hat and open

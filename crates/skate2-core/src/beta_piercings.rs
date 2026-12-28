@@ -217,6 +217,10 @@ impl GaugeEar {
         colours.iter().position(|colour| colour.key == key && Self::adjustment(colour.model_id) == Some(self))
     }
 
+    pub(crate) fn model(self, colours: &[Colour], male: bool) -> Option<u64> {
+        Some(colours[self.marker(colours, male)?].model_id)
+    }
+
     pub(crate) fn read(self, colours: &[Colour], male: bool) -> Gauge {
         self.marker(colours, male).map_or_else(Gauge::default, |index| Gauge::from_marker(&colours[index]))
     }
@@ -238,9 +242,27 @@ pub(crate) struct Gauge {
 }
 
 impl Gauge {
+    // Legacy saves store the extension of a 9.1 mm sleeve, not a slider
+    // fraction. Keep their dimensions, including the former 24.115 mm cap.
+    const MAX_EXTENSION: f32 = (50.8 / 9.1 - 1.) / 1.65;
+
+    pub(crate) fn limit(model: u64) -> f32 {
+        if GaugeEar::from_model(model).is_some() { Self::MAX_EXTENSION } else { 1. }
+    }
+
+    pub(crate) fn slider(self, model: u64) -> i32 {
+        (100. * self.stretch / Self::limit(model)).round() as i32
+    }
+
+    pub(crate) fn adjust(&mut self, model: u64, delta: f32) -> bool {
+        let max = Self::limit(model);
+        self.stretch = (self.stretch + delta * max).clamp(0., max);
+        self.stretch <= 0. || self.stretch >= max
+    }
+
     pub(crate) fn from_marker(colour: &Colour) -> Self {
         let stretch = f32::from_bits(colour.base_rgb_bits[0]);
-        Self { stretch: if stretch.is_finite() { stretch.clamp(0., 1.) } else { 0. }, tunnel: colour.highlight_rgb_bits[0] == 1 }
+        Self { stretch: if stretch.is_finite() { stretch.clamp(0., Self::limit(colour.model_id)) } else { 0. }, tunnel: colour.highlight_rgb_bits[0] == 1 }
     }
 
     pub(crate) fn shader(self, center: [f32; 3]) -> [f32; 4] {
@@ -439,5 +461,28 @@ impl ExpandedPlacement {
                 _ => None,
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod gauge_tests {
+    use super::{Gauge, GaugeEar};
+
+    #[test]
+    fn saved_extension_survives_and_only_ear_sleeves_reach_two_inches() {
+        let mut saved = Gauge { stretch: 1., tunnel: true };
+        for id in [0xeb44_00af_b729_5e58, 0xb309_454d_bb42_ae89] {
+            assert!(GaugeEar::from_model(id).is_some());
+            assert_eq!(saved.slider(id), 36);
+            assert!(!saved.adjust(id, 0.));
+            assert_eq!(saved.stretch, 1.);
+            let mut max = saved;
+            assert!(max.adjust(id, 1.));
+            assert!((9.1 * (1. + 1.65 * max.stretch) - 50.8).abs() < 0.0001);
+            assert_eq!(max.slider(id), 100);
+            assert!(max.adjust(id, -1.));
+            assert_eq!(max.slider(id), 0);
+        }
+        assert_eq!(Gauge::limit(0), 1.);
     }
 }

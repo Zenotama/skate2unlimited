@@ -559,7 +559,7 @@ fn fit_arena(
     fit_mesh(mesh, transform, origin);
     if plug {
         // Leave room in the draw bounds for the full live slider range.
-        for (axis, margin) in [0.012, 0.024, 0.017].into_iter().enumerate() {
+        for (axis, margin) in [0.049, 0.062, 0.041].into_iter().enumerate() {
             mesh.bounding_box.minimum[axis] -= margin;
             mesh.bounding_box.maximum[axis] += margin;
         }

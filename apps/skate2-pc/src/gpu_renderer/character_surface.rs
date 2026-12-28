@@ -57,13 +57,13 @@ fn jewelry_light(input:Output,world:vec3<f32>,view:vec3<f32>,light:vec3<f32>,
     if plug.w!=0. {
         // The cap is a triangle fan. Bend its shading normal along the
         // radial bitangent, with a tighter roll at each machined edge.
-        let offset=input.bind_position-plug.xyz+vec3<f32>(0.,gauge_drop(plug),0.);
+        let offset=input.bind_position-gauge_center(plug);
         let axis=ear_axis(plug.xyz);
         let depth=dot(offset,axis);
         let r=length(offset-axis*depth)/(.0049*gauge_scale(plug));
         let outer=smoothstep(.86,1.,r);
         let inner=select(0.,1.-smoothstep(.71,.81,r),plug.w<0.);
-        let slope=(.32*r+outer*.96-inner*1.08)*smoothstep(.0036,.00378,abs(depth)/(1.+.35*gauge_stretch(plug)));
+        let slope=(.32*r+outer*.96-inner*1.08)*smoothstep(.0036,.00378,abs(depth)/gauge_depth(plug));
         normal=select(-normal,normal,dot(normal,view)>0.);
         normal=normalize(normal+input.binormal*sign(depth*axis.x)*slope);
     }
@@ -150,10 +150,10 @@ fn surface_colour(input:Output,hair:bool,hair_ropa:bool)->vec4<f32>{
     return vec4<f32>(max(x,vec3<f32>(0.)),alpha);
 }
 @fragment fn fs_surface(input:Output)->@location(0) vec4<f32>{
-    let colour=surface_colour(input,false,false);if fractured(input) || gauge_opening(input.bind_position){discard;}return colour;
+    let colour=surface_colour(input,false,false);if fractured(input) || gauge_opening(input){discard;}return colour;
 }
 @fragment fn fs_surface_ghost(input:Output)->@location(0) vec4<f32>{
-    let colour=surface_colour(input,false,false);if object.color.a<.0039215689 || fractured(input) || gauge_opening(input.bind_position){discard;}return colour;
+    let colour=surface_colour(input,false,false);if object.color.a<.0039215689 || fractured(input) || gauge_opening(input){discard;}return colour;
 }
 @fragment fn fs_surface_hair(input:Output)->@location(0) vec4<f32>{return surface_colour(input,true,false);}
 @fragment fn fs_surface_hair_ropa(input:Output)->@location(0) vec4<f32>{return surface_colour(input,true,true);}

@@ -1811,14 +1811,13 @@ impl EditSkaterFrontend {
         let ear = self.gauge_ear()?;
         let mut custom = CharacterCustomizations::parse_prefix(self.record.customizations_bytes()?)?.0;
         let mut gauge = ear.read(&custom.colours, custom.is_male);
-        let next = gauge.stretch + delta;
-        gauge.stretch = next.clamp(0., 1.);
+        let limit = gauge.adjust(ear.model(&custom.colours, custom.is_male).unwrap_or_default(), delta);
         gauge.tunnel ^= switch_style;
         let changed = ear.write(&mut custom, gauge);
         if changed {
             self.record.replace_customizations(&custom.encode()?)?;
         }
-        Ok((changed, next <= 0. || next >= 1.))
+        Ok((changed, limit))
     }
 
     fn piercing_location(&self) -> Option<Placement> {
@@ -3181,7 +3180,7 @@ impl EditSkaterFrontend {
                         let custom = CharacterCustomizations::parse_prefix(self.record.customizations_bytes()?)?.0;
                         let gauge = self.gauge_ear()?.read(&custom.colours, custom.is_male);
                         if o == EditSkaterOption::GaugeSize {
-                            row.value = (gauge.stretch * 100.).round() as i32;
+                            row.value = gauge.slider(self.gauge_ear()?.model(&custom.colours, custom.is_male).unwrap_or_default());
                         } else {
                             row.value = i32::from(gauge.tunnel);
                             row.subtitle = if gauge.tunnel { "#Tunnel" } else { "#Plug" }.into();

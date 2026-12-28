@@ -115,7 +115,7 @@ fn fragment_vertex(vertex:u32,instance:u32)->Output {
     let c=blend_row(joint*3u,vec4<f32>(1.,0.,0.,0.),2u).xyz;
     let n=normalize(vec3<f32>(dot(a,norm),dot(b,norm),dot(c,norm)));
     let mask=vec4<f32>(0.,0.,length_axis/size,select(-2.,-3.,cap));
-    return Output(object.world_to_clip*world,mask,x,y,n,world.xyz,vec4<f32>(0.,0.,0.,1.),p,0.);
+    return Output(object.world_to_clip*world,mask,x,y,n,world.xyz,vec4<f32>(0.,0.,0.,1.),p,0.,vec3<f32>(0.));
 }
 // The collision solver owns both the stream and its impact marks.
 // Construct a double-sided, velocity-aligned ribbon per recorded drop.
@@ -133,7 +133,7 @@ fn soft_vertex(vertex:u32,instance:u32)->Output {
         let r=.018+.003*cos(seed)+.003*sin(5.*a+seed)*sin(13.*t);
         let pos=node+n*r*vec3<f32>(1.23,.79,1.);
         return Output(object.world_to_clip*vec4<f32>(pos,1.),vec4<f32>(a,t,seed,-9.),n,n,n,pos,
-            vec4<f32>(0.,0.,0.,1.),vec3<f32>(0.),0.);
+            vec4<f32>(0.,0.,0.,1.),vec3<f32>(0.),0.,vec3<f32>(0.));
     }
     let optic=instance>=288u;
     let globe=instance>=448u;
@@ -176,7 +176,7 @@ fn soft_vertex(vertex:u32,instance:u32)->Output {
     }
     let kind=select(-6.,select(-7.,-8.,globe),optic);
     return Output(object.world_to_clip*vec4<f32>(pos,1.),vec4<f32>(theta,t,seed,kind),n,n,n,pos,
-        vec4<f32>(0.,0.,0.,1.),vec3<f32>(0.),0.);
+        vec4<f32>(0.,0.,0.,1.),vec3<f32>(0.),0.,vec3<f32>(0.));
 }
 fn jet_vertex(vertex:u32,instance:u32)->Output {
     let row=51u+2u*(instance/4u);
@@ -195,7 +195,7 @@ fn jet_vertex(vertex:u32,instance:u32)->Output {
     let trail=min(age*256./60.,min(.155/max(.1,length(vel.xyz)),(.008+.033*seed)*(1.-.68*smoothstep(.0,.105,age))));
     let pos=centre+across*uv.x*width+axis*uv.y*width-(.5-.5*uv.y)*vel.xyz*trail;
     return Output(object.world_to_clip*vec4<f32>(pos,1.),vec4<f32>(uv,seed,-4.),across,axis,axis,pos,
-        vec4<f32>(0.,0.,0.,1.),vec3<f32>(0.),0.);
+        vec4<f32>(0.,0.,0.,1.),vec3<f32>(0.),0.,vec3<f32>(0.));
 }
 fn fragment_colour(input:Output)->vec4<f32> {
     if input.uv.w< -5.5 {

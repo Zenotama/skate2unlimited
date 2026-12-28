@@ -687,14 +687,14 @@ struct Output { @builtin(position) @invariant position:vec4<f32>,@location(0) @i
     @location(1) @interpolate(perspective, centroid) tangent:vec3<f32>,@location(2) @interpolate(perspective, centroid) binormal:vec3<f32>,
     @location(3) @interpolate(perspective, centroid) normal:vec3<f32>,@location(4) @interpolate(perspective, centroid) relative:vec3<f32>,
     @location(5) @interpolate(perspective, centroid) fog:vec4<f32>,
-    @location(6) @interpolate(perspective, centroid) bind_position:vec3<f32>, @location(7) fracture:f32 }
+    @location(6) @interpolate(perspective, centroid) bind_position:vec3<f32>, @location(7) fracture:f32, @location(8) bore:vec3<f32> }
 @vertex fn vs_stamp(@builtin(instance_index) piece:u32,@location(0) position:vec3<f32>,@location(1) uv:vec2<f32>,
     @location(2) stored_weights:vec4<u32>,@location(3) stored_indices:vec4<u32>,
     @location(4) tangent:vec3<f32>,@location(5) binormal:vec3<f32>)->Output {
     return surface_vertex(position,uv,stored_weights,stored_indices,tangent,binormal,piece);
 }
 fn gauge_stretch(gauge:vec4<f32>)->f32 {
-    return max(abs(gauge.w)-1.,0.);
+    return clamp(abs(gauge.w)-1.,0.,(50.8/9.1-1.)/1.65);
 }
 
 fn gauge_scale(gauge:vec4<f32>)->f32 {
@@ -702,7 +702,19 @@ fn gauge_scale(gauge:vec4<f32>)->f32 {
 }
 
 fn gauge_drop(gauge:vec4<f32>)->f32 {
-    return .006*gauge_stretch(gauge);
+    let stretch=gauge_stretch(gauge);
+    // The top stays seated on the lobe as the lower edge grows.
+    return .006*stretch+.0025*max(stretch-1.,0.);
+}
+
+fn gauge_depth(gauge:vec4<f32>)->f32 {
+    return 1.+.35*min(1.,gauge_stretch(gauge));
+}
+
+fn gauge_center(gauge:vec4<f32>)->vec3<f32> {
+    // Move the large flare away from the jaw as the disc widens.
+    let extra=max(0.,gauge_stretch(gauge)-1.);
+    return gauge.xyz+vec3<f32>(sign(gauge.x)*.004*extra,-gauge_drop(gauge),0.);
 }
 
 // The sleeve has been seated in the ear by beta_piercing_fit::Transform.
@@ -745,7 +757,7 @@ fn skull_position(p:vec3<f32>)->vec3<f32> {
 }
 
 // Rotate the flesh and hardware together around the front attachment.
-// Keep the bore test in the original local frame, before this bend.
+// The bore uses this same bend to locate the rim in the posed ear.
 fn ear_position(p:vec3<f32>,bind:vec3<f32>,ear_vertex:bool)->vec3<f32> {
     let head=stamp.custom[12].w==1.;
     let jewel=stamp.custom[13].w == -11. || stamp.custom[13].w == -12.;
@@ -753,21 +765,33 @@ fn ear_position(p:vec3<f32>,bind:vec3<f32>,ear_vertex:bool)->vec3<f32> {
     let side=sign(bind.x);
     let amount=select(stamp.custom[14].w,stamp.custom[20].y,head);
     if amount<=0. {return p;}
+    let ear=select(stamp.custom[18],stamp.custom[17],side>0.);
+    let gauge=select(ear,stamp.custom[19],jewel);
+    let sleeve=jewel && gauge.w!=0.;
+    let extra=max(gauge_stretch(gauge)-1.,0.);
+    // The stretched skin immediately around a sleeve must rotate about
+    // the very same hinge as its hardware, including at grazing angles.
     let site=select(bind,stamp.custom[20].xyz,jewel && stamp.custom[20].w==5.);
-    let d=abs(site.x);
-    let mask=select(step(.055,d),smoothstep(.062,.075,d),head)
-        *(1.-smoothstep(.024,.047,abs(site.z+.005)))*(1.-smoothstep(.026,.045,abs(site.y-1.631)));
+    var follow=select(0.,1.,sleeve);
+    if head && gauge.w!=0. {
+        follow=(1.-smoothstep(.005,.016,bind.y-gauge.y))*
+            (1.-smoothstep(.009,.017,length(bind.xz-gauge.xz)));
+    }
+    let attachment=mix(site,gauge.xyz,follow);
+    let d=abs(attachment.x);
+    let mask=mix(smoothstep(.062,.075,d),step(.055,d),select(follow,1.,jewel))
+        *(1.-smoothstep(.024,.047,abs(attachment.z+.005)))*(1.-smoothstep(.026,.045,abs(attachment.y-1.631)));
     let bend=amount*mask;
-    // The upper root is attached much further back than the lobe.
-    // Reduce its lever arm instead of dragging the helix across the scalp.
-    let helix=smoothstep(1.612,1.649,site.y);
+    let helix=smoothstep(1.612,1.649,attachment.y);
     let a=bend*mix(1.08,.51,helix);
     let pivot=vec2<f32>(.070,mix(-.003,-.017,helix));
     let v=vec2<f32>(side*p.x,p.z)-pivot;
     let r=vec2<f32>(v.x*cos(a)-v.y*sin(a),v.x*sin(a)+v.y*cos(a));
-    return vec3<f32>(side*(pivot.x+r.x+mix(.007,.001,helix)*bend),p.y,pivot.y+r.y);
+    // Clear the jaw as the disc turns broadside to the face.
+    let clearance=.006*extra*follow*bend;
+    return vec3<f32>(side*(pivot.x+r.x+mix(.007,.001,helix)*bend+clearance),p.y,pivot.y+r.y);
 }
-fn gauge_position(bind:vec3<f32>)->vec3<f32> {
+fn gauge_position(bind:vec3<f32>,ear_vertex:bool)->vec3<f32> {
     if stamp.custom[20].w==6. {return bind;}
     let jewelry=stamp.custom[19];
     let ear=select(stamp.custom[18],stamp.custom[17],bind.x>0.);
@@ -778,10 +802,11 @@ fn gauge_position(bind:vec3<f32>)->vec3<f32> {
     let depth=dot(delta,axis);
     let radial=delta-axis*depth;
     let stretch=gauge_stretch(gauge);
-    let drop=vec3<f32>(0.,gauge_drop(gauge),0.);
+    let center=gauge_center(gauge);
     if jewelry.w!=0. {
-        return gauge.xyz+axis*depth*(1.+.35*stretch)+radial*gauge_scale(gauge)-drop;
+        return center+axis*depth*gauge_depth(gauge)+radial*gauge_scale(gauge);
     }
+    if !ear_vertex {return bind;}
     // Leave the cheek and the upper helix anchored. Stretch a little
     // more skin than the plug diameter to retain a rim at maximum size.
     let r=length(radial);
@@ -789,25 +814,58 @@ fn gauge_position(bind:vec3<f32>)->vec3<f32> {
     let local=lobe*smoothstep(-.008,-.003,depth)*(1.-smoothstep(.006,.011,depth));
     let extension=min(1.83*r,.010)*stretch;
     let pull=radial*(extension/max(.0001,r));
-    return bind+local*(vec3<f32>(pull.x,min(pull.y,.002*stretch),pull.z)-drop);
+    let stretched=bind+local*(vec3<f32>(pull.x,min(pull.y,.002*stretch),pull.z)+center-gauge.xyz);
+    // Roll the outer lobe around the flare instead of extruding a flat
+    // triangle fan. Keep a narrow lip of skin and the upper ear root.
+    let offset=stretched-center;
+    let plane=offset-axis*dot(offset,axis);
+    let limit=.0049*gauge_scale(gauge)+.0034;
+    let excess=max(0.,length(plane)-limit);
+    let roll=smoothstep(1.,1.8,stretch)*(1.-smoothstep(.003,.010,delta.y));
+    // At full size the flare moves farther out than the lobe is thick.
+    // Bring the reverse side along too, or a wedge crosses the bore from behind.
+    let back=dot(offset,axis);
+    let edge=clamp(back,-.0034,.0034);
+    return stretched+roll*(axis*(edge-back)-plane*(excess/max(.0001,length(plane))));
 }
 
 fn fractured(input:Output)->bool {
     return split_discard(input.fracture,input.bind_position.x);
 }
-fn gauge_opening(bind:vec3<f32>)->bool {
+// Express the posed lobe in the rigid sleeve's plane. Its outer vertices
+// blend toward the upper ear and do not turn as far as the hardware.
+// Only interpolate the opening over triangles belonging to the ear.
+fn ear_bore(pos:vec3<f32>,bind:vec3<f32>,ear_vertex:bool)->vec3<f32> {
+    if stamp.custom[12].w!=1. || abs(bind.x)<.035 {return vec3<f32>(0.);}
+    let gauge=select(stamp.custom[18],stamp.custom[17],bind.x>0.);
+    if gauge.w==0. {return vec3<f32>(0.);}
+    let center=gauge_center(gauge);
+    let origin=ear_position(center,gauge.xyz,true);
+    let edge=ear_position(center+ear_axis(gauge.xyz),gauge.xyz,true);
+    let axis=edge-origin;
+    let delta=pos-origin;
+    return vec3<f32>(delta.y,delta.z*axis.x-delta.x*axis.z,select(0.,1.,ear_vertex));
+}
+
+fn gauge_opening(input:Output)->bool {
+    let bind=input.bind_position;
     if stamp.custom[20].w==6. {return false;}
     let jewelry=stamp.custom[19];
     let ear=select(stamp.custom[18],stamp.custom[17],bind.x>0.);
     let gauge=select(ear,jewelry,jewelry.w!=0.);
     if gauge.w==0. || (jewelry.w!=0. && gauge.w>0.) {return false;}
-    let delta=bind-gauge.xyz+vec3<f32>(0.,gauge_drop(gauge),0.);
+    let delta=bind-gauge_center(gauge);
     let axis=ear_axis(gauge.xyz);
     let depth=dot(delta,axis);
     let plane=delta-depth*axis;
-    let radius=select(.00438,.00349,jewelry.w!=0.)*gauge_scale(gauge);
-    // Only open the lobe. A coincident cheek or skull must still occlude it.
-    let near=select(-.0036,-.006,jewelry.w!=0.);
+    let radius=select(.00438,.00353,jewelry.w!=0.)*gauge_scale(gauge);
+    // A triangle across the root seam can have only one marked corner.
+    // Keep the close sleeve cut on the seam, and extend through the
+    // reverse side only where the face belongs to the posed lobe.
+    if jewelry.w==0. && input.bore.z>.06 && dot(input.bore.xy,input.bore.xy)<radius*radius {
+        return true;
+    }
+    let near=select(-.0036-.002*smoothstep(1.,2.,gauge_stretch(gauge)),-.006,jewelry.w!=0.);
     return depth>near && depth<.009 && dot(plane,plane)<radius*radius;
 }
 
@@ -819,8 +877,9 @@ fn surface_vertex(position:vec3<f32>,uv:vec2<f32>,stored_weights:vec4<u32>,store
     let t=vec3<f32>(dot(tangent,a),dot(tangent,b),dot(tangent,c));
     let n=vec3<f32>(dot(binormal,a),dot(binormal,b),dot(binormal,c));
     let bind=position*2.+vec3<f32>(0.,.8,0.);
-    let shaped=fit_pants(gauge_position(bind),uv);
-    let fitted=skull_position(ear_position(shaped,bind,stored_weights.w==255u));
+    let shaped=fit_pants(gauge_position(bind,stored_weights.w==255u),uv);
+    let bent=ear_position(shaped,bind,stored_weights.w==255u);
+    let fitted=skull_position(bent);
     var world=fitted_world(position,bind,fitted,uv,stored_weights,stored_indices);
     let fragment_pose=deck_piece(world,fitted,uv,piece,stored_weights,stored_indices);
     world=fragment_pose.world;
@@ -842,8 +901,9 @@ fn surface_vertex(position:vec3<f32>,uv:vec2<f32>,stored_weights:vec4<u32>,store
         t_world=basis*tangent;
         n_world=basis*binormal;
     }
+    let wound_bind=stamp.injuries[50].w>0. && bind.y>1.50 && stored_weights.w!=255u && stamp.custom[19].w==0.;
     return Output(object.world_to_clip*world,vec4<f32>(sock_uv(uv),0.,0.),t_world,n_world,cross(t_world,n_world),world.xyz,
-        palette.living_world[3]*amount+vec4<f32>(0.,0.,0.,1.),select(shaped,bind,stamp.injuries[50].w>0. && bind.y>1.50),fracture);
+        palette.living_world[3]*amount+vec4<f32>(0.,0.,0.,1.),select(shaped,bind,wound_bind),fracture,ear_bore(bent,bind,stored_weights.w==255u));
 }
 
 fn iris_finish(rgb:vec3<f32>,uv:vec2<f32>,x:f32)->vec3<f32> {

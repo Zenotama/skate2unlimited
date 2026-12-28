@@ -109,10 +109,9 @@ impl EditSkaterFrontend {
     ) -> RecordResult<(bool, bool)> {
         let mut limit = false;
         let changed = self.edit_jewelry(|marker| {
-            let gauge = Gauge::from_marker(marker);
-            let size = (gauge.stretch + delta).clamp(0., 1.);
-            limit = size <= 0. || size >= 1.;
-            marker.base_rgb_bits[0] = size.to_bits();
+            let mut gauge = Gauge::from_marker(marker);
+            limit = gauge.adjust(marker.model_id, delta);
+            marker.base_rgb_bits[0] = gauge.stretch.to_bits();
             if toggle {
                 marker.highlight_rgb_bits[0] = u32::from(!gauge.tunnel);
             }
@@ -251,12 +250,15 @@ impl EditSkaterFrontend {
             O::GaugeStyle => row.subtitle = if gauge.tunnel { "#Tunnel" } else { "#Plug" }.into(),
             O::GaugeSize => {
                 row.kind = "morph".into();
+                if marker.is_some_and(|m| GaugeEar::from_model(m.model_id).is_some()) {
+                    row.title = format!("#Size ({:.1} mm)", 9.1 * (1. + 1.65 * gauge.stretch));
+                }
                 row.value = if marker.is_some_and(|c| {
                     c.base_rgb_bits[1] == 0 && GaugeEar::adjustment(c.model_id).is_none()
                 }) {
                     50
                 } else {
-                    (100. * gauge.stretch).round() as i32
+                    gauge.slider(marker.map_or(0, |m| m.model_id))
                 };
             }
             _ => {}

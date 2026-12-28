@@ -554,12 +554,12 @@ fn cas_colour(input:Output)->vec4<f32>{
 @fragment fn fs_cas(input:Output)->@location(0) vec4<f32>{
  let colour=cas_colour(input);
  if input.uv.w < -1.5 && (input.uv.w < -5.5 || stamp.injuries[0].y>0. || stamp.injuries[0].w>0.) {return fragment_colour(input);}
- if fractured(input) || gauge_opening(input.bind_position) {discard;}return colour;
+ if fractured(input) || gauge_opening(input) {discard;}return colour;
 }
 @fragment fn fs_cas_ghost(input:Output)->@location(0) vec4<f32>{
  let colour=cas_colour(input);
  if input.uv.w < -1.5 && (input.uv.w < -5.5 || stamp.injuries[0].y>0. || stamp.injuries[0].w>0.) {return fragment_colour(input);}
- if object.color.a<.0039215689 || fractured(input) || gauge_opening(input.bind_position) {discard;}
+ if object.color.a<.0039215689 || fractured(input) || gauge_opening(input) {discard;}
  return colour;
 }
 ");
