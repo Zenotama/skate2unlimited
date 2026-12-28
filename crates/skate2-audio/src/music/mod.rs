@@ -9,6 +9,7 @@
 //! `music.ems` (`Sk8EmitterSystem::GetCurrentMusicVolume`) pick environment playlists.
 
 pub mod dsp;
+pub mod imported;
 pub mod path;
 pub mod path_track;
 pub mod sfx;
@@ -1187,6 +1188,7 @@ impl MusicSystem {
             return 1;
         }
         *loaded = true;
+        let data = if load_id == 2 { imported::extend(&data).unwrap_or(data) } else { data };
         match MapFile::parse(data) {
             Ok(map) => self.path.add_map_file(map),
             Err(_) => -1,
@@ -2112,7 +2114,7 @@ impl MusicSystem {
                 }
                 self.custom_player = Some(CustomSongPlayer::start(file, target, volume));
                 playing = true;
-            } else if let Some(index) = find_song_index(&IPOD_SONGS, song as u32) {
+            } else if let Some(index) = find_song_index(&IPOD_SONGS, song as u32).or_else(|| imported::index(song as u32)) {
                 self.map_stream_channels(channel_map::STEREO_NORMAL, io);
                 self.reset_stream(io);
                 self.path.set_named_value(IPOD_TRACK, "ipod", index);
@@ -2198,7 +2200,7 @@ impl MusicSystem {
             match list_type {
                 1 | 4 => {
                     let song = io.vault.struct_word(playlist(list), SONGS, index, 0);
-                    if let Some(found) = find_song_index(&IPOD_SONGS, song) {
+                    if let Some(found) = find_song_index(&IPOD_SONGS, song).or_else(|| imported::index(song)) {
                         self.reset_stream(io);
                         if self.target_state.data[5] == channel_map::CONTEST_IPOD_REPLAY {
                             self.path.set_named_value(active, "replay", found);
@@ -3040,6 +3042,7 @@ fn find_song_string_id(song: u32, suffix: &str) -> Option<(u32, String)> {
 /// prefix) when the localizer has it; otherwise the artist and title keep their label
 /// (`#Unknown Artist` and `#Unknown Title` for a song outside the list) and the album is `# `.
 pub fn music_player_song_info(song: u32, mut localize: impl FnMut(u32) -> Option<String>) -> (String, String, String) {
+    if let Some(info) = imported::info(song) { return info; }
     let mut field = |suffix: &str| {
         let (id, label) = find_song_string_id(song, suffix).unzip();
         localize(id.unwrap_or(0)).map(|text| format!("#{text}")).ok_or(label)

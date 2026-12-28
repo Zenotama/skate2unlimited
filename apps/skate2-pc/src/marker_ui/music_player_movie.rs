@@ -159,7 +159,7 @@ impl MusicPlayerMovie {
         }
         let player = self.root.named(&["mMusicPlayer"])?;
         // PC port: Remove Song comes and goes with a custom song's highlight.
-        if previous.selected_custom != snapshot.selected_custom {
+        if previous.selected_custom != snapshot.selected_custom || previous.playlist_number != snapshot.playlist_number {
             map_movie::configure_button_items(player.named(&["mButtonHelp"])?, assets, &button_help(snapshot), 0xffff_ffec)?;
         }
         if previous.volume != snapshot.volume {
@@ -306,6 +306,7 @@ fn button_help(snapshot: &Snapshot) -> Vec<(&'static str, &'static str)> {
     let mut help = vec![("B", "ID_COMMON_BACK")];
     match snapshot.state {
         AptState::Ambient => {}
+        AptState::Player if snapshot.playlist_number > 5 => help.push(("A", "ID_MUSIC_PLAYER_EDIT")),
         AptState::Player => help.extend([("A", "ID_MUSIC_PLAYER_EDIT"), ("X", "#Add Song")]),
         AptState::Edit => {
             help.extend([("A", "ID_MUSIC_PLAYER_PLAY"), ("X", "ID_MUSIC_PLAYER_SONG_ONOFF")]);
@@ -334,7 +335,7 @@ fn percent(assets: &Assets, snapshot: &Snapshot) -> RenderResult<String> {
 
 /// `'#0' + mPlayListId`, a literal.
 fn playlist_number(snapshot: &Snapshot) -> String {
-    format!("0{}", snapshot.playlist_number)
+    snapshot.playlist_label()
 }
 
 fn shuffle(assets: &Assets, snapshot: &Snapshot) -> RenderResult<String> {

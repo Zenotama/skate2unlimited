@@ -363,6 +363,10 @@ fn load_system(mounts: &MountSet) -> Result<(AudioSystem, HashMap<String, u64>, 
         }
     }
     let (sounds, globals) = fe_sounds(&db);
+    if skate2_core::ui::components::Component::Music.enabled() {
+        let config = skate2_core::ui::game_config::GameConfig::load();
+        skate2_audio::music::imported::configure(&config.skate1_data, &config.skate3_data);
+    }
     let mut system = AudioSystem::new();
     system.set_hom_banks(hom_banks(&root)?);
     // `rw::core::filesys` for the streamed ambience beds and `ambienceresident.big`; with Skate 3

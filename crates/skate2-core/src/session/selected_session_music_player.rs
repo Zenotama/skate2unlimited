@@ -83,7 +83,7 @@ impl ProfileAudio {
     pub(super) fn profile(&self) -> AudioProfile<'_> {
         AudioProfile {
             settings: &self.settings,
-            music_player: self.manager.as_ref().map(|m| (&m.profile, m.catalogue())),
+            music_player: self.manager.as_ref().map(|m| (&m.profile, m.original())),
         }
     }
     /// Options' input, then the pushed music player's.
@@ -257,7 +257,7 @@ impl<T, C> SelectedLiveSession<T, C> {
     }
     /// The music system's catalogue (`GetMusicPlayerSongIDFromIndex` below
     /// `GetNumMusicPlayerSongs`), over which the profile's `tMusicPlayer` loads.
-    pub fn set_music_catalogue(&mut self, catalogue: Vec<u32>) -> Result<(), SelectedLiveError> {
+    pub fn set_music_catalogue(&mut self, catalogue: Vec<u32>, one: Vec<u32>, three: Vec<u32>) -> Result<(), SelectedLiveError> {
         let store = EditSkaterProfileStore::open(EditSkaterProfileStore::default_path().map_err(error)?).map_err(error)?;
         let mut profile = store.load_music_player(&catalogue).map_err(error)?;
         // PC port: the custom songs of custom_songs.json come before the game's, in the playlists
@@ -265,7 +265,9 @@ impl<T, C> SelectedLiveSession<T, C> {
         custom_songs::merge(&mut profile);
         let mut songs = custom_songs::ids();
         songs.extend(catalogue);
-        self.audio.manager = Some(Manager::new(profile, songs));
+        let mut manager = Manager::new(profile, songs);
+        manager.mount(one,three);
+        self.audio.manager = Some(manager);
         Ok(())
     }
     /// PC port: whether the music player's Add Song called for the host's file picker since the
@@ -316,7 +318,7 @@ impl<T, C> SelectedLiveSession<T, C> {
     pub fn set_music_player_song(&mut self, song: u32, song_index: i32) {
         if let Some(manager) = self.audio.manager.as_mut() {
             manager.set_current_song(song);
-            manager.profile.current_song_index = song_index;
+            manager.set_index(song_index);
         }
     }
     /// The `MusicSystem` calls the front end made since the last call.
@@ -326,8 +328,8 @@ impl<T, C> SelectedLiveSession<T, C> {
             if matches!(command,4|8) && let Some(m)=self.audio.manager.as_mut(){
                 let len=m.current_playlist().len() as i32;
                 if len>0 {
-                    let i=(m.profile.current_song_index+if command==4{-1}else{1}).rem_euclid(len);
-                    m.play_playlist(m.profile.current_playlist,i);
+                    let i=(m.index()+if command==4{-1}else{1}).rem_euclid(len);
+                    m.play_playlist(m.number(),i);
                 }
             }
         }
@@ -336,7 +338,7 @@ impl<T, C> SelectedLiveSession<T, C> {
     /// The current playlist's songs and `mCurrentSongIndex`.
     #[must_use]
     pub fn music_player_playlist(&self) -> (&[u32], i32) {
-        self.audio.manager.as_ref().map_or((&[], 0), |m| (m.current_playlist(), m.profile.current_song_index))
+        self.audio.manager.as_ref().map_or((&[], 0), |m| (m.current_playlist(), m.index()))
     }
     /// `ProfileBackEnd::mMusicPlayer.mMusicMode`.
     #[must_use]

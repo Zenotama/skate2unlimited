@@ -211,6 +211,13 @@ pub(in crate::marker_ui) fn settings(
             5 => "Move across or between rows on the cover.",
             _ => "Studio's original list and window controls.",
         },
+        Some(Row::Components) => "Turn optional features on or off without losing your settings.",
+        Some(Row::Component(c)) => match c {
+            skate2_core::ui::components::Component::Music => "Read Skate 1 and 3 soundtracks from linked discs after restart.",
+            skate2_core::ui::components::Component::Travel => "Off uses the regular travel fade.",
+            skate2_core::ui::components::Component::Sidekick => "Show the handheld phone and inspection camera.",
+            skate2_core::ui::components::Component::Themes => "Off restores the original Skate 2 interface.",
+        },
         Some(Row::Travel(0)) => "Location changes from the map.",
         Some(Row::Travel(1)) => "Switching worlds with Time Travel.",
         Some(Row::Travel(2)) => "Cover shown during animated travel.",
@@ -844,9 +851,14 @@ pub(in crate::marker_ui) fn music(
         let (title,rows,selected,help)=if s.custom_page {
             ("Custom",vec![Line::option("Windows Media", toggle(active))],0,"Use the current Windows media session. Off restores game music.")
         } else {
-            ("Music Player",["Ambient","Playlist","Custom"].into_iter().enumerate().map(|(i,label)|Line{
-                disabled:active && i!=2,..Line::link(label.into())
-            }).collect(),source,if active {"Turn Custom off to use game music."}else{"Choose a music source."})
+            let mut rows = Vec::new();
+            let mut selection = 0;
+            for (i,label) in ["Ambient","Playlists","Custom","Skate 1","Skate 2","Skate 3","All Songs"].into_iter().enumerate() {
+                if i>=3 && !s.discs[i-3] { continue; }
+                if i==source { selection=rows.len(); }
+                rows.push(Line {disabled:active && i!=2,..Line::link(label.into())});
+            }
+            ("Music Player",rows,selection,if active {"Turn Custom off to use game music."}else{""})
         };
         return panel(assets,size,out,"AUDIO",title,&rows,selected,help,true,true);
     }
@@ -875,9 +887,9 @@ pub(in crate::marker_ui) fn music(
         );
     } else {
         if s.state == AptState::Player {
-            rows.push(Line::option("Playlist", s.playlist_number.to_string()));
+            rows.push(Line::option("Playlist", s.playlist_label()));
             rows.push(Line::option("Shuffle", toggle(s.shuffle)));
-            help = "A  Edit playlist    X  Add song".into();
+            help = if s.playlist_number > 5 { "A  Edit playlist" } else { "A  Edit playlist    X  Add song" }.into();
         } else { help = "Adjust ambient music volume".into(); }
         rows.push(Line::option("Volume", format!("{}%", s.volume * 10)));
         if s.state == AptState::Player {

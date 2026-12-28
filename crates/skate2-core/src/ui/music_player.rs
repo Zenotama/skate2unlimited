@@ -53,6 +53,7 @@ pub enum MusicRequest {
 #[derive(Clone, Debug)]
 pub struct Manager {
     pub profile: ProfileMusicPlayer,
+    library: super::soundtracks::Library,
     /// `MusicCore::GetMusicPlayerSongIDFromIndex` for each index below `GetNumMusicPlayerSongs`.
     catalogue: Vec<u32>,
     /// `MusicSystem::GetCurrentMusicPlayerSongID` as the audio system last reported it.
@@ -61,17 +62,42 @@ pub struct Manager {
     /// The songs `Play` handed `FrontEndManager::mChyron.Display`.
     chyron: Vec<u32>,
 }
+impl Snapshot {
+    #[must_use]
+    pub fn playlist_label(&self) -> String {
+        match self.playlist_number {
+            6..=8 => format!("Skate {}", self.playlist_number - 5),
+            9 => "All Songs".to_owned(),
+            n => format!("{n:02}"),
+        }
+    }
+}
 impl Manager {
     #[must_use]
     pub fn new(profile: ProfileMusicPlayer, catalogue: Vec<u32>) -> Self {
-        Self { profile, catalogue, current_song: 0, requests: Vec::new(), chyron: Vec::new() }
+        Self { library: Default::default(), profile, catalogue, current_song: 0, requests: Vec::new(), chyron: Vec::new() }
     }
     pub fn take_chyron(&mut self) -> Vec<u32> {
         std::mem::take(&mut self.chyron)
     }
     #[must_use]
     pub fn catalogue(&self) -> &[u32] {
-        &self.catalogue
+        self.library.get(self.number()).map_or(&self.catalogue, |l| &l.catalogue)
+    }
+    pub(crate) fn original(&self) -> &[u32] { &self.catalogue }
+    pub(crate) fn mount(&mut self, one:Vec<u32>, three:Vec<u32>) {
+        let two = self.catalogue.iter().copied().filter(|&id| id!=0 && !custom_songs::is_custom(id)).collect();
+        self.library = super::soundtracks::Library::load(one,two,three);
+        if self.profile.shuffle {
+            for p in 5..=8 { let _ = self.shuffle_playlist(p); }
+        }
+    }
+    pub(crate) fn number(&self) -> i32 { self.library.selected.unwrap_or(self.profile.current_playlist) }
+    pub(crate) fn index(&self) -> i32 {
+        if self.library.selected.is_some() { self.library.index } else { self.profile.current_song_index }
+    }
+    pub(crate) fn set_index(&mut self, i:i32) {
+        if self.library.selected.is_some() { self.library.index=i; } else { self.profile.current_song_index=i; }
     }
     #[must_use]
     pub const fn current_song(&self) -> u32 {
@@ -86,6 +112,7 @@ impl Manager {
     /// `ProfileBackEnd::GetPlaylist` truncated to `GetNumSongsInPlaylist`.
     #[must_use]
     pub fn playlist(&self, playlist: i32) -> &[u32] {
+        if let Some(list) = self.library.get(playlist) { return &list.queue; }
         let Some(p) = usize::try_from(playlist).ok().and_then(|i| self.profile.playlists.get(i)) else {
             return &[];
         };
@@ -94,12 +121,12 @@ impl Manager {
     /// The current playlist's songs, the `GetNextSongInCurrentPlaylist` view.
     #[must_use]
     pub fn current_playlist(&self) -> &[u32] {
-        self.playlist(self.profile.current_playlist)
+        self.playlist(self.number())
     }
     /// `MusicPlayerManager::GetSongIDFromIndex` 0x82629e70.
     #[must_use]
     pub fn song_id_from_index(&self, index: i32) -> u32 {
-        usize::try_from(index).ok().and_then(|i| self.catalogue.get(i)).copied().unwrap_or(0)
+        usize::try_from(index).ok().and_then(|i| self.catalogue().get(i)).copied().unwrap_or(0)
     }
     fn songs_mut(&mut self, playlist: i32) -> Option<&mut skate2_formats::skater_profile::MusicPlayerPlaylist> {
         usize::try_from(playlist).ok().and_then(|i| self.profile.playlists.get_mut(i))
@@ -109,8 +136,15 @@ impl Manager {
     }
     /// `ProfileBackEnd::SetCurrentPlaylist` 0x8255c198.
     fn set_current_playlist(&mut self, playlist: i32) {
-        self.profile.current_playlist = playlist;
-        self.profile.current_song_index = 0;
+        let before = self.library.selected;
+        if playlist >= 5 {
+            self.library.selected = Some(playlist);
+        } else {
+            self.library.selected = None;
+            self.profile.current_playlist = playlist;
+        }
+        if self.library.selected != before { self.library.save(); }
+        self.set_index(0);
     }
     fn trigger(&mut self, trigger: i32, song: u32) {
         self.requests.push(MusicRequest::IPodTrigger { trigger, song });
@@ -118,13 +152,10 @@ impl Manager {
     /// `MusicPlayerManager::PlayPlaylist` 0x82629cd0.
     pub fn play_playlist(&mut self, playlist: i32, song_index: i32) {
         self.set_current_playlist(playlist);
-        self.profile.current_song_index = 0;
-        let raw = |m: &Self, i: usize| {
-            usize::try_from(playlist).ok().and_then(|p| m.profile.playlists.get(p)).map_or(0, |p| p.songs[i])
-        };
+        let raw = |m: &Self, i: usize| m.playlist(playlist).get(i).copied().unwrap_or(0);
         let mut song = raw(self, 0);
         if song_index >= 0 && (song_index as usize) < self.playlist(playlist).len() {
-            self.profile.current_song_index = song_index;
+            self.set_index(song_index);
             song = raw(self, song_index as usize);
         }
         self.trigger(ipod_trigger::START, song);
@@ -138,8 +169,7 @@ impl Manager {
         } else {
             self.trigger(ipod_trigger::START, song);
         }
-        self.profile.current_song_index =
-            self.position(self.profile.current_playlist, song).map_or(-1, |i| i as i32);
+        self.set_index(self.position(self.number(), song).map_or(-1, |i| i as i32));
     }
     /// `MusicPlayerManager::SwitchMusicMode` 0x82629fc8.
     pub fn switch_music_mode(&mut self, mode: i32) {
@@ -147,7 +177,7 @@ impl Manager {
             profile_music_mode::WORLD => self.requests.push(MusicRequest::SetDefaultMode(music_mode::ENVIRONMENT)),
             profile_music_mode::MUSIC_PLAYER => {
                 self.requests.push(MusicRequest::SetDefaultMode(music_mode::IPOD));
-                self.play_playlist(self.profile.current_playlist, self.profile.current_song_index);
+                self.play_playlist(self.number(), self.index());
             }
             profile_music_mode::OFF => self.requests.push(MusicRequest::SetDefaultMode(music_mode::NONE)),
             _ => {}
@@ -168,6 +198,16 @@ impl Manager {
     /// `MusicPlayerManager::ShufflePlaylist` 0x82607aa0: a hundred `rw::math::Random` swaps,
     /// then the profile's song index follows the song it named.
     pub fn shuffle_playlist(&mut self, playlist: i32) -> Result<(), RandomError> {
+        let previous = self.index();
+        if let Some(list) = self.library.get_mut(playlist) {
+            let kept = list.queue.get(previous as usize).copied();
+            for i in (1..list.queue.len()).rev() {
+                list.queue.swap(i, (global_next()? as usize) % (i+1));
+            }
+            let index = list.queue.iter().position(|&id| Some(id) == kept).unwrap_or(0);
+            if self.number() == playlist { self.set_index(index as i32); }
+            return Ok(());
+        }
         let count = self.playlist(playlist).len() as u32;
         let index = self.profile.current_song_index;
         let Some(p) = self.songs_mut(playlist) else { return Ok(()) };
@@ -188,6 +228,11 @@ impl Manager {
     /// `MusicPlayerManager::SortPlaylist` 0x8262fb40: the playlist's songs in catalogue order.
     pub fn sort_playlist(&mut self, playlist: i32) {
         let count = self.playlist(playlist).len();
+        if let Some(list) = self.library.get_mut(playlist) {
+            list.sort();
+            if self.number() == playlist { self.set_index(self.position(playlist,self.current_song).map_or(-1,|i|i as i32)); }
+            return;
+        }
         let catalogue = self.catalogue.clone();
         let Some(p) = self.songs_mut(playlist) else { return };
         let mut cursor = 0;
@@ -203,15 +248,14 @@ impl Manager {
         if self.profile.shuffle == shuffle {
             return Ok(());
         }
-        for playlist in 0..MUSIC_PLAYER_PLAYLISTS as i32 {
+        for playlist in 0..9 {
             if shuffle {
                 self.shuffle_playlist(playlist)?;
             } else {
                 self.sort_playlist(playlist);
             }
         }
-        self.profile.current_song_index =
-            self.position(self.profile.current_playlist, self.current_song).map_or(-1, |i| i as i32);
+        self.set_index(self.position(self.number(), self.current_song).map_or(-1, |i| i as i32));
         self.profile.shuffle = shuffle;
         Ok(())
     }
@@ -223,7 +267,7 @@ impl Manager {
             let at = self.catalogue.iter().position(|&held| !custom_songs::is_custom(held)).unwrap_or(self.catalogue.len());
             self.catalogue.insert(at, song);
         }
-        let playlist = self.profile.current_playlist;
+        let playlist = self.number();
         let count = self.playlist(playlist).len();
         if self.position(playlist, song).is_none()
             && let Some(p) = self.songs_mut(playlist)
@@ -264,7 +308,7 @@ impl Manager {
             }
         } else {
             self.profile.current_song_index =
-                self.position(self.profile.current_playlist, self.current_song).map_or(-1, |i| i as i32);
+                self.position(self.number(), self.current_song).map_or(-1, |i| i as i32);
         }
     }
     /// `FrontEndState_MusicPlayer::IsSongInPlayList` 0x8265c020.
@@ -278,6 +322,18 @@ impl Manager {
         let song = self.song_id_from_index(song_index);
         let count = self.playlist(playlist).len();
         let found = self.position(playlist, song);
+        if let Some(list) = self.library.get_mut(playlist) {
+            if count == 1 && found.is_some() { return; }
+            list.toggle(song);
+            let first = list.queue.first().copied();
+            self.library.save();
+            if self.current_song == song && found.is_some() {
+                if let Some(next) = first { self.play(next); }
+            } else {
+                self.set_index(self.position(playlist,self.current_song).map_or(-1, |i|i as i32));
+            }
+            return;
+        }
         if count == 1 && found.is_some() {
             return;
         }
@@ -342,6 +398,7 @@ pub struct Snapshot {
     /// Unlimited music source selector and its Custom detail page.
     pub source: Option<usize>,
     pub custom_page: bool,
+    pub discs: [bool; 4],
     pub visible: bool,
     pub state: AptState,
     pub selected: usize,
@@ -462,16 +519,18 @@ impl Controller {
                 self.set_state(AptState::Ambient, manager, settings);
             }
         }
-        self.num_playlists = manager.profile.num_playlists;
+        self.view.discs = std::array::from_fn(|n| !manager.playlist(n as i32 + 5).is_empty());
+        self.num_playlists = if self.view.discs[3] { 9 } else { manager.profile.num_playlists };
     }
     /// The screen linked: `Game.OnScreenLoaded` runs `OnLoaded` 0x8266a968, whose
     /// `UpdateMusicMode(1)` moves an Off profile to the world's music.
     pub fn return_to_sources(&mut self) {
-        self.view.source=Some(usize::from(self.screen==Screen::On));
+        self.view.source=Some(if self.screen==Screen::On { if self.view.playlist_number > 5 { self.view.playlist_number as usize - 3 } else { 1 } } else { 0 });
     }
     pub fn open_sources(&mut self, manager:&mut Manager,settings:&ProfileSettings) {
         self.open(manager,settings);
-        self.view.source=Some(if crate::phone_music::custom(){2}else{usize::from(self.screen==Screen::On)});
+        self.return_to_sources();
+        if crate::phone_music::custom() { self.view.source=Some(2); }
     }
     pub fn loaded(&mut self, manager: &mut Manager) {
         if std::mem::take(&mut self.world_on_load) {
@@ -512,10 +571,25 @@ impl Controller {
                     else if !crate::phone_music::custom(){
                         self.view.source=None;
                         crate::phone_music::reset_playback();
+                        if source >= 3 || (source == 1 && manager.number() >= 5) {
+                            let p = if source >= 3 { source as i32 + 2 } else { manager.profile.current_playlist };
+                            manager.set_current_playlist(p);
+                            if manager.profile.music_mode != profile_music_mode::MUSIC_PLAYER {
+                                self.update_music_mode(manager, profile_music_mode::MUSIC_PLAYER);
+                            } else { manager.play_playlist(p,0); }
+                            self.screen=Screen::On;
+                            self.set_state(AptState::Player,manager,settings);
+                            self.refresh_playlist(manager);
+                            self.dirty=true;
+                            return Ok(false);
+                        }
                         return self.receive_input(PauseMenuInput{left_shift:source==0,right_shift:source==1,..Default::default()},manager,settings);
                     }
                 } else if input.left || input.right || input.up || input.down {
-                    source=(source+if input.left||input.up{2}else{1})%3;
+                    loop {
+                        source=(source+if input.left||input.up{6}else{1})%7;
+                        if source<3 || self.view.discs[source-3] { break; }
+                    }
                     self.view.source=Some(source);
                 }
                 return Ok(false);
@@ -571,11 +645,12 @@ impl Controller {
         if input.misc && self.screen == Screen::On {
             if self.edit {
                 self.sounds.push("FE_SOUND_CORE_X_BUTTON");
-                manager.toggle_song_in_playlist(manager.profile.current_playlist, self.current_index);
+                manager.toggle_song_in_playlist(manager.number(), self.current_index);
                 self.reorder = true;
                 self.dirty = true;
                 self.custom.playlists = true;
             } else {
+                if manager.number() >= 5 { return Ok(false); }
                 // PC port: Add Song (X) on the player screen.
                 self.sounds.push("FE_SOUND_CORE_X_BUTTON");
                 self.custom.add = true;
@@ -615,7 +690,7 @@ impl Controller {
                 sound = true;
             } else if self.screen != Screen::On {
                 if self.update_music_mode(manager, profile_music_mode::MUSIC_PLAYER) {
-                    self.update_playlist_name(manager, manager.profile.current_playlist);
+                    self.update_playlist_name(manager, manager.number());
                     self.screen = Screen::On;
                     self.set_state(AptState::Player, manager, settings);
                     self.refresh_playlist(manager);
@@ -642,10 +717,14 @@ impl Controller {
         let sound = if right { "FE_SOUND_CORE_MUSIC_VOLUME_RIGHT" } else { "FE_SOUND_CORE_MUSIC_VOLUME_LEFT" };
         match control {
             Control::PlayList => {
-                if !self.update_playlist_name(manager, manager.profile.current_playlist + step) {
+                let mut next = (manager.number() + step).rem_euclid(self.num_playlists.max(1));
+                while next >= 5 && !self.view.discs[next as usize - 5] {
+                    next = (next + step).rem_euclid(self.num_playlists);
+                }
+                if !self.update_playlist_name(manager, next) {
                     return Ok(());
                 }
-                manager.play_playlist(manager.profile.current_playlist, 0);
+                manager.play_playlist(manager.number(), 0);
             }
             Control::Shuffle => manager.set_is_shuffle(!manager.profile.shuffle)?,
             Control::Volume => {
@@ -675,7 +754,7 @@ impl Controller {
         if index >= self.num_playlists {
             index = 0;
         }
-        if index == manager.profile.current_playlist {
+        if index == manager.number() {
             return false;
         }
         manager.set_current_playlist(index);
@@ -704,7 +783,7 @@ impl Controller {
             return Ok(());
         }
         if self.reorder {
-            let playlist = manager.profile.current_playlist;
+            let playlist = manager.number();
             if manager.profile.shuffle {
                 manager.shuffle_playlist(playlist)?;
             } else {
@@ -748,7 +827,8 @@ impl Controller {
     }
     /// `UpdatePlayerScreen`: the playlist title, shuffle and volume.
     fn update_player_screen(&mut self, manager: &Manager, settings: &ProfileSettings) {
-        self.view.playlist_number = manager.profile.current_playlist + 1;
+        self.view.catalogue_len = manager.catalogue().len();
+        self.view.playlist_number = manager.number() + 1;
         self.view.shuffle = manager.profile.shuffle;
         self.update_volume(settings);
     }
@@ -760,7 +840,7 @@ impl Controller {
     fn refresh_playlist(&mut self, manager: &Manager) {
         let playlist = manager.playlist(self.view.playlist_number - 1);
         let len = playlist.len() as i32;
-        let mut current = manager.profile.current_song_index;
+        let mut current = manager.index();
         let size = PLAY_LIST_SIZE as i32;
         self.view.play_items = [None; PLAY_LIST_SIZE];
         let mut row: i32;
@@ -797,7 +877,7 @@ impl Controller {
     }
     /// `UpdateEditedPlayList`: eleven catalogue rows from `mPlayListFirstIndex`.
     fn update_edited_playlist(&mut self, manager: &Manager) {
-        let playlist = manager.profile.current_playlist;
+        let playlist = manager.number();
         for (i, item) in self.view.edit_items.iter_mut().enumerate() {
             let index = self.view.first_index + i;
             *item = manager
@@ -808,7 +888,7 @@ impl Controller {
     }
     /// `UpdateToggledSong(songIndex, menuIndex)`.
     fn update_toggled_song(&mut self, manager: &Manager, song_index: usize, menu_index: usize) {
-        let checked = manager.is_song_in_playlist(manager.profile.current_playlist, song_index as i32);
+        let checked = manager.is_song_in_playlist(manager.number(), song_index as i32);
         if let Some(Some((_, flag))) = self.view.edit_items.get_mut(menu_index) {
             *flag = checked;
         }
@@ -877,6 +957,32 @@ mod tests {
         let mut input = PauseMenuInput::default();
         f(&mut input);
         input
+    }
+
+    #[test]
+    fn all_songs_reaches_last_track_without_changing_retail_playlist() {
+        let mut m = manager(profile_music_mode::MUSIC_PLAYER);
+        m.library = crate::ui::soundtracks::Library::parse(
+            (1..=68).collect(), (69..=120).collect(), (121..=166).collect(), "");
+        let mut settings = ProfileSettings::default();
+        let mut c = Controller::default();
+        c.open(&mut m, &settings);
+        c.acknowledge_intro();
+        c.update(press(|i| i.left = true), &mut m, &mut settings).unwrap();
+        assert_eq!(c.snapshot().playlist_label(), "All Songs");
+        c.update(press(|i| i.select = true), &mut m, &mut settings).unwrap();
+        for _ in 1..166 {
+            c.update(press(|i| i.down = true), &mut m, &mut settings).unwrap();
+        }
+        assert_eq!(c.snapshot().edit_items[10], Some((166, true)));
+        c.update(press(|i| i.select = true), &mut m, &mut settings).unwrap();
+        assert_eq!(m.index(), 165);
+        c.update(press(|i| i.misc = true), &mut m, &mut settings).unwrap();
+        assert_eq!(c.snapshot().edit_items[10], Some((166, false)));
+        assert_eq!(m.current_playlist().len(), 165);
+        assert_eq!(m.playlist(7).len(), 46);
+        assert_eq!(m.profile.current_playlist, 0);
+        assert_eq!(m.profile.current_song_index, 0);
     }
 
     #[test]

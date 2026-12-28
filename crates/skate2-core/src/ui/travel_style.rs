@@ -31,6 +31,7 @@ const COVERS: [&str; 4] = ["Blur", "Pixelate", "Black", "None"];
 pub struct Settings([usize; 3]);
 impl Settings {
     pub fn mode(self, time: bool) -> Style {
+        if !super::components::Component::Travel.enabled() { return Style::Fade; }
         ALL[self.0[usize::from(time)]]
     }
     pub fn cover(self) -> usize {

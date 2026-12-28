@@ -1823,6 +1823,7 @@ impl<T, C> SelectedLiveSession<T, C> {
     // Offering the Spectate row just means there is another player in the
     // lobby. Only actually watching them should suppress the local prop.
     pub(super) fn sidekick_held(&self) -> bool {
+        if !crate::ui::components::Component::Sidekick.enabled() { return false; }
         self.inner.session_marker.as_ref().is_some_and(|marker| {
             let hud = &marker.hud;
             hud.bumper_held && hud.visible && !hud.phone_hidden

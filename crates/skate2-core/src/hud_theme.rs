@@ -562,6 +562,12 @@ pub fn with_online_panel<R>(draw: impl FnOnce()->R)->R {
 
 pub fn current() -> Preferences {
     let mut prefs = *preferences().read().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !crate::ui::components::Component::Themes.enabled() {
+        prefs.0[Setting::Menus as usize] = 1;
+        for &(setting, values) in STYLES { prefs.0[setting as usize] = values[1]; }
+        prefs.0[Setting::Sidekick as usize] = 0;
+        return prefs;
+    }
     if STUDIO_MAP.get() {
         prefs.0[Setting::Menus as usize] = 0;
     }

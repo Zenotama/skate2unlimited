@@ -617,12 +617,19 @@ impl StreamTrack {
             self.stream_cache(None, size, io);
             return -9999;
         };
-        let Some(offsets) = find_sample_offsets(&cache[..(self.cache_size.max(0) as usize).min(cache.len())], offset) else { return -1 };
+        let (cache, offset, path, size) = if let Some((header, raw, key)) = super::imported::sample(offset) {
+            let size = header.len();
+            (header, raw, key.to_owned(), size)
+        } else {
+            let size = (self.cache_size.max(0) as usize).min(cache.len());
+            (cache, offset, self.path.replace('/', "\\"), size)
+        };
+        let Some(offsets) = find_sample_offsets(&cache[..size], offset) else { return -1 };
         let Some(voice) = self.get_voice(true, io) else { return -13 };
         let params = PlayParams {
             start_time: 0.001,
             stream_file_offset: f64::from(offsets.sns_offset << 7),
-            stream_path: Some(self.path.replace('/', "\\")),
+            stream_path: Some(path),
             ram_sample: Some(DataRef { bytes: Arc::clone(&cache), offset: 16 * offsets.snr_offset as usize }),
             stream_pool: self.handle as u32,
             expel_mode: 0.0,

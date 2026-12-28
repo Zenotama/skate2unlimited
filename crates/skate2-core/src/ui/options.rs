@@ -67,6 +67,7 @@ pub enum Page {
     Hidden,
     Options,
     Unlimited,
+    Components,
     Gore,
     Graphics,
     GraphicsGroup(super::graphics::Group),
@@ -133,6 +134,8 @@ pub enum Row {
     Graphics(super::graphics::Control),
     HdrCalibration,
     Hdr(super::hdr::Control),
+    Components,
+    Component(super::components::Component),
     GoreSettings,
     Gore(crate::gore::Setting),
     ThemeSettings,
@@ -240,7 +243,7 @@ impl Row {
             Self::MusicPlayer | Self::AudioSettings | Self::VideoSettings | Self::ControlSettings | Self::DisplaySettings
             | Self::OnlineSettings | Self::StickSettings | Self::LeftStick | Self::RightStick | Self::ResetSticks
             | Self::PhysicsSettings | Self::WeatherSettings | Self::PollingDelay
-            | Self::GraphicsSettings | Self::GraphicsGroup(_) | Self::HdrCalibration | Self::PostFxMenu | Self::LightingPage(_) | Self::UnlimitedSettings | Self::GoreSettings | Self::TravelStyle | Self::CameraSettings | Self::ThemeSettings | Self::HudEditor | Self::HudProfiles | Self::ThemeSection(_) | Self::CityMapSettings => "option",
+            | Self::GraphicsSettings | Self::GraphicsGroup(_) | Self::HdrCalibration | Self::PostFxMenu | Self::LightingPage(_) | Self::UnlimitedSettings | Self::Components | Self::GoreSettings | Self::TravelStyle | Self::CameraSettings | Self::ThemeSettings | Self::HudEditor | Self::HudProfiles | Self::ThemeSection(_) | Self::CityMapSettings => "option",
             Self::SfxVolume | Self::DialogueVolume | Self::MusicVolume | Self::RainVolume => "slider",
             Self::StickDeadzone | Self::StickAntiDeadzone | Self::TriggerThreshold | Self::InputDelay
             | Self::FieldOfView | Self::Brightness => "morph",
@@ -249,7 +252,7 @@ impl Row {
             | Self::MiniMap | Self::Hud | Self::OffboardYAxis | Self::Vibration | Self::ShowLobbyChat
             | Self::ShowGhostPlayers | Self::SkateDuringTurnWait | Self::StickMultiplier | Self::PhysicsMode | Self::Difficulty
             | Self::DayCycle | Self::Timecycle | Self::Timescale | Self::ClockHour | Self::Weather | Self::SnowCover | Self::PuddlePhysics | Self::OnlineSpeed | Self::ShuvBounce | Self::PollingRate
-            | Self::BackgroundInput | Self::Improvements | Self::GraphicsPreset | Self::Travel(_) | Self::Graphics(_) | Self::Hdr(_) | Self::Lighting(_) | Self::Theme(_) | Self::Gore(_) | Self::CityMap(_) => "selector",
+            | Self::BackgroundInput | Self::Improvements | Self::GraphicsPreset | Self::Travel(_) | Self::Graphics(_) | Self::Hdr(_) | Self::Lighting(_) | Self::Theme(_) | Self::Component(_) | Self::Gore(_) | Self::CityMap(_) => "selector",
         }
     }
     /// `gGameOptionsItems`' title id; the PC rows carry literal text.
@@ -269,6 +272,8 @@ impl Row {
             Self::Graphics(control) => control.title(),
             Self::HdrCalibration => "HDR Settings",
             Self::Hdr(control) => control.title(),
+            Self::Components => "Components",
+            Self::Component(c) => c.title(),
             Self::GoreSettings => "Gore Settings",
             Self::Gore(s) => s.title(),
             Self::CameraSettings => "Camera Settings",
@@ -584,6 +589,7 @@ pub struct Snapshot {
     pub graphics: super::graphics::Settings,
     pub improvements: bool,
     pub preview_preset: Option<super::graphics::Preset>,
+    pub components: super::components::Disabled,
     pub travel_style: super::travel_style::Settings,
     pub hdr: super::hdr::Settings,
     pub detected_peak: u16,
@@ -601,6 +607,11 @@ impl Snapshot {
     }
 
     pub fn disabled_reason(&self, row: Row) -> Option<&'static str> {
+        use super::components::Component;
+        if (row == Row::ThemeSettings && !self.components.enabled(Component::Themes))
+            || (row == Row::TravelStyle && !self.components.enabled(Component::Travel)) {
+            return Some("#Enable this in Components first.");
+        }
         match row {
             Row::Weather => Some("Vanilla"),
             Row::PostFx | Row::PostFxMenu | Row::LightingPage(_) | Row::Lighting(_)
@@ -651,6 +662,11 @@ impl Snapshot {
                   Row::Graphics(super::graphics::Control::Composite), Row::Graphics(super::graphics::Control::Hud),
                   Row::Graphics(super::graphics::Control::Capture)]
             }
+            Page::Components => {
+                use super::components::Component::*;
+                &[Row::Gore(crate::gore::Setting::Master), Row::Component(Themes),
+                  Row::Component(Travel), Row::Component(Sidekick), Row::Component(Music)]
+            }
             Page::Gore => {
                 static ROWS:std::sync::LazyLock<[Row;crate::gore::ALL.len()]>=std::sync::LazyLock::new(||crate::gore::ALL.map(Row::Gore));
                 &*ROWS
@@ -659,7 +675,7 @@ impl Snapshot {
                 use super::graphics::Group;
                 static MENUS: std::sync::LazyLock<[Vec<Row>; 4]> = std::sync::LazyLock::new(||
                     std::array::from_fn(|mask| {
-                        let mut rows = vec![Row::DayCycle];
+                        let mut rows = vec![Row::DayCycle, Row::Components];
                         if mask & 1 != 0 { rows.extend([Row::GraphicsSettings, Row::WeatherSettings]); }
                         rows.extend([Row::GraphicsGroup(Group::Improvements), Row::HdrCalibration, Row::ThemeSettings]);
                         if mask & 2 != 0 { rows.push(Row::CityMapSettings); }
@@ -747,6 +763,7 @@ impl Snapshot {
             Page::Graphics => "Advanced Graphics",
             Page::GraphicsGroup(group) => group.title(),
             Page::Hdr => "HDR Settings",
+            Page::Components => "Components",
             Page::Gore => "Gore Settings",
             Page::Unlimited => "Unlimited Settings",
             Page::Weather => "Lighting Settings",
@@ -996,6 +1013,7 @@ impl Controller {
         self.state.improvements = super::graphics::improvements();
         self.state.graphics = super::graphics::current();
         self.state.preview_preset = None;
+        self.state.components = super::components::current();
         self.state.travel_style = super::travel_style::current();
         self.state.hdr = super::hdr::current();
         self.state.gore = crate::gore::current();
@@ -1104,9 +1122,10 @@ impl Controller {
                     (Page::Theme, rows.iter().position(|&r| r == Row::ThemeSection(group)).unwrap_or(0))
                 }
                 Page::GraphicsGroup(group) => (Page::Graphics, 1 + group as usize),
-                Page::Graphics | Page::Gore | Page::Travel | Page::Camera | Page::Theme | Page::CityMap | Page::Weather => {
+                Page::Graphics | Page::Components | Page::Gore | Page::Travel | Page::Camera | Page::Theme | Page::CityMap | Page::Weather => {
                     let row = match self.state.page {
                         Page::Graphics => Row::GraphicsSettings,
+                        Page::Components => Row::Components,
                         Page::Gore => Row::GoreSettings,
                         Page::Travel => Row::TravelStyle,
                         Page::Camera => Row::CameraSettings,
@@ -1170,6 +1189,7 @@ impl Controller {
                 Row::GraphicsSettings => self.state.page = Page::Graphics,
                 Row::GraphicsGroup(group) => self.state.page = Page::GraphicsGroup(group),
                 Row::HdrCalibration => self.state.page = Page::Hdr,
+                Row::Components => self.state.page = Page::Components,
                 Row::GoreSettings => self.state.page = Page::Gore,
                 Row::TravelStyle => self.state.page = Page::Travel,
                 Row::CameraSettings => self.state.page = Page::Camera,
@@ -1214,6 +1234,19 @@ impl Controller {
                 match super::graphics::toggle_improvements() {
                     Ok(enabled) => self.state.improvements = enabled,
                     Err(error) => eprintln!("Graphics improvements save failed {error}"),
+                }
+            }
+            return Action::None;
+        }
+        if let Row::Component(component) = row {
+            if input.left != input.right || input.select {
+                match super::components::toggle(component) {
+                    Ok(value) => {
+                        self.state.components = value;
+                        self.state.hud_theme = crate::hud_theme::current();
+                        self.sounds.push("FE_SOUND_CORE_A_BUTTON");
+                    }
+                    Err(error) => eprintln!("Cannot save component switch {error}"),
                 }
             }
             return Action::None;

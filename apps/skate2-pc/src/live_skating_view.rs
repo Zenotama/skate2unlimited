@@ -1911,7 +1911,7 @@ impl LiveSkatingView {
             };
             objects.lighting.update_tick(probe, simulation_tick);
             let fx = skater.effects;
-            objects.sidekick.tick(simulation_tick, skater.palette.identity(), fx.is_some_and(|f| f.phone),
+            objects.sidekick.tick(simulation_tick, skater.palette.identity(), skate2_core::ui::components::Component::Sidekick.enabled() && fx.is_some_and(|f| f.phone),
                 u16::from(fx.is_some_and(|f| f.tap)), false);
             let phone = objects.sidekick.pose(skater.palette, &self.mounts)?;
             // The owner sends a complete target pose so joining mid-animation

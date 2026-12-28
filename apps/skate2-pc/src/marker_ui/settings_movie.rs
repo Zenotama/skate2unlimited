@@ -225,7 +225,7 @@ impl SettingsMovie {
         // visible APT selector clips. A new window needs a fresh highlight.
         let window = |s: &Snapshot| {
             let count = s.rows().len();
-            if matches!(s.page, Page::Camera | Page::Theme | Page::ThemeSection(_) | Page::Unlimited | Page::Hdr | Page::Graphics | Page::GraphicsGroup(_) | Page::Gore | Page::Display) {
+            if matches!(s.page, Page::Camera | Page::Theme | Page::ThemeSection(_) | Page::Unlimited | Page::Hdr | Page::Graphics | Page::GraphicsGroup(_) | Page::Components | Page::Gore | Page::Display) {
                 selector_window(count, s.selected)
             } else {
                 0..count
@@ -501,6 +501,8 @@ pub(super) fn options_row(assets: &Assets, state: &Snapshot, row: Row) -> Render
         (state.graphics.label(control).to_owned(), 0)
     } else if let Row::Hdr(control) = row {
         (state.hdr.label(control, state.detected_peak), 0)
+    } else if let Row::Component(component) = row {
+        (if state.components.enabled(component) { "On" } else { "Off" }.into(), 0)
     } else if let Row::Gore(setting) = row {
         (state.gore.label(setting).to_owned(),0)
     } else if let Row::Theme(setting) = row {

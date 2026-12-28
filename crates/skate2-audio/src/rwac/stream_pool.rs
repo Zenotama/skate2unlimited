@@ -472,6 +472,7 @@ impl GameStreamFiles {
     }
 
     fn local(&self, path: &str) -> PathBuf {
+        if let Some(file) = crate::music::imported::source(path) { return file; }
         let skate3_root = lock(&self.skate3_root);
         let (root, path) = match (path.strip_prefix(SKATE3_FILES), skate3_root.as_ref()) {
             (Some(path), Some(root)) => (root, path),

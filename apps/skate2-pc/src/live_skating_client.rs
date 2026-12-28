@@ -1272,7 +1272,8 @@ impl LiveSkatingClient {
         renderer.set_display_settings(diagnostic_display(self.session.options_snapshot().values, self.completed_frames));
         let mut scene = view.initialize(renderer)?;
         if let Some(catalogue) = view.music_player_song_ids() {
-            self.session.set_music_catalogue(catalogue)?;
+            use skate2_audio::music::imported;
+            self.session.set_music_catalogue(catalogue, imported::songs(1), imported::songs(3))?;
         }
         if let Some(audio) = view.audio_interface() {
             self.session.set_audio_interface(audio);
@@ -4110,6 +4111,54 @@ impl LiveSkatingClient {
                     crate::render_window::request_diagnostic_capture();
                 }
             }
+            // Local, silent music regression runs. Use the normal pause menu,
+            // selector and song requests. Never change a user's real playlist.
+            if matches!(demo, ControlsDemo::Idle)
+                && std::env::var_os("SKATE2_SAVE_ROOT").is_some()
+                && let Ok(target) = std::env::var("SKATE2_DIAGNOSTIC_SOUNDTRACK")
+            {
+                use skate2_core::ui::{music_player::AptState, options::{Page, Row}, pause_menu::PauseMenuOption};
+                let tick = self.frontend_demo_ticks;
+                self.frontend_demo_ticks += 1;
+                if tick == 180 { sample.buttons = 0x0010; }
+                if tick > 210 && tick % 20 == 0 {
+                    let options = self.session.options_snapshot();
+                    let pause = self.session.pause_menu_snapshot();
+                    let m = self.session.music_player_snapshot();
+                    let components = target == "components";
+                    let wanted = match target.as_str() { "one" => 3, "two" => 4, "three" => 5, _ => 6 };
+                    sample.buttons = if let Some(source) = m.source {
+                        if source != wanted { 2 } else if !self.options_page_adjusted {
+                            self.options_page_adjusted = true;
+                            crate::render_window::request_diagnostic_capture();
+                            0
+                        } else { 0x1000 }
+                    } else if m.visible {
+                        match m.state {
+                            AptState::Player if tick >= 620 => 0x1000,
+                            AptState::Edit if tick >= 700 && m.selected < 2 => 2,
+                            AptState::Edit if tick == 800 => 0x4000,
+                            AptState::Edit if tick == 860 => 0x1000,
+                            _ => 0,
+                        }
+                    } else if options.page == Page::Components {
+                        if tick == 600 { 0x0002 } else if tick == 680 || tick == 840 { 0x1000 } else { 0 }
+                    } else if matches!(options.page, Page::Unlimited | Page::Options) {
+                        let row = if components {
+                            if options.page == Page::Options { Row::UnlimitedSettings } else { Row::Components }
+                        } else { Row::MusicPlayer };
+                        if options.rows().get(options.selected) == Some(&row) { 0x1000 } else { 2 }
+                    } else if pause.visible && pause.popup.is_none() {
+                        if pause.options().get(pause.selected) == Some(&PauseMenuOption::Settings) { 0x1000 } else { 2 }
+                    } else { 0 };
+                    if tick % 100 == 0 {
+                        let (queue,index) = self.session.music_player_playlist();
+                        eprintln!("Soundtrack test {tick} {:?} {:?} source {:?} {} catalogue {} queue {} index {index} {:?}",
+                            options.page, m.state, m.source, m.playlist_label(), m.catalogue_len, queue.len(), options.components);
+                    }
+                    if matches!(tick, 580 | 760 | 900) { crate::render_window::request_diagnostic_capture(); }
+                }
+            }
             // SKATE2_DIAGNOSTIC_PRESSES: front-end presses at front-end ticks, over the demo's own.
             if let Some(buttons) = diagnostic_press(self.frontend_demo_ticks) {
                 sample.buttons = buttons;
@@ -4315,6 +4364,10 @@ impl LiveSkatingClient {
         if let Some((song, index)) =
             view.update_audio(FIXED_STEP.as_secs_f32(), audio_state, audio_world, menu_sounds, self.session.music_player_playlist(), music)
         {
+            if self.controls_demo.is_some() && self.frontend_demo_ticks % 100 == 0
+                && std::env::var_os("SKATE2_DIAGNOSTIC_SOUNDTRACK").is_some() {
+                eprintln!("Music system song {song:08x} index {index}");
+            }
             self.session.set_music_player_song(song, index);
         }
         chyron.extend(view.take_audio_chyron());
