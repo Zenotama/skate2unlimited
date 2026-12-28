@@ -52,6 +52,8 @@ mod travel_camera;
 mod city_arrival;
 #[path="studio_camera.rs"]
 mod studio_camera;
+#[path="pause_scene.rs"]
+mod pause_scene;
 
 struct StudioBackdrop {
     index: usize,
@@ -97,6 +99,7 @@ pub(crate) struct LiveSkatingView {
     retained_world_scene: Option<GpuScene>,
     main_menu: Option<Inspection>,
     studio_scene: Option<StudioBackdrop>,
+    preview: pause_scene::Preview,
     studio_active: bool,
     retained_main_scene: Option<GpuScene>,
     /// The FreeSkate viewer's skater in the front end scene's objects, and the last front end
@@ -449,6 +452,7 @@ impl LiveSkatingView {
             retained_world_scene: None,
             main_menu:None,
             studio_scene:None,
+            preview: Default::default(),
             studio_active:false,
             retained_main_scene:None,
             viewer: None,
@@ -560,6 +564,7 @@ impl LiveSkatingView {
             return;
         }
         self.graphics_generation = renderer.graphics_generation;
+        self.preview.pending_reset();
         self.leave_studio(scene);
         self.studio_scene=None;
         for view in std::iter::once(scene)
@@ -622,8 +627,18 @@ impl LiveSkatingView {
         male:bool,body_key:u64,camera_key:u64,gesture:Option<skate2_core::ui::edit_skater_presentation::GesturePreview>,turn:f32,
         editor_view:&skate2_core::ui::edit_skater::EditSkaterView,near_plane:f32)->RenderResult<()> {
         if self.editor.is_none() {
-            let mut editor=crate::edit_skater_room::EditSkaterRoomView::load(&self.mounts,male,now)?;
-            let mut room_scene=editor.initialize(renderer)?;
+            let ready = self.preview.take(pause_scene::Target::Editor, renderer, &self.mounts);
+            let (mut editor, mut room_scene) = match ready.map(|r| *r) {
+                Some(pause_scene::Ready::Editor(mut editor, scene)) => {
+                    editor.activate(now);
+                    (editor, scene)
+                }
+                _ => {
+                    let mut editor = crate::edit_skater_room::EditSkaterRoomView::load(&self.mounts, male, now)?;
+                    let scene = editor.initialize(renderer)?;
+                    (editor, scene)
+                }
+            };
             // Prepare a complete room before replacing the visible scene.
             editor.update(renderer,&mut room_scene,&self.mounts,now,character,male,body_key,camera_key,gesture,turn,editor_view,near_plane)?;
             self.retained_world_scene=Some(std::mem::replace(scene,room_scene));
@@ -673,37 +688,19 @@ impl LiveSkatingView {
             let index=style.index(skate2_core::hud_theme::Setting::Backdrop);
             if self.studio_scene.as_ref().is_none_or(|s|s.index!=index) {
                 self.studio_scene=None;
-                for candidate in studio_camera::choices(index,choices()) {
-                    let focus=candidate.focus;
-                    let load=|| -> RenderResult<_> {
-                        let mounts = &*self.mounts;
-                        let (presentation, textures) = load_pair(
-                            || crate::load_menu_presentation(mounts, "frontend", focus, &candidate.world),
-                            || crate::load_menu_texture(mounts, "frontend", focus, &candidate.world),
-                        )?;
-                        if presentation.collections.is_empty(){return Err("empty presentation stream".into());}
-                        let mut shot=Inspection::from_assets(&self.mounts,presentation,textures,
-                            crate::render_environment::EnvironmentLighting::load(&self.mounts)?)?;
-                        if candidate.world!="BAM" {
-                            shot.set_additional_world(Some(candidate.world.clone()));
-                            shot.set_world_render_location(&self.mounts,candidate.render)?;
-                        }
-                        let mut target=shot.initialize(renderer)?;
-                        target.postfx_overlay=Some(shot.xray_texture(renderer)?);
-                        let parameters=crate::gpu_renderer::final_pass::FisheyeParameters::load(&self.mounts)?;
+                let ready = self.preview.take(pause_scene::Target::Studio(index), renderer, &self.mounts);
+                self.studio_scene = match ready.map(|r| *r) {
+                    Some(pause_scene::Ready::Studio(shot)) => Some(shot),
+                    _ => pause_scene::studio(&self.mounts, &renderer.resource_builder(), renderer.dimensions(), index, choices()),
+                };
+                if let Some(backdrop) = &mut self.studio_scene {
+                    backdrop.start = now;
+                    let candidate = &backdrop.candidate;
+                    eprintln!("Studio scene {} {:?}", candidate.world, candidate.focus);
+                    if let Some((_, target)) = &backdrop.standby
+                        && let Some((parameters, _)) = &target.final_blit
+                    {
                         skate2_core::ui::options::set_fisheye_edge_scale(parameters.edge_scale());
-                        target.final_blit=Some((parameters,shot.vignette_texture(renderer)?));
-                        Ok((shot,target))
-                    };
-                    match load() {
-                        Ok((shot,target))=>{
-                            eprintln!("Studio scene {} {focus:?}",candidate.world);
-                            self.studio_scene=Some(StudioBackdrop {
-                                index, standby: Some((shot, target)), start: now, candidate,
-                            });
-                            break;
-                        }
-                        Err(e)=>eprintln!("Studio skipped {} {focus:?}: {e}",candidate.world),
                     }
                 }
             }
@@ -734,9 +731,13 @@ impl LiveSkatingView {
             }
         }
         // Load the original park only when visible or if all backdrop choices failed.
+        self.preview.pending_reset();
         if self.main_menu.is_none(){
-            let presentation=crate::load_runtime_presentation_scene_at(&self.mounts,"frontend",focus)?;
-            let textures=crate::load_runtime_texture_scene_at(&self.mounts,"frontend",focus)?;
+            let mounts = &*self.mounts;
+            let (presentation, textures) = load_pair(
+                || crate::load_runtime_presentation_scene_at(mounts, "frontend", focus),
+                || crate::load_runtime_texture_scene_at(mounts, "frontend", focus),
+            )?;
             let mut menu=Inspection::from_assets(&self.mounts,presentation,textures,
                 crate::render_environment::EnvironmentLighting::load(&self.mounts)?)?;
             let mut next=menu.initialize(renderer)?;

@@ -206,6 +206,9 @@ impl Inspection {
         self.postfx_texture(renderer, "xray.Texture")
     }
     pub(crate) fn postfx_texture(&mut self, renderer: &GpuRenderer, name: &str) -> RenderResult<GpuTexture> {
+        self.resident_texture(&renderer.resource_builder(), name)
+    }
+    pub(crate) fn resident_texture(&mut self, renderer: &GpuResourceBuilder, name: &str) -> RenderResult<GpuTexture> {
         let guid=skate2_formats::hash::rw_hash64_string(name);
         let scene=self.scene.as_ref().ok_or("map scene is still loading")?;
         for collection in scene.resident_collections() {
@@ -637,8 +640,8 @@ impl Inspection {
     }
     /// A map build of the draws on the city GPU builder thread.
     fn spawn_map_build(&mut self, renderer: &GpuRenderer, queue: NativeRenderQueue, techniques: DiagnosticTechniques) -> RenderResult<()> {
-        let build = self.take_map_build(renderer, queue, techniques)?;
         let gpu = renderer.resource_builder();
+        let build = self.take_map_build(&gpu, renderer.dimensions(), queue, techniques)?;
         let (send, receive) = std::sync::mpsc::sync_channel(1);
         // Repeatedly crossing a stream boundary in Replay Editor used to
         // create a new GPU upload thread per swap. Reuse its driver context,
@@ -683,51 +686,7 @@ impl RenderWindowClient for Inspection {
                     build_render_state(scene, &streaming.mounts)?;
             }
         }
-        let queue = std::mem::take(&mut self.queue);
-        let techniques = std::mem::take(&mut self.diagnostic_techniques);
-        let mut build = self.take_map_build(renderer, queue, techniques)?;
-        let map = build.build(&renderer.resource_builder())?;
-        self.install_map_build(build);
-        Ok(GpuScene {
-            studio: false,
-            studio_backdrop: 0,
-            stereoscopy: false,
-            stereo_planes: None,
-            pip: None,
-            career_photo: None,
-            replay_media: None,
-            capture_watermark: None,
-            postfx: None,
-            world_ui:None,
-            particles: None,
-            crowd: Default::default(),
-            deck_ao: None,
-            visual_indicators: None,
-            online_names: None,
-            chase_arrows: None,
-            marker_ui: None,
-            frontend_fade: None,
-            frontend_fade_alpha: 0.,
-            travel: [0.; 4],
-            party_backdrop: Default::default(),
-            round_cover: [0.; 4],
-            preview_cover: [0.; 4],
-            nis_white: None,
-            nis_white_alpha: 0.,
-            fade_black: None,
-            fade_black_alpha: 0.,
-            movie: None,
-            final_blit: None,
-            postfx_overlay: None,
-            out_of_boundary_amount: None,
-            map: Some(map),
-            objects: Vec::new(),
-            held_phone: None,
-            peer_phones: Vec::new(),
-            dynamic_objects: Vec::new(),
-            tick_due: None,
-            unchanged: false,
-        })
+        self.initialize_resident(&renderer.resource_builder(), renderer.dimensions())
     }
     fn window_event(&mut self, event: &WindowEvent) -> RenderResult<()> {
         if let WindowEvent::KeyboardInput { event, .. } = event {
@@ -1834,9 +1793,63 @@ struct MapBuild {
     skate3_proxy_textures: BTreeSet<u64>,
 }
 impl Inspection {
+    /// A complete resident scene only needs the creation context. Streaming
+    /// views activate proxies on the window thread before calling this.
+    pub(crate) fn initialize_resident(
+        &mut self,
+        renderer: &GpuResourceBuilder,
+        dimensions: (u32, u32),
+    ) -> RenderResult<GpuScene> {
+        let queue = std::mem::take(&mut self.queue);
+        let techniques = std::mem::take(&mut self.diagnostic_techniques);
+        let mut build = self.take_map_build(renderer, dimensions, queue, techniques)?;
+        let map = build.build(renderer)?;
+        self.install_map_build(build);
+        Ok(GpuScene {
+            studio: false,
+            studio_backdrop: 0,
+            stereoscopy: false,
+            stereo_planes: None,
+            pip: None,
+            career_photo: None,
+            replay_media: None,
+            capture_watermark: None,
+            postfx: None,
+            world_ui:None,
+            particles: None,
+            crowd: Default::default(),
+            deck_ao: None,
+            visual_indicators: None,
+            online_names: None,
+            chase_arrows: None,
+            marker_ui: None,
+            frontend_fade: None,
+            frontend_fade_alpha: 0.,
+            travel: [0.; 4],
+            party_backdrop: Default::default(),
+            round_cover: [0.; 4],
+            preview_cover: [0.; 4],
+            nis_white: None,
+            nis_white_alpha: 0.,
+            fade_black: None,
+            fade_black_alpha: 0.,
+            movie: None,
+            final_blit: None,
+            postfx_overlay: None,
+            out_of_boundary_amount: None,
+            map: Some(map),
+            objects: Vec::new(),
+            held_phone: None,
+            peer_phones: Vec::new(),
+            dynamic_objects: Vec::new(),
+            tick_due: None,
+            unchanged: false,
+        })
+    }
     fn take_map_build(
         &mut self,
-        renderer: &GpuRenderer,
+        renderer: &GpuResourceBuilder,
+        dimensions: (u32, u32),
         queue: NativeRenderQueue,
         diagnostic_techniques: DiagnosticTechniques,
     ) -> RenderResult<MapBuild> {
@@ -1860,7 +1873,7 @@ impl Inspection {
             .collect();
         let (clip, view_position) = self
             .external_view
-            .unwrap_or_else(|| self.camera(renderer.dimensions()));
+            .unwrap_or_else(|| self.camera(dimensions));
         // A Studio backdrop has resident collections but no CityStreaming.
         // Keep the district shader and texture family on that path too.
         let skate3_collections = if let Some(stream) = &self.streaming {

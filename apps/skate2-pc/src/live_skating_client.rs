@@ -1453,6 +1453,9 @@ impl LiveSkatingClient {
             return Ok(());
         }
         if !self.ready {
+            if self.session.main_menu_focus()?.is_some() {
+                view.prepare_boot(renderer, now, || self.session.studio_location_loader());
+            }
             let progress = self.session.try_poll_controlled_boot(
                 &mut |_, _, _| Ok::<_, Infallible>(SelectedGestureAllocation::Host),
                 &mut || panic!("source spawn orthogonality assertion"),
@@ -4356,6 +4359,10 @@ impl LiveSkatingClient {
         if self.session.trick_guide_snapshot().is_none(){view.close_trick_guide(scene);}
         let in_main = self.session.main_menu_frame()?.is_some();
         if !in_main { view.close_main_menu(scene)?; }
+        if !in_main && !editor_open {
+            view.prepare_pause(renderer, now, self.session.pause_menu_snapshot(),
+                || self.session.studio_location_loader(), || self.session.audio_player_flags().1);
+        }
         let (audio_state,audio_world)=self.audio_inputs();
         let local = audio_world.as_ref().and_then(|w| w.skaters.as_ref())
             .and_then(|skaters| skaters.iter().find(|skater| skater.local)).map(|s| &s.phys_out);

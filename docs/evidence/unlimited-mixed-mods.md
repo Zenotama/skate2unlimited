@@ -241,3 +241,76 @@ The joining client's peak setup redraw was 695 ms, join 69 ms, teleport
 42 ms, editor entry 249 ms, unchanged exit 86 ms and return to Downtown
 350 ms. The 99th percentile during the short city segment was 5.8 ms.
 The remaining editor and main menu loads still block the render thread.
+
+## Preparing pause destinations and the initial Studio backdrop
+
+This is a PC scheduling change. On the earlier two-client route, the
+return frame included 2,935 mesh uploads and 1,049 texture uploads for
+one Downtown camera. Each trip should still get a fresh choice of location.
+
+The PC client now prepares a Studio shot during controlled boot and on
+Quit. On Edit Skater it prepares the room, lighting and animation bank.
+Hovering for 75 ms qualifies, and a confirmation can start preparation
+immediately. The session snapshots city transforms. A worker reads
+the remaining locations and builds a resident scene using the same
+creation context as city streaming. The window thread retains the
+surface, resets the camera clock and applies the lens when the shot
+becomes visible. The editor still opens the current save on entry and
+checks for a changed gender or idle bank. The original park can decode
+its geometry and textures concurrently.
+
+Only one speculative scene can be in flight. Moving to another target
+drops the receiver after the new hover qualifies. Leaving the menu gives
+an in-progress fade two seconds to consume the result. A cancelled
+handoff releases the resources on the worker. Changing the graphics
+generation, dimensions, archive identities or linked Skate 3 data rejects
+the old scene. An unavailable worker or failed preparation falls back to
+the ordinary load. A fast selection can still wait for unfinished work.
+
+### Reproduction
+
+Use two separate scratch profiles, a loopback server and the same
+hood/cap and cropped tee outfits as above. Enable
+`SKATE2_PROFILE_REDRAW=1` and `SKATE2_TRACE_FRONTEND_FADE=1`. Choose
+Studio, pin the joining client's diagnostic district with
+`SKATE2_DIAGNOSTIC_STUDIO_WORLD=DIST_DownTown`, and use a warm overview
+cache. Join full-city freeskate, travel to The Stacks, enter and leave
+Edit Skater, then confirm Quit. Compare consecutive redraw timestamps
+through the entire pause and return, including the time on the Quit row.
+The Menu prepare logs distinguish build time from handoff wait.
+
+In a cancellation pass the first prepared Downtown scene was discarded.
+The player reopened the map, hovered Edit Skater, then selected Quit
+again. A fresh shot took 258 ms to build. The handoff waited 6.5 µs.
+The slowest redraw from leaving the map through return was 29.4 ms.
+
+### Release comparison
+
+The same scripted loop on the preceding release and this build gave the
+following longest intervals between redraws on the Downtown client (ms).
+These samples include diagnostic capture overhead. The district was
+fixed and the camera positions varied. Each column is a single run.
+
+| Phase | Previous | Prepared scenes |
+| --- | ---: | ---: |
+| First Studio backdrop redraw | 694.6 | 345.8 |
+| Join full city | 68.7 | 68.8 |
+| Teleport | 41.6 | 41.7 |
+| Open Edit Skater | 248.9 | 204.6 |
+| Close unchanged editor | 86.0 | 82.3 |
+| Return to Studio | 350.4 | 40.2 |
+| Switch to original park | 210.4 | 184.8 |
+
+The first Studio redraw ended 1.37 s and 1.14 s into the respective
+window traces. Process startup precedes these traces. The initial
+presentation alone still took 585 ms on the new build. Join and teleport
+fades stayed near 0.88 s and 0.71 s. The profile and skater work on
+editor entry still ran during the covered transition.
+
+The Downtown return built the next scene in 279 ms with a 6.6 µs wait.
+The other client returned to BAM with a 477 ms build, 5.9 µs wait and
+41.8 ms peak redraw. Its three editor visits peaked at 73, 71 and 62 ms.
+It reused the skater on the first and third exits and rebuilt on the
+second after enabling Clothing. Both clients left and the lobby closed.
+Frame captures showed both returned menus. Cold caches, slower storage,
+and immediate confirmation can change these results.

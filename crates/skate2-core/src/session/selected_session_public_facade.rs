@@ -4696,13 +4696,24 @@ impl<T, C> SelectedLiveSession<T, C> {
     }
     #[must_use]
     pub fn studio_locations(&self) -> Vec<(String, Option<u64>, [f32; 16])> {
-        let Some(assets) = self.inner.assets.as_ref() else {return Vec::new()};
-        let mut shots = crate::ui::freeskate_option::studio_locations(&assets.mounts);
-        let catalog = &assets.map_catalog;
-        shots.extend(catalog.locations.iter().filter_map(|loc| {
-            catalog.transform(loc.key).map(|m| ("BAM".to_owned(), None, m))
-        }));
-        shots
+        self.studio_location_loader()()
+    }
+
+    /// Snapshot only the city transforms on the session thread. Reading the
+    /// mounted location databases can then run on a presentation worker.
+    pub fn studio_location_loader(&self) -> impl FnOnce() -> Vec<(String, Option<u64>, [f32; 16])> + Send + 'static + use<T, C> {
+        let inputs = self.inner.assets.as_ref().map(|assets| {
+            let catalog = &assets.map_catalog;
+            let city: Vec<_> = catalog.locations.iter()
+                .filter_map(|loc| catalog.transform(loc.key)).collect();
+            (Arc::clone(&assets.mounts), city)
+        });
+        move || {
+            let Some((mounts, city)) = inputs else { return Vec::new() };
+            let mut shots = crate::ui::freeskate_option::studio_locations(&mounts);
+            shots.extend(city.into_iter().map(|m| ("BAM".to_owned(), None, m)));
+            shots
+        }
     }
 
     #[must_use]

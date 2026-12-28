@@ -77,6 +77,14 @@ impl EditSkaterRoomView {
             local_bounds: None,
         })
     }
+    pub(crate) fn room_for_upload(&mut self) -> &mut Inspection {
+        &mut self.room
+    }
+
+    pub(crate) fn activate(&mut self, now: Instant) {
+        self.previous = now;
+    }
+
     pub(crate) fn initialize(&mut self, renderer: &GpuRenderer) -> RenderResult<GpuScene> {
         self.room.initialize(renderer)
     }
