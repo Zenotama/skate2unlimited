@@ -2,6 +2,10 @@
 //! order, including disabled items. Only the two root menus use a second axis.
 use super::{Canvas, Color, DARK, DIM, Line, Setting, WHITE, accent, hud_theme, screens};
 
+#[path = "studio_artwork.rs"]
+mod artwork;
+use artwork::{CHROME, MAGAZINE};
+
 const PAPER: Color = [1., 0.96, 0.83, 1.];
 const BLACK: Color = [0.027, 0.022, 0.026, 1.];
 const GOLD: Color = [1., 0.69, 0.16, 1.];
@@ -266,6 +270,22 @@ fn emblem(c: &mut Canvas<'_>, id: usize, x: f32, y: f32, col: Color) {
     }
 }
 
+fn hub_hint(count: usize, sel: usize) -> &'static str {
+    if count == 5 {
+        [
+            "Choose online or offline",
+            "Manage downloaded content",
+            "Manage installed mods",
+            "Adjust gameplay and display",
+            "Return to desktop",
+        ][sel]
+    } else if count == 2 {
+        ["Join a session or host one", "Skate New San Van"][sel]
+    } else {
+        ""
+    }
+}
+
 fn rail(
     c: &mut Canvas<'_>,
     rows: &[Line],
@@ -345,16 +365,8 @@ fn rail(
         );
     }
     c.rect(x, y + 118., width - 5., 65., [0.012, 0.033, 0.05, 0.96]);
-    let hint = if main && rows.len() == 5 {
-        [
-            "Choose online or offline",
-            "Manage downloaded content",
-            "Manage installed mods",
-            "Adjust gameplay and display",
-            "Return to desktop",
-        ][sel]
-    } else if play {
-        ["Join a session or host one", "Skate New San Van"][sel]
+    let hint = if main && matches!(rows.len(), 2 | 5) {
+        hub_hint(rows.len(), sel)
     } else {
         help
     };
@@ -412,7 +424,10 @@ pub(super) fn draw(
     }
     let play = tag == "SKATE 2" && rows.len() == 2;
     let title = if play { "Play" } else { title };
-    let count = rows.len().min(if layout == 2 { 8 } else { 9 });
+    let count = rows.len().min(match layout {
+        2 | CHROME | MAGAZINE => 8,
+        _ => 9,
+    });
     let start = sel.saturating_sub(count / 2).min(rows.len() - count);
     let slot = prefs.menu_slot();
     let w = if wide {
@@ -420,72 +435,126 @@ pub(super) fn draw(
     } else {
         prefs.window(385., 344., 390., 446.)
     };
+    let cover = layout == MAGAZINE && hub && !paired && prompts.is_none();
+    let cover_width = if !cover {
+        0.
+    } else if play {
+        242.
+    } else {
+        358.
+    };
+    let span = w + cover_width;
     let x = if paired && !prefs.right() {
         62.
     } else {
-        [62., 640. - w * 0.5, 1218. - w][slot % 3]
+        [62., 640. - span * 0.5, 1218. - span][slot % 3]
     };
-    let pitch = if layout == 2 { 49. } else { 42. };
-    let top = if layout == 3 { 161. } else { 90. };
-    let total = top + count as f32 * pitch + if help.is_empty() { 64. } else { 96. };
+    let pitch = match layout {
+        2 => 49.,
+        CHROME => 46.,
+        MAGAZINE => 44.,
+        _ => 42.,
+    };
+    let top = match layout {
+        3 => 161.,
+        CHROME => 155.,
+        MAGAZINE => 121.,
+        _ => 90.,
+    };
+    let padding = match layout {
+        CHROME => 26.,
+        MAGAZINE => 22.,
+        _ => 0.,
+    };
+    let total = top + count as f32 * pitch + padding + if help.is_empty() { 64. } else { 96. };
+    let total = if cover {
+        total.max(cover_width * 1.25 + 43.)
+    } else {
+        total
+    };
     let y = [32., (720. - total) * 0.5, 688. - total][slot / 3];
-    let at = y + top;
+    let at = y
+        + top
+        + if cover && help.is_empty() {
+            (total - 220. - pitch * count as f32).max(0.) * 0.35
+        } else {
+            0.
+        };
     let tint = match layout {
         2 => PINK,
         3 => GOLD,
+        CHROME => artwork::CYAN,
+        MAGAZINE => artwork::YELLOW,
         _ => accent(),
     };
     let counter_text = format!("{:02} / {:02}", sel + 1, rows.len());
     let base = [0.022, 0.032, 0.044, prefs.opacity()];
-    let mut heading = title.to_owned();
-    match layout {
-        2 => {
-            slash(c, x + 12., y, w - 18., 79., 12., PINK);
-            c.rect(x - 3., y + 7., w, 72., PAPER);
-            c.text(tag, x + 14., y + 16., 10., w - 124., BLACK);
-            for i in 0..23 {
-                c.rect(
-                    x + w - 91. + i as f32 * 3.,
-                    y + 17.,
-                    if (i * i + 2 * i) % 7 < 3 { 2. } else { 1. },
-                    21.,
-                    BLACK,
-                );
+    if layout == CHROME {
+        artwork::console(c, x, y, w, total, tag, title, &counter_text, residual);
+    } else if layout == MAGAZINE {
+        artwork::spread(
+            c,
+            x,
+            y,
+            w,
+            total,
+            tag,
+            title,
+            &counter_text,
+            cover_width,
+            residual,
+        );
+    } else {
+        let mut heading = title.to_owned();
+        match layout {
+            2 => {
+                slash(c, x + 12., y, w - 18., 79., 12., PINK);
+                c.rect(x - 3., y + 7., w, 72., PAPER);
+                c.text(tag, x + 14., y + 16., 10., w - 124., BLACK);
+                for i in 0..23 {
+                    c.rect(
+                        x + w - 91. + i as f32 * 3.,
+                        y + 17.,
+                        if (i * i + 2 * i) % 7 < 3 { 2. } else { 1. },
+                        21.,
+                        BLACK,
+                    );
+                }
+                c.text(&counter_text, x + w - 91., y + 49., 11., 78., BLACK);
             }
-            c.text(&counter_text, x + w - 91., y + 49., 11., 78., BLACK);
+            3 => {
+                slash(c, x - 12., at - 64., w + 14., 57., 13., RED);
+                slash(c, x - 6., at - 67., w + 8., 56., 13., BLACK);
+                district(c, x, y + 56., w);
+                c.menu_row(tag, x + 156., y + 70., 11., w - 246., GOLD, false);
+                c.text(&counter_text, x + w - 81., y + 70., 11., 80., PAPER);
+                heading = heading.trim_start_matches('#').to_uppercase();
+            }
+            _ => {
+                c.rect(x, y, w, 78., base);
+                c.rect(x, y, 54., 78., tint);
+                c.text(&format!("{:02}", sel + 1), x + 10., y + 27., 20., 39., DARK);
+                c.text(tag, x + 69., y + 13., 10., w - 170., tint);
+                c.text(&counter_text, x + w - 83., y + 13., 10., 75., DIM);
+                counter(c, x, y + 79., w, rows, sel, tint);
+            }
         }
-        3 => {
-            slash(c, x - 12., at - 64., w + 14., 57., 13., RED);
-            slash(c, x - 6., at - 67., w + 8., 56., 13., BLACK);
-            district(c, x, y + 56., w);
-            c.menu_row(tag, x + 156., y + 70., 11., w - 246., GOLD, false);
-            c.text(&counter_text, x + w - 81., y + 70., 11., 80., PAPER);
-            heading = heading.trim_start_matches('#').to_uppercase();
+        let tx = x + if layout == 1 { 69. } else { 15. };
+        let tw = w - if layout == 3 { 36. } else { 126. };
+        let th = 28. * (tw / c.measure(&heading, 28.).max(1.)).min(1.);
+        let ty = at - 41. - th * 0.5;
+        if layout == 3 {
+            c.text(&heading, tx + 2., ty + 3., th, tw, RED);
         }
-        _ => {
-            c.rect(x, y, w, 78., base);
-            c.rect(x, y, 54., 78., tint);
-            c.text(&format!("{:02}", sel + 1), x + 10., y + 27., 20., 39., DARK);
-            c.text(tag, x + 69., y + 13., 10., w - 170., tint);
-            c.text(&counter_text, x + w - 83., y + 13., 10., 75., DIM);
-            counter(c, x, y + 79., w, rows, sel, tint);
-        }
+        c.text(
+            &heading,
+            tx,
+            ty,
+            th,
+            tw,
+            if layout == 2 { BLACK } else { WHITE },
+        );
     }
-    let tx = x + if layout == 1 { 69. } else { 15. };
-    let tw = w - if layout == 3 { 36. } else { 126. };
-    let th = 28. * (tw / c.measure(&heading, 28.).max(1.)).min(1.);
-    let ty = at - 41. - th * 0.5;
-    if layout == 3 {
-        c.text(&heading, tx + 2., ty + 3., th, tw, RED);
-    }
-    c.text(
-        &heading,
-        tx,
-        ty,
-        th,
-        tw,
-        if layout == 2 { BLACK } else { WHITE },
-    );
     let visible = start..start + count;
     // Paint the selected ticket last so that its lip overlaps the two tickets behind it.
     for i in visible.clone().filter(|&i| i != sel).chain([sel]) {
@@ -495,11 +564,26 @@ pub(super) fn draw(
         let py = at + (i - start) as f32 * pitch;
         let active = i == sel;
         let px = x + match layout {
+            CHROME => 12. + 6. * focus,
+            MAGAZINE => 10. + 16. * focus + if i % 2 == 0 { 1. } else { -1. },
             2 => 26. * focus - 2. * d.abs(),
             3 => 18. * focus + 6. - (i % 3) as f32 * 4.,
             _ => 0.,
         };
+        let w = match layout {
+            CHROME => w - 24.,
+            MAGAZINE => w - 20.,
+            _ => w,
+        };
         let pad = match layout {
+            CHROME => {
+                artwork::button(c, px, py, w, active, focus);
+                40.
+            }
+            MAGAZINE => {
+                artwork::clipping(c, px, py, w, i, active);
+                61.
+            }
             2 => {
                 c.rect(px + 3., py + 5., w, 50., BLACK);
                 c.rect(
@@ -564,7 +648,7 @@ pub(super) fn draw(
                 27.
             }
         };
-        let light = active || layout == 2;
+        let light = active || layout == 2 || layout == MAGAZINE;
         let ink = match (light, row.disabled) {
             (true, true) => [0.33, 0.28, 0.29, 1.],
             (true, false) => BLACK,
@@ -610,8 +694,36 @@ pub(super) fn draw(
             );
         }
     }
-    let fy = at + pitch * count as f32 + 12.;
-    c.rect(x, fy, w, if help.is_empty() { 43. } else { 75. }, BLACK);
+    let fh = if help.is_empty() { 43. } else { 75. };
+    let fy = if layout == MAGAZINE {
+        y + total - fh - 25.
+    } else {
+        at + pitch * count as f32 + 12.
+    };
+    if cover && tag == "SKATE 2" && matches!(rows.len(), 2 | 5) && help.is_empty() {
+        artwork::caption(c, x, fy - 33., w, hub_hint(rows.len(), sel));
+    }
+    let (x, w) = if matches!(layout, CHROME | MAGAZINE) {
+        (x + 12., w - 24.)
+    } else {
+        (x, w)
+    };
+    if layout == CHROME {
+        counter(c, x + 13., fy - 2., w - 26., rows, sel, tint);
+    } else {
+        c.rect(x, fy, w, fh, BLACK);
+        if layout == MAGAZINE {
+            for i in 0..14 {
+                c.rect(
+                    x + w - 107. + i as f32 * 7.,
+                    fy - 4. + (i % 2) as f32 * 7.,
+                    7.,
+                    7.,
+                    WHITE,
+                );
+            }
+        }
+    }
     if layout == 2 {
         counter(c, x, fy, w, rows, sel, tint);
     }

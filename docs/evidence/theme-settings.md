@@ -203,6 +203,40 @@ Right selected Challenge Map. Navigated through settings to Menu Layout
 and cycled the previews. Recorded each new browser in motion. The focused
 tests covered legacy and current presets. No live lobby was used.
 
+### Y2K Chrome and Magazine
+
+The two additional Studio choices follow District. Both use up and down
+to navigate, leaving left and right available to edit the selected value.
+Their names in the existing preset format are `chrome` and `magazine`.
+The other game styles still use their own menus.
+
+- Y2K Chrome uses a polished portable music player as its frame. Vertex
+  colors create highlights on the bezel and glass buttons. A glint crosses
+  the lettering and the active button when the selection moves.
+- Magazine uses printed contents, numbered tabs and a tilted cover on
+  home and normal pause screens. Play uses a smaller spread. The cover
+  shrinks to a clipping on settings pages and screens with a detail pane.
+  Menu Animation Off stops the tilt and reflection changes.
+- The chrome wordmark and fictional magazine cover are original generated
+  artwork embedded as JPEGs in the executable. Neither image holds any
+  selectable text. The game supplies the labels, values and button hints.
+  No new files are needed in the game data directory.
+
+#### Artwork layout checks
+
+- Checked the release on the main, Play and pause menus and navigated
+  through Menu Appearance to switch from Chrome to Magazine and back.
+  Checked Chrome pause with motion disabled and Magazine pause at
+  1920×810 with the smallest window, bottom-right anchor and 115% text.
+- A separate bounds harness called the layout renderer with placeholder
+  text rectangles. It checked 13,824 combinations of anchor, width, list
+  length, focus and motion for finite coordinates, stage overflow and
+  separation from paired panes. Rotating around the cover's upper left
+  originally pushed its corner past the screen. Adjusting its vertical
+  pivot kept the full spread on screen. Actual font checks used the game.
+- The focused tests include the two preset round trips. No live lobby
+  or full workspace test was run for this visual change.
+
 ## Further UI experiments
 
 These are proposals. None is enabled by this release.

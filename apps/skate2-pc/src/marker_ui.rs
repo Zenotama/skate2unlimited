@@ -1159,7 +1159,7 @@ impl MarkerUi {
             return Err("trick name font absent".into());
         };
         let fps_font = name.clone();
-        studio_screens::register_note(&mut assets)?;
+        studio_screens::register_artwork(&mut assets)?;
         studio_pins::register(&mut assets);
         let textures = renderer.upload_ui_textures(assets.textures.values())?;
         Ok(Self {

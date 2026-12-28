@@ -1670,37 +1670,49 @@ pub(in crate::marker_ui) fn sponsor(
 }
 
 const NOTE: &str = "studio_note.texture";
-pub(in crate::marker_ui) fn register_note(assets: &mut Assets) -> RenderResult<()> {
-    let note = image::load_from_memory(include_bytes!("music_note.png"))?.into_rgba8();
-    let size = note.width();
-    let level = skate2_formats::material::LinearTextureLevel {
-        level: 0,
-        face: 0,
-        width: size,
-        height: size,
-        width_in_blocks: size,
-        height_in_blocks: size,
-        bytes_per_block: 4,
-        row_pitch: size * 4,
-        data: note.into_raw(),
-    };
-    let texture = skate2_core::texture::NativeTexture {
-        dictionary_index: 0,
-        guid: 0,
-        name: NOTE.into(),
-        texture_type: skate2_formats::material::TextureType::TwoDimensional,
-        endian: skate2_formats::material::TextureEndian::None,
-        width: level.width,
-        height: level.height,
-        depth: 1,
-        mip_levels: 1,
-        pixel_format: skate2_formats::material::PIXEL_FORMAT_A8R8G8B8,
-        packed_mips: false,
-        mip_data_offset: 0,
-        encoded_data: Vec::new(),
-        linear_levels: vec![level],
-    };
-    assets.textures.insert(NOTE.into(), texture);
+pub(super) const COVER: &str = "studio_cover.texture";
+pub(super) const CHROME: &str = "studio_chrome.texture";
+pub(in crate::marker_ui) fn register_artwork(assets: &mut Assets) -> RenderResult<()> {
+    for (key, bytes) in [
+        (NOTE, include_bytes!("music_note.png").as_slice()),
+        (COVER, include_bytes!("studio_cover.jpg").as_slice()),
+        (CHROME, include_bytes!("studio_chrome.jpg").as_slice()),
+    ] {
+        let mut art = image::load_from_memory(bytes)?.into_rgba8();
+        let (width, height) = art.dimensions();
+        // The native texture upload expects BGRA. The note is monochrome.
+        for pixel in art.pixels_mut() {
+            pixel.0.swap(0, 2);
+        }
+        let level = skate2_formats::material::LinearTextureLevel {
+            level: 0,
+            face: 0,
+            width,
+            height,
+            width_in_blocks: width,
+            height_in_blocks: height,
+            bytes_per_block: 4,
+            row_pitch: width * 4,
+            data: art.into_raw(),
+        };
+        let texture = skate2_core::texture::NativeTexture {
+            dictionary_index: 0,
+            guid: 0,
+            name: key.into(),
+            texture_type: skate2_formats::material::TextureType::TwoDimensional,
+            endian: skate2_formats::material::TextureEndian::None,
+            width: level.width,
+            height: level.height,
+            depth: 1,
+            mip_levels: 1,
+            pixel_format: skate2_formats::material::PIXEL_FORMAT_A8R8G8B8,
+            packed_mips: false,
+            mip_data_offset: 0,
+            encoded_data: Vec::new(),
+            linear_levels: vec![level],
+        };
+        assets.textures.insert(key.into(), texture);
+    }
     Ok(())
 }
 pub(in crate::marker_ui) fn session_bar(

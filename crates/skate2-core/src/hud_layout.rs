@@ -463,6 +463,19 @@ impl Workspace {
 mod tests {
     use super::*;
     #[test]
+    fn artwork_layouts_survive_preset_round_trip() {
+        for (index, key) in [(4, "chrome"), (5, "magazine")] {
+            let mut prefs = Preferences::default();
+            prefs.0[MenuLayout as usize] = index;
+            let data = encode("ART", prefs, Layout::default());
+            assert!(data.contains(&format!("skate2-menu-layout.txt={key}\n")));
+            let restored = decode(&data, Preferences::default()).unwrap().1;
+            assert_eq!(restored.studio_layout(), index as usize);
+            assert!(!restored.horizontal_hub());
+        }
+    }
+
+    #[test]
     fn layout_presets_restore_and_legacy_profiles_select_classic() {
         let mut prefs = Preferences::default();
         prefs.0[MenuLayout as usize] = 1;

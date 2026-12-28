@@ -226,7 +226,7 @@ impl Setting {
             Self::OwnedStyle => &[("skate2","Skate 2"),("skate1","Skate 1"),("skate3","Skate 3")],
             Self::KilledStyle => &[("skate2","Skate 2"),("skate3","Skate 3")],
             Self::NewMap => &[("off","Off"),("on","On")],
-            Self::MenuLayout => &[("classic","Classic"),("rail","Rail"),("stack","Stack"),("district","District")],
+            Self::MenuLayout => &[("classic","Classic"),("rail","Rail"),("stack","Stack"),("district","District"),("chrome","Y2K Chrome"),("magazine","Magazine")],
             Self::Skate1Sky => &[("dynamic","Dynamic"),("skate1","Skate 1")],
             Self::CityLife => &[("standard","Standard"),("local","Local Hours")],
             Self::TrailStyle => &[("original","Skate 2"),("skate1","Skate 1"),("skate3","Skate 3"),("purple","Skate 3 Purple"),("off","Off")],
