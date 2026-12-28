@@ -21,6 +21,7 @@ type PreviewJob = std::thread::JoinHandle<(Worn, PreviewCache, std::result::Resu
 
 // A player owns one mounted catalogue. Live DLC swaps may replace a
 // single archive without changing the number of archives or their paths.
+#[derive(Clone)]
 pub(crate) struct WardrobeSources {
     archives: Vec<std::sync::Weak<skate2_formats::mount::MountedBig>>,
     linked: Option<std::sync::Weak<crate::skate3::Skate3Data>>,
@@ -43,6 +44,7 @@ impl WardrobeSources {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct Catalog {
     sources: WardrobeSources,
     db: Arc<CacPartDb>,
@@ -165,7 +167,6 @@ impl EditSkaterSession {
         frontend.controller.skate2_npc_merchandise = db.parts.iter()
             .any(|part| !crate::npc_accessories::is_skate3(part.model_id) && crate::npc_accessories::label(part.model_id).is_some());
         frontend.graphics = store.load_graphics()?;
-        crate::custom_graphics::publish_slots(frontend.graphics.clone());
         frontend.controller.skate3_merchandise = skate3_merchandise;
         frontend.controller.skate3_beta_merchandise = skate3_merchandise
             && crate::skate3::linked().is_some_and(|data| data.has_beta_wardrobe());
@@ -186,7 +187,9 @@ impl EditSkaterSession {
             frontend.preview_record().data.is_male,
         )?;
         let mut cache = PreviewCache::default();
-        let character = Self::build_character(mounts, &db, &vault, &cvars, worn.clone(), hierarchy, None, Some(&mut cache))?;
+        let character = crate::custom_graphics::with_preview_slots(&frontend.graphics, || {
+            Self::build_character(mounts, &db, &vault, &cvars, worn.clone(), hierarchy, None, Some(&mut cache))
+        })?;
         Ok(Self {
             comparison: None,
             cache, job: None, requested: None,

@@ -604,6 +604,7 @@ pub struct SelectedLiveSession<T, C> {
     editor_sounds: Vec<crate::ui::FeSoundRequest>,
     frontend_fade: crate::ui::frontend_fade::FrontendFade,
     editor_enter_pending: bool,
+    editor_load: Option<edit_skater::Opening>,
     frontend_reveal_pending: bool,
     editor_outro_complete: bool,
     map_travel: Option<[f32; 16]>,
@@ -780,6 +781,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             editor_sounds: Vec::new(),
             frontend_fade: Default::default(),
             editor_enter_pending: false,
+            editor_load: None,
             frontend_reveal_pending: false,
             editor_outro_complete: false,
             map_travel: None,
@@ -2521,8 +2523,7 @@ impl<T, C> SelectedLiveSession<T, C> {
         // idles in the lobby, and its replay frames keep going out. The editor takes the input.
         let under_editor = self.online.edit_skater && self.online.network_resumed;
         if self.editor_enter_pending {
-            if self.frontend_fade.covered() {
-                self.open_edit_skater()?;
+            if self.frontend_fade.covered() && self.try_open_edit_skater()? {
                 self.editor_enter_pending = false;
                 self.frontend_reveal_pending = true;
             }
@@ -3350,6 +3351,7 @@ impl<T, C> SelectedLiveSession<T, C> {
                 }
                 self.editor_enter_pending = true;
                 self.frontend_fade.cover();
+                self.start_editor_load();
             }
             // Net::ResumeGame (0x82791ca8): an online game simulates under the front end, the
             // skater without PlayerUI's focus.

@@ -58,6 +58,7 @@ impl<T, C> SelectedLiveSession<T, C> {
         if self.editor.is_none() {
             self.online.edit_skater = false;
             self.editor_enter_pending = false;
+            self.editor_load = None;
             self.frontend_reveal_pending = self.map_travel.is_none();
             return Ok(());
         }
@@ -69,15 +70,6 @@ impl<T, C> SelectedLiveSession<T, C> {
         if let Some(game) = self.online.game.as_mut() {
             game.character_sent = false;
         }
-    }
-
-    /// The shop's cash and unlockables online: the profile's career, its saved SignPost and
-    /// UNLOCKABLES savables as a career starting would load them (`cSignPostManager::GetCash`,
-    /// `LockedFilter`'s and `NewFilter`'s unlockables).
-    pub(in super::super) fn online_shop_funds(&mut self) -> Result<(i32, unlockables::Unlockables), SelectedLiveError> {
-        let system = self.online_profile_system()?;
-        let world = system.world();
-        Ok((signpost_progress::cash(world), world.unlockables.clone()))
     }
 
     /// The editor's close online, as the career's (`FrontEndState_CaC::Shutdown` 0x82659d28 and

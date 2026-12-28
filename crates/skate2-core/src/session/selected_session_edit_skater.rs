@@ -8,6 +8,71 @@ use crate::{
     },
 };
 use std::sync::Arc;
+use crate::edit_skater_session::{Catalog, EditSkaterSession, WardrobeSources};
+use crate::challenge::{attrib_db::AttribDb, signpost_progress, unlockables::Unlockables};
+
+type Loaded = Result<(EditSkaterSession, Option<Catalog>), String>;
+
+pub(super) struct Opening {
+    sources: WardrobeSources,
+    job: std::thread::JoinHandle<Loaded>,
+}
+
+enum Funds {
+    Career(i32, Unlockables),
+    Online(Arc<AttribDb>),
+    Fresh,
+}
+
+impl Funds {
+    fn resolve(self, mounts: &skate2_formats::mount::MountSet) -> Result<(i32, Unlockables), String> {
+        match self {
+            Self::Career(cash, unlocks) => Ok((cash, unlocks)),
+            Self::Online(db) => {
+                let system = super::career::profile_challenge_system(db, mounts)?;
+                let world = system.world();
+                Ok((signpost_progress::cash(world), world.unlockables.clone()))
+            }
+            Self::Fresh => {
+                let db = AttribDb::load_career(mounts).map_err(|e| e.to_string())?;
+                Ok((signpost_progress::starting_cash(&db), Unlockables::new(&db)))
+            }
+        }
+    }
+}
+
+struct EditorInputs {
+    mounts: Arc<skate2_formats::mount::MountSet>,
+    vault: Arc<crate::attribute_runtime::AttributeRuntimeVault>,
+    cvars: crate::input_cvar_runtime::InputCvarReferences,
+    funds: Funds,
+    catalog: Option<Catalog>,
+    new_career: bool,
+}
+
+impl EditorInputs {
+    fn load(mut self) -> Loaded {
+        let start = std::time::Instant::now();
+        let (cash, unlockables) = self.funds.resolve(&self.mounts)?;
+        let shop = start.elapsed();
+        let hash = crate::challenge::unlockables::string_hash;
+        let editor = EditSkaterSession::open(
+            &self.mounts,
+            &mut self.catalog,
+            self.vault,
+            self.cvars,
+            cash,
+            &|category, name| unlockables.is_unlocked(category, hash(name), true),
+            &|category, name| unlockables.is_new_unlock(category, hash(name)),
+            self.new_career,
+        ).map_err(|e| e.to_string())?;
+        if std::env::var_os("SKATE2_PROFILE_REDRAW").is_some() {
+            eprintln!("Editor shop {shop:?}, profile and skater {:?}", start.elapsed() - shop);
+        }
+        Ok((editor, self.catalog))
+    }
+}
+
 fn error(e: impl std::fmt::Display) -> SelectedLiveError {
     SelectedLiveError::failed(SelectedLiveStage::Visual, e.to_string())
 }
@@ -181,7 +246,44 @@ impl<T, C> SelectedLiveSession<T, C> {
         }
         Ok(())
     }
-    pub(super) fn open_edit_skater(&mut self) -> Result<(), SelectedLiveError> {
+    fn editor_inputs(&mut self) -> Result<EditorInputs, SelectedLiveError> {
+        let funds = if let Some((cash, unlocks)) = self.career_shop_funds() {
+            Funds::Career(cash, unlocks)
+        } else if self.online.edit_skater {
+            self.online_data()?;
+            Funds::Online(Arc::clone(&self.freeskate.data.as_ref().ok_or_else(|| error("data absent"))?.0))
+        } else {
+            Funds::Fresh
+        };
+        let assets = self.inner.assets.as_ref().ok_or_else(|| error("CAC assets absent"))?;
+        let player = self.inner.player.as_ref().ok_or_else(|| error("CAC player absent"))?;
+        Ok(EditorInputs {
+            mounts: Arc::clone(&assets.mounts),
+            vault: Arc::clone(&assets.vault),
+            cvars: assets.cvars.clone(),
+            funds,
+            catalog: player.selected.owners.wardrobe.clone(),
+            new_career: self.career_after_editor,
+        })
+    }
+
+    // Begin only on confirmation. Keep ownership of the active skater,
+    // profile writes and shop transactions on the simulation thread.
+    pub(super) fn start_editor_load(&mut self) {
+        let Ok(inputs) = self.editor_inputs() else { return };
+        let sources = WardrobeSources::capture(&inputs.mounts);
+        self.editor_load = std::thread::Builder::new()
+            .name("editor-outfit".into())
+            .stack_size(8 * 1024 * 1024)
+            .spawn(move || inputs.load())
+            .ok()
+            .map(|job| Opening { sources, job });
+    }
+
+    pub(super) fn try_open_edit_skater(&mut self) -> Result<bool, SelectedLiveError> {
+        if self.editor_load.as_ref().is_some_and(|load| !load.job.is_finished()) {
+            return Ok(false);
+        }
         self.complete_character_registration()?;
         let player = self
             .inner
@@ -194,48 +296,19 @@ impl<T, C> SelectedLiveSession<T, C> {
         ) {
             return Err(error("Edit Skater requires completed player registration"));
         }
-        // The receipt's GetCash and LockedFilter's unlockables: the career's, online the
-        // profile's (PC port addition), else (the new career's skater, made before its career
-        // starts) a fresh SignPost's starting cash and the default unlocks.
-        let funds = match self.career_shop_funds() {
-            Some(funds) => Some(funds),
-            None if self.online.edit_skater => Some(self.online_shop_funds()?),
-            None => None,
-        };
-        let assets = self
-            .inner
-            .assets
-            .as_ref()
-            .ok_or_else(|| error("CAC assets absent"))?;
-        let (cash, unlockables) = match funds {
-            Some(funds) => funds,
-            None => {
-                use crate::challenge::attrib_db::AttribDb;
-                let db = AttribDb::load_career(&assets.mounts).map_err(error)?;
-                (crate::challenge::signpost_progress::starting_cash(&db), crate::challenge::unlockables::Unlockables::new(&db))
-            }
-        };
-        let unlocked = |category, name: &str| {
-            unlockables.is_unlocked(category, crate::challenge::unlockables::string_hash(name), true)
-        };
-        let new_unlock = |category, name: &str| {
-            unlockables.is_new_unlock(category, crate::challenge::unlockables::string_hash(name))
-        };
-        let mut editor = crate::edit_skater_session::EditSkaterSession::open(
-            &assets.mounts,
-            &mut self.inner.player.as_mut().expect("checked player").selected.owners.wardrobe,
-            Arc::clone(&assets.vault),
-            assets.cvars.clone(),
-            cash,
-            &unlocked,
-            &new_unlock,
-            self.career_after_editor,
-        )
-        .map_err(error)?;
+        let prepared = self.editor_load.take().filter(|load| {
+            self.inner.assets.as_ref().is_some_and(|assets| load.sources.matches(&assets.mounts))
+        });
+        let (mut editor, catalog) = match prepared {
+            Some(load) => load.job.join().map_err(|_| error("Editor load worker panicked"))?,
+            None => self.editor_inputs()?.load(),
+        }.map_err(error)?;
+        self.inner.player.as_mut().expect("checked player").selected.owners.wardrobe = catalog;
+        crate::custom_graphics::publish_slots(editor.frontend.graphics.clone());
         editor.frontend.controller.busy = true;
         self.editor = Some(editor);
         self.editor_outro_complete = false;
-        Ok(())
+        Ok(true)
     }
     pub(super) fn update_edit_skater(
         &mut self,

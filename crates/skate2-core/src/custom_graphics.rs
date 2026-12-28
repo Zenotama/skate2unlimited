@@ -269,8 +269,42 @@ fn resident_slots() -> &'static RwLock<Slots> {
     })
 }
 
+// A pending editor may be cancelled by an online round. Keep its artwork
+// private until the session actually accepts the new skater.
+thread_local! {
+    static PREVIEW: std::cell::RefCell<Option<Slots>> = const { std::cell::RefCell::new(None) };
+}
+
+pub(crate) fn with_preview_slots<R>(slots: &Slots, build: impl FnOnce() -> R) -> R {
+    struct Restore(Option<Slots>);
+    impl Drop for Restore {
+        fn drop(&mut self) { PREVIEW.set(self.0.take()); }
+    }
+    let _restore = Restore(PREVIEW.replace(Some(slots.clone())));
+    build()
+}
+
 pub(crate) fn loaded_slots() -> Slots {
+    if let Some(slots) = PREVIEW.with_borrow(Clone::clone) {
+        return slots;
+    }
     resident_slots().read().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+}
+
+#[test]
+fn cancelled_preview_restores_previous_artwork() {
+    let mut outer = Slots::default();
+    outer[0] = Some(Arc::new(Image { gif: None, width: 1, height: 1, pixels: vec![[255; 4]] }));
+    with_preview_slots(&outer, || {
+        let cancelled = with_preview_slots(&Slots::default(), || {
+            assert!(loaded_slots()[0].is_none());
+            Err::<(), _>("cancelled")
+        });
+        assert!(cancelled.is_err());
+        assert_eq!(loaded_slots(), outer);
+        assert!(std::thread::spawn(|| PREVIEW.with_borrow(Option::is_none)).join().unwrap());
+    });
+    assert!(PREVIEW.with_borrow(Option::is_none));
 }
 
 pub(crate) fn publish_slots(slots: Slots) {
