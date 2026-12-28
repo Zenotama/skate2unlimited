@@ -18,24 +18,76 @@ pub(crate) struct CharacterMorph {
     keywords: [String; 21],
     weights: Vec<f32>,
     skate3_female: bool,
+    slim_fit: Option<Driver>,
 }
+
+// PC crossover only. Skate 2 has no independent Thin control. Its slot 1
+// changes the face, so never read it as a Skate 3 body weight. Mirror only
+// the travel below the female Size default, in authored units, to avoid
+// pulling the hem through the unmodified Skate 2 hips at full Thin.
+#[derive(Clone, Copy)]
+enum Driver {
+    Direct(usize),
+    Slim { size: usize, low: f32, neutral: f32 },
+}
+
+impl Driver {
+    fn slot(self) -> usize {
+        match self {
+            Self::Direct(slot) | Self::Slim { size: slot, .. } => slot,
+        }
+    }
+
+    fn weight(self, value: f32) -> f32 {
+        match self {
+            Self::Direct(_) => value,
+            Self::Slim { low, neutral, .. } => neutral - value.clamp(low, neutral),
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn imported_slim_fit_uses_size_and_stops_at_neutral() {
+        let driver = Driver::Slim { size: 0, low: 0., neutral: 0.15 };
+        assert_eq!(driver.weight(-1.), 0.15);
+        assert_eq!(driver.weight(0.075), 0.075);
+        assert_eq!(driver.weight(0.15), 0.);
+        assert_eq!(driver.weight(0.5), 0.);
+        let mesh = MorphPositions {
+            base: vec![[0.; 3]],
+            targets: vec![(driver, vec![[1., 0., 0.]])],
+        };
+        let thin = [0, 0];
+        let face = [0, 0.3_f32.to_bits()];
+        let normal = [0.15_f32.to_bits(), 0];
+        assert!(!mesh.changed(&thin, &face));
+        assert!(mesh.changed(&thin, &normal));
+        assert_eq!(mesh.positions(&thin).unwrap(), mesh.positions(&face).unwrap());
+        assert!(mesh.positions(&thin).unwrap()[0][0] > 0.149);
+        assert_eq!(mesh.positions(&normal).unwrap()[0][0], 0.);
+    }
+}
+
 /// Bind-pose positions and authored deltas retained only for the editor's visible LOD.
 pub(crate) struct MorphPositions {
     base: Vec<[f32; 3]>,
-    targets: Vec<(usize, Vec<[f32; 3]>)>,
+    targets: Vec<(Driver, Vec<[f32; 3]>)>,
 }
 
 pub(crate) type MorphMeshes = BTreeMap<u32, Arc<MorphPositions>>;
 
 impl MorphPositions {
     pub(crate) fn changed(&self, before: &[u32], after: &[u32]) -> bool {
-        self.targets.iter().any(|(slot, _)| before[*slot] != after[*slot])
+        self.targets.iter().any(|(driver, _)| before[driver.slot()] != after[driver.slot()])
     }
 
     pub(crate) fn positions(&self, weights: &[u32]) -> Result<Vec<[f32; 3]>> {
         let mut positions = self.base.clone();
-        for (slot, deltas) in &self.targets {
-            let weight = f32::from_bits(weights[*slot]);
+        for (driver, deltas) in &self.targets {
+            let weight = driver.weight(f32::from_bits(weights[driver.slot()]));
             if f64::from(weight) <= 0.001 {
                 continue;
             }
@@ -63,6 +115,7 @@ impl CharacterMorph {
     ) -> Result<Self> {
         let mut result = Self {
             waist_size: 0.,
+            slim_fit: None,
             keywords: std::array::from_fn(|_| String::new()),
             skate3_female,
             weights: custom.map_or_else(Vec::new, |c| {
@@ -85,7 +138,8 @@ impl CharacterMorph {
         };
         // The retail Size row points at a morph zone. Read it from the same
         // vault as Edit Skater, including the male default and end stops.
-        let size_zone = if !skate3_female && custom.is_some_and(|c| c.is_male) {
+        let male = custom.is_some_and(|c| c.is_male);
+        let size_zone = if !skate3_female {
             let key = crate::ui::edit_skater::EditSkaterOption::BodyShapeSize.morph_key().unwrap();
             let row = vault.instance(CLASS, key);
             row.try_cached_layout_field(8, 4)?
@@ -102,14 +156,17 @@ impl CharacterMorph {
                 && (zone == size_index as usize || (zone > 20 && !exact)) {
                 exact = zone < 21;
                 let mut range = [0., 1., 0.];
-                for (offset, value) in [12,16,20].into_iter().zip(&mut range) {
+                let offsets = if male { [12,16,20] } else { [24,28,32] };
+                for (offset, value) in offsets.into_iter().zip(&mut range) {
                     if let Some(field) = instance.try_cached_layout_field(offset,4)? {
                         *value = f32::from_be_bytes(field.bytes().try_into()?);
                     }
                 }
                 let [low,high,neutral] = range;
                 let size = result.weights[size_index as usize];
-                if size.is_finite() && low <= neutral && neutral <= high && high > low {
+                if !male && exact && low.is_finite() && neutral.is_finite() && low < neutral && neutral <= high {
+                    result.slim_fit = Some(Driver::Slim { size: size_index as usize, low, neutral });
+                } else if male && size.is_finite() && low <= neutral && neutral <= high && high > low {
                     // Preserve the slim end and normalize the positive travel
                     // separately, since the neutral Size is below midpoint.
                     let extent = if size > neutral { 2. * (high - neutral) } else { high - low };
@@ -166,10 +223,13 @@ impl CharacterMorph {
                     name = "fat";
                 }
                 let Some(zone) = self.keywords.iter().position(|prefix| !prefix.is_empty() && name.starts_with(prefix)) else {
-                    // PC port: a linked Skate 3 data folder's clothing (`crate::skate3`) carries
-                    // targets for body shapes Skate 2 has no zone for (`thin_...`); they stay at
-                    // the base shape.
                     if crate::skate3::linked().is_some() {
+                        // Sort after every native target. This synthetic priority
+                        // must never shift the contiguous retail multipliers.
+                        if self.slim_fit.is_some() && name.starts_with("thin_") {
+                            ordered.push((self.keywords.len(), target.blend_shape));
+                            continue;
+                        }
                         crate::skate3::note_unmatched_morph(name);
                         continue;
                     }
@@ -208,7 +268,11 @@ impl CharacterMorph {
                 // Skate 2's original sorted buffers consume contiguous multipliers.
                 // Skate 3 parts each expose a subset of the 19 named settings; use the
                 // selected model's authored index even when earlier targets are absent.
-                let slot = if self.skate3_female { *zone } else { index };
+                let driver = if *zone == self.keywords.len() {
+                    self.slim_fit.ok_or("missing imported slim fit")?
+                } else {
+                    Driver::Direct(if self.skate3_female { *zone } else { index })
+                };
                 let blend = RenderBlendShapeData::parse(object(
                     arena,
                     resources,
@@ -231,15 +295,16 @@ impl CharacterMorph {
                 if target.size / target.stride < count {
                     return Err("CAS target shorter than source".into());
                 }
-                targets.push((slot, target, bytes));
+                let weight = driver.weight(self.weights[driver.slot()]);
+                targets.push((driver, weight, target, bytes));
             }
             if retain && !targets.is_empty() {
                 let base = output.chunks_exact(source.stride).take(count).map(read_position)
                     .collect::<Result<Vec<_>>>()?;
-                let deltas = targets.iter().map(|(slot, target, bytes)| {
+                let deltas = targets.iter().map(|(driver, _, target, bytes)| {
                     let positions = bytes.chunks_exact(target.stride).take(count).map(read_position)
                         .collect::<Result<Vec<_>>>()?;
-                    Ok((*slot, positions))
+                    Ok((*driver, positions))
                 }).collect::<Result<Vec<_>>>()?;
                 retained.insert(source.data.0, Arc::new(MorphPositions { base, targets: deltas }));
             }
@@ -247,8 +312,7 @@ impl CharacterMorph {
                 let offset = vertex * source.stride;
                 let mut position = read_position(&output[offset..])?;
                 let mut normal = read_normal(&output[offset + source.normal..])?;
-                for (slot, target, bytes) in &targets {
-                    let weight = self.weights[*slot];
+                for &(_, weight, ref target, bytes) in &targets {
                     if f64::from(weight) <= 0.001 {
                         continue;
                     }

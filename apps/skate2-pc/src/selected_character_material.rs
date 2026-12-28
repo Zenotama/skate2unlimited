@@ -248,6 +248,21 @@ fn fit_layers(
             .map(|p| 2. * p[1] + 0.8)
             .fold(0_f32, f32::max)
     });
+    // The Skate 2 head includes a broad skirt of neck skin. Its outer
+    // corners protrude through the linked women's crew neck in idle poses.
+    const SWEATSHIRT: u64 = 0xe578_7203_4703_ff47;
+    const SKATE3_HEAD: u64 = 0xf2fd_b9aa_8ec6_271c;
+    if view.effect == "cacstamp_face"
+        && scene.customizations.as_ref().is_some_and(|c| !c.is_male)
+        && scene.components.iter().any(|part| {
+            part.name == "OuterTorso" && part.models.iter().any(|m| m.asset_id == SWEATSHIRT)
+        })
+        && !scene.components.iter().any(|part| {
+            part.name == "Rostral" && part.models.iter().any(|m| m.asset_id == SKATE3_HEAD)
+        })
+    {
+        view.finish[13][3] = 24.;
+    }
     match view.finish[13][3] {
         15. => {
             let hood = top("OuterTorso");

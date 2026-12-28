@@ -217,6 +217,20 @@ fn fit_pants(source:vec3<f32>,uv:vec2<f32>)->vec3<f32> {
     }
     let mode=stamp.custom[20].w;
     let x=abs(source.x);
+    if mode==24. {
+        // Tuck only the lateral neck seam beneath the crew neck. Keep the
+        // exposed throat, tattoo coordinates and facial silhouette intact.
+        // Outer skirt vertices reach 1.500 m at maximum Size. Start
+        // easing out above that ring, before the next row under the jaw.
+        let corner=smoothstep(.066,.105,x)*(1.-smoothstep(1.506,1.553,source.y));
+        bind.x-=source.x*.17*corner;
+        bind.y-=.034*corner;
+        // At maximum Size the lower front edge crosses the fabric by
+        // several millimetres. Ease it back below the visible collar.
+        let front=smoothstep(.018,.055,source.z)*(1.-smoothstep(1.430,1.463,source.y));
+        bind.z-=source.z*.14*corner+.012*front;
+        return bind;
+    }
     let backing=(stamp.custom[21].z==23. || stamp.custom[21].z==22.) && (mode==0. || mode==7. || mode==8.);
     if mode==20. || backing {
         let arm=smoothstep(.193,.267,x);
