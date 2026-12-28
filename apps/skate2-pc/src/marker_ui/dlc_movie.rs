@@ -118,7 +118,7 @@ impl DlcMovie {
         }
         let dlc = self.root.named(&["mDLC"])?;
         if state.mods {
-            dlc.named(&["mTitle", "labelText"])?.text = Some("Mods".encode_utf16().collect());
+            dlc.named(&["mTitle", "labelText"])?.text = Some("Installed Content".encode_utf16().collect());
         }
         let picker = dlc.named(&["mMenuPicker", "mMenuPicker"])?;
         picker.properties.insert("picker_item_offset".into(), ITEM_OFFSET.into());

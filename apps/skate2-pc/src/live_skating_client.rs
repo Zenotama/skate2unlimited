@@ -4141,11 +4141,11 @@ impl LiveSkatingClient {
                             AptState::Edit if tick == 860 => 0x1000,
                             _ => 0,
                         }
-                    } else if options.page == Page::Components {
+                    } else if options.page == Page::Mods {
                         if tick == 600 { 0x0002 } else if tick == 680 || tick == 840 { 0x1000 } else { 0 }
                     } else if matches!(options.page, Page::Unlimited | Page::Options) {
                         let row = if components {
-                            if options.page == Page::Options { Row::UnlimitedSettings } else { Row::Components }
+                            if options.page == Page::Options { Row::UnlimitedSettings } else { Row::Mods }
                         } else { Row::MusicPlayer };
                         if options.rows().get(options.selected) == Some(&row) { 0x1000 } else { 2 }
                     } else if pause.visible && pause.popup.is_none() {
@@ -4341,7 +4341,12 @@ impl LiveSkatingClient {
         let chance = if incidental {
             skate2_core::hud_theme::current().pants_drop_chance()
         } else { 0 };
-        self.pad.gag.step(view.outfit, self.session.controller_slot(), playing, fall, chance);
+        if skate2_core::ui::components::Component::PantsDrop.enabled() {
+            self.pad.gag.step(view.outfit, self.session.controller_slot(), playing, fall, chance);
+        } else {
+            // Release the chord and trick lock even if paused in the lowered pose.
+            self.pad.gag = Default::default();
+        }
         view.tug = self.pad.gag.pose;
         self.session.set_online_pants_pose(view.tug);
         let sky = if self.session.online_hud_active() {

@@ -363,7 +363,8 @@ fn load_system(mounts: &MountSet) -> Result<(AudioSystem, HashMap<String, u64>, 
         }
     }
     let (sounds, globals) = fe_sounds(&db);
-    if skate2_core::ui::components::Component::Music.enabled() {
+    // Index linked discs once for live Mods changes. Audio is streamed only on playback.
+    {
         let config = skate2_core::ui::game_config::GameConfig::load();
         skate2_audio::music::imported::configure(&config.skate1_data, &config.skate3_data);
     }

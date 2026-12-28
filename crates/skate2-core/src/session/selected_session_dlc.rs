@@ -11,30 +11,11 @@ impl<T, C> SelectedLiveSession<T, C> {
         self.linked_dlc = packs;
     }
 
-    pub(super) fn open_mods(&mut self) {
+    pub(super) fn open_installed_content(&mut self) {
         let entry = |title: &str, description: &str, requires| Pack {
             title: title.into(), description: description.into(), requires,
         };
-        let mut packs = vec![
-            entry("Board Size", "Adjust deck length, width, wheels, and trucks.", None),
-            entry("Body Shape", "Adjust height, body width, body depth, and head size.", None),
-            entry("Hair", "Share hairstyles and switch between standard and hat fits.", None),
-            entry("Hoodie", "Wear hats under hoods and show your T-shirt under open layers.", None),
-            entry("Revert Pop Glitch", "Show timing and height feedback for manual revert pops.", None),
-            entry("HUD", "Move HUD elements to the screen edges.", None),
-            entry("Custom Graphics", "Import local artwork and place, resize, or rotate it.", None),
-            entry("Face Details", "Customize iris color, freckles, eyeliner, and face paint.", None),
-            entry("Board Finish", "Change the grip pattern, ply color, and truck bolt color.", None),
-            entry("Pants Fit and Belts", "Adjust waist height, cuffs, and achievement buckles.", None),
-            entry("Graphics Mod", "Enable Remastered lighting and Advanced Graphics in Unlimited Settings.", None),
-            entry("Graphics Improvements", "Tune existing effects independently in Unlimited Settings.", None),
-            entry("HDR Settings", "Calibrate the output independently on an HDR display.", None),
-            entry("Travel Camera", "Select Full Flight, Quick Flight or Original Fade in Unlimited Settings.", None),
-            entry("Skater Presets", "Use Edit Skater to save Body, Outfit and Board separately.", None),
-            entry("Gore Settings", "Customize bail effects and Hall of Meat in Unlimited Settings.", None),
-            entry("Sidekick", "Hold LB to take out the phone. Skate 1 artwork and sounds are optional.", None),
-            entry("Skate 2 NPC Accessories", "Wear accessories from the original skaters and NPCs.", None),
-        ];
+        let mut packs = Vec::new();
         let assets = self.inner.assets.as_ref();
         let linked = crate::skate3::linked();
         let custom = std::env::current_exe().ok().and_then(|p| p.parent().map(|root| root.join("custom")));
@@ -74,9 +55,6 @@ impl<T, C> SelectedLiveSession<T, C> {
             (crate::skate1::is_linked() || crate::skate1_city::installed(), crate::skate1_city::TITLE,
                 "Skate San Vanelona in Free Skate and Party Play and travel between cities.", "Link Skate 1 Data"),
         ];
-        for pack in &mut packs {
-            pack.title.insert_str(0, "[X] ");
-        }
         for (available, title, description, requires) in mods {
             let marker = if available { "[X]" } else { "[ ]" };
             let missing = if !available && title == "Skate 3 Beta Wardrobe" {
@@ -86,7 +64,7 @@ impl<T, C> SelectedLiveSession<T, C> {
                     _ => requires,
                 }
             } else { requires };
-            packs.push(entry(&format!("{marker} {title}"), description, Some(missing)));
+            packs.push(entry(&format!("{marker} {title}"), description, (!available).then_some(missing)));
         }
         packs.sort_by_cached_key(|p| p.title[4..].to_lowercase());
         if let Some(menu) = self.main_menu.as_mut() {

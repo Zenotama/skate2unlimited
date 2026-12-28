@@ -31,10 +31,15 @@ const COVERS: [&str; 4] = ["Blur", "Pixelate", "Black", "None"];
 pub struct Settings([usize; 3]);
 impl Settings {
     pub fn mode(self, time: bool) -> Style {
-        if !super::components::Component::Travel.enabled() { return Style::Fade; }
+        use super::components::Component::{Travel,MapFlight,TimeFlight};
+        let flags = super::components::current();
+        if !flags.enabled(Travel) || !flags.enabled(if time { TimeFlight } else { MapFlight }) {
+            return Style::Fade;
+        }
         ALL[self.0[usize::from(time)]]
     }
     pub fn cover(self) -> usize {
+        if !super::components::Component::LoadingCover.enabled() { return 3; }
         self.0[2]
     }
     fn parse(file: &str) -> Self {

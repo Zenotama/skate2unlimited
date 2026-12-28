@@ -2345,6 +2345,10 @@ fn trouser_response(
     static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let trace = *TRACE.get_or_init(|| std::env::var_os("SKATE2_TRACE_SOCKS").is_some())
         && tick % 60 == 0 && model != crate::pants_drop::LINER;
+    if !skate2_core::ui::components::Component::TrouserMotion.enabled() {
+        *motion = Default::default();
+        return Ok(None);
+    }
     let loose = trouser_motion::loose(model);
     if !loose && !trace {
         return Ok(None);
@@ -2375,6 +2379,10 @@ struct ChainMotion {
 }
 impl ChainMotion {
     fn advance(&mut self,tick:u32,rows:&[[f32;4]])->[f32;2] {
+        if !skate2_core::ui::components::Component::ChainMotion.enabled() {
+            *self = Self::default();
+            return [0.; 2];
+        }
         let [a,b,c,..]=rows else{return [0.;2]};
         let pos=[a,b,c].map(|r|r[3]+r[1]*0.335+r[2]*0.015);
         if !pos.iter().all(|v|v.is_finite()){*self=Self::default();return [0.;2];}

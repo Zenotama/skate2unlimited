@@ -168,6 +168,7 @@ pub enum Selection {
     /// LIVE user.
     OpenDlc,
     OpenMods,
+    ResumeMods,
     /// PC: its Link DLCs; the owner opens the file picker.
     LinkDlc,
     /// PC: its Link Skate 3 Data; the owner opens the file picker for Skate 3's `default.xex`.
@@ -781,9 +782,10 @@ impl Controller {
                     if crate::hud_theme::current().menu_game() != 3 {
                         self.selected = if dlc.state.mods { MODS_ROW } else { 0 };
                     }
+                    let inventory = dlc.state.mods;
                     self.dlc = None;
                     self.intro_complete = false;
-                    Selection::None
+                    if inventory { Selection::ResumeMods } else { Selection::None }
                 }
             };
         }

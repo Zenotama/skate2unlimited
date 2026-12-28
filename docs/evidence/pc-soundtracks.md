@@ -1,16 +1,20 @@
-# Unlimited components and local disc soundtracks
+# Unlimited Mods and local disc soundtracks
 
 ## Player controls
 
-In Options, open Unlimited Settings and then Components. The Gore switch
+Open Mods directly from the main menu or through Unlimited Settings in Options or Pause. The Gore switch
 uses the existing master setting. UI Themes switches back to Original
 (Skate 2) while retaining the chosen layout. Disabling Travel Camera uses
 the normal fade on the next map trip or Time Travel. Sidekick Prop hides
 the handset and inspection view while keeping phone controls available.
-Disc Music takes effect on restart. The switches default to the previous
-behavior and leave the other settings files intact.
+Disc Music and the individual Skate 1 and Skate 3 switches in Sound & Music
+work during play. A linked disc's index is registered at startup even when
+its list is off. This lets the playlist change without reopening the audio
+device or rebuilding the audio graph. Music Player keeps the playing song
+if it remains in the active queue and otherwise starts the first available
+entry. World and Off stay in their existing modes.
 
-Link local Skate 1 or Skate 3 data and restart with Disc Music enabled.
+Link local Skate 1 or Skate 3 data and restart when changing disc paths.
 During play, open Settings and Music Player. The source list offers the
 available game soundtracks and All Songs alongside Ambient, Playlists
 and Custom. If Windows music is active, turn Custom off first. The
@@ -75,7 +79,7 @@ checks that neither Skate 3's list nor the saved retail index changed.
 These are start and routing checks. Full song playback, listening tests,
 other mastering revisions and long sessions remain unverified.
 
-The release controller probe opened Components and toggled each of its
+The initial release controller probe opened the former Components page and toggled each of its
 five rows twice. Travel reverted to a fade and restored Underground and
 Taxi. Silent Windows runs with scratch saves exercised a live switch to
 the original UI and back, the source list, All Songs, Skate 1 and

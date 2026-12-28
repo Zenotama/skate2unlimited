@@ -977,7 +977,7 @@ pub(in crate::marker_ui::studio::menus) fn list(
         match (film, tag, title) {
             (true, "AUDIO" | "MUSIC PLAYER" | "CONTACTS", _) => "s1-phone",
             (true, "SKATE PROFILE", _) => "s1-book",
-            (true, "UNLIMITED", "Mods" | "Downloadable Content") => "s1-phone",
+            (true, "UNLIMITED", "Mods" | "Installed Content" | "Downloadable Content") => "s1-phone",
             (true, "REPLAY EDITOR" | "HALL OF MEAT" | "SLAPPY'S BLOG", _) => "s1-settings",
             (true, "SETTINGS", _) => "s1-settings",
             (true, "UNLIMITED", "Extras") => "s1-extras",
@@ -993,7 +993,7 @@ pub(in crate::marker_ui::studio::menus) fn list(
             ) => "s3-settings",
             (false, "UNLIMITED", "Extras") => "s3-extras",
             (false, "UNLIMITED", "Free Skate") | (false, "PARTY PLAY", _) => "s3-free",
-            (false, "UNLIMITED", "Mods" | "Downloadable Content") => "s3-dlc",
+            (false, "UNLIMITED", "Mods" | "Installed Content" | "Downloadable Content") => "s3-dlc",
             (false, "UNLIMITED", "Skate.Reel" | "Online" | "Lobby Browser")
             | (false, "ONLINE", _) => "s3-reel",
             _ => return None,

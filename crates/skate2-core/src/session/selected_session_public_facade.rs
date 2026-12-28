@@ -2327,11 +2327,13 @@ impl<T, C> SelectedLiveSession<T, C> {
                 .map_err(|e| SelectedLiveError::failed(Stage::PreupdateInput, e))?;
         }
         if options != music_player_session::OptionsOutcome::Hidden {
-            if options == music_player_session::OptionsOutcome::Exited {
+            if options == music_player_session::OptionsOutcome::InstalledContent {
+                self.open_installed_content();
+            } else if options == music_player_session::OptionsOutcome::Exited {
                 // Options pops back with mbKeepPrevious: Show(true) runs MainMenu::OnGainFocus8264a018,
                 // whose SetScreenState(5) is menu_picker SetValue(-1) then Update, back on row 0.
                 if let Some(menu) = self.main_menu.as_mut() {
-                    menu.selected = 0;
+                    menu.selected = if self.options_menu.direct_mods() { crate::ui::main_menu::MODS_ROW } else { 0 };
                 } else if self.pause_menu.snapshot().visible {
                     // In game Options was pushed over the StartHub, which the pop enters anew.
                     self.pause_menu.reenter();
@@ -2466,7 +2468,8 @@ impl<T, C> SelectedLiveSession<T, C> {
                     crate::ui::main_menu::Selection::None => {}
                     crate::ui::main_menu::Selection::OpenExtras => self.open_extras()?,
                     crate::ui::main_menu::Selection::OpenDlc => self.open_dlc(),
-                    crate::ui::main_menu::Selection::OpenMods => self.open_mods(),
+                    crate::ui::main_menu::Selection::OpenMods => self.options_menu.open_mods(&self.audio.settings),
+                    crate::ui::main_menu::Selection::ResumeMods => self.options_menu.resume_mods(),
                     crate::ui::main_menu::Selection::LinkDlc => self.dlc_link_request = true,
                     crate::ui::main_menu::Selection::LinkSkate3 => self.skate3_link_request = true,
                     crate::ui::main_menu::Selection::LinkSkate1 => self.skate1_link_request = true,

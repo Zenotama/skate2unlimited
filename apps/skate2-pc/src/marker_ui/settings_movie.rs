@@ -225,7 +225,7 @@ impl SettingsMovie {
         // visible APT selector clips. A new window needs a fresh highlight.
         let window = |s: &Snapshot| {
             let count = s.rows().len();
-            if matches!(s.page, Page::Camera | Page::Theme | Page::ThemeSection(_) | Page::Unlimited | Page::Hdr | Page::Graphics | Page::GraphicsGroup(_) | Page::Components | Page::Gore | Page::Display) {
+            if matches!(s.page, Page::Camera | Page::Theme | Page::ThemeSection(_) | Page::Unlimited | Page::Hdr | Page::Graphics | Page::GraphicsGroup(_) | Page::Mods | Page::ModGroup(_) | Page::Gore | Page::Display) {
                 selector_window(count, s.selected)
             } else {
                 0..count
@@ -302,7 +302,7 @@ impl SettingsMovie {
         }
         // Static and PC Clock can change a selector into a read-only option
         // without changing its row ID. The option clip has no subtitle.
-        let availability_changed = (previous.clock != state.clock || previous.improvements != state.improvements || previous.hdr.enabled != state.hdr.enabled) && state.rows().iter().any(|&row|
+        let availability_changed = (previous.components != state.components || previous.clock != state.clock || previous.improvements != state.improvements || previous.hdr.enabled != state.hdr.enabled) && state.rows().iter().any(|&row|
             previous.disabled_reason(row) != state.disabled_reason(row));
         if moved || previous.page != state.page || previous.rows() != state.rows() || availability_changed {
             // options.CreateOptions0008e5..ab1: first position is dummy0;

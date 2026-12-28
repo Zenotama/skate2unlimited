@@ -67,6 +67,7 @@ impl Default for ProfileAudio {
 /// What Options' input did this frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum OptionsOutcome {
+    InstalledContent,
     Hidden,
     Shown,
     /// `RequestExit` closed the screen.
@@ -127,7 +128,14 @@ impl ProfileAudio {
         if !has_focus {
             return Ok(OptionsOutcome::Shown);
         }
-        match options.update(input, &mut self.settings) {
+        let before = crate::ui::components::current().soundtracks();
+        let action = options.update(input, &mut self.settings);
+        let after = crate::ui::components::current().soundtracks();
+        if before != after && let Some(manager) = self.manager.as_mut() {
+            manager.change_sources(after);
+        }
+        match action {
+            Action::InstalledContent => Ok(OptionsOutcome::InstalledContent),
             Action::None => Ok(OptionsOutcome::Shown),
             Action::MusicPlayer => {
                 // Without an audio device the music system never named its songs.

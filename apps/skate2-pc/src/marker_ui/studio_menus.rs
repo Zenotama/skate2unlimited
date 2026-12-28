@@ -211,13 +211,18 @@ pub(in crate::marker_ui) fn settings(
             5 => "Move across or between rows on the cover.",
             _ => "Studio's original list and window controls.",
         },
-        Some(Row::Components) => "Turn optional features on or off without losing your settings.",
-        Some(Row::Component(c)) => match c {
-            skate2_core::ui::components::Component::Music => "Read Skate 1 and 3 soundtracks from linked discs after restart.",
-            skate2_core::ui::components::Component::Travel => "Off uses the regular travel fade.",
-            skate2_core::ui::components::Component::Sidekick => "Show the handheld phone and inspection camera.",
-            skate2_core::ui::components::Component::Themes => "Off restores the original Skate 2 interface.",
-        },
+        Some(Row::Mods) => "Turn optional features on or off without losing your settings.",
+        Some(Row::ModGroup(group)) => {
+            use skate2_core::ui::options::ModGroup;
+            match group {
+                ModGroup::Skater => "Clothing movement, scuffs and pants drop controls.",
+                ModGroup::World => "Travel effects, the map and online challenge markers.",
+                ModGroup::Hud => "Screen edges, trick help, replay and pause behavior.",
+                ModGroup::Sound => "Choose linked soundtracks and control Reda's voice.",
+            }
+        }
+        Some(Row::Component(c)) => c.hint(),
+        Some(Row::InstalledContent) => "Check linked games and optional files.",
         Some(Row::Travel(0)) => "Location changes from the map.",
         Some(Row::Travel(1)) => "Switching worlds with Time Travel.",
         Some(Row::Travel(2)) => "Cover shown during animated travel.",
@@ -636,7 +641,7 @@ pub(in crate::marker_ui) fn front(
         }
         (
             if d.mods {
-                "Mods"
+                "Installed Content"
             } else {
                 "Downloadable Content"
             }

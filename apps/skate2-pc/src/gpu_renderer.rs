@@ -3624,6 +3624,7 @@ impl GpuObject {
     }
 
     pub(crate) fn set_deck_break(&mut self, mut pose:skate2_core::deck_break::Pose, eye:[f32;3]) {
+        if !skate2_core::ui::components::Component::DeckWear.enabled() { pose.wear = 0.; }
         for p in &mut pose.pieces {
             for i in 0..3 { p[i]-=eye[i]; }
         }

@@ -246,6 +246,11 @@ impl<T, C> SelectedLiveSession<T, C> {
             .game
             .as_ref()
             .is_some_and(|g| g.city() && g.entered && !g.watching_city());
+        if !crate::ui::components::Component::PublicSpots.enabled() {
+            self.online.spots.visible = false;
+            self.online.spots.selected = None;
+            return Ok(false);
+        }
         if !allowed
             || !skate2_net::online_play_enabled()
             || self.online.searching.is_some()
@@ -340,12 +345,13 @@ impl<T, C> SelectedLiveSession<T, C> {
     /// The expanded event picker owns the D-pad while city play continues.
     pub fn public_spot_open(&self) -> bool {
         self.online.spots.visible && self.online.spots.selected.is_some()
+            && crate::ui::components::Component::PublicSpots.enabled()
     }
 
     /// Shared by live skating and the front end while the scene is held.
     pub fn public_spot_prompt(&self) -> Option<PublicSpotPrompt> {
         let spots = &self.online.spots;
-        if !spots.visible {
+        if !spots.visible || !crate::ui::components::Component::PublicSpots.enabled() {
             return None;
         }
         let city = self.online.game.as_ref().is_some_and(|g| g.city());
@@ -390,7 +396,7 @@ impl<T, C> SelectedLiveSession<T, C> {
 
     pub(in super::super) fn add_public_arrows(&self, frame: &mut VisualIndicatorFrame) {
         let spots = &self.online.spots;
-        if !spots.visible {
+        if !spots.visible || !crate::ui::components::Component::PublicSpots.enabled() {
             return;
         }
         let start = frame.location_ribbons.len();

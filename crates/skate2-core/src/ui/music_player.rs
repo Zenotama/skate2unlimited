@@ -54,6 +54,7 @@ pub enum MusicRequest {
 pub struct Manager {
     pub profile: ProfileMusicPlayer,
     library: super::soundtracks::Library,
+    discs: [Vec<u32>; 2],
     /// `MusicCore::GetMusicPlayerSongIDFromIndex` for each index below `GetNumMusicPlayerSongs`.
     catalogue: Vec<u32>,
     /// `MusicSystem::GetCurrentMusicPlayerSongID` as the audio system last reported it.
@@ -75,7 +76,7 @@ impl Snapshot {
 impl Manager {
     #[must_use]
     pub fn new(profile: ProfileMusicPlayer, catalogue: Vec<u32>) -> Self {
-        Self { library: Default::default(), profile, catalogue, current_song: 0, requests: Vec::new(), chyron: Vec::new() }
+        Self { discs: Default::default(), library: Default::default(), profile, catalogue, current_song: 0, requests: Vec::new(), chyron: Vec::new() }
     }
     pub fn take_chyron(&mut self) -> Vec<u32> {
         std::mem::take(&mut self.chyron)
@@ -86,6 +87,26 @@ impl Manager {
     }
     pub(crate) fn original(&self) -> &[u32] { &self.catalogue }
     pub(crate) fn mount(&mut self, one:Vec<u32>, three:Vec<u32>) {
+        self.discs = [one, three];
+        self.rebuild_sources(super::components::current().soundtracks());
+    }
+
+    pub(crate) fn change_sources(&mut self, active: [bool; 2]) {
+        let was_disc = self.number() >= 5 || self.discs.iter().any(|songs| songs.contains(&self.current_song));
+        self.rebuild_sources(active);
+        if self.profile.music_mode != profile_music_mode::MUSIC_PLAYER || (!was_disc && self.number() < 5) {
+            return;
+        }
+        if let Some(index) = self.current_playlist().iter().position(|&song| song == self.current_song) {
+            self.set_index(index as i32);
+        } else {
+            // Removing a bank must also move playback away from a now-hidden track.
+            self.play_playlist(self.number(), 0);
+        }
+    }
+
+    fn rebuild_sources(&mut self, active: [bool; 2]) {
+        let [one, three] = [0, 1].map(|i| if active[i] { self.discs[i].clone() } else { Vec::new() });
         let two = self.catalogue.iter().copied().filter(|&id| id!=0 && !custom_songs::is_custom(id)).collect();
         self.library = super::soundtracks::Library::load(one,two,three);
         if self.profile.shuffle {
