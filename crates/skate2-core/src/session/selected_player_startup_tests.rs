@@ -28,6 +28,7 @@ fn missing_input_mount_retains_selection_and_does_not_start_actor_or_retry() {
         juice: crate::juice_trick_input::JuiceTrickInput::new_static_initialized(),
         pause: crate::selected_pause_manager::SelectedPauseManager::construct(),
         recipe_registry: None,
+        wardrobe: None,
         recipe_load: None,
         living_world_recipes: Arc::new(Mutex::new(crate::selected_living_world_recipes::SelectedLivingWorldRecipes::new())),
         presentation: None,

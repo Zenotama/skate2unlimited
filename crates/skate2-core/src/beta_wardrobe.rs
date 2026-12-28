@@ -31,7 +31,7 @@ fn selectable_by_default() -> bool {
     true
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Wardrobe {
     display: HashMap<(u64, u64), DisplayEntry>,
 }

@@ -176,7 +176,36 @@ pub(crate) enum MountedRecipePhase {
     Loaded,
     CallbackDelivered,
 }
+// Inputs to the local scene bake that live outside CharacterRecipe.
+// Only retain a stamp for a non-shared local creation. Other players can
+// use the same schema name with entirely different artwork.
+struct LocalBake {
+    sources: crate::edit_skater_session::WardrobeSources,
+    disabled: crate::ui::components::Disabled,
+    board: [u8; 2],
+    graphics: crate::custom_graphics::Slots,
+}
+
+impl LocalBake {
+    fn capture(mounts: &MountSet) -> Self {
+        Self {
+            sources: crate::edit_skater_session::WardrobeSources::capture(mounts),
+            disabled: crate::ui::components::current(),
+            board: crate::board_size::current(),
+            graphics: crate::custom_graphics::loaded_slots(),
+        }
+    }
+
+    fn matches(&self, mounts: &MountSet) -> bool {
+        self.disabled == crate::ui::components::current()
+            && self.board == crate::board_size::current()
+            && self.sources.matches(mounts)
+            && self.graphics == crate::custom_graphics::loaded_slots()
+    }
+}
+
 pub(crate) struct MountedPlayerRecipeLoad {
+    local_bake: Option<LocalBake>,
     requests: SimCharacterRequests,
     callback: Arc<()>,
     ticket: Option<LoadTicket>,
@@ -345,17 +374,27 @@ impl MountedPlayerRecipeLoad {
         fill_missing(mounts, &mut replacement, record)?;
         replacement.category = 3;
         replacement.clone_type = 3;
-        let mut scene = crate::mounted_character_scene::own_character_scene_category(
-            mounts,
-            &replacement,
-            "createacharacter",
-        )
-        .map_err(E::Scene)?;
-        scene.category = replacement.category;
-        let mut prepared = FinalizedRecipeScene::new(Arc::new(scene));
-        prepared
-            .try_finalize(replacement.clone_type)
-            .map_err(E::Finalize)?;
+        let unchanged = self.recipe()?.as_ref() == &replacement
+            && self.local_bake.as_ref().is_some_and(|bake| bake.matches(mounts));
+        if std::env::var_os("SKATE2_PROFILE_REDRAW").is_some() {
+            eprintln!("CAC reuse local scene: {unchanged}");
+        }
+        // Keep the ordinary unload, registration, palette and online update.
+        // Only skip decoding and finalizing identical immutable scene data.
+        let prepared = if unchanged {
+            Arc::clone(self.finalized()?)
+        } else {
+            let mut scene = crate::mounted_character_scene::own_character_scene_category(
+                mounts,
+                &replacement,
+                "createacharacter",
+            )
+            .map_err(E::Scene)?;
+            scene.category = replacement.category;
+            let mut prepared = FinalizedRecipeScene::new(Arc::new(scene));
+            prepared.try_finalize(replacement.clone_type).map_err(E::Finalize)?;
+            Arc::new(prepared)
+        };
         self.unload_registered(loader, registry, character_id)?;
         self.try_load_selected_inner(
             loader,
@@ -366,7 +405,7 @@ impl MountedPlayerRecipeLoad {
             cvars,
             registry,
             Some(record),
-            Some(&PreparedRecipe { recipe: Arc::new(replacement), scene: Arc::new(prepared), face: None }),
+            Some(&PreparedRecipe { recipe: Arc::new(replacement), scene: prepared, face: None }),
         )
     }
     /// The marquee counterpart of `try_replace_cac`: `UpdateGameSettings` 0x8264b268's
@@ -484,6 +523,7 @@ impl MountedPlayerRecipeLoad {
         } else {
             None
         };
+        self.local_bake = None;
         self.recipe = None;
         self.finalized = None;
         self.asset_id = None;
@@ -506,6 +546,7 @@ impl MountedPlayerRecipeLoad {
             callback: Arc::new(()),
             ticket: None,
             phase: MountedRecipePhase::New,
+            local_bake: None,
             recipe: None,
             finalized: None,
             asset_id: None,
@@ -798,6 +839,8 @@ impl MountedPlayerRecipeLoad {
         };
         let asset_id =
             skate2_formats::hash::rw_hash64_string(&recipe.schema_name.to_ascii_lowercase());
+        self.local_bake = (cac.is_some() && shared.is_none() && loader.player_index() == 0)
+            .then(|| LocalBake::capture(mounts));
         let finalized = if let Some(scene) = shared {
             self.recipe = Some(Arc::clone(&recipe));
             self.asset_id = Some(asset_id);

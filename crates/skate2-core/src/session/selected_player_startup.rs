@@ -37,6 +37,7 @@ pub(crate) struct SelectedPlayerStartupOwners {
     pub(crate) juice: crate::juice_trick_input::JuiceTrickInput,
     pub(crate) pause: Arc<crate::selected_pause_manager::SelectedPauseManager>,
     pub(crate) recipe_registry: Option<crate::player::mounted_recipe::MountedRecipeRegistry>,
+    pub(crate) wardrobe: Option<crate::edit_skater_session::Catalog>,
     pub(crate) recipe_load: Option<crate::player::mounted_recipe::MountedPlayerRecipeLoad>,
     pub(crate) living_world_recipes:
         Arc<Mutex<crate::selected_living_world_recipes::SelectedLivingWorldRecipes>>,

@@ -22,6 +22,26 @@ use std::{
     sync::{Arc, Mutex},
     time::Instant,
 };
+// Overlap one independent read/decode with the main thread's work.
+// No GPU calls on the worker. Join before publishing either half, even
+// on error, and retain the serial path on resource-constrained hosts.
+pub(crate) fn load_pair<A, B: Send>(
+    primary: impl FnOnce() -> RenderResult<A>,
+    other: impl Fn() -> RenderResult<B> + Sync,
+) -> RenderResult<(A, B)> {
+    std::thread::scope(|scope| {
+        let job = std::thread::Builder::new()
+            .name("menu-assets".into())
+            .spawn_scoped(scope, || other().map_err(|error| error.to_string()));
+        let first = primary();
+        let second = match job {
+            Ok(worker) => worker.join().map_err(|_| "menu asset worker panicked")?,
+            Err(_) => other().map_err(|error| error.to_string()),
+        };
+        Ok((first?, second?))
+    })
+}
+
 #[path="trick_guide_room.rs"]
 mod trick_guide_room;
 #[path = "sidekick.rs"]
@@ -656,9 +676,12 @@ impl LiveSkatingView {
                 for candidate in studio_camera::choices(index,choices()) {
                     let focus=candidate.focus;
                     let load=|| -> RenderResult<_> {
-                        let presentation=crate::load_menu_presentation(&self.mounts,"frontend",focus,&candidate.world)?;
+                        let mounts = &*self.mounts;
+                        let (presentation, textures) = load_pair(
+                            || crate::load_menu_presentation(mounts, "frontend", focus, &candidate.world),
+                            || crate::load_menu_texture(mounts, "frontend", focus, &candidate.world),
+                        )?;
                         if presentation.collections.is_empty(){return Err("empty presentation stream".into());}
-                        let textures=crate::load_menu_texture(&self.mounts,"frontend",focus,&candidate.world)?;
                         let mut shot=Inspection::from_assets(&self.mounts,presentation,textures,
                             crate::render_environment::EnvironmentLighting::load(&self.mounts)?)?;
                         if candidate.world!="BAM" {

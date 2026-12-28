@@ -299,13 +299,18 @@ impl SelectedLivingWorldRecipes {
         requests: &mut SimCharacterRequests,
         mounts: &Arc<MountSet>,
     ) -> Result<(), SelectedLivingWorldRecipeError> {
+        // PC loading pump. Exact delivery joins each worker at its due
+        // update. Preserve all queue delays and callbacks, but do not also
+        // sleep for a host millisecond on every logical delay step.
         let exact = std::mem::replace(&mut self.exact_delivery, true);
+        let start = std::time::Instant::now();
+        let first = self.updates;
         let mut result = Ok(());
         while result.is_ok() && self.recipes.initial_load_pending() {
             result = self.update_models(world, cvars, vault, registry, requests, mounts);
-            // Original loading loop yields for 1ms; this is loading work,
-            // not 120 simulation frames between model requests.
-            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        if std::env::var_os("SKATE2_PROFILE_REDRAW").is_some() {
+            eprintln!("Initial model queue: {} updates in {:?}", self.updates - first, start.elapsed());
         }
         self.exact_delivery = exact;
         result

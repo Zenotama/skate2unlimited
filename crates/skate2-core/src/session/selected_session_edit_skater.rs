@@ -223,6 +223,7 @@ impl<T, C> SelectedLiveSession<T, C> {
         };
         let mut editor = crate::edit_skater_session::EditSkaterSession::open(
             &assets.mounts,
+            &mut self.inner.player.as_mut().expect("checked player").selected.owners.wardrobe,
             Arc::clone(&assets.vault),
             assets.cvars.clone(),
             cash,

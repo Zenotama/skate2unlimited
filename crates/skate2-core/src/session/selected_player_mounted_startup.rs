@@ -102,6 +102,7 @@ impl SelectedPlayerStartup {
             juice: supplied.juice,
             pause: supplied.pause,
             recipe_registry: Some(MountedRecipeRegistry::construct_fields()),
+            wardrobe: None,
             recipe_load: Some(MountedPlayerRecipeLoad::new()),
             living_world_recipes:supplied.living_world_recipes,
             presentation: None,
@@ -216,7 +217,8 @@ impl SelectedPlayerStartup {
             .filter(|r|!r.data.recipe.is_empty())
             .map(|saved| {
                 match crate::edit_skater_session::EditSkaterSession::refresh_outfit(
-                    &saved, &mounts, &self.owners.services.vault, &self.owners.cvars,
+                    &saved, &mounts, &mut self.owners.wardrobe,
+                    &self.owners.services.vault, &self.owners.cvars,
                 ) {
                     Ok(Some(current)) => current,
                     Ok(None) => saved,

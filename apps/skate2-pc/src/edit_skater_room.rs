@@ -47,7 +47,10 @@ pub(crate) struct EditSkaterRoomView {
 }
 impl EditSkaterRoomView {
     pub(crate) fn load(mounts: &MountSet, male: bool, now: Instant) -> RenderResult<Self> {
-        let assets = EditSkaterRoom::load(mounts)?;
+        let (animation, assets) = crate::live_skating_view::load_pair(
+            || EditSkaterAnimation::load(mounts, male, if male { "CAC_male" } else { "CAC_female" }),
+            || EditSkaterRoom::load(mounts),
+        )?;
         let room = Inspection::from_assets(
             mounts,
             assets.scene,
@@ -58,11 +61,7 @@ impl EditSkaterRoomView {
             lighting: crate::render_irradiance::SkaterLighting::new(room.environment().default_irradiance),
             room,
             attributes: EditSkaterPresentationAttributes::load(mounts)?,
-            animation: EditSkaterAnimation::load(
-                mounts,
-                male,
-                if male { "CAC_male" } else { "CAC_female" },
-            )?,
+            animation,
             bindings: vec![],
             wardrobe_textures: Default::default(),
             live_decals: Default::default(),

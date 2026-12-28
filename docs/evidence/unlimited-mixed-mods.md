@@ -149,3 +149,95 @@ on exit and 251 ms returning to the menu. Setup still recorded a 3.45 s
 redraw. The city sample had a 5.5 ms 99th percentile and a 39 ms peak.
 Join and travel recorded opaque fades of 878 ms and 711 ms. Both hoods
 were also rechecked in the editor from the front, side and rear.
+
+## Loading and imported tops follow-up
+
+### Loading
+
+Timing the last controlled boot poll independently from the first menu
+scene on Windows isolated 2.95–2.99 seconds in the poll. Choosing a district
+took about 20 ms. With `SKATE2_TRACE_PEDESTRIANS=1`, the initial queue
+started with 15 regular models and still had one waiting at update 1,800.
+Each update used to sleep for a millisecond, including the countdown
+between requests. The PC loading pump now calls the same updates without
+those sleeps. Exact delivery still joins each worker on its due update
+before dispatching the callback. No simulation frames are skipped.
+`SKATE2_PROFILE_REDRAW=1` logs the update count and elapsed time.
+
+The local player retains the joined catalogue across editor visits.
+Recheck with newly mounted DLC or changed Skate 3 data. Archive identities
+and ordering are compared, including replacement under the same path.
+Profile and shop state still reload on entry. The local scene can be
+reused only with matching recipe, graphics, component flags, mounts and
+board settings. This shortcut keeps the registration and profile flow.
+Independent room and animation reads can overlap, as can the Studio
+district presentation and texture reads. GPU setup stays on the render
+thread.
+
+### Clothing
+
+The English discs' skater Vault class `7f47ca62f4100f41` gives the female
+Size row `eb261b591cb399d8` zone 0, minimum 0, maximum 0.5 and neutral
+0.15 in Skate 2. Zone 1 is a face parameter. Skate 3 has a separate
+Thin row `5cbca9c10f9f9361` at zone 1, default 0. The imported female
+tops have both size and thin deltas. On the Skate 2 female model we
+use the distance below the Size default, capped at the lower stop, as the
+additional thin weight. This conservative mapping is a PC fit choice.
+The linked Skate 3 female model keeps its independent controls.
+
+With `SKATE2_GAME_ROOT` and `SKATE3_DATA` pointing at the discs and
+`SKATE2_SAVE_ROOT` set to a scratch directory, run
+`cargo test -p skate2-core --test unlimited_garment_fit --release -- --ignored`.
+The test compares every position at both detail levels on each of the
+three tops with Skate 3 at the corresponding weights. It also checks that
+changing the second Skate 2 morph slot cannot drive thinness and that
+no slim adjustment occurs at and above neutral.
+
+The original sweatshirt showed skin through its shoulders on the Skate 2
+head. Hiding only Rostral in a diagnostic capture isolated the source.
+At maximum Size the front edge of the same mesh also crossed the fabric
+below the collar. A local adjustment to the lower edge of that neck mesh
+is shared between the colour and shadow vertex paths for this combination.
+This is a PC fit correction for the linked sweatshirt on the Skate 2
+female model. Front, side and rear editor captures at both ends of the
+Size slider showed the shoulder and chest clear after the correction.
+
+### Repeat run
+
+Two silent clients used independent profiles and a loopback server with
+the same hood/cap and cropped tee inputs as the earlier pass. The overview
+cache was warm. Host and joiner completed 1,815 model updates in 25 and
+27 ms respectively. The joining client completed the city route via The
+Stacks, Edit Skater and Quit. Its longest diagnostic redraws in ms were
+
+| Segment | Previous | Follow-up |
+| --- | ---: | ---: |
+| Initial setup redraw | 3452 | 672 |
+| Join | 70 | 66 |
+| Short city sample | 39 | 31 |
+| Teleport | 41 | 41 |
+| Enter editor | 283 | 247 |
+| Leave editor unchanged | 212 | 88 |
+| Return to menu | 251 | 305 |
+
+The return used Downtown instead of University. The sampled camera angles
+also vary. These are individual captured passes, and startup here measures
+one redraw. These figures exclude the rest of the launch sequence.
+No general gain on the return is established. The city p99 stayed at 5.5 ms. Opaque fades at join and warp
+lasted about 871 and 709 ms. No persistent black screen was observed.
+Switching themes in the menu still produced a 229 ms peak.
+
+After the joining player quit, the host enabled Clothing and returned to
+the editor twice. The local scene trace across all three host exits was
+reuse, rebuild, reuse. The corresponding peaks were 68, 100 and 66 ms.
+The settings and effects probes passed, as did the original 16 cloth
+bindings and 96 cuff combinations. The garment test passed for 24
+size, style and detail combinations. A separate before/after comparison
+found only the six expected changes across 30 position checksums,
+including unchanged linked Skate 3 controls and larger Skate 2 bodies.
+
+The final release repeated the route. The two queues took 26 and 27 ms.
+The joining client's peak setup redraw was 695 ms, join 69 ms, teleport
+42 ms, editor entry 249 ms, unchanged exit 86 ms and return to Downtown
+350 ms. The 99th percentile during the short city segment was 5.8 ms.
+The remaining editor and main menu loads still block the render thread.

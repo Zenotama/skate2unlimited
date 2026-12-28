@@ -19,6 +19,37 @@ use crate::mounted_character_scene::PreviewCache;
 mod compare;
 type PreviewJob = std::thread::JoinHandle<(Worn, PreviewCache, std::result::Result<EditSkaterCharacter,String>)>;
 
+// A player owns one mounted catalogue. Live DLC swaps may replace a
+// single archive without changing the number of archives or their paths.
+pub(crate) struct WardrobeSources {
+    archives: Vec<std::sync::Weak<skate2_formats::mount::MountedBig>>,
+    linked: Option<std::sync::Weak<crate::skate3::Skate3Data>>,
+}
+
+impl WardrobeSources {
+    pub(crate) fn capture(mounts: &MountSet) -> Self {
+        Self {
+            archives: mounts.dlc_archives().iter().map(Arc::downgrade).collect(),
+            linked: crate::skate3::linked().as_ref().map(Arc::downgrade),
+        }
+    }
+
+    pub(crate) fn matches(&self, mounts: &MountSet) -> bool {
+        let current = mounts.dlc_archives();
+        self.archives.len() == current.len()
+            && self.archives.iter().zip(&current).all(|(old, new)| old.as_ptr() == Arc::as_ptr(new))
+            && self.linked.as_ref().map(std::sync::Weak::as_ptr)
+                == crate::skate3::linked().as_ref().map(Arc::as_ptr)
+    }
+}
+
+pub(crate) struct Catalog {
+    sources: WardrobeSources,
+    db: Arc<CacPartDb>,
+    beta: crate::beta_wardrobe::Wardrobe,
+    skate3: bool,
+}
+
 pub(crate) struct EditSkaterSession {
     pub(crate) comparison: Option<compare::Preview>,
     cache: PreviewCache,
@@ -44,7 +75,13 @@ pub(crate) struct EditSkaterSession {
     worn: Worn,
 }
 impl EditSkaterSession {
-    fn catalog(mounts: &MountSet) -> Result<(CacPartDb, crate::beta_wardrobe::Wardrobe, bool)> {
+    // Clothing metadata is immutable until a mount changes. Prices,
+    // ownership, graphics and the active mod choices still refresh on open.
+    fn catalog<'a>(mounts: &MountSet, cache: &'a mut Option<Catalog>) -> Result<&'a Catalog> {
+        if cache.as_ref().is_some_and(|catalog| catalog.sources.matches(mounts)) {
+            return Ok(cache.as_ref().expect("matching catalogue"));
+        }
+        let sources = WardrobeSources::capture(mounts);
         let (db, beta_wardrobe) = crate::beta_wardrobe::clothing_catalog(mounts)?;
         // PC port: a linked Skate 3 data folder's clothing joins Slappy's (`crate::skate3`).
         let skate3_data = crate::skate3::linked();
@@ -53,7 +90,12 @@ impl EditSkaterSession {
         let mut db = skate3.unwrap_or(db);
         crate::underwear::add_catalog_item(&mut db)?;
         crate::npc_accessories::add_catalog_items(mounts, &mut db)?;
-        Ok((db, beta_wardrobe, skate3_merchandise))
+        Ok(cache.insert(Catalog {
+            sources,
+            db: Arc::new(db),
+            beta: beta_wardrobe,
+            skate3: skate3_merchandise,
+        }))
     }
 
     // The saved recipe is a snapshot of the switches at the last editor exit.
@@ -62,6 +104,7 @@ impl EditSkaterSession {
     pub(crate) fn refresh_outfit(
         record: &CacRecord,
         mounts: &MountSet,
+        cache: &mut Option<Catalog>,
         vault: &Arc<AttributeRuntimeVault>,
         cvars: &InputCvarReferences,
     ) -> Result<Option<CacRecord>> {
@@ -71,14 +114,14 @@ impl EditSkaterSession {
         }
         let custom = CharacterCustomizations::parse_prefix(record.customizations_bytes()?)?.0;
         let fit = crate::appearance_finish::Finish::ShirtFit.read(&custom.colours, custom.is_male).1;
-        let (db, _, _) = Self::catalog(mounts)?;
+        let db = Self::catalog(mounts, cache)?.db.as_ref();
         let Some(part) = db.find(23, top.model, top.material) else { return Ok(None) };
-        if fit == 0 && !crate::hoodie::is_hoodie(&db, part)
-            && !crate::hoodie::has_fitted_lining(&db, part)
+        if fit == 0 && !crate::hoodie::is_hoodie(db, part)
+            && !crate::hoodie::has_fitted_lining(db, part)
         {
             return Ok(None);
         }
-        Self::prepare_gameplay_record(record.clone(), &db, vault, cvars).map(Some)
+        Self::prepare_gameplay_record(record.clone(), db, vault, cvars).map(Some)
     }
 
     /// `FrontEndState_CaC::OnEnter` (`0x82659a08`): the new career's skater starts from
@@ -86,6 +129,7 @@ impl EditSkaterSession {
     /// clothing unlocks. All gesture choices are available as a PC QoL exception.
     pub fn open(
         mounts: &MountSet,
+        cache: &mut Option<Catalog>,
         vault: Arc<AttributeRuntimeVault>,
         cvars: InputCvarReferences,
         cash: i32,
@@ -93,8 +137,10 @@ impl EditSkaterSession {
         new_unlock: &impl Fn(u32, &str) -> bool,
         new_career: bool,
     ) -> Result<Self> {
-        let (db, beta_wardrobe, skate3_merchandise) = Self::catalog(mounts)?;
-        let db = Arc::new(db);
+        let catalog = Self::catalog(mounts, cache)?;
+        let db = Arc::clone(&catalog.db);
+        let beta_wardrobe = catalog.beta.clone();
+        let skate3_merchandise = catalog.skate3;
         edit_skater_record::log_limbs(&db);
         let store = EditSkaterProfileStore::open(EditSkaterProfileStore::default_path()?)?;
         let record = match store.load_record()? {
