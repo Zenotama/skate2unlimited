@@ -440,10 +440,10 @@ impl ThemeSection {
         use Theme::*;
         match self {
             Self::Menus if prefs.index(Windows) == 3 => &[
-                T(Windows), T(WindowWidth), T(Anchor), T(Opacity), T(RowStyle), T(Animation),
+                T(MenuLayout), T(Windows), T(WindowWidth), T(Anchor), T(Opacity), T(RowStyle), T(Animation),
                 T(MotionSpeed), T(MenuSounds), T(Backdrop), T(Palette), T(Type), T(MenuText), T(Case), T(Symbols)],
             Self::Menus => &[
-                T(Windows), T(Anchor), T(Opacity), T(RowStyle), T(Animation),
+                T(MenuLayout), T(Windows), T(Anchor), T(Opacity), T(RowStyle), T(Animation),
                 T(MotionSpeed), T(MenuSounds), T(Backdrop), T(Palette), T(Type), T(MenuText), T(Case), T(Symbols)],
             Self::Gameplay => &[T(TrickStyle), T(TrickAccent), T(ChallengeStyle), T(OwnedStyle),
                 T(KilledStyle), T(TimerStyle), T(MeatStyle), T(RevertPop), T(HelperStyle), T(SpotReplay)],

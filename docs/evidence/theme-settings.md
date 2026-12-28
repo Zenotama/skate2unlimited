@@ -175,3 +175,55 @@ Compared against the previous release at 1600×900. Checked the score
 at two points in the animation, with edges off and on, at 120%
 UI scale, and with edges on at 1920×810. The edge-aligned score remained
 in the lower left without exposing the parked meter pieces.
+
+## Studio layouts
+
+Open Options → Unlimited Settings → Theme Settings with Studio selected.
+Menu Appearance → Menu Layout changes the shared browser, leaving the HUD
+modules and the other menu packages independent. Classic is the default.
+Studio presets store this choice. Older version 1 preset files load Classic.
+
+- Rail uses horizontal cards for the main menu, Play and unpaired pause
+  menus. The D-pad and stick can move left and right. Up and down remain
+  available. Paired and value-based lists keep their column for artwork,
+  previews and setting changes.
+- Stack draws numbered ticket stubs in layers. The selected ticket moves
+  out from the pile. District uses a cut-paper skyline, winged star, paint
+  marks and slanted rows. The [CARI Urbling collection](https://www.are.na/consumer-aesthetics-research-institute/urbling-mitca3lrqj8)
+  informed the art direction. The shapes are original vector geometry.
+- The new selection motion respects Menu Animation Off and Animation Speed.
+  The live preview uses the same home renderer. Bespoke screens such as
+  the map, replay timeline and skater editor retain their own layouts.
+
+### Layout checks
+
+Tested the release in the game using a scratch profile. Moved from Play
+to DLC and back, opened Play, moved to Offline and backed out. In pause,
+Right selected Challenge Map. Navigated through settings to Menu Layout
+and cycled the previews. Recorded each new browser in motion. The focused
+tests covered legacy and current presets. No live lobby was used.
+
+## Further UI experiments
+
+These are proposals. None is enabled by this release.
+
+1. **Practice pin.** Pick a trick in Trick Guide and keep its Flick-It
+   diagram on screen after leaving the guide. On landing, briefly show
+   the recognized trick and let the player retry without reopening the
+   guide. Retain the selected trick ID and stance, then release the guide
+   scene and preview skater. Yield to the required trick during S.K.A.T.E.
+2. **Line receipt.** Expand a collapsed last-line total into a series of
+   tickets showing landed tricks, multipliers and the points banked.
+   Collect completed sequence IDs from TricksBackend, avoiding duplicate
+   rows during the score animation. Show a landing grade only when the
+   active physics model provides one. Keep the receipt out of party and
+   online scoreboards.
+3. **Recent spots.** Add a filmstrip below the challenge map for the last
+   few successful teleports, with a favorite star and the district name.
+   Store the destination key and world from the map, never a translated
+   label or a raw position. Resolve it against available destinations
+   each time so removed imports and locked challenges cannot be selected.
+4. **Session contact sheet.** Turn the pause screen into a scrapbook of
+   today's best line, most skated district and latest replay. Use session
+   deltas so a maxed-out career save cannot fill it with old records.
+   Keep the thumbnails ephemeral and render them only on demand.

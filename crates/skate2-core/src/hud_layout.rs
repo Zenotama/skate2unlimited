@@ -249,6 +249,7 @@ const FIELDS: &[Setting] = &[
     LobbyStyle,
     Visibility,
     OnlineStyle,
+    MenuLayout,
 ];
 const VERSION: &str = "S2U-HUD-1";
 fn profile(slot: usize) -> String {
@@ -278,6 +279,11 @@ fn decode(text: &str, mut prefs: Preferences) -> Option<(&str, Preferences, Layo
         return None;
     }
     for &key in FIELDS {
+        // Profiles written before Studio gained layouts end after OnlineStyle.
+        if key == MenuLayout && lines.clone().next().is_none() {
+            prefs.0[key as usize] = 0;
+            continue;
+        }
         let (file, value) = lines.next()?.split_once('=')?;
         if file != key.file() {
             return None;
@@ -456,6 +462,19 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn layout_presets_restore_and_legacy_profiles_select_classic() {
+        let mut prefs = Preferences::default();
+        prefs.0[MenuLayout as usize] = 1;
+        let data = encode("RAIL", prefs, Layout::default());
+        assert!(decode(&data, Preferences::default()).unwrap().1.horizontal_hub());
+        let legacy = data.replace("skate2-menu-layout.txt=rail\n", "");
+        assert_eq!(decode(&legacy, prefs).unwrap().1.studio_layout(), 0);
+        for package in 1..Menus.choices().len() {
+            prefs.0[Menus as usize] = package;
+            assert_eq!(prefs.effective().studio_layout(), 0);
+        }
+    }
     #[test]
     fn portable_profile_contains_every_placement_without_changing_gameplay() {
         let mut layout = Layout::default();

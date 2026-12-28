@@ -203,6 +203,12 @@ pub(in crate::marker_ui) fn settings(
     }
     let selected = state.rows().get(state.selected);
     let help = match selected {
+        Some(Row::Theme(Setting::MenuLayout)) => match hud_theme::current().studio_layout() {
+            1 => "Use left and right on the main and pause menus.",
+            2 => "Pull the selected ticket out of a moving stack.",
+            3 => "Street posters, skyline silhouettes and a winged crest.",
+            _ => "Studio's original list and window controls.",
+        },
         Some(Row::Travel(0)) => "Location changes from the map.",
         Some(Row::Travel(1)) => "Switching worlds with Time Travel.",
         Some(Row::Travel(2)) => "Cover shown during animated travel.",
@@ -311,6 +317,9 @@ pub(super) fn font(assets: &Assets) -> Option<&super::Font> {
         })
 }
 
+#[path = "studio_layouts.rs"]
+mod layouts;
+
 #[path = "menu_packages.rs"]
 pub(super) mod packages;
 
@@ -365,6 +374,12 @@ fn sheet(
             }
         }
         packages::list(&mut c, tag, title, rows, selected, help, back, wide, paired, prompts);
+        return Ok(());
+    }
+    if prefs.studio_layout() != 0 && selected < rows.len() && tag != "CONTACTS" {
+        let first = c.out.len();
+        layouts::draw(&mut c, tag, title, rows, selected, help, back, wide, paired, prompts);
+        enter(assets, tag, title, &mut c.out[first..]);
         return Ok(());
     }
     let n = rows.len().min(10);

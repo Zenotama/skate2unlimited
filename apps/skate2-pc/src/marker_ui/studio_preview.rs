@@ -61,6 +61,13 @@ impl ui::MarkerUi {
         let mut meat_split = None;
         let mut scale = 1.;
         match setting {
+            MenuLayout if prefs.studio_layout() != 0 => {
+                let rows = main_menu::visible_labels(false, false).into_iter()
+                    .map(|key| Line::link(localized(a, key))).collect::<Vec<_>>();
+                let sel = if prefs.index(Animation)==4 { 0 } else { (t/1.6) as usize % rows.len() };
+                let mut preview = canvas(a, size, &mut sample)?;
+                layouts::draw(&mut preview, "SKATE 2", "Unlimited", &rows, sel, "", false, false, false, None);
+            }
             Visibility => {
                 let mode=prefs.index(Visibility);
                 let alpha=ui::hud_themes::passive_alpha(mode,(t%4.)*2.);

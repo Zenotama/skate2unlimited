@@ -1107,7 +1107,10 @@ impl PauseMenuController {
             }
         } else {
             // The original input table dispatches AptUp before AptDown.
-            for forward in [input.up.then_some(false), input.down.then_some(true)]
+            let rail = crate::hud_theme::current().horizontal_hub();
+            let previous = input.up || (rail && (input.left || input.left_shift));
+            let next = input.down || (rail && (input.right || input.right_shift));
+            for forward in [previous.then_some(false), next.then_some(true)]
                 .into_iter()
                 .flatten()
             {

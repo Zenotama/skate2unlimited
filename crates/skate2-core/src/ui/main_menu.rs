@@ -828,7 +828,8 @@ impl Controller {
             let index = choices.iter().position(|&id| id == self.selected).unwrap_or(0);
             let vertical = i32::from(input.down) - i32::from(input.up);
             let horizontal = i32::from(input.right || input.right_shift) - i32::from(input.left || input.left_shift);
-            let direction = if crate::hud_theme::current().menu_game() == 3 && horizontal != 0 {
+            let prefs = crate::hud_theme::current();
+            let direction = if (prefs.menu_game() == 3 || prefs.horizontal_hub()) && horizontal != 0 {
                 horizontal
             } else { vertical };
             let next = (index as i32 + direction).rem_euclid(choices.len() as i32) as usize;
@@ -845,11 +846,12 @@ impl Controller {
                 self.sounds.push(if reverse { "FE_SOUND_CORE_NAV_UP" } else { "FE_SOUND_CORE_NAV_DOWN" });
             }
         } else {
-            if input.up {
+            let rail = crate::hud_theme::current().horizontal_hub();
+            if input.up || (rail && (input.left || input.left_shift)) {
                 self.selected = (self.selected + LABELS.len() - 1) % LABELS.len();
                 self.sounds.push("FE_SOUND_CORE_NAV_UP");
             }
-            if input.down {
+            if input.down || (rail && (input.right || input.right_shift)) {
                 self.selected = (self.selected + 1) % LABELS.len();
                 self.sounds.push("FE_SOUND_CORE_NAV_DOWN");
             }
