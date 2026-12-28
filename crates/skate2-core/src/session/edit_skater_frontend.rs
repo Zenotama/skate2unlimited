@@ -685,6 +685,12 @@ impl EditSkaterFrontend {
             return 0x613e_62f9_184d_d337;
         }
         use EditSkaterOption as O;
+        if self.controller.menu() == EditSkaterMenu::BodyShape
+            && let Some(o) = self.controller.selected_option()
+        {
+            if o == O::EarAngle { return 0x613e_62f9_184d_d337; }
+            if o.head_axis().is_some() { return 0x379c_adec_e541_e342; }
+        }
         if matches!(self.controller.menu(), EditSkaterMenu::Slappys | EditSkaterMenu::Accessories | EditSkaterMenu::BackAlleyPete | EditSkaterMenu::FaceMod)
             && let Some(option) = self.controller.selected_option()
         {
@@ -1308,6 +1314,7 @@ impl EditSkaterFrontend {
                         self.undo = self.record.clone();
                     }
                     M::BodyShape => {
+                        self.undo = self.record.clone();
                         self.scales_before_edit = self.current_body_scales();
                         if self.skate3_female() {
                             let mut rows = M::BodyShape.initial_options().to_vec();
@@ -1689,6 +1696,12 @@ impl EditSkaterFrontend {
                         CharacterCustomizations::parse_prefix(self.record.customizations_bytes()?)?;
                     let (undo, _) =
                         CharacterCustomizations::parse_prefix(self.undo.customizations_bytes()?)?;
+                    if self.controller.menu() == M::BodyShape {
+                        let keys = [Finish::HeadShape, Finish::EarAngle].map(|f| f.key(custom.is_male));
+                        custom.colours.retain(|c| !keys.contains(&c.key));
+                        custom.colours.extend(undo.colours.iter().filter(|c| keys.contains(&c.key)).cloned());
+                        custom.colour_capacity = custom.colour_capacity.max(custom.colours.len() as u32);
+                    }
                     custom.morph_bits = undo.morph_bits;
                     self.record.replace_customizations(&custom.encode()?)?;
                     e.recipe_changed = true;
@@ -1699,6 +1712,10 @@ impl EditSkaterFrontend {
                     let defaults = record_ops::morph_defaults(&self.morph_vault()?, male)?;
                     let (mut custom, _) =
                         CharacterCustomizations::parse_prefix(self.record.customizations_bytes()?)?;
+                    let keys = [Finish::HeadShape, Finish::EarAngle].map(|f| f.key(male));
+                    let count = custom.colours.len();
+                    custom.colours.retain(|c| !keys.contains(&c.key));
+                    e.recipe_changed |= count != custom.colours.len();
                     for option in [O::BodyShapeSize, O::BodyShapeThin] {
                         if option == O::BodyShapeThin && !skate3_female {
                             continue;

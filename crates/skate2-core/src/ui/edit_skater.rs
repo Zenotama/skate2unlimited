@@ -1664,11 +1664,12 @@ impl EditSkaterMenu {
             Self::Skin => &[O::SkinColourDarkness, O::Complexion, O::PartUndo],
             Self::BodyShape => &[
                 O::BodyShapeSize, O::BodyShapeHeight, O::BodyShapeWidth, O::BodyShapeDepth,
-                O::BodyShapeHead, O::ShapeShoulders, O::ShapeLeftArm, O::ShapeRightArm, O::ShapeLeftThigh, O::ShapeRightThigh, O::ShapeMuscle, O::MorphingUndo, O::RestoreBodyDefaults,
+                O::BodyShapeHead, O::SkullWidth, O::SkullHeight, O::SkullDepth, O::EarAngle,
+                O::ShapeShoulders, O::ShapeLeftArm, O::ShapeRightArm, O::ShapeLeftThigh, O::ShapeRightThigh, O::ShapeMuscle, O::MorphingUndo, O::RestoreBodyDefaults,
             ],
             Self::Hair => &[O::HairStyle, O::HatHairs, O::HairColour, O::PartUndo],
             Self::FacialHair => &[O::FacialHairStyle, O::PartUndo],
-            Self::FaceMod => &[O::Eyes, O::Brow, O::Nose, O::Jaw, O::Mouth, O::Chin, O::SkullWidth, O::SkullHeight, O::SkullDepth, O::EarAngle],
+            Self::FaceMod => &[O::Eyes, O::Brow, O::Nose, O::Jaw, O::Mouth, O::Chin],
             Self::FaceDetails => &[O::Freckles, O::Eyeliner, O::FacePaint, O::SecondIris, O::Brows, O::Blush, O::LipTint, O::Stubble, O::Moustache, O::Goatee, O::Sideburns, O::EyeShadow, O::PartUndo],
             Self::EarStretch => &[O::GaugeSize, O::GaugeStyle],
             Self::Underwear => &[O::UnderwearStyle],
@@ -2772,6 +2773,16 @@ impl EditSkaterOption {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn head_controls_belong_with_body_shape() {
+        use EditSkaterOption as O;
+        let shape = EditSkaterMenu::BodyShape.initial_options();
+        let head = shape.iter().position(|&o| o == O::BodyShapeHead).unwrap();
+        assert_eq!(&shape[head + 1..head + 5], &[O::SkullWidth, O::SkullHeight, O::SkullDepth, O::EarAngle]);
+        assert_eq!(EditSkaterMenu::FaceMod.initial_options(),
+            &[O::Eyes, O::Brow, O::Nose, O::Jaw, O::Mouth, O::Chin]);
+    }
 
     /// PC port: Y on a part of a shirts or pants list asks for Apply Color on that row, and on
     /// a deck the player uses the Grips row instead.

@@ -72,7 +72,7 @@ impl Finish {
         })
     }
 
-    fn key(self, male: bool) -> i32 {
+    pub(crate) fn key(self, male: bool) -> i32 {
         if self as u8 >= Self::EarAngle as u8 {
             return -3660 - 2 * i32::from(self as u8 - Self::EarAngle as u8) - i32::from(!male);
         }
