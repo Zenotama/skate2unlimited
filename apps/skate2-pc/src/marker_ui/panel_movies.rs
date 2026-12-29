@@ -21,9 +21,18 @@ struct Node<'a> {
     colour: ui::Colour,
 }
 
+#[cfg(test)]
+thread_local! {
+    static BOARD_TIME: std::cell::Cell<Option<f32>> = const { std::cell::Cell::new(None) };
+}
+
 // Use one clock per simultaneously visible movie. A new overlay or a change
 // of game starts its own intro. Never key this on frequently changing scores.
 fn elapsed(key: &'static str) -> f32 {
+    #[cfg(test)]
+    if matches!(key, "s1-online" | "s3-board") && let Some(time) = BOARD_TIME.get() {
+        return time;
+    }
     thread_local! {static CLOCKS:std::cell::RefCell<std::collections::HashMap<&'static str,(Instant,Instant)>>=Default::default();}
     CLOCKS.with(|clocks| {
         let now = Instant::now();
@@ -644,10 +653,12 @@ pub(super) fn board(
                     line.at(d)?.art(c);
                 }
                 line.at(7)?.anim(&format!("p{}", row.player + 1))?.art(c);
-                if row.active || row.highlight {
+                // The turn pointer follows the skater in control. The
+                // name colour identifies the highlighted player independently.
+                if row.active {
                     table.at(129)?.shift(0., 25. * i as f32).art(c);
                 }
-                let color = Some(if row.active || row.highlight {
+                let color = Some(if row.highlight {
                     panels::highlight(1)
                 } else {
                     WHITE
@@ -696,13 +707,13 @@ pub(super) fn board(
             for i in 0..count {
                 // S3CE layout 11 keeps the host marker independent of the
                 // local highlight. The city movie may have truncated its rows.
-                let (focus, host, slot, label) = if lobby {
+                let (focus, arrow, slot, label) = if lobby {
                     let p = &movie.members[i];
                     (p.local, p.host, i32::from(p.slot % 8), p.name.as_str())
                 } else {
                     let row = &rows[i];
-                    let focus = row.active || row.highlight;
-                    (focus, focus, row.player, row.name.as_str())
+                    // In a match the moving arrow is a turn indicator.
+                    (row.highlight, row.active, row.player, row.name.as_str())
                 };
                 let base = table.shift(0., gap - 24.);
                 let line = base.at(109 + i as i32 * 16)?;
@@ -721,7 +732,7 @@ pub(super) fn board(
                     .append(if focus { 0xe0ffffff } else { 0x68ffffff }, 0);
                 under.art(c);
                 line.at(1)?.anim(&slot.to_string())?.art(c);
-                if host {
+                if arrow {
                     line.path(&[5, 1])?.cycle().art(c);
                 }
                 if lobby {

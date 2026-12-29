@@ -192,6 +192,42 @@ fn bound_group(world: &mut World, kind: Kind) -> Option<&mut HudGroup> {
     world.hud.groups.iter_mut().find(|g| g.hash == hash)
 }
 
+fn spot_turn_marker(data: &mut LeaderboardHud, turn: usize) {
+    let count = data.players.len().min(data.num_players.max(0) as usize);
+    let rows = &mut data.players[..count];
+    if data.menu_type == 11 || turn >= count || rows.iter().any(|p| p.is_turn) {
+        return;
+    }
+    for (i, row) in rows.iter_mut().enumerate() {
+        row.is_turn = i == turn;
+        row.highlighted = row.is_turn;
+    }
+}
+
+#[test]
+fn spot_turn_resolves_a_double_highlight_without_overriding_explicit_turns() {
+    let mut board = LeaderboardHud::default();
+    board.set_num_players(2);
+    board.players[0].highlighted = true;
+    board.players[1].highlighted = true;
+    let initial = board.clone();
+    spot_turn_marker(&mut board, 2);
+    assert_eq!(board, initial);
+    board.menu_type = 11;
+    let lobby = board.clone();
+    spot_turn_marker(&mut board, 0);
+    assert_eq!(board, lobby);
+    for turn in 0..2 {
+        let mut board = initial.clone();
+        spot_turn_marker(&mut board, turn);
+        assert!(board.players[turn].is_turn && board.players[turn].highlighted);
+        assert!(!board.players[1 - turn].is_turn && !board.players[1 - turn].highlighted);
+        let explicit = board.clone();
+        spot_turn_marker(&mut board, 1 - turn);
+        assert_eq!(board, explicit);
+    }
+}
+
 fn leaderboard_data(world: &mut World) -> Option<&mut LeaderboardHud> {
     bound_group(world, Kind::Leaderboard)?.leaderboard.as_mut()
 }
@@ -262,8 +298,20 @@ fn set_screen_state(world: &mut World, kind: Kind, state: i32) {
             let stance_regular = local_stance_regular(world);
             let online = world.online.is_some();
             let skate3_letters = skate3_letters(world);
-            leaderboard_data(world)
-                .map_or(TurnHudView::None, |d| TurnHudView::Leaderboard { data: d.clone(), stance_regular, online, skate3_letters })
+            // The native online Spot Battle graph can leave both the local
+            // and skating players highlighted. Its camera handoff tracks the
+            // actual turn on every peer, even without LeaderboardSetTurn.
+            // Only adjust the movie snapshot, never the challenge data.
+            let spot_turn = world.online.as_ref().filter(|game| game.host_endable)
+                .and_then(|game| game.turn_player)
+                .and_then(|player| usize::try_from(player).ok());
+            leaderboard_data(world).map_or(TurnHudView::None, |d| {
+                let mut data = d.clone();
+                if let Some(turn) = spot_turn {
+                    spot_turn_marker(&mut data, turn);
+                }
+                TurnHudView::Leaderboard { data, stance_regular, online, skate3_letters }
+            })
         }
         Kind::Abd => {
             let stance_regular = local_stance_regular(world);

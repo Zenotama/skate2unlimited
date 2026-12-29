@@ -149,6 +149,20 @@ fn layers(c: &mut Canvas<'_>, root: Node<'_>, depths: &[i32]) -> Option<()> {
 // The panel control consists of independently sized fills and four rotated
 // corner stamps. Its design-time 16px square is not the final panel size.
 fn panel3(c: &mut Canvas<'_>, [x, y, w, h]: Rect, title: &str) -> Option<()> {
+    panel_frame3(c, [x, y, w, h])?;
+    c.rect(x, y + 49., w, 1., [0.58, 0.82, 0.95, 0.42]);
+    c.rect(
+        x + 14.,
+        y + 48.,
+        (c.measure(title, 20.) + 12.).min(w - 28.),
+        3.,
+        BLUE,
+    );
+    c.text(title, x + 17., y + 14., 20., w - 34., WHITE);
+    Some(())
+}
+
+fn panel_frame3(c: &mut Canvas<'_>, [x, y, w, h]: Rect) -> Option<()> {
     let panel = stage(c.assets, "s3-panel")?.at(1)?;
     let parts = panel.at(17)?;
     let shadow = panel.at(1)?;
@@ -194,15 +208,6 @@ fn panel3(c: &mut Canvas<'_>, [x, y, w, h]: Rect, title: &str) -> Option<()> {
         fill.matrix.ty = y + t;
         fill.scale(width / 16., height / 16.).art(c);
     }
-    c.rect(x, y + 49., w, 1., [0.58, 0.82, 0.95, 0.42]);
-    c.rect(
-        x + 14.,
-        y + 48.,
-        (c.measure(title, 20.) + 12.).min(w - 28.),
-        3.,
-        BLUE,
-    );
-    c.text(title, x + 17., y + 14., 20., w - 34., WHITE);
     Some(())
 }
 
@@ -817,6 +822,51 @@ pub(in crate::marker_ui::studio::menus) fn free_skate(
     Some(())
 }
 
+// The crossbar opens a compact chapter list before the individual
+// settings forms. At 720p its six-row card is about 302 by 334. Grow
+// around the centre for extra PC chapters, keeping the prompts on paper.
+fn chapters3(
+    c: &mut Canvas<'_>, title: &str, items: &[Line], selected: usize,
+    buttons: &[(&str, &str)],
+) -> Option<()> {
+    let paper = [0.88, 0.83, 0.72, 1.];
+    let pitch = 36.;
+    let count = items.len().min(12);
+    let first = selected.saturating_sub(count / 2).min(items.len() - count);
+    classic::face(c, "studio-futuraheavy");
+    let labels: Vec<_> = buttons.iter().map(|&(_, key)| localized(c.assets, key)).collect();
+    let prompt_width = labels.iter().map(|s| c.measure(s, 13.).min(108.) + 38.).sum::<f32>();
+    let width = items.iter().map(|v| c.measure(&v.text, 16.) + 42.)
+        .fold(302_f32.max(c.measure(title, 23.) + 42.).max(prompt_width + 20.), f32::max)
+        .min(780.);
+    let height = 118. + pitch * count as f32;
+    let x = (1280. - width) * 0.5;
+    let y = (720. - height) * 0.5;
+    c.rect(x - 4., y - 2., width + 8., height + 7., [0., 0., 0., 0.5]);
+    c.rect(x, y, width, height, paper);
+    panel_frame3(c, [x, y + 7., width, height - 48.])?;
+    c.text(title, x + 18., y + 17., 23., width - 36., paper);
+    for (i, row) in items.iter().enumerate().skip(first).take(count) {
+        let top = y + 61. + pitch * (i - first) as f32;
+        if !row.disabled { c.hit(x, top, width, pitch, i, 0x1000); }
+        let active = selected == i;
+        if active {
+            let len = (c.measure(&row.text, 16.) + 34.).min(width - 12.);
+            glow(c, [x + 6., top, len, pitch])?;
+        }
+        let ink = if row.disabled { [0.36, 0.4, 0.44, 1.] }
+            else if active { WHITE } else { [0.61, 0.7, 0.78, 1.] };
+        c.menu_row(&row.text, x + 18., top + 10., 16., width - 36., ink, active);
+    }
+    let mut bx = x + width - prompt_width;
+    for (&(key, _), label) in buttons.iter().zip(labels) {
+        let by = y + height - 27.;
+        c.prompt(key, bx, by, WHITE);
+        bx += c.text(&label, bx + 27., by, 13., 108., INK) + 38.;
+    }
+    Some(())
+}
+
 // GameSettings CreateOptions (options 0x1047..0x13fb) stacks controls
 // by GetHeight. Keep a sliding window for longer Unlimited-only pages.
 fn settings3(
@@ -828,6 +878,13 @@ fn settings3(
     buttons: &[(&str, &str)],
 ) -> Option<()> {
     let scene = Entrance::new(c.assets, "s3-settings", "intro")?.at(1)?;
+    if !items.is_empty() && items.iter().all(|line| line.value.is_empty()) && buttons.len() <= 4 {
+        let start = begin(c);
+        chapters3(c, title, items, selected, buttons)?;
+        scene.carry(c, start);
+        return Some(());
+    }
+    classic::face(c, "studio-futuraheavy");
     let [x, y] = location(scene.rest.at(1)?);
     let [left, top] = location(scene.rest.path(&[88, 1])?);
     let option = stage(c.assets, "s3-option")?.at(1)?;
@@ -1169,69 +1226,73 @@ pub(in crate::marker_ui::studio::menus) fn list(
         // Keep the Sidekick chrome, the paper list and the note in the
         // same lid space, including while the handset is opening.
         classic::face(c, "studio-tradebld");
-        let paper = [0.79, 0.81, 0.89, 0.94];
         let navy = [0.075, 0.11, 0.205, 1.];
-        let split = x + w * 0.41;
-        c.rect(x, y, w, h, [0.13, 0.16, 0.25, 0.87]);
-        c.rect(x, y, w, 72., [0.105, 0.145, 0.24, 0.88]);
-        c.text("skate.   /   Unlimited", x + 13., y + 10., 14., w - 60., GOLD);
-        c.text(title, x + 13., y + 36., 22., w - 60., WHITE);
-        c.rect(x, y + 70., w, 3., WHITE);
+        let session = tag == "SESSION";
+        let split = x + 310.;
+        let movie = stage(c.assets, if session { "s1-session" } else { "s1-directory" })?;
+        // Both screens are registered at the bottom of the 84-unit
+        // header. Remove the exported handset tilt here. The moving lid
+        // reapplies it to the whole screen once, including the UVs.
+        let register = |c: &mut Canvas<'_>, mut layer: Node<'_>| {
+            layer.matrix = Matrix { tx: x, ty: y + 80., ..IDENTITY };
+            layer.art(c);
+        };
+        register(c, movie.at(1)?);
+        if !session {
+            let mut home = movie.at(39)?;
+            home.matrix = Matrix { tx: x, ty: y + 80., ..IDENTITY };
+            // mcInactive owns the mounted paper and note. The other
+            // children are service thumbnails we do not have locally.
+            home.at(33)?.art(c);
+            register(c, movie.at(79)?);
+        }
+        c.text("skate.   /   Unlimited", x + 18., y + 12., 15., w - 60., GOLD);
+        c.text(title, x + 18., y + 45., 21., w - 60., WHITE);
         for (i, &(button, action)) in buttons.iter().enumerate() {
             let bx = x + w - (buttons.len() - i) as f32 * 145.;
             c.prompt(button, bx, y + 92., WHITE);
             c.text(&localized(c.assets, action).to_uppercase(), bx + 30., y + 92., 15., 105., WHITE);
         }
-        if tag == "SESSION" {
-            // The live session's event and location pickers use the lower
-            // half of the display, unlike the front-end online directory.
-            let top = y + 191.;
-            c.rect(x, top, w, h - 191., paper);
-            for (i, line) in c.lines(help, 17., w - 32.).iter().take(3).enumerate() {
-                c.text(line, x + 16., y + 116. + i as f32 * 22., 17., w - 32., WHITE);
+        let (top, pitch, count, inset, right, depth) = if session {
+            for (i, line) in c.lines(help, 16., w - 44.).iter().take(4).enumerate() {
+                c.text(line, x + 22., y + 115. + i as f32 * 22., 16., w - 44., WHITE);
             }
-            let first = selected.saturating_sub(3).min(items.len().saturating_sub(7));
-            for (i, item) in items.iter().enumerate().skip(first).take(7) {
-                let row = top + 37. * (i - first) as f32;
-                let active = i == selected;
-                if active {
-                    c.rect(x, row + 3., w, 36., navy);
-                    c.rect(x, row, w, 35., WHITE);
-                }
-                if !item.disabled { c.hit(x, row, w, 36., i, 0x1000); }
-                let ink = if item.disabled { [0.37, 0.4, 0.46, 1.] } else { navy };
-                let limit = if item.value.is_empty() { w - 40. } else { 325. };
-                c.menu_row(&item.text, x + 22., row + 7., 20., limit, ink, active);
-                c.menu_row(&item.value, x + 365., row + 7., 20., w - 390., ink, active);
-            }
-            track.carry(c, start);
-            return Some(());
-        }
-        c.rect(x, y + 74., split - x, h - 74., paper);
-        c.rect(split, y + 74., 6., h - 74., navy);
-        let first = selected.saturating_sub(5).min(items.len().saturating_sub(10));
-        for (i, item) in items.iter().enumerate().skip(first).take(10) {
-            let top = y + 78. + 37. * (i - first) as f32;
+            (y + 230., 27., 8, 28., x + w - 15., 33)
+        } else {
+            (y + 93., 30., 10, 21., split - 10., 18)
+        };
+        let first = selected.saturating_sub(count / 2).min(items.len().saturating_sub(count));
+        for (i, item) in items.iter().enumerate().skip(first).take(count) {
+            let row = top + pitch * (i - first) as f32;
             let active = i == selected;
+            let text_x = x + inset;
             if active {
-                c.rect(x, top + 3., split - x, 36., navy);
-                c.rect(x, top, split - x, 35., WHITE);
+                let mut bar = movie.at(depth)?.anim("highlight")?.at(1)?;
+                bar.matrix = Matrix {
+                    a: if session { 1. } else { 0.41 },
+                    d: pitch / 60.,
+                    tx: x + if session { 31. } else { 9. },
+                    ty: row + pitch * 0.3,
+                    ..IDENTITY
+                };
+                bar.art(c);
             }
-            if !item.disabled { c.hit(x, top, split - x, 36., i, 0x1000); }
-            let ink = if item.disabled { [0.37, 0.4, 0.46, 1.] } else { navy };
-            c.menu_row(&item.text, x + 12., top + 7., 21., split - x - 21., ink, active);
+            if !item.disabled { c.hit(x, row, right - x, pitch, i, 0x1000); }
+            let ink = if item.disabled { [0.37, 0.4, 0.46, 1.] }
+                else if active { navy } else { [0.25, 0.31, 0.46, 1.] };
+            let limit = if session && !item.value.is_empty() { 325. } else { right - text_x };
+            c.menu_row(&item.text, text_x, row + 5., 18., limit, ink, active);
+            if session {
+                c.menu_row(&item.value, x + 365., row + 5., 18., w - 390., ink, active);
+            }
         }
-        let entry = items.get(selected)?;
-        let note = if entry.value.is_empty() { help } else { &entry.value };
-        if !note.is_empty() {
-            let lines = c.lines(note, 21., 250.);
-            let height = 34. + 29. * lines.len().min(8) as f32;
-            let left = split + 78.;
-            let top = y + 289. - height * 0.5;
-            c.rect(left + 5., top + 7., 282., height, INK);
-            c.rect(left, top, 282., height, paper);
-            for (i, line) in lines.iter().take(8).enumerate() {
-                c.text(line, left + 15., top + 15. + i as f32 * 29., 21., 252., navy);
+        if !session {
+            let entry = items.get(selected)?;
+            let note = if entry.value.is_empty() { help } else { &entry.value };
+            let lines = c.lines(note, 17., 174.);
+            let top = y + 208. + 11. * (5 - lines.len().min(5)) as f32;
+            for (i, line) in lines.iter().take(5).enumerate() {
+                c.text(line, x + 454., top + i as f32 * 22., 17., 174., navy);
             }
         }
         track.carry(c, start);
@@ -2326,6 +2387,29 @@ fn mounted_specialized_layouts() {
             "{name}"
         );
     };
+    // Changing turns must move the single pointer, even when the
+    // highlighted local player is still on the other row.
+    let mut board = ui::hud_leaderboard_movie::LeaderboardMovie::new(&a).unwrap();
+    board.studio_title = "The Kink".into();
+    for player in 0..2 {
+        board.studio_rows.push(ui::hud_leaderboard_movie::Standing {
+            player, rank: player + 1, name: format!("Player {}", player + 1),
+            score: "12,345".into(), letters: None, active: false, highlight: player == 0,
+        });
+    }
+    // mcOnlineArrow at depth 129 starts transparent in the intro.
+    // Compare all three states on the same settled animation frame.
+    super::BOARD_TIME.set(Some(3.));
+    let vertices = [-1, 0, 1].map(|active| {
+        for row in &mut board.studio_rows { row.active = row.player == active; }
+        let mut batches = Vec::new();
+        let mut c = canvas(&a, (1280, 720), &mut batches).unwrap();
+        super::board(&mut c, &board).unwrap();
+        batches.iter().map(|b| b.vertices.len()).sum::<usize>()
+    });
+    super::BOARD_TIME.set(None);
+    assert!(vertices[1] > vertices[0], "no turn marker {vertices:?}");
+    assert_eq!(vertices[1], vertices[2], "duplicated turn marker");
     let metadata = ["Artist".to_owned(), "Track".to_owned(), "Album".to_owned()];
     for exit in [None, Some(0.1)] {
         let mut batches = Vec::new();
@@ -2333,6 +2417,9 @@ fn mounted_specialized_layouts() {
         assert!(batches.iter().any(|batch| batch.texture.is_some() && !batch.vertices.is_empty()));
     }
     if game() == 1 {
+        for key in ["studio-indytype", "studio-indytype_stroke"] {
+            assert!(a.fonts.contains_key(key), "{key}");
+        }
         check("online options", &|c| list(c, "UNLIMITED", "Online Options", &items, 2, "", None));
         check("online session", &|c| list(c, "SESSION", "Freeskate", &items, 2, "Choose a location.", None));
         check("pause settings", &|c| list(c, "PAUSE SETTINGS", "Settings", &items, 2, "", None));
@@ -2421,6 +2508,12 @@ fn mounted_specialized_layouts() {
         });
     }
     if game() == 3 {
+        let chapters = (0..14).map(|_| Line::link("Display Settings".into())).collect::<Vec<_>>();
+        for selection in [0, 6, 13] {
+            check("Settings chapters", &|c| {
+                settings3(c, "Game Settings", &chapters, selection, "", &buttons)
+            });
+        }
         let mixed = [
             Line::link("Video".into()),
             Line::option("Music", "60%"),

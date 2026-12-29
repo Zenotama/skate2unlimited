@@ -609,9 +609,12 @@ pub(in crate::marker_ui) fn board(
         w - 28.,
         panels::highlight(style),
     );
+    let turn_based = rows.iter().any(|row| row.active);
     for (i, row) in rows.iter().enumerate() {
         let top = y + 40. + 34. * i as f32;
-        let focus = row.active || row.highlight;
+        // Reserve the full band for the current turn. Keep the highlighted
+        // player's colour on the edge while another player is skating.
+        let focus = if turn_based { row.active } else { row.highlight };
         let fg = if focus && !broadcast { DARK } else { WHITE };
         if broadcast{
             c.rect(x,top,29.,32.,if focus{panels::highlight(style)}else{PANEL});
@@ -625,6 +628,9 @@ pub(in crate::marker_ui) fn board(
             }
         }else{
             panels::panel(&mut c,Setting::ChallengeStyle,[x,top,w,32.]);
+        }
+        if row.highlight && !focus {
+            c.rect(x, top + 2., 3., 28., panels::highlight(style));
         }
         if row.letters.is_none() {
             c.text(&row.rank.to_string(), x + 10., top + 9., 14., 26., fg);

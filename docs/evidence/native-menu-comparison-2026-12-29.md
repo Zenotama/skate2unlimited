@@ -21,4 +21,24 @@
 * In the release client, enter Options, open Audio Settings, move down and back out twice. Each package restores Play automatically. Verify the Skate 2 Play and Online button rows, a mod switch round trip, and scoring at screen edges. Inspect the two imported pause menus while the simulation is paused.
 * The private online reference was captured in Skate 1. Unlimited used isolated profiles for the local comparisons. These checks do not cover every lobby size or a live cross-client match.
 
+## Follow-up bindings
+
+* In the English Skate 1 archive the typewriter fonts are IndyType and IndyType_Stroke. Prefer an exact NewCourierBlot face if present and fall back to the matching atlas. The original scripts request NewCourierBlot in the letterbox.
+* In the online directory, use Sidekick onlinemenu depth 1, the inactive homepage at 39 / 33 and the shading at 79. The first row is at depth 18. The session uses onlinegame depth 1 and its first row at depth 33. Place layers in flat display space before applying the animated lid transform. The row pitches are 30 and 27 stage units respectively. The data comes from the local controller. No website or thumbnail feed is involved.
+* During the waits before and after the Skate 1 skater reel, hold a still from the middle of the active span. This is an Unlimited presentation choice. Preserve the active frame cadence and impact cues.
+* S3CE's six-entry Game Settings picker at 1280 by 720 occupies approximately x 489 to 791 and y 193 to 527. Use a 36-unit pitch and grow the picker around the centre for extra chapters. Preserve the detailed option, selector and slider controls on value pages. The warm backing and title are an approximation using the mounted panel corners, Futura Heavy and the animated selection glow.
+
+## Multiplayer checks
+
+Run two release clients against a local server, each with a separate profile, a different menu package and the HUD at screen edges. Use the same installed game data for both. Capture the screen from both sides, compare every challenge graph state and tick through completion, then compare the server results on both clients. A visible trick value alone does not count as a banked spot score.
+
+* A row highlight and an explicit turn flag are independent in the underlying leaderboard. Use the turn flag for the arrow. The native online Spot Battle script can highlight both the local player and the first skater without setting a flag. In this one case use the camera handoff recorded in the online challenge to identify the skater. Limit that change to the display snapshot for the native Spot Battle graph. Leave explicit flags and lobby host indicators alone.
+* For the mounted movie regression check, compare the same two rows with no turn and then each skater in turn, leaving one name highlighted. Sample the settled movie because the arrow starts out transparent. The two active states must have equal geometry and both must add geometry over the idle state.
+* Clocktower SKATE paired Skate 3 with Skate 1, then Studio with Original. Both matches finished with zero versus five penalties and 64 synchronized state changes each. Check the two-trick copy prompt, the flick diagrams, missed tricks and penalty letters. The shared Unlimited results table displays the penalty count. Original displays letters.
+
+* The Kink paired Original with Studio and Skate 3 with Skate 1 after the handoff fix. In both matches each client recorded the same 35 transitions as its peer. On the first turn the Studio guest saw only the host row filled, then just the guest row on the next turn. Both imported layouts moved a single pointer between rows. Both runs ended 0–0. These tests cover in-progress trick values, handoffs and results, but do not verify a nonzero banked spot score.
+
+* Pavilion of Peril paired Skate 1 with Original (1,060 versus 186), then Studio with Skate 3 (200 versus 1,839). Both Hall of Meat games recorded 35 matching state changes. Inspect the damage counter during each local turn and the standings after the turn.
+* The menu captures, 44 mounted UI checks and two Clocktower games preceded the Spot Battle snapshot fix. The final build ran both Spot Battles and both Hall of Meat games. The handoff test also passed in isolation against the release library. These are two-client Unlimited checks using scripted input, with no public matchmaking.
+
 No artwork, extracted game files, profiles or captured service data are needed in the source tree.
