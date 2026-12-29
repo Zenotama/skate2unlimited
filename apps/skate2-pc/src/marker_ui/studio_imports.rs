@@ -239,6 +239,8 @@ pub(super) fn load(
             ("s1-settings", r"screens\main\main_options"),
             ("s1-extras", r"screens\extras\extrasmenu"),
             ("s1-phone", r"screens\sidekick\sidekick"),
+            ("s1-directory", r"screens\sidekick\online\onlinemenu"),
+            ("s1-session", r"screens\sidekick\online\onlinegame"),
             ("s1-sponsor", r"screens\shop\sponsorshipbrowser"),
         ]);
         radar_motion[0] = Movie::load(&b, r"hud\hud_minimap", true);
@@ -283,6 +285,7 @@ pub(super) fn load(
         import(&b, r"data\maps\minimap.rx2", "s1-map", images);
         for face in [
             "tradebld",
+            "indytype",
             "indytype_stroke",
             "skatemonospaced",
             "tradebldstroke",

@@ -103,10 +103,15 @@ fn skater<'a>(a: &'a Assets, scene: Node<'a>) -> Option<(i32, Node<'a>, Option<u
     player.focus("current-cut", i);
     let (key, impact) = CUTS[i];
     let mut clip = stage(a, key)?;
-    if offset >= 60 {
-        let track = &clip.movie.tracks[0];
-        clip.frame = track.start("active")? + (offset - 60).min(lengths[i] - 1);
-    }
+    let track = &clip.movie.tracks[0];
+    let active = track.start("active")?;
+    // The loader and completion waits are empty movie frames. With a
+    // mounted reel we can keep the photograph on stage during both waits.
+    // The moving frames and the landing cue retain their original timing.
+    clip.frame = match offset.checked_sub(60) {
+        Some(frame) if frame < lengths[i] => active + frame,
+        _ => active + lengths[i] / 2,
+    };
     Some((
         if matches!(i, 2 | 3) { 48 } else { 52 },
         clip,
@@ -136,9 +141,13 @@ pub(super) fn letterbox(c: &mut Canvas<'_>, title: &str, buttons: &[(&str, &str)
     bottom.art(c);
     let [x, y] = location(stage.rest.at(7)?);
     let start = begin(c);
-    classic::face(c, "studio-newcourierblotstroke");
     classic::face(c, "studio-newcourierblot");
-    c.text(&title.to_uppercase(), x, y, 25., 865., INK);
+    let title = title.to_uppercase();
+    let width = c.measure(&title, 23.).min(865.);
+    let left = (x - 13.).max(48.);
+    c.rect(left - 12., y - 9., width + 26., 43., [0.19, 0.16, 0.09, 0.24]);
+    c.rect(left - 14., y - 11., width + 26., 43., [1., 0.99, 0.94, 0.89]);
+    c.text(&title, left, y, 23., 865., [0.22, 0.24, 0.1, 1.]);
     classic::face(c, "studio-tradebld");
     top.carry(c, start);
     let start = begin(c);

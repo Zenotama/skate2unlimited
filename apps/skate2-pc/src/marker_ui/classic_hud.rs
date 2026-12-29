@@ -28,7 +28,14 @@ fn art(c: &mut Canvas<'_>, key: &str, [x, y, w, h]: [f32; 4], alpha: f32) -> boo
 }
 
 pub(super) fn face(c: &mut Canvas<'_>, name: &str) {
-    if let Some(f) = c.assets.fonts.get(name) {
+    // The English Skate 1 scripts name NewCourierBlot, but the mounted
+    // typewriter atlases are shipped under the IndyType file names.
+    let fallback = match name {
+        "studio-newcourierblot" => "studio-indytype",
+        "studio-newcourierblotstroke" => "studio-indytype_stroke",
+        _ => name,
+    };
+    if let Some(f) = c.assets.fonts.get(name).or_else(|| c.assets.fonts.get(fallback)) {
         c.font = f;
     }
 }
