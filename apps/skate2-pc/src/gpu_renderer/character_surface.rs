@@ -109,7 +109,8 @@ fn surface_colour(input:Output,hair:bool,hair_ropa:bool)->vec4<f32>{
     // Final defaulthair_ropa_defaultPS pc61 squares RGB only; pc67 uses
     // the original diffuse alpha. Ordinary hair squares all four lanes.
     var specular_mask=select(colour.a,sample.a,hair_ropa);
-    let separate=textureSample(surface_alpha,surface_alpha_sampler,input.uv.xy).r;
+    let extra=textureSample(surface_alpha,surface_alpha_sampler,input.uv.xy);
+    let separate=extra.r;
     // Mean squared coverage of Jake Brown's Skate 2 body and face
     // gloss channels, used only for the imported constant grey mask.
     // Deck custom[12].y identifies the bolt design. Its auxiliary texture
@@ -140,6 +141,9 @@ fn surface_colour(input:Output,hair:bool,hair_ropa:bool)->vec4<f32>{
     lit=hardware_light(input,key_diffuse,ambient,rim_diffuse,spec,lit);
     if is_jewelry() {
         lit=jewelry_light(input,world.xyz,view,light,ambient,key_diffuse,shadow);
+    }
+    if stamp.custom[6].w == -77. {
+        lit=ce_lighting(sample.xyz,packed,extra,n,view,key_diffuse,ambient,rim_diffuse,world.xyz);
     }
     let x=(lit*(stamp.material[0].y*input.fog.a)+input.fog.xyz)*stamp.attributes[2].z;
     var alpha=object.color.a;

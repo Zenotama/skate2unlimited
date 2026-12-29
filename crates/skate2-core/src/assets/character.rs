@@ -125,6 +125,8 @@ pub struct CharacterLodAsset {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct CharacterTextureAsset {
+    /// Remote CE normal/roughness/metallic and emissive/occlusion planes.
+    pub ce_maps: Option<std::sync::Arc<[NativeTexture; 2]>>,
     pub animation: Option<crate::custom_graphics::Animation>,
     pub source_asset_id: u64,
     pub loaded_asset_id: u64,

@@ -543,6 +543,10 @@ fn cas_colour(input:Output)->vec4<f32>{
  if CHARACTER_LIGHT_VIEW==1u {return vec4<f32>(self_shadow,world_shadow,clamp(dot(n,light),0.,1.),object.color.a);}
  if CHARACTER_LIGHT_VIEW==2u {return vec4<f32>(clamp(key_diffuse*.25,vec3<f32>(0.),vec3<f32>(1.)),object.color.a);}
  if CHARACTER_LIGHT_VIEW==3u {return vec4<f32>(clamp(ambient+rim_diffuse,vec3<f32>(0.),vec3<f32>(1.)),object.color.a);}
+ if stamp.custom[6].w == -77. {
+    let shaded=ce_lighting(sample.xyz,packed,dirt_sample,n,view,key_diffuse,ambient,rim_diffuse,world.xyz);
+    return vec4<f32>(cas_tone(shaded*stamp.material[0].y,input.fog),object.color.a);
+ }
  let weave=select(0.,.08*pow(facing,3.)*max(0.,dot(n,light))*shadow,mode==0. && !belt);
  if is_jewelry() {
     let hardware=jewelry_light(input,world.xyz,view,light,ambient,key_diffuse,shadow);

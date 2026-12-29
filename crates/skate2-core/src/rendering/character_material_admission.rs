@@ -188,6 +188,7 @@ pub struct CharacterMaterialView<'a> {
     pub grip: Option<([f32; 4], [f32; 4])>,
     pub grip_bounds: [f32; 4],
     pub finish: [[f32; 4]; 15],
+    pub ce_surface: bool,
     pub normal: Option<&'a NativeTexture>,
     pub decal: Option<&'a NativeTexture>,
     pub decal2: Option<&'a NativeTexture>,
@@ -1081,7 +1082,9 @@ impl CharacterMaterialAdmission {
         } else {
             None
         };
+        let ce = self.scene.textures[entry.texture].ce_maps.as_deref();
         Ok(CharacterMaterialView {
+            ce_surface: ce.is_some(),
             bone_names: &model.bone_names,
             inverse_bind_pose: &model.inverse_bind_pose,
             cpu_rows:cpu.map(|(_,rows)|rows),
@@ -1090,13 +1093,13 @@ impl CharacterMaterialAdmission {
             grip,
             grip_bounds: entry.grip.map_or([0.; 4], |surface| surface.rectangle),
             finish,
-            normal: entry.cas_textures[0].map(|i| &self.scene.textures[i].texture),
+            normal: ce.map(|maps| &maps[0]).or_else(|| entry.cas_textures[0].map(|i| &self.scene.textures[i].texture)),
             decal: entry.cas_textures[1].map(|i| &self.scene.textures[i].texture),
-            decal2: entry.cas_textures[2].map(|i| &self.scene.textures[i].texture),
+            decal2: ce.map(|maps| &maps[1]).or_else(|| entry.cas_textures[2].map(|i| &self.scene.textures[i].texture)),
             rest_positions: &lod.arena.meshes[entry.mesh_index].geometry.positions,
             geometry: cpu.map_or(&lod.arena.meshes[entry.mesh_index],|(geometry,_)|geometry),
             texture: &self.scene.textures[entry.texture].texture,
-            alpha: underwear.or_else(|| entry.alpha.map(|index| &self.scene.textures[index].texture)),
+            alpha: ce.map(|maps| &maps[1]).or(underwear).or_else(|| entry.alpha.map(|index| &self.scene.textures[index].texture)),
             effect: &entry.effect,
             material_key: entry.material_key,
             ropa_vertex_params_x,

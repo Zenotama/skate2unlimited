@@ -1297,6 +1297,28 @@ fn irradiance(n:vec3<f32>)->vec3<f32>{
     let bounce=vec3<f32>(.105,.119,.144)*night*(1.+globals.envattributes2.w)*clamp(.8+.2*n.y,0.,1.);
     return max(value,vec3<f32>(.036,.040,.042))+bounce;
 }
+// CE's linear material channels share the two spare texture bindings.
+// Do the lighting in scene space, before each program's fog and tone curve.
+fn ce_lighting(base:vec3<f32>, packed:vec4<f32>, extra:vec4<f32>, n:vec3<f32>, v:vec3<f32>,
+               key:vec3<f32>, ambient:vec3<f32>, rim:vec3<f32>, world:vec3<f32>)->vec3<f32>{
+    let rough=max(.08,packed.r);
+    let metal=packed.b;
+    let h=normalize(v+stamp.light.xyz);
+    let nh=max(dot(n,h),0.);
+    let nv=max(dot(n,v),.001);
+    let nl=max(dot(n,stamp.light.xyz),.001);
+    let a2=max(.0005,rough*rough*rough*rough);
+    let d=nh*nh*(a2-1.)+1.;
+    let k=(rough+1.)*(rough+1.)*.125;
+    let visibility=.25/(mix(nl,1.,k)*mix(nv,1.,k));
+    let f0=mix(vec3<f32>(.04),base,metal);
+    let f=mix(f0,vec3<f32>(1.),pow(1.-clamp(dot(h,v),0.,1.),5.));
+    let spec=min(8.,a2*visibility/(3.141593*d*d))*f;
+    let diffuse=base*(1.-metal)*(vec3<f32>(1.)-f);
+    let bounce=irradiance(reflect(-v,n))*mix(f0,vec3<f32>(1.-rough),pow(1.-min(1.,nv),5.));
+    return (diffuse+spec)*key+(ambient*diffuse+bounce*(1.-.65*rough))*extra.a
+           +rim*mix(base,f0,metal)+artificial_light(world,n,base)+extra.rgb*extra.rgb;
+}
 fn stamp_colour(input:Output)->vec4<f32>{
     dust_cut(input.relative);
     let sample=albedo_sample(diffuse,diffuse_sampler,input.uv.xy);

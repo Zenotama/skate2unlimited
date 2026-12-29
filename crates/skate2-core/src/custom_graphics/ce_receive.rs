@@ -6,6 +6,8 @@ use base64::prelude::{BASE64_STANDARD, Engine as _};
 use skate2_formats::{material::LinearTextureLevel, recipe::CharacterRecipe};
 use skate2_net::{ce_items, codec::Reader};
 use std::sync::Arc;
+mod mesh;
+mod surface;
 
 pub(crate) type Item = (u64, Arc<[u8]>);
 
@@ -36,8 +38,9 @@ fn profile(text: &str) -> Option<Vec<Selection>> {
         let hex = |s: &str| u64::from_str_radix(s.trim_start_matches("0x"), 16).ok();
         let model = hex(f.next()?)?;
         let key = hex(f.next()?)?;
+        let key = if model >> 48 == 0xce5e { model } else { key };
         if f.next().is_some()
-            || key >> 48 != 0xce5c
+            || !matches!(key >> 48, 0xce5c | 0xce5e)
             || !matches!(
                 slot,
                 "SkateBoard"
@@ -87,10 +90,11 @@ pub(crate) fn keys(data: &[u8]) -> Vec<u64> {
     selections(&recipe).into_iter().map(|s| s.key).collect()
 }
 
-fn header<'a>(bytes: &'a [u8], pick: &Selection) -> Option<(u64, Reader<'a>)> {
+fn header<'a>(bytes: &'a [u8], pick: &Selection) -> Option<(u64, u64, u16, Reader<'a>)> {
     ce_items::check_item(bytes).ok()?;
     let mut r = Reader::new(bytes);
-    r.raw(8).ok()?;
+    r.raw(6).ok()?;
+    let flags = r.u16().ok()?;
     for field in 0..5 {
         let n = usize::from(r.u8().ok()?);
         let value = r.raw(n).ok()?;
@@ -98,12 +102,13 @@ fn header<'a>(bytes: &'a [u8], pick: &Selection) -> Option<(u64, Reader<'a>)> {
             return None;
         }
     }
-    if r.u64().ok()? != pick.model {
+    let model = r.u64().ok()?;
+    if (pick.key >> 48 == 0xce5e) != (flags & 8 != 0) || (flags & 8 == 0 && model != pick.model) {
         return None;
     }
     let material = r.u64().ok()?;
     r.raw(12).ok()?;
-    Some((material, r))
+    Some((model, material, flags, r))
 }
 
 // CE may retain the custom material and diffuse IDs in its v1
@@ -133,23 +138,16 @@ pub(crate) fn restore(
         let Some(slot) = SLOT_NAMES.iter().position(|name| *name == pick.slot) else {
             continue;
         };
-        let Some(part) = recipe.components.iter_mut().find(|c| c.name == pick.slot) else {
-            continue;
-        };
-        let Some(worn) = part.models.iter_mut().find(|m| m.asset_id == pick.model) else {
-            continue;
-        };
         let Some((_, bytes)) = items.iter().find(|(key, _)| *key == pick.key) else {
             continue;
         };
-        let Some((material, _)) = header(bytes, pick) else {
+        let Some((base_id, material, _, _)) = header(bytes, pick) else {
             continue;
         };
         let resolve = |db: &CacPartDb| {
-            let base = db.find(slot as u8, pick.model, material).or_else(|| {
-                db.parts_in_slot(slot as u8)
-                    .find(|p| p.model_id == pick.model)
-            })?;
+            let base = db
+                .find(slot as u8, base_id, material)
+                .or_else(|| db.parts_in_slot(slot as u8).find(|p| p.model_id == base_id))?;
             let master = db.master.components.iter().find(|p| p.name == pick.slot)?;
             let id = CacPartId {
                 model: base.model_id,
@@ -169,70 +167,68 @@ pub(crate) fn restore(
             });
         if let Some(model) = model {
             if std::env::var_os("SKATE2_TRACE_ONLINE").is_some() {
-                eprintln!("online: CE restored {} model {:016x}", pick.slot, model.asset_id);
+                eprintln!(
+                    "online: CE restored {} model {:016x}",
+                    pick.slot, model.asset_id
+                );
             }
-            *worn = model;
+            if let Some(part) = recipe.components.iter_mut().find(|c| c.name == pick.slot) {
+                if let Some(worn) = part.models.iter_mut().find(|m| m.asset_id == base_id) {
+                    *worn = model;
+                } else {
+                    part.models = vec![model];
+                }
+            } else {
+                recipe
+                    .components
+                    .push(skate2_formats::recipe::CharacterComponent {
+                        name: pick.slot.clone(),
+                        models: vec![model],
+                    });
+            }
             changed = true;
         }
+    }
+    if changed {
+        recipe
+            .components
+            .sort_by_key(|c| skate2_formats::hash::rw_hash32_string(&c.name));
     }
     changed
 }
 
-fn image(bytes: &[u8], pick: &Selection) -> Option<Image> {
-    let (_, mut r) = header(bytes, pick)?;
-    let mut base = None;
-    for _ in 0..r.u8().ok()? {
-        let role = r.u8().ok()?;
-        let bc3 = r.u8().ok()? == 3;
-        let width = u32::from(r.u16().ok()?);
-        let height = u32::from(r.u16().ok()?);
-        let bytes_per_block = if bc3 { 16 } else { 8 };
-        let row_pitch = width / 4 * bytes_per_block;
-        let data = r.raw((row_pitch * (height / 4)) as usize).ok()?;
-        if role == 0 {
-            base = Some((
-                LinearTextureLevel {
-                    level: 0,
-                    face: 0,
-                    width,
-                    height,
-                    width_in_blocks: width / 4,
-                    height_in_blocks: height / 4,
-                    bytes_per_block,
-                    row_pitch,
-                    data: data.to_vec(),
-                },
-                bc3,
-            ));
-        }
-    }
-    // A replacement mesh can have an unrelated UV layout.
-    if r.u8().ok()? != 0 {
-        return None;
-    }
-    let (level, bc3) = base?;
-    let pixels = blocks::expand(&level, bc3)
-        .ok()?
-        .chunks_exact(4)
-        // BC expands to RGBA. A8R8G8B8 is BGRA in little-endian memory.
-        .map(|p| [p[2], p[1], p[0], p[3]])
-        .collect();
-    Some(Image {
-        width: level.width as usize,
-        height: level.height as usize,
-        pixels,
-        gif: None,
-    })
-}
-
 pub(crate) fn apply(scene: &mut CharacterScene, selected: &[Selection], items: &[Item]) {
+    // Bound decoded resident planes separately from the compressed transfer budget.
+    let mut pixels = 16 * 1024 * 1024;
     for pick in selected {
         let Some((_, data)) = items.iter().find(|(key, _)| *key == pick.key) else {
             continue;
         };
-        let Some(item) = image(data, pick) else {
+        let Some((base, _, flags, mut reader)) = header(data, pick) else {
             continue;
         };
+        let Some(surface) = surface::read(&mut reader, flags, &mut pixels) else {
+            continue;
+        };
+        let Ok(count) = reader.u8() else {
+            continue;
+        };
+        if count > 0 {
+            let Some(primary) = mesh::read_primary(&mut reader, count) else {
+                continue;
+            };
+            if !mesh::install(scene, &pick.slot, base, &primary) {
+                continue;
+            }
+            if std::env::var_os("SKATE2_TRACE_ONLINE").is_some() {
+                eprintln!(
+                    "online: CE mesh {} {} vertices {} joints",
+                    pick.slot,
+                    primary.points.len(),
+                    primary.names.len()
+                );
+            }
+        }
         let Some(part) = scene.components.iter().find(|c| c.name == pick.slot) else {
             continue;
         };
@@ -256,15 +252,18 @@ pub(crate) fn apply(scene: &mut CharacterScene, selected: &[Selection], items: &
         for asset in &mut scene.textures {
             if diffuse.contains(&asset.source_asset_id) || diffuse.contains(&asset.loaded_asset_id)
             {
-                replace_texture(&mut asset.texture, item.clone());
+                if let Some(image) = &surface.image {
+                    replace_texture(&mut asset.texture, image.clone());
+                }
+                asset.ce_maps = surface.maps(&asset.texture, pick.key);
                 asset.animation = None;
                 count += 1;
             }
         }
         if std::env::var_os("SKATE2_TRACE_ONLINE").is_some() {
             eprintln!(
-                "online: CE applied {} {:016x} {}x{} to {count} maps",
-                pick.slot, pick.key, item.width, item.height
+                "online: CE applied {} {:016x} roles={:06b} to {count} maps",
+                pick.slot, pick.key, surface.roles
             );
         }
     }

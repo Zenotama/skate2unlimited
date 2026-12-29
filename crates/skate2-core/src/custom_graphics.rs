@@ -408,6 +408,7 @@ fn add_print(scene: &mut crate::character::CharacterScene, (finish, guid, name):
     };
     replace_texture(&mut texture,(*image).clone());
     scene.textures.push(CharacterTextureAsset{
+        ce_maps: None,
         animation: image.gif.clone().map(|bytes| Animation::single(bytes, guid)),
         source_asset_id:guid,loaded_asset_id:guid,entry_path:name.into(),texture
     });

@@ -282,13 +282,32 @@ A CE peer can send a portable Skate 2 character with an embedded S3LOOK1 outfit.
 When the server grants item sharing, Unlimited requests the equipped pack materials
 from that peer's manifest. While the files arrive the ordinary outfit can appear.
 The remote skater is rebuilt in the background using locally available base models
-and the verified BC1 or BC3 color textures. This also restores optional slots such
-as a cap that would otherwise be dropped for an unknown material ID.
+and verified S3CI content. This restores optional slots such as a cap even
+when CE omits the entire component from the portable version.
+
+Unlimited can replace a local item's render geometry with the primary CE
+mesh. Joint names map to the local model's bone palette. Unweighted meshes
+and vertices with missing joints follow the nearest vertex on the base
+garment. The receiver converts metre coordinates to packed character space,
+builds a tangent frame from the UVs and normals, and removes cloth bindings
+that referenced the old vertex order. Native cloth simulation does not run
+on the replacement.
+
+For packs containing auxiliary maps, the character and CAS shaders use the
+normal direction, roughness, metalness, ambient occlusion and emissive maps
+under Unlimited lighting. The two additional textures use the existing
+character samplers. They store the tangent normal in AG, roughness in R and
+metalness in B on one texture, with emission in RGB and occlusion in A on
+the other. OpenGL normals invert the green component. Color-only packs keep
+their ordinary shading path. The decoded texture budget is 16 million texels
+per character before mipmaps.
 
 For best results link the Skate 3 data in Unlimited. Missing models may still
-fall back to standard parts, which can fit a print differently. This path does
-not import replacement geometry, separate lighting maps or pack files into
-Edit Skater. A profile without the portable character, a server without item
+fall back to standard parts, which can fit a print differently. The receiver
+requires a compatible catalog model for the slot. Secondary body cut meshes,
+independent props without a catalog base, and CE rope dynamics are outside
+this path. Downloads do not install packs in Edit Skater. A profile without
+the portable character, a server without item
 sharing or a client with `SKATE2_NO_CE_ITEMS=1` cannot use this path.
 
 To check both join orders, equip a CE skater with three distinct asymmetric
@@ -305,6 +324,13 @@ The old receiver substituted all three parts. The new receiver restored all
 and yellow board both in Unlimited-hosted freeskate and when joining a
 CE-hosted Clocktower S.K.A.T.E. lobby. The three checked payloads totaled
 98,496 bytes before transport overhead. Both games had the other disc linked.
+
+A second loopback check used a 343-vertex replacement hat with a flared brim,
+custom shoes and a deck. With and without Skate 2 mounted in CE, Unlimited
+received the same three items and showed all 11 components. Disabling
+auxiliary maps removed the green emissive region while preserving the mesh.
+A separate pass with the hat weighted to the head also rendered. These checks
+used generated test assets and a linked Skate 3 disc in Unlimited.
 
 ### Checking CE picture compatibility offline
 
