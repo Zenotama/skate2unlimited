@@ -40,24 +40,27 @@ pub(super) fn draw(c: &mut Canvas<'_>, style: usize, title: &str, people: &[Lobb
     let players = people.iter().filter(|p| !p.watching);
     match style {
         1 => {
+            // The original freeskate card grows up from the last
+            // player. Use a second column for Unlimited's extra slots.
+            let top = 638. - count.min(8) as f32 * 25.;
+            classic::face(c, "studio-newcourierblotstroke");
+            let width = c.measure(&heading, 18.).min(320.);
+            classic::label(c, &heading, [1180. - width, top - 27., 18., width], WHITE);
             classic::face(c, "studio-tradebldstroke");
-            if !movies::attempt(c, |c| movies::online_players(c, people)) {
-                // Same name and score anchors if the Skate 1 movie is absent.
-                for (i, p) in players.take(16).enumerate() {
-                    let x = 884.95 + (i / 8) as f32 * 176.;
-                    let y = 480.45 + (i % 8) as f32 * 18.75;
-                    let ink = if p.local { WHITE } else { [1., 0.8, 0.2, 1.] };
-                    name(c, p, x, y, 71., 12., ink);
-                    classic::label(c, status(p), [x + 91.95, y, 12., 71.], ink);
+            for (i, p) in players.take(16).enumerate() {
+                let x = 1140. - (i / 8) as f32 * 243.;
+                let y = top + (i % 8) as f32 * 25.;
+                let color = if p.local { [1., 0.96, 0.73, 1.] } else { WHITE };
+                let width = c.measure(&p.name, 16.).min(141.);
+                name(c, p, x - width - 6., y + 4., width, 16., color);
+                if !movies::attempt(c, |c| movies::player_tile(c, p.slot, x, y)) {
+                    c.rect(x, y, 26., 24., [0.61, 0.04, 0.04, 1.]);
                 }
-            }
-            if watchers > 0 {
-                classic::label(
-                    c,
-                    &format!("TV  {watchers}"),
-                    [884.95, 637., 11., 180.],
-                    WHITE,
-                );
+                let number = (usize::from(p.slot) + 1).to_string();
+                let w = c.measure(&number, 15.).min(23.);
+                classic::label(c, &number, [x + 13. - w / 2., y + 4., 15., w], WHITE);
+                let tag = if p.host { format!("> {}", p.client) } else { p.client.into() };
+                classic::label(c, &tag, [x + 32., y + 7., 10., 46.], WHITE);
             }
         }
         3 | 7 => {
@@ -175,7 +178,7 @@ pub(super) fn preview(a: &Assets, size: (u32, u32), out: &mut Vec<Batch>) -> Ren
         leaderboard_hud::LeaderboardHud, system::MissionTitle, turn_hud::TurnHudView,
     };
     let style = hud_theme::current().lobby_style();
-    let members = ["Harbor", "Switch", "Luna", "North", "Banks", "Devon"].map(|s| LobbyMember {
+    let mut members = ["Harbor", "Switch", "Luna", "North", "Banks", "Devon"].map(|s| LobbyMember {
         name: s.to_owned(),
         slot: 0,
         variant: "All of New San Van",
@@ -188,6 +191,9 @@ pub(super) fn preview(a: &Assets, size: (u32, u32), out: &mut Vec<Batch>) -> Ren
         host: s == "Harbor",
         watching: false,
     });
+    for (index, member) in members.iter_mut().enumerate() {
+        member.slot = index as u8;
+    }
     if !matches!(style, 2 | 3) {
         draw(&mut canvas(a, size, out)?, style, "Freeskate", &members);
         return Ok(());
@@ -220,14 +226,7 @@ pub(super) fn preview(a: &Assets, size: (u32, u32), out: &mut Vec<Batch>) -> Ren
         movie.tick(a)?;
     }
     if style == 3 {
-        movie.members = members
-            .into_iter()
-            .enumerate()
-            .map(|(slot, mut p)| {
-                p.slot = slot as u8;
-                p
-            })
-            .collect();
+        movie.members = members.into();
         let mut c = canvas(a, size, out)?;
         if !movies::attempt(&mut c, |c| movies::board(c, &movie)) {
             draw(&mut c, style, "Freeskate", &movie.members);

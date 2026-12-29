@@ -973,6 +973,12 @@ pub(in crate::marker_ui::studio::menus) fn list(
         return hubs::hub(c, title, items, selected, help, buttons);
     }
     let film = game() == 1;
+    if film && tag == "UNLIMITED" && title == "Online Options" {
+        return hubs::pause(c, title, items, selected, help, buttons);
+    }
+    if film && tag == "PAUSE SETTINGS" {
+        return hubs::pause(c, title, items, selected, help, buttons);
+    }
     let key =
         match (film, tag, title) {
             (true, "AUDIO" | "MUSIC PLAYER" | "CONTACTS", _) => "s1-phone",
@@ -984,7 +990,7 @@ pub(in crate::marker_ui::studio::menus) fn list(
             (true, "UNLIMITED", "Extras") => "s1-extras",
             (true, "UNLIMITED", "Free Skate") => "s1-free",
             (true, "UNLIMITED", "Skate.Reel" | "Online" | "Lobby Browser")
-            | (true, "ONLINE", _) => "s1-phone",
+            | (true, "ONLINE" | "SESSION", _) => "s1-phone",
             (false, "AUDIO" | "MUSIC PLAYER", _) => "s3-audio",
             (false, "SKATE PROFILE", _) => "s3-profile",
             (
@@ -1157,6 +1163,78 @@ pub(in crate::marker_ui::studio::menus) fn list(
             classic::face(c, "studio-tradebld");
             hubs::letterbox(c, title, buttons);
         }
+        return Some(());
+    }
+    if key == "s1-phone" && (title == "Online" || title == "Lobby Browser" || matches!(tag, "ONLINE" | "SESSION")) {
+        // Keep the Sidekick chrome, the paper list and the note in the
+        // same lid space, including while the handset is opening.
+        classic::face(c, "studio-tradebld");
+        let paper = [0.79, 0.81, 0.89, 0.94];
+        let navy = [0.075, 0.11, 0.205, 1.];
+        let split = x + w * 0.41;
+        c.rect(x, y, w, h, [0.13, 0.16, 0.25, 0.87]);
+        c.rect(x, y, w, 72., [0.105, 0.145, 0.24, 0.88]);
+        c.text("skate.   /   Unlimited", x + 13., y + 10., 14., w - 60., GOLD);
+        c.text(title, x + 13., y + 36., 22., w - 60., WHITE);
+        c.rect(x, y + 70., w, 3., WHITE);
+        for (i, &(button, action)) in buttons.iter().enumerate() {
+            let bx = x + w - (buttons.len() - i) as f32 * 145.;
+            c.prompt(button, bx, y + 92., WHITE);
+            c.text(&localized(c.assets, action).to_uppercase(), bx + 30., y + 92., 15., 105., WHITE);
+        }
+        if tag == "SESSION" {
+            // The live session's event and location pickers use the lower
+            // half of the display, unlike the front-end online directory.
+            let top = y + 191.;
+            c.rect(x, top, w, h - 191., paper);
+            for (i, line) in c.lines(help, 17., w - 32.).iter().take(3).enumerate() {
+                c.text(line, x + 16., y + 116. + i as f32 * 22., 17., w - 32., WHITE);
+            }
+            let first = selected.saturating_sub(3).min(items.len().saturating_sub(7));
+            for (i, item) in items.iter().enumerate().skip(first).take(7) {
+                let row = top + 37. * (i - first) as f32;
+                let active = i == selected;
+                if active {
+                    c.rect(x, row + 3., w, 36., navy);
+                    c.rect(x, row, w, 35., WHITE);
+                }
+                if !item.disabled { c.hit(x, row, w, 36., i, 0x1000); }
+                let ink = if item.disabled { [0.37, 0.4, 0.46, 1.] } else { navy };
+                let limit = if item.value.is_empty() { w - 40. } else { 325. };
+                c.menu_row(&item.text, x + 22., row + 7., 20., limit, ink, active);
+                c.menu_row(&item.value, x + 365., row + 7., 20., w - 390., ink, active);
+            }
+            track.carry(c, start);
+            return Some(());
+        }
+        c.rect(x, y + 74., split - x, h - 74., paper);
+        c.rect(split, y + 74., 6., h - 74., navy);
+        let first = selected.saturating_sub(5).min(items.len().saturating_sub(10));
+        for (i, item) in items.iter().enumerate().skip(first).take(10) {
+            let top = y + 78. + 37. * (i - first) as f32;
+            let active = i == selected;
+            if active {
+                c.rect(x, top + 3., split - x, 36., navy);
+                c.rect(x, top, split - x, 35., WHITE);
+            }
+            if !item.disabled { c.hit(x, top, split - x, 36., i, 0x1000); }
+            let ink = if item.disabled { [0.37, 0.4, 0.46, 1.] } else { navy };
+            c.menu_row(&item.text, x + 12., top + 7., 21., split - x - 21., ink, active);
+        }
+        let entry = items.get(selected)?;
+        let note = if entry.value.is_empty() { help } else { &entry.value };
+        if !note.is_empty() {
+            let lines = c.lines(note, 21., 250.);
+            let height = 34. + 29. * lines.len().min(8) as f32;
+            let left = split + 78.;
+            let top = y + 289. - height * 0.5;
+            c.rect(left + 5., top + 7., 282., height, INK);
+            c.rect(left, top, 282., height, paper);
+            for (i, line) in lines.iter().take(8).enumerate() {
+                c.text(line, left + 15., top + 15. + i as f32 * 29., 21., 252., navy);
+            }
+        }
+        track.carry(c, start);
         return Some(());
     }
     if key == "s1-phone" {
@@ -2248,6 +2326,22 @@ fn mounted_specialized_layouts() {
             "{name}"
         );
     };
+    let metadata = ["Artist".to_owned(), "Track".to_owned(), "Album".to_owned()];
+    for exit in [None, Some(0.1)] {
+        let mut batches = Vec::new();
+        assert!(super::now_playing(&a, (1280, 720), &mut batches, &metadata, 3., exit));
+        assert!(batches.iter().any(|batch| batch.texture.is_some() && !batch.vertices.is_empty()));
+    }
+    if game() == 1 {
+        check("online options", &|c| list(c, "UNLIMITED", "Online Options", &items, 2, "", None));
+        check("online session", &|c| list(c, "SESSION", "Freeskate", &items, 2, "Choose a location.", None));
+        check("pause settings", &|c| list(c, "PAUSE SETTINGS", "Settings", &items, 2, "", None));
+        check("player number", &|c| {
+            for i in 0..16 { super::player_tile(c, i, 1140., 613.)?; }
+            classic::label(c, "Freeskate", [1050., 590., 16., 120.], WHITE);
+            Some(())
+        });
+    }
     if game() == 3 {
         for folder in 0..2 {
             check("reel column", &|c| hubs::core_menu(c, None, &items, 1, "", None, Some(folder)));

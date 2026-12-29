@@ -438,10 +438,11 @@ pub(super) fn objective(c: &mut Canvas<'_>, rows: &[String]) -> Option<()> {
                 .label(c, title, 278., Some(panels::highlight(1)))?;
         }
         3 => {
-            let hud = stage(c.assets, "s3-goal")?.anim("introCycle")?.at(1)?;
-            let back = hud.at(1)?;
+            // The bottom rail stays on the safe edge as the checklist grows.
             let delta = 28. * count.saturating_sub(1) as f32;
-            bounds(c, [889., 589., 1197., 679. + delta]);
+            let hud = stage(c.assets, "s3-goal")?.shift(0., -delta).anim("introCycle")?.at(1)?;
+            let back = hud.at(1)?;
+            bounds(c, [889., 589. - delta, 1197., 679.]);
             back.at(1)?.anim(&count.max(1).to_string())?.art(c);
             back.at(8)?.shift(0., delta).art(c);
             back.at(11)?.scale(1., 1. + delta / 32.).art(c);
@@ -531,21 +532,14 @@ pub(in crate::marker_ui) fn penalty_overlay(
     Ok(())
 }
 
-/// The eight score fields are unused in freeskate. Show the client
-/// identifier there and extend the name / value pairs for a full city.
-pub(super) fn online_players(
-    c: &mut Canvas<'_>,
-    members: &[skate2_core::challenge::leaderboard_hud::LobbyMember],
-) -> Option<()> {
-    let movie = stage(c.assets, "s1-roster")?.cycle();
-    for (i, p) in members.iter().filter(|p| !p.watching).take(16).enumerate() {
-        let column = movie.shift((i / 8) as f32 * 176., 0.);
-        let depth = 1 + (i % 8) as i32;
-        let local = p.local.then_some(WHITE);
-        let tag = if p.host { format!("> {}", p.client) } else { p.client.into() };
-        column.at(depth)?.label(c, &p.name, 71., local)?;
-        column.at(depth + 8)?.label(c, &tag, 71., local)?;
-    }
+/// The freeskate HUD uses the small player-number tile from onlinehud.
+/// Register that tile beside the name rather than drawing the contest table.
+pub(super) fn player_tile(c: &mut Canvas<'_>, slot: u8, x: f32, y: f32) -> Option<()> {
+    let mut tile = stage(c.assets, "s1-online")?.at(1)?.anim("1player")?
+        .at(1)?.anim("intro")?.at(113)?.anim("online")?.at(7)?;
+    tile.matrix.tx = x;
+    tile.matrix.ty = y;
+    tile.anim(&format!("p{}", slot % 8 + 1))?.art(c);
     Some(())
 }
 
@@ -877,6 +871,50 @@ pub(super) fn phone(c: &mut Canvas<'_>, rows: &[(&str, &str, bool)]) -> Option<(
         field.label(c, &text, 276., Some(color))?;
     }
     Some(())
+}
+
+// The native controller owns the song queue and lifetime. Bind the full
+// metadata before Skate 2 shortens its labels to fit its own card.
+pub(in crate::marker_ui) fn now_playing(
+    assets: &Assets,
+    size: (u32, u32),
+    out: &mut Vec<Batch>,
+    fields: &[String; 3],
+    elapsed: f32,
+    exit: Option<f32>,
+) -> bool {
+    let game = hud_theme::current().menu_game();
+    let key = match game {
+        1 => "s1-song",
+        3 => "s3-song",
+        _ => return false,
+    };
+    let Ok(mut c) = canvas(assets, size, out) else { return false };
+    attempt(&mut c, |c| {
+        let mut root = stage(c.assets, key)?;
+        root.time = exit.unwrap_or(elapsed);
+        let root = root.anim(if exit.is_some() { "outro" } else { "intro" })?;
+        if game == 1 {
+            let card = root.at(2)?;
+            card.at(1)?.art(c);
+            root.at(11)?.art(c);
+            classic::face(c, "studio-tradebld");
+            for (depth, text) in (4..=6).zip(fields) {
+                card.at(depth)?.label(c, text, 207., None)?;
+            }
+        } else {
+            let card = root.at(1)?;
+            card.art(c);
+            classic::face(c, "studio-futuraheavy");
+            for (depth, text) in (24..=26).zip(fields) {
+                let line = card.at(depth)?;
+                line.shift(1., 1.5).label(c, text, 239., Some([0., 0., 0., 0.94]))?;
+                line.label(c, text, 239., Some(WHITE))?;
+            }
+            card.at(27)?.label(c, "TRAX", 68., None)?;
+        }
+        Some(())
+    })
 }
 
 // Skate 1 has an action overlay with two D-pad slots rather than a six

@@ -262,7 +262,6 @@ pub(super) fn load(
             ("s1-time", r"screens\hudcomponents\timerhud"),
             ("s1-goal", r"screens\hudcomponents\objectivehud"),
             ("s1-board", r"screens\hudcomponents\leaderboard"),
-            ("s1-roster", r"screens\hud\hud_online_players"),
             ("s1-online", r"screens\hudcomponents\onlinehud"),
             ("s1-skate", r"screens\hudcomponents\skatehud"),
             ("s1-abd", r"screens\hudcomponents\skatetrick"),
@@ -355,6 +354,7 @@ pub(super) fn load(
         motion[1] = Movie::load(&b, r"hud2\trickdisplay2", false);
         for (key, file) in [
             ("s3-menu", r"screens\main\core_menu"),
+            ("s3-song", r"screens\main\chyron"),
             ("s3-popup", r"screens\popup\sk8popup"),
             ("s3-results", r"screens\hudcomponents\endchallengeoptions"),
             ("s3-pad", r"images\buttons\xbox360\buttons"),

@@ -14,7 +14,7 @@ pub(super) fn hub(
     let main = title == "Unlimited";
     match game() {
         1 if main => street(c, items, selected),
-        1 => pause(c, items, selected, help, buttons),
+        1 => pause(c, "Pause", items, selected, help, buttons),
         3 if main => core_menu(c, None, items, selected, help, buttons, None),
         _ => None,
     }
@@ -136,21 +136,24 @@ pub(super) fn letterbox(c: &mut Canvas<'_>, title: &str, buttons: &[(&str, &str)
     bottom.art(c);
     let [x, y] = location(stage.rest.at(7)?);
     let start = begin(c);
-    outlined(c, title, x, y, 31., 865., WHITE);
+    classic::face(c, "studio-newcourierblotstroke");
+    classic::face(c, "studio-newcourierblot");
+    c.text(&title.to_uppercase(), x, y, 25., 865., INK);
+    classic::face(c, "studio-tradebld");
     top.carry(c, start);
     let start = begin(c);
     let [right, y] = location(stage.rest.path(&[21, 1])?);
-    let w = 185. * buttons.len() as f32;
+    let w = 203. * buttons.len() as f32;
     for (i, &(button, label)) in buttons.iter().enumerate() {
-        let bx = right + 80. - w + i as f32 * 185.;
+        let bx = right + 80. - w + i as f32 * 203.;
         c.prompt(button, bx, y + 9., WHITE);
         let gap = if button.len() > 1 { 46. } else { 27. };
         c.text(
-            &localized(c.assets, label),
+            &localized(c.assets, label).to_uppercase(),
             bx + gap,
             y + 7.,
-            17.,
-            180. - gap,
+            15.,
+            198. - gap,
             INK,
         );
     }
@@ -230,12 +233,12 @@ fn street(c: &mut Canvas<'_>, items: &[Line], selected: usize) -> Option<()> {
     let holder = scene.at(54)?;
     let [x, y] = location(holder.rest);
     let start = begin(c);
-    picker(c, items, selected, [x, y, 485., 42.], 8, false)?;
+    picker(c, items, selected, [x, y, 485., 32.], 8, false)?;
     holder.carry(c, start);
     if items.len() == 2 {
         letterbox(c, "Play", &[("A", "Proceed"), ("B", "Back")]);
     } else {
-        letterbox(c, "Main Menu", &[("A", "Proceed"), ("B", "Change Skater")]);
+        letterbox(c, "Main Menu", &[("B", "Change Skater"), ("A", "Continue")]);
     }
     Some(())
 }
@@ -294,7 +297,8 @@ pub(super) fn picker(
         } else {
             rgb(base)
         };
-        let h = pitch * (0.5 + 0.3 * amount);
+        let h = pitch * (0.53 + 0.29 * amount);
+        let caption = line.text.to_uppercase();
         let cy = y + pitch * ((i - top) as f32 + 0.4);
         if !line.disabled { c.hit(x-12., cy-pitch*0.5, width+12., pitch, i, 0x1000); }
         let value_width = if line.value.is_empty() {
@@ -303,7 +307,7 @@ pub(super) fn picker(
             width * 0.38
         };
         for (label, left, w) in [
-            (&line.text, x, width - value_width - 8.),
+            (&caption, x, width - value_width - 8.),
             (&line.value, x + width - value_width, value_width),
         ] {
             if label.is_empty() {
@@ -323,8 +327,9 @@ pub(super) fn picker(
     Some(())
 }
 
-fn pause(
+pub(super) fn pause(
     c: &mut Canvas<'_>,
+    title: &str,
     items: &[Line],
     selected: usize,
     help: &str,
@@ -335,21 +340,52 @@ fn pause(
     let heading = scene.at(11)?;
     let [x, y] = location(heading.rest);
     let start = begin(c);
-    classic::face(c, "studio-tradebldstroke");
-    outlined(c, "PAUSED", x + 43., y + 33., 31., 305., WHITE);
+    classic::face(c, "studio-newcourierblotstroke");
+    outlined(c, &title.to_uppercase(), x + 43., y + 33., 23., 360., WHITE);
     heading.carry(c, start);
     let card = scene.at(9)?;
     let [px, py] = location(scene.rest.at(21)?);
     let start = begin(c);
-    picker(c, items, selected, [px - 14., py - 8., 308., 40.], 8, true)?;
-    outlined(c, help, px - 14., py + 312., 14., 304., WHITE);
-    footer(
-        c,
-        [px - 34., py + 343., 334., 36.],
-        buttons.unwrap_or(&[("A", "Select"), ("B", "Back")]),
-    );
+    let audio = (3..=4).contains(&items.len()) && items[..3].iter().all(|item| percent(&item.value).is_some());
+    let top = py - 27.;
+    if audio {
+        classic::face(c, "studio-tradebld");
+        for (i, row) in items.iter().enumerate() {
+            let y = top + 65. * i as f32;
+            let fg = if i == selected { [1., 0.98, 0.57, 1.] } else { WHITE };
+            outlined(c, &row.text.to_uppercase(), px + 8., y, if i == selected { 25. } else { 17. }, 230., fg);
+            if !row.disabled { c.hit(px, y, 250., 60., i, 0x1000); }
+            let Some(fraction) = percent(&row.value) else {
+                outlined(c, &row.value, px + 8., y + 29., 13., 240., fg);
+                continue;
+            };
+            // The volume wedge grows toward its loud end.
+            for step in 0..48 {
+                let h = 2. + step as f32 * 0.32;
+                let color = if (step as f32) < 48. * fraction { fg } else { [0.33, 0.32, 0.26, 0.9] };
+                c.rect(px + 8. + 4. * step as f32, y + 39. - h * 0.5, 4., h, color);
+            }
+
+        }
+    } else {
+        picker(c, items, selected, [px - 20., top, 341., 29.], 8, true)?;
+    }
+    let default = [("A", "Select"), ("B", "Back")];
+    let buttons = buttons.unwrap_or(if audio { &default[1..] } else { &default });
+    for (i, &(button, label)) in buttons.iter().enumerate() {
+        let y = top + 245. + i as f32 * 28.;
+        c.prompt(button, px - 18., y, WHITE);
+        outlined(c, &localized(c.assets, label).to_uppercase(), px + 10., y, 16., 230., WHITE);
+    }
+    let width = c.measure(help, 16.).min(860.);
+    outlined(c, help, (1280. - width) * 0.5, 611., 16., 860., WHITE);
     card.carry(c, start);
     Some(())
+}
+
+fn percent(value: &str) -> Option<f32> {
+    let v = value.trim().strip_suffix('%')?.trim().parse::<f32>().ok()?;
+    (0.0..=100.0).contains(&v).then_some(v / 100.)
 }
 
 const CATEGORIES: [(&str, &str); 5] = [
@@ -409,7 +445,7 @@ pub(super) fn crossbar_label(
         } else if state == "selected" {
             [0.015, 0.07, 0.13, 0.93]
         } else {
-            [0.9, 0.96, 1., 0.92]
+            [0.01, 0.025, 0.045, 0.93]
         };
         // Offsets in stage coordinates otherwise overpower the reduced
         // unselected text as the picker scales down.
@@ -484,13 +520,25 @@ pub(in crate::marker_ui::studio::menus) fn core_menu(
     let player = &c.assets.package_motion;
     let main = pause.is_none();
     let play = main && items.len() == 2;
-    // GetProgressionData has no team-sales record in Unlimited.
-    // Use the negative-tier branch (0xc120), never invented progress.
+    // Welcome belongs to the front menu. The in-game header uses the
+    // completion panel, with real career cash in place of team board sales.
     if let Some(welcome) = scene.at(1) {
         let first = begin(c);
         let mut panel = welcome.rest;
         panel.time = scene.now.time;
-        panel.anim("welcome")?.art(c);
+        if main {
+            panel.anim("welcome")?.art(c);
+        } else {
+            let card = panel.anim("finish")?;
+            card.at(3)?.art(c);
+            if let Some(texture) = card.at(4) { texture.art(c); }
+            let [x, y] = location(panel);
+            classic::face(c, "studio-futuraheavy");
+            let w = c.measure(help, 15.).min(182.);
+            c.text(help, x + 492. - w, y + 17., 15., 183., BLUE);
+            c.text("Skate 2 Unlimited", x + 23., y + 17., 15., 270., WHITE);
+            c.text("Left and right change categories", x + 23., y + 40., 13., 460., [0.72, 0.82, 0.9, 1.]);
+        }
         welcome.carry(c, first);
     }
     let front = [
@@ -532,7 +580,12 @@ pub(in crate::marker_ui::studio::menus) fn core_menu(
     // The visible crossbar column can have a different order to the
     // action table. Navigate by the displayed rank within that column.
     let rank = columns[section].iter().position(|&i| i==selected)?;
-    let section_name = if play { "Play" } else { CATEGORIES[section].1 };
+    let section_name = match (main, section) {
+        (false, 0) => "Main",
+        (false, 1) => "Multiplayer",
+        (true, _) if play => "Play",
+        _ => CATEGORIES[section].1,
+    };
     crate::desktop::page(if main {"MAIN"} else {"PAUSE"}, section_name, rank, 1);
     player.focus("picker", selected);
     player.focus("category", section);
@@ -541,7 +594,7 @@ pub(in crate::marker_ui::studio::menus) fn core_menu(
     let start = begin(c);
     breadcrumb(
         c,
-        if main { "Unlimited" } else { "Paused" },
+        if main { "Unlimited" } else { "Career" },
         section_name,
         x,
         y,
@@ -574,6 +627,9 @@ pub(in crate::marker_ui::studio::menus) fn core_menu(
     }
     let column = scene.at(74)?;
     let mut anchor = column.rest.at(1)?;
+    if !main {
+        anchor.matrix.ty += 17.;
+    }
     anchor.matrix.tx = selected_x;
     let start = begin(c);
     let depths = [31, 21, 11, 1, 51, 41, 61, 71];
@@ -631,38 +687,29 @@ pub(in crate::marker_ui::studio::menus) fn core_menu(
             );
         }
         if active && !item.value.is_empty() {
-            let hint = row.at(7)?;
-            c.text(
-                &item.value,
-                hint.matrix.tx + 30.,
-                hint.matrix.ty,
-                13.,
-                310.,
-                hint.colour.apply(WHITE),
-            );
+            // Register the caption to the animated label. The mHint
+            // symbol has no populated text field in the offline movie.
+            let m = label.matrix;
+            classic::face(c, "studio-futuraheavy");
+            outlined(c, &item.value, m.tx, m.ty + 39., 13., 395., BLUE);
         }
     }
-    if !help.is_empty() {
-        c.text(help, x + 390., y, 16., 356., WHITE);
+    if main {
+        if !help.is_empty() {
+            c.text(help, x + 390., y, 16., 356., WHITE);
+        }
+        prompts(
+            c,
+            x,
+            660.,
+            740.,
+            buttons.unwrap_or(if folder.is_some() || play {
+                &[("A", "Select"), ("B", "Back")]
+            } else {
+                &[("A", "Select"), ("LB", "Previous"), ("RB", "Next")]
+            }),
+        );
     }
-    prompts(
-        c,
-        x,
-        660.,
-        740.,
-        buttons.unwrap_or(if folder.is_some() || play {
-            &[("A", "Select"), ("B", "Back")]
-        } else if main {
-            &[("A", "Select"), ("LB", "Previous"), ("RB", "Next")]
-        } else {
-            &[
-                ("A", "Select"),
-                ("B", "Back"),
-                ("LT", "Previous"),
-                ("RT", "Next"),
-            ]
-        }),
-    );
     column.carry(c, start);
     Some(())
 }

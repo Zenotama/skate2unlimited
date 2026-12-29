@@ -14,6 +14,8 @@ pub(super) struct ChyronMovie {
     /// `FrontEndManager::mChyron`.
     chyron: Chyron,
     track: [String; 2],
+    pub(super) fields: [String; 3],
+    pub(super) exit: Option<std::time::Instant>,
     pub(super) started: Option<std::time::Instant>,
     /// The front-end state the chyron last entered.
     state: Option<i32>,
@@ -34,7 +36,7 @@ impl ChyronMovie {
                 _ => return Err(format!("untranslated chyron callback {call}").into()),
             }
         }
-        Ok(Self { root, chyron: Chyron::default(), state: None, started: None, track: Default::default() })
+        Ok(Self { root, chyron: Chyron::default(), state: None, started: None, fields: Default::default(), exit: None, track: Default::default() })
     }
 
     /// The front-end state now on top; a new one runs its `UpdateOnEnter`.
@@ -67,7 +69,6 @@ impl ChyronMovie {
         let (artist, title, _) = Self::song_info(assets, song);
         // Preserve full names before the original narrow fields ellipsize them.
         self.track = track_labels(&artist, &title);
-        self.started = Some(std::time::Instant::now());
         self.chyron.display(song);
         self.apply(assets)
     }
@@ -81,7 +82,10 @@ impl ChyronMovie {
         for call in calls {
             match call {
                 "ChyronIntroDone" => self.chyron.intro_done(),
-                "ChyronOutroDone" => self.chyron.outro_done(),
+                "ChyronOutroDone" => {
+                    self.started = None;
+                    self.chyron.outro_done();
+                }
                 _ => return Err(format!("untranslated chyron callback {call}").into()),
             }
         }
@@ -94,7 +98,10 @@ impl ChyronMovie {
             match call {
                 Call::SetVisible(visible) => self.set_visible(assets, visible)?,
                 Call::Display(song) => self.show_song(assets, song)?,
-                Call::PlayOutro => self.root.goto(assets, "outro")?,
+                Call::PlayOutro => {
+                    self.exit = Some(std::time::Instant::now());
+                    self.root.goto(assets, "outro")?;
+                }
             }
         }
         Ok(())
@@ -105,6 +112,7 @@ impl ChyronMovie {
     fn set_visible(&mut self, assets: &Assets, visible: bool) -> RenderResult<()> {
         self.root.visible = visible;
         if !visible {
+            self.started = None;
             self.root.goto(assets, "hidden")?;
         }
         Ok(())
@@ -114,6 +122,9 @@ impl ChyronMovie {
     /// `mcChyron`'s artist, song and album fields, then `intro` while visible.
     fn show_song(&mut self, assets: &Assets, song: u32) -> RenderResult<()> {
         let (artist, title, album) = Self::song_info(assets, song);
+        self.started = Some(std::time::Instant::now());
+        self.exit = None;
+        self.fields = [&artist, &title, &album].map(|field| field.trim_start_matches('#').trim().to_owned());
         let card = self.root.named(&["mcChyron"])?;
         for (field, text) in [("artist", artist), ("song", title), ("album", album)] {
             let text = fix_up_string(card, assets, &text)?;

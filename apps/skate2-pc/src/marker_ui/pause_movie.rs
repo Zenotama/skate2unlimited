@@ -35,6 +35,7 @@ pub(super) struct HubRow {
 /// show it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct HubLayout {
+    pub(super) online: bool,
     /// The wallet (`EnableCash`): `FEUnlock.Cash_GetFormattedCashString` of the cash.
     pub(super) cash: Option<Vec<u16>>,
     /// The challenge mode's texts, for a screen in state 1.
@@ -54,7 +55,9 @@ impl HubLayout {
         } else {
             None
         };
-        Ok(Self { cash, challenge })
+        use skate2_core::ui::pause_menu::StartHub;
+        let online = matches!(pause.hub, StartHub::OnlineFreeSkate | StartHub::OnlineChallenge);
+        Ok(Self { cash, challenge, online })
     }
 }
 

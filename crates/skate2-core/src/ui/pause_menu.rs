@@ -36,15 +36,15 @@ impl PauseMenuOption {
     pub const fn crossbar(self) -> (usize, usize, &'static str) {
         match self {
             Self::Map => (0, 0, "map"),
-            Self::RestartChallenge => (0, 1, "restart"),
-            Self::QuitChallenge => (0, 2, "quitsession"),
-            Self::Profile => (0, 3, "profile"),
-            Self::Blog => (0, 4, "skatefeed"),
+            Self::RestartChallenge => (0, 2, "restart"),
+            Self::QuitChallenge => (0, 3, "quitsession"),
+            Self::Profile => (0, 4, "profile"),
+            Self::Blog => (0, 5, "skatefeed"),
             Self::PartyPlay | Self::EnterChallenge | Self::JoinCity => (1, 0, "start"),
             Self::LeaveChallenge | Self::EndChallenge => (1, 1, "quitsession"),
             Self::Replay => (2, 0, "replay"),
             Self::SaveReplay => (2, 1, "replay"),
-            Self::EditSkater => (2, 2, "profile"),
+            Self::EditSkater => (0, 1, "profile"),
             Self::CreateASpotSpotInfo => (2, 3, "challengeeditor"),
             Self::QuitCreateASpot => (2, 4, "quitsession"),
             Self::TrickGuide => (3, 0, "trickguide"),
@@ -86,10 +86,12 @@ mod quit_tests {
             state.replay_available = replay;
             state.selected = state.crossbar_move(0, 0);
             assert_eq!(state.options()[state.selected], PauseMenuOption::Map);
+            let edit = state.crossbar_move(0, 1);
+            assert_eq!(state.options()[edit], PauseMenuOption::EditSkater);
             let party = state.crossbar_move(1, 0);
             assert_eq!(state.options()[party], PauseMenuOption::PartyPlay);
             let create = PauseMenuSnapshot { selected: party, ..state }.crossbar_move(1, 0);
-            assert_eq!(state.options()[create], if replay { PauseMenuOption::Replay } else { PauseMenuOption::EditSkater });
+            assert_eq!(state.options()[create], if replay { PauseMenuOption::Replay } else { PauseMenuOption::TrickGuide });
             assert_eq!(state.options()[state.crossbar_move(-1, 0)], PauseMenuOption::Settings);
             let mut visited = Vec::new();
             while !visited.contains(&state.selected) {

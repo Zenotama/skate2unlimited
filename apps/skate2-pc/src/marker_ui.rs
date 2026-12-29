@@ -3282,8 +3282,11 @@ impl MarkerUi {
         let notice = prefs.index(Setting::SongNotice);
         if notice != 3 && self.chyron.root.visible && let Some(start) = self.chyron.started {
             let first = batches.len();
-            flatten(&self.assets, &self.chyron.root, IDENTITY, Colour::default(), size, &mut batches)?;
             let elapsed = start.elapsed().as_secs_f32();
+            let exit = self.chyron.exit.map(|t| t.elapsed().as_secs_f32());
+            if !studio_screens::movies::now_playing(&self.assets, size, &mut batches, &self.chyron.fields, elapsed, exit) {
+                flatten(&self.assets, &self.chyron.root, IDENTITY, Colour::default(), size, &mut batches)?;
+            }
             let group = &mut batches[first..];
             if notice == 0 {
                 studio_screens::motion(group, elapsed, false);

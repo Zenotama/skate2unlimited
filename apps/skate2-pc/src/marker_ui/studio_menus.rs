@@ -89,6 +89,7 @@ pub(in crate::marker_ui) fn pause(
     if !hub.requested_visible {
         return Ok(());
     }
+    let mut pause_tip = "";
     let rows = hub
         .rows
         .iter()
@@ -97,8 +98,33 @@ pub(in crate::marker_ui) fn pause(
             if let Some(count) = r.count {
                 label = label.replace("%d", &count.to_string());
             }
+            use skate2_core::ui::pause_menu::PauseMenuOption as Action;
+            let description = match r.option {
+                Action::Map => "Review challenges and locations",
+                Action::EditSkater => "Change your appearance and gear",
+                Action::Replay => "Watch and edit your last run",
+                Action::SaveReplay => "Save footage from this session",
+                Action::PartyPlay => "Pass the controller and play locally",
+                Action::Profile => "Review your career stats",
+                Action::Blog => "Read the latest news from Slappy",
+                Action::Settings => "Adjust game settings",
+                Action::TrickGuide => "View tricks and stick movements",
+                Action::Quit => "Return to the main menu",
+                Action::RestartChallenge => "Try this challenge again",
+                Action::QuitChallenge => "Return to free skate",
+                Action::EnterChallenge => "Rejoin the current challenge",
+                Action::JoinCity => "Switch from watching to skating",
+                Action::LeaveChallenge => "Stop playing this challenge",
+                Action::EndChallenge => "End the challenge for everyone",
+                Action::CreateASpotSpotInfo => "View spot details",
+                Action::QuitCreateASpot => "Leave the spot editor",
+            };
+            if hub.rows.get(hub.target).is_some_and(|selected| selected.option == r.option) {
+                pause_tip = description;
+            }
             Line {
                 disabled: !r.enabled,
+                value: if hud_theme::current().menu_game() == 3 { description.into() } else { String::new() },
                 ..Line::link(label)
             }
         })
@@ -134,10 +160,10 @@ pub(in crate::marker_ui) fn pause(
         size,
         out,
         "UNLIMITED",
-        "Paused",
+        if hub.layout.online && hud_theme::current().menu_game() == 1 { "Online Options" } else { "Paused" },
         &rows,
         hub.target,
-        &wallet,
+        if hud_theme::current().menu_game() == 1 { pause_tip } else { &wallet },
         true,
         false,
         hub.layout.challenge.is_some(),
@@ -295,7 +321,7 @@ pub(in crate::marker_ui) fn settings(
         assets,
         size,
         out,
-        "SETTINGS",
+        if state.in_game && !state.stick_page() && hud_theme::current().menu_game() == 1 { "PAUSE SETTINGS" } else { "SETTINGS" },
         &localized(assets, state.title()),
         &rows,
         state.selected,
@@ -785,7 +811,7 @@ pub(in crate::marker_ui) fn front(
                     7 => "Choose the color of your name and map arrow.".into(),
                     _ => frame.online_nickname.clone()
                 };
-                if hud_theme::current().studio_layout()!=0 {
+                if hud_theme::current().studio_layout()!=0 && hud_theme::current().menu_game()==0 {
                     help.clear();
                 }
                 ("Online".into(), s.selected)
@@ -1097,7 +1123,9 @@ pub(in crate::marker_ui) fn matchmaking(
     let accept=localized(assets,s.accept);
     let actions=[("A",accept.as_str()),("B","Back")];
     let waiting=[("B","Cancel")];
-    sheet(assets,size,out,if s.freeskate {"FREESKATE"}else{"ONLINE"},
+    let tag = if hud_theme::current().menu_game() == 1 { "SESSION" }
+        else if s.freeskate { "FREESKATE" } else { "ONLINE" };
+    sheet(assets,size,out,tag,
         &localized(assets,s.title),&rows,
         s.selectors.iter().position(|r|r.selected).unwrap_or(0),&help,true,true,false,
         Some(if s.matchmaking.is_some(){&waiting[..]}else{&actions[..]}))
@@ -1231,7 +1259,7 @@ pub(in crate::marker_ui) fn hub(
         assets,
         size,
         out,
-        "ONLINE",
+        if hud_theme::current().menu_game() == 1 { "SESSION" } else { "ONLINE" },
         &title_text(assets, &s.title)?,
         &rows,
         s.selected,
