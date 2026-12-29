@@ -3,7 +3,12 @@
 Not in the original game. Skate 3 Community Edition (a native Skate 3 port that joins this server's games as a client) lets a player
 wear items from cosmetics packs: their own textures on the game's clothes, and their own meshes (props, belts, piercings, gloves).
 A player who lacks the pack sees that part missing. With this extension the server carries the item to the CE players who lack it.
-Unlimited can also announce worn pictures and custom pants through this extension. See [sharing a skater](unlimited.md#sharing-an-unlimited-skater-with-community-edition).
+Unlimited can announce worn pictures and custom pants and receive worn CE retextures.
+Its download queue matches the current lobby member's material selections against that member's
+manifest, regardless of which arrives first. Identical hashes share a transfer. It limits pending
+and ready payloads to 96 MiB combined, with at most six concurrent requests. It checks the ordered
+offsets, announced length, SHA-256 and S3CI structure before releasing any item to the remote character
+builder. The cache is in memory for the session. Downloaded items never enter the local wardrobe. See [sharing a skater](unlimited.md#sharing-an-unlimited-skater-with-community-edition).
 
 - **Asked for, never assumed.** A CE client asks for the extension at connect (below). An unmodified Skate 2 Rust Port client asks for nothing, so its
   connection is unchanged to the byte: no extension in its accept datagram, no item message to or from it, its recipes, frames

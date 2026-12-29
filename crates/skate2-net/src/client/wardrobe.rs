@@ -13,6 +13,7 @@ use std::{
 #[derive(Default, Debug)]
 pub(super) struct Upload {
     pub enabled: bool,
+    pub downloads: super::downloads::Downloads,
     granted: bool,
     pub clients: bool,
     items: Vec<(ce::ItemRef, Vec<u8>)>,
@@ -43,6 +44,11 @@ impl Upload {
     }
 
     pub fn clear(&mut self) {
+        self.downloads = Default::default();
+        self.clear_upload();
+    }
+
+    fn clear_upload(&mut self) {
         self.queue.clear();
         self.items.clear();
         self.announce = false;
@@ -75,14 +81,14 @@ impl Upload {
             .map(|p| &p.0)
             .eq(self.items.iter().map(|p| &p.0))
         {
-            self.clear();
+            self.clear_upload();
             self.items = next;
             self.announce = true;
         }
         !self.items.is_empty()
     }
 
-    pub fn receive(&mut self, bytes: &[u8]) -> bool {
+    pub fn receive(&mut self, bytes: &[u8], now: Instant, slots: &std::collections::HashMap<u64, u8>) -> bool {
         if !self.granted || !ce::is_item_message(bytes) {
             return false;
         }
@@ -94,6 +100,9 @@ impl Upload {
             && !self.queue.iter().any(|&(at, _)| at == i)
         {
             self.queue.push_back((i, 0));
+        }
+        if !matches!(&msg, In::Manifest{user_id,..} if !slots.contains_key(user_id)) {
+            self.downloads.receive(msg,now);
         }
         true
     }

@@ -41,6 +41,7 @@ pub enum Disconnect {
 #[derive(Clone, Debug, PartialEq)]
 pub enum ClientEvent {
     LobbyClients(bool),
+    Cosmetics { user_id: u64, items: Vec<(u64, std::sync::Arc<[u8]>)> },
     SignedIn { user_id: u64 },
     Disconnected(Disconnect),
     Message(ServerMessage),
@@ -217,7 +218,7 @@ impl ClientCore {
             } else {
                 return;
             };
-            if reliable && self.wardrobe.receive(&bytes) {
+            if reliable && self.wardrobe.receive(&bytes, now, &self.slots) {
                 continue;
             }
             let Ok(message) = ServerMessage::decode(&bytes) else {
@@ -275,6 +276,7 @@ impl ClientCore {
                     }
                     ServerMessage::PlayerLeave { user_id, .. } => {
                         self.slots.remove(user_id);
+                        self.wardrobe.downloads.leave(*user_id);
                         self.remote_frames.remove(user_id);
                         self.acks_sent.remove(user_id);
                     }
@@ -305,6 +307,7 @@ impl ClientCore {
                     return;
                 }
                 self.wardrobe.tick(endpoint, now);
+                self.wardrobe.downloads.tick(endpoint, now, &mut self.events);
                 let mut acks = Vec::new();
                 for (user_id, receiver) in &self.remote_frames {
                     let (Some(ack), Some(&slot)) = (receiver.ack(), self.slots.get(user_id)) else { continue };
@@ -329,8 +332,10 @@ impl ClientCore {
 }
 
 mod wardrobe;
+mod downloads;
 
 enum Command {
+    Want(u64, Vec<u64>),
     Wear(Vec<u8>, Vec<u8>, Vec<(u64, Vec<u8>)>),
     Send(ClientMessage),
     /// Messages and a run of replay frames, handed over together so they share a datagram.
@@ -349,6 +354,11 @@ pub struct Client {
 }
 
 impl Client {
+    /// Limit server downloads to material IDs in the current remote look.
+    pub fn want_cosmetics(&self, user_id:u64, keys:Vec<u64>) {
+        let _=self.commands.send(Command::Want(user_id,keys));
+    }
+
     /// Publish the annotated look only when the server supports its items.
     pub fn wear(&self, plain: Vec<u8>, annotated: Vec<u8>, items: Vec<(u64, Vec<u8>)>) {
         let _ = self.commands.send(Command::Wear(plain, annotated, items));
@@ -497,6 +507,11 @@ fn run_client(server: &str, nickname: &str, game_version: &str, commands: &Recei
         let mut busy = false;
         loop {
             match commands.try_recv() {
+                Ok(Command::Want(user_id, keys)) => {
+                    if core.slots.contains_key(&user_id) {
+                        core.wardrobe.downloads.want(user_id,keys);
+                    }
+                }
                 Ok(Command::Wear(plain, annotated, items)) => {
                     busy = true;
                     let use_ce = core.wardrobe.wear(items);
