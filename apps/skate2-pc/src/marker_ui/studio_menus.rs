@@ -801,6 +801,7 @@ pub(in crate::marker_ui) fn front(
             skate_reel::Page::Online => {
                 rows.extend(skate_reel::ONLINE_LABELS.iter().enumerate().map(|(i,x)| Line {
                     disabled: !s.enabled[i],
+                    value: if i == 4 && hud_theme::current().menu_game() == 1 { frame.online_nickname.clone() } else { String::new() },
                     ..Line::link(loc(x))
                 }));
                 help = match s.selected {
@@ -808,6 +809,9 @@ pub(in crate::marker_ui) fn front(
                     1 => "Enter a lobby code from the host.".into(),
                     2 => "Join a freeskate or create a public or private room.".into(),
                     3 => "Quick Match or Custom Match. Choose Custom to host.".into(),
+                    4 if hud_theme::current().menu_game() == 1 => "Change the name other skaters see online.".into(),
+                    5 if hud_theme::current().menu_game() == 1 => "Browse saved photos and replays.".into(),
+                    6 if hud_theme::current().menu_game() == 1 => "Browse spots created by other skaters.".into(),
                     7 => "Choose the color of your name and map arrow.".into(),
                     _ => frame.online_nickname.clone()
                 };
@@ -836,6 +840,28 @@ pub(in crate::marker_ui) fn front(
             return Ok(());
         }
     }
+    let browser_buttons = frame.lobby_browser.as_ref().map(|s| {
+            let room = s.lobbies.get(s.selected.saturating_sub(s.first));
+            if room.is_some_and(|r| r.missing) {
+                &[("A","Details"), ("X","Refresh"), ("B","Back")][..]
+            } else if room.is_some_and(|r| r.watch_only()) {
+                &[("A","Watch"), ("Y","Details"), ("X","Refresh"), ("B","Back")][..]
+            } else if room.is_some() {
+                &[("A","Join"), ("Y","Details"), ("X","Refresh"), ("B","Back")][..]
+            } else {
+                &[("X","Refresh"), ("B","Back")][..]
+            }
+        });
+    if let Some(browser) = &frame.lobby_browser
+        && hud_theme::current().menu_game() == 1
+        && let Some(font) = font(assets)
+    {
+        crate::desktop::page("UNLIMITED",&title,selected,1);
+        let mut c = Canvas {assets,font,size,out,offset:0.};
+        if screens::movies::attempt(&mut c, |c| screens::movies::specialized::list_with_browser(
+            c, "UNLIMITED", &title, &rows, selected, &help, browser_buttons, Some(browser)
+        )) { return Ok(()); }
+    }
     sheet(
         assets,
         size,
@@ -848,18 +874,7 @@ pub(in crate::marker_ui) fn front(
         true,
         true,
         image.is_some(),
-        frame.lobby_browser.as_ref().map(|s| {
-            let room = s.lobbies.get(s.selected.saturating_sub(s.first));
-            if room.is_some_and(|r| r.missing) {
-                &[("A","Details"), ("X","Refresh"), ("B","Back")][..]
-            } else if room.is_some_and(|r| r.watch_only()) {
-                &[("A","Watch"), ("Y","Details"), ("X","Refresh"), ("B","Back")][..]
-            } else if room.is_some() {
-                &[("A","Join"), ("Y","Details"), ("X","Refresh"), ("B","Back")][..]
-            } else {
-                &[("X","Refresh"), ("B","Back")][..]
-            }
-        }),
+        browser_buttons,
     )?;
     if let Some(key) = image
         && let Some(font) = font(assets)

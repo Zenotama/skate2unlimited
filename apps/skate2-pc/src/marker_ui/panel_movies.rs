@@ -3,6 +3,8 @@
 use super::*;
 #[path="package_motion.rs"]
 pub(in crate::marker_ui) mod motion;
+#[path = "package_results.rs"]
+pub(super) mod results;
 #[path = "specialized_menus.rs"]
 pub(in crate::marker_ui) mod specialized;
 use skate2_core::ui::apt_timeline::{IDENTITY, concatenate};
@@ -30,7 +32,7 @@ thread_local! {
 // of game starts its own intro. Never key this on frequently changing scores.
 fn elapsed(key: &'static str) -> f32 {
     #[cfg(test)]
-    if matches!(key, "s1-online" | "s3-board") && let Some(time) = BOARD_TIME.get() {
+    if matches!(key, "s1-online" | "s3-board" | "s1-board" | "s3-online-results") && let Some(time) = BOARD_TIME.get() {
         return time;
     }
     thread_local! {static CLOCKS:std::cell::RefCell<std::collections::HashMap<&'static str,(Instant,Instant)>>=Default::default();}
@@ -547,7 +549,10 @@ pub(super) fn player_tile(c: &mut Canvas<'_>, slot: u8, x: f32, y: f32) -> Optio
     let mut tile = stage(c.assets, "s1-online")?.at(1)?.anim("1player")?
         .at(1)?.anim("intro")?.at(113)?.anim("online")?.at(7)?;
     tile.matrix.tx = x;
-    tile.matrix.ty = y;
+    // The badge is registered at its vertical midpoint. The roster
+    // supplies the top edge, and advances by 25 units per row.
+    tile.matrix.ty = y + 12.5;
+    tile.matrix.d *= 0.9;
     tile.anim(&format!("p{}", slot % 8 + 1))?.art(c);
     Some(())
 }
@@ -686,7 +691,7 @@ pub(super) fn board(
             let w = if lobby {
                 let min = (c.measure(&movie.studio_title, 16.72) + 36.)
                     .max(c.measure(variant.unwrap_or_default(), 13.68) + 36.);
-                movie.members.iter().fold(min, |w, p| w.max(c.measure(&p.name, 14.) + 62.))
+                movie.members.iter().fold(min, |w, p| w.max(c.measure(&p.name, 14.) + 95.))
                     .clamp(174., 284.)
             } else { 284. };
             bounds(c, [889., 360., 900. + w, 360. + h]);
@@ -736,7 +741,9 @@ pub(super) fn board(
                     line.path(&[5, 1])?.cycle().art(c);
                 }
                 if lobby {
-                    line.at(7)?.text_run(c, label, w - 62., Some(ink), true)?;
+                    line.at(7)?.text_run(c, label, w - 95., Some(ink), true)?;
+                    let field = line.at(7)?.matrix;
+                    c.text(movie.members[i].client, field.tx + w - 84., field.ty + 5., 10., 42., ink);
                     continue;
                 }
                 let row = &rows[i];

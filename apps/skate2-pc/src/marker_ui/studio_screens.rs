@@ -1016,6 +1016,11 @@ pub(in crate::marker_ui) fn results(
             buttons.push((key, ui::end_challenge_movie::option_text(v, slot)));
         }
     }
+    if let Some(net) = &v.online
+        && movies::attempt(&mut c, |c| movies::results::draw(c, v, net, &buttons))
+    {
+        return Ok(());
+    }
     let mut heads = Vec::new();
     let mut data = vec![];
     if b.num_players > 0 {
@@ -1024,7 +1029,17 @@ pub(in crate::marker_ui) fn results(
             second: &v.second,
             stance_regular: v.stance_regular,
         };
-        if let Ok((ranked, _)) = ResultsList::standings(a, &model) {
+        if v.online.as_ref().is_some_and(|net| net.skate) {
+            let mut players = b.players.iter().take(b.num_players as usize).collect::<Vec<_>>();
+            players.sort_by_key(|p| p.position);
+            for p in players {
+                data.push(vec![
+                    p.position.to_string(),
+                    localized(a, &p.name),
+                    movies::results::penalties(p.score).into(),
+                ]);
+            }
+        } else if let Ok((ranked, _)) = ResultsList::standings(a, &model) {
             for row in ranked {
                 data.push(
                     row.into_iter()
@@ -1059,7 +1074,9 @@ pub(in crate::marker_ui) fn results(
             } else {
                 &b.col_titles[i]
             };
-            heads.push(if key.is_empty() || key.starts_with("#COL") {
+            heads.push(if i == 2 && v.online.as_ref().is_some_and(|net| net.skate) {
+                "S.K.A.T.E.".into()
+            } else if key.is_empty() || key.starts_with("#COL") {
                 ["Rank", "Skater", "Score", "Status"][i].to_string()
             } else {
                 localized(a, key)

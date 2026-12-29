@@ -565,6 +565,11 @@ impl MarkerUi {
     /// into the scene after its meshes.
     pub(crate) fn update_online_names(&self, renderer: &GpuRenderer, scene: &mut GpuScene,
         tags: &[online_names::NameTag<'_>], view: &online_names::NameView) -> RenderResult<()> {
+        // The online results movie dims the world, but overhead labels have
+        // their own draw pass. Clear that pass until the board closes.
+        let tags = if self.studio_pages.result.as_ref().is_some_and(|(v,_)| v.online.is_some()) {
+            &[][..]
+        } else { tags };
         let batches = online_names::batches(&self.assets, tags, view, renderer.dimensions())?;
         scene.online_names = renderer.upload_ui_batches(&self.textures, batches)?;
         Ok(())

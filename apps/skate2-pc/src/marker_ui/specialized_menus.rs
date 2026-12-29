@@ -123,7 +123,7 @@ impl<'a> Entrance<'a> {
 }
 
 // Canvas coalesces adjacent untextured draws. Keep animated sections separate.
-fn begin(c: &mut Canvas<'_>) -> usize {
+pub(super) fn begin(c: &mut Canvas<'_>) -> usize {
     let n = c.out.len();
     c.out.push(Batch {
         texture: None,
@@ -162,7 +162,7 @@ fn panel3(c: &mut Canvas<'_>, [x, y, w, h]: Rect, title: &str) -> Option<()> {
     Some(())
 }
 
-fn panel_frame3(c: &mut Canvas<'_>, [x, y, w, h]: Rect) -> Option<()> {
+pub(super) fn panel_frame3(c: &mut Canvas<'_>, [x, y, w, h]: Rect) -> Option<()> {
     let panel = stage(c.assets, "s3-panel")?.at(1)?;
     let parts = panel.at(17)?;
     let shadow = panel.at(1)?;
@@ -366,7 +366,7 @@ fn book<'a>(c: &mut Canvas<'a>) -> Option<Entrance<'a>> {
     page.at(21)
 }
 
-fn phone<'a>(c: &mut Canvas<'a>) -> Option<Entrance<'a>> {
+fn phone<'a>(c: &mut Canvas<'a>, category: i32) -> Option<Entrance<'a>> {
     let stage = Entrance::new(c.assets, "s1-phone", "from_game")?;
     // Sidekick registration enables the shared backdrop, without bands.
     hubs::backdrop(c);
@@ -378,6 +378,17 @@ fn phone<'a>(c: &mut Canvas<'a>) -> Option<Entrance<'a>> {
     c.assets
         .package_motion
         .save(stage.now.key, 11, &c.out[start..]);
+    // The shortcut rail slides along the keyboard, outside the tilting LCD.
+    // Stop on the open frame even when browsing a long playlist.
+    let mut rail = stage.now.at(18)?;
+    rail.frame = ((rail.time * rail.movie.fps) as usize).min(50);
+    if let Some(strip) = rail.at(1) {
+        for depth in [1, 3, 5, 7, 9, 15] {
+            if let Some(icon) = strip.at(depth) {
+                icon.anim(if depth == category { "on" } else { "off" }).unwrap_or(icon).art(c);
+            }
+        }
+    }
     // The Sidekick lid moves independently of the case. The display
     // artwork inside it is tilted even with an identity parent transform.
     let lid = front.at(6)?;
@@ -1022,6 +1033,19 @@ pub(in crate::marker_ui::studio::menus) fn list(
     help: &str,
     buttons: Option<&[(&str, &str)]>,
 ) -> Option<()> {
+    list_with_browser(c,tag,title,items,selected,help,buttons,None)
+}
+
+pub(in crate::marker_ui::studio::menus) fn list_with_browser(
+    c: &mut Canvas<'_>,
+    tag: &str,
+    title: &str,
+    items: &[Line],
+    selected: usize,
+    help: &str,
+    buttons: Option<&[(&str, &str)]>,
+    browser: Option<&skate2_core::ui::lobby_browser::Snapshot>,
+) -> Option<()> {
     c.assets.package_motion.focus("picker", selected);
     if matches!(
         (tag, title),
@@ -1145,7 +1169,12 @@ pub(in crate::marker_ui::studio::menus) fn list(
         return Some(());
     }
     let (track, [x, y, w, h], top, count) = if key == "s1-phone" {
-        let case = phone(c)?;
+        let case = phone(c, match (tag, title) {
+            (_, "Skate.Reel") => 5,
+            ("CONTACTS", _) => 7,
+            ("MUSIC PLAYER" | "AUDIO", _) => 1,
+            _ => 3,
+        })?;
         (case, [302., 144., 760., 457.], 78., 9)
     } else if film {
         let (label, depth, rect) = match key {
@@ -1222,14 +1251,23 @@ pub(in crate::marker_ui::studio::menus) fn list(
         }
         return Some(());
     }
-    if key == "s1-phone" && (title == "Online" || title == "Lobby Browser" || matches!(tag, "ONLINE" | "SESSION")) {
+    if key == "s1-phone" && (matches!(title, "Online" | "Lobby Browser" | "Skate.Reel") || matches!(tag, "ONLINE" | "SESSION")) {
         // Keep the Sidekick chrome, the paper list and the note in the
         // same lid space, including while the handset is opening.
         classic::face(c, "studio-tradebld");
         let navy = [0.075, 0.11, 0.205, 1.];
         let session = tag == "SESSION";
         let split = x + 310.;
-        let movie = stage(c.assets, if session { "s1-session" } else { "s1-directory" })?;
+        let (screen, highlight) = if !session {
+            ("s1-directory", 18)
+        } else if title.contains("Location") {
+            ("s1-location", 41)
+        } else if items.iter().any(|line| !line.value.is_empty()) {
+            ("s1-event-picker", 41)
+        } else {
+            ("s1-session", 33)
+        };
+        let movie = stage(c.assets, screen)?;
         // Both screens are registered at the bottom of the 84-unit
         // header. Remove the exported handset tilt here. The moving lid
         // reapplies it to the whole screen once, including the UVs.
@@ -1246,20 +1284,32 @@ pub(in crate::marker_ui::studio::menus) fn list(
             home.at(33)?.art(c);
             register(c, movie.at(79)?);
         }
-        c.text("skate.   /   Unlimited", x + 18., y + 12., 15., w - 60., GOLD);
-        c.text(title, x + 18., y + 45., 21., w - 60., WHITE);
-        for (i, &(button, action)) in buttons.iter().enumerate() {
-            let bx = x + w - (buttons.len() - i) as f32 * 145.;
-            c.prompt(button, bx, y + 92., WHITE);
-            c.text(&localized(c.assets, action).to_uppercase(), bx + 30., y + 92., 15., 105., WHITE);
+        let account = if title == "Online" { items.get(4).map(|line| line.value.as_str()) } else { None };
+        c.text(account.filter(|s| !s.is_empty()).unwrap_or("skate.   /   Unlimited"), x + 18., y + 12., 15., w - 170., GOLD);
+        classic::face(c, "studio-newcourierblot");
+        c.text(title, x + 18., y + 43., 20., w - 155., WHITE);
+        classic::face(c, "studio-tradebld");
+        // Show occupancy of the highlighted room. No simulated friends or
+        // service counts. The account badge comes from the handset itself.
+        let room = browser.and_then(|page| page.lobbies.get(selected));
+        if let Some(room) = room && let Some(mut badge) = stage(c.assets, "s1-phone")?.path(&[18,20,2]) {
+            badge.matrix = Matrix { tx: x + w - 153., ty: y + 21., ..IDENTITY };
+            badge.at(1)?.art(c);
+            c.text(&room.seats(), x + w - 93., y + 26., 16., 80., WHITE);
         }
-        let (top, pitch, count, inset, right, depth) = if session {
+        for (i, &(button, action)) in buttons.iter().enumerate() {
+            let step = (422. / buttons.len() as f32).min(145.);
+            let bx = x + w - (buttons.len() - i) as f32 * step;
+            c.prompt(button, bx, y + 92., WHITE);
+            c.text(&localized(c.assets, action).to_uppercase(), bx + 30., y + 92., 15., step - 35., WHITE);
+        }
+        let (top, pitch, count, inset, right) = if session {
             for (i, line) in c.lines(help, 16., w - 44.).iter().take(4).enumerate() {
                 c.text(line, x + 22., y + 115. + i as f32 * 22., 16., w - 44., WHITE);
             }
-            (y + 230., 27., 8, 28., x + w - 15., 33)
+            (y + 230., 27., 8, 28., x + w - 15.)
         } else {
-            (y + 93., 30., 10, 21., split - 10., 18)
+            (y + 93., 30., 10, 28., split - 10.)
         };
         let first = selected.saturating_sub(count / 2).min(items.len().saturating_sub(count));
         for (i, item) in items.iter().enumerate().skip(first).take(count) {
@@ -1267,12 +1317,12 @@ pub(in crate::marker_ui::studio::menus) fn list(
             let active = i == selected;
             let text_x = x + inset;
             if active {
-                let mut bar = movie.at(depth)?.anim("highlight")?.at(1)?;
+                let mut bar = movie.at(highlight)?.anim("highlight")?.at(1)?;
                 bar.matrix = Matrix {
                     a: if session { 1. } else { 0.41 },
-                    d: pitch / 60.,
+                    d: pitch / 33.,
                     tx: x + if session { 31. } else { 9. },
-                    ty: row + pitch * 0.3,
+                    ty: row + 5.,
                     ..IDENTITY
                 };
                 bar.art(c);
@@ -1287,8 +1337,17 @@ pub(in crate::marker_ui::studio::menus) fn list(
             }
         }
         if !session {
-            let entry = items.get(selected)?;
-            let note = if entry.value.is_empty() { help } else { &entry.value };
+            // Use the same already-uploaded location still as the original
+            // browser. Imported spots without an image keep the paper note.
+            if let Some(room) = room {
+                let key = format!(r"fe\source\images\locations\{}", room.image).to_ascii_lowercase();
+                if c.assets.textures.contains_key(&key) {
+                    c.rect(x + 365., y + 321., 132., 84., WHITE);
+                    c.image(&key, x + 370., y + 326., 122., 68.);
+                }
+            }
+            let note = items.get(selected).filter(|entry| title != "Online" && !entry.value.is_empty())
+                .map_or(help, |entry| entry.value.as_str());
             let lines = c.lines(note, 17., 174.);
             let top = y + 208. + 11. * (5 - lines.len().min(5)) as f32;
             for (i, line) in lines.iter().take(5).enumerate() {
@@ -1929,7 +1988,7 @@ pub(in crate::marker_ui::studio::menus) fn library(
 ) -> Option<()> {
     let film = game() == 1;
     let track = if film {
-        phone(c)?
+        phone(c, 5)?
     } else {
         Entrance::new(c.assets, "s3-reel", "intro")?.at(1)?
     };
@@ -2387,6 +2446,11 @@ fn mounted_specialized_layouts() {
             "{name}"
         );
     };
+    for t in [0., 0.5, 1., 4.] {
+        super::BOARD_TIME.set(Some(t));
+        check("online score and letter results", &super::results::check_mounted);
+    }
+    super::BOARD_TIME.set(None);
     // Changing turns must move the single pointer, even when the
     // highlighted local player is still on the other row.
     let mut board = ui::hud_leaderboard_movie::LeaderboardMovie::new(&a).unwrap();
@@ -2421,6 +2485,13 @@ fn mounted_specialized_layouts() {
             assert!(a.fonts.contains_key(key), "{key}");
         }
         check("online options", &|c| list(c, "UNLIMITED", "Online Options", &items, 2, "", None));
+        check("phone directory", &|c| list(c,"UNLIMITED","Online",&items,4,"Edit your name.",Some(&buttons)));
+        check("phone locations", &|c| list(c,"SESSION","Location",&items,5,"Choose a location.",Some(&buttons)));
+        check("phone event type", &|c| {
+            let mut selectors = [Line::link("Game".into())];
+            selectors[0].value = "Spot Battle".into();
+            list(c,"SESSION","Game",&selectors,0,"",Some(&buttons))
+        });
         check("online session", &|c| list(c, "SESSION", "Freeskate", &items, 2, "Choose a location.", None));
         check("pause settings", &|c| list(c, "PAUSE SETTINGS", "Settings", &items, 2, "", None));
         check("player number", &|c| {

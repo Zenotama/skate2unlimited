@@ -241,6 +241,8 @@ pub(super) fn load(
             ("s1-phone", r"screens\sidekick\sidekick"),
             ("s1-directory", r"screens\sidekick\online\onlinemenu"),
             ("s1-session", r"screens\sidekick\online\onlinegame"),
+            ("s1-location", r"screens\sidekick\online\onlinelocation"),
+            ("s1-event-picker", r"screens\sidekick\online\onlineeventtype"),
             ("s1-sponsor", r"screens\shop\sponsorshipbrowser"),
         ]);
         radar_motion[0] = Movie::load(&b, r"hud\hud_minimap", true);
@@ -275,7 +277,7 @@ pub(super) fn load(
         ] {
             import(&b, &format!(r"data\fe\source\{file}.rx2"), key, images);
             if let Some(path) = file.strip_prefix("screens\\")
-                && !matches!(key,"s1-trick"|"s3-trick"|"s1-radar"|"s3-radar"|"s1-board"|"s1-hom")
+                && !matches!(key,"s1-trick"|"s3-trick"|"s1-radar"|"s3-radar"|"s1-hom")
                 && let Some(movie) = Movie::load(&b,path,key.starts_with("s1-")) {
                 panels.insert(key,movie);
             }
@@ -336,6 +338,8 @@ pub(super) fn load(
             ("s3-hilite", r"controls\menu_part_text_hilite"),
             ("s3-picker", r"controls\menu_picker"),
             ("s3-panel", r"controls\panel"),
+            ("s3-table", r"controls\table"),
+            ("s3-online-results", r"screens\hudcomponents\endchallenge_online"),
             ("s3-tabs", r"controls\tabs"),
             ("s3-info", r"controls\challenge_info"),
             ("s3-map", r"screens\map\challengemap"),
@@ -375,7 +379,7 @@ pub(super) fn load(
         ] {
             import(&b, &format!(r"data\fe\source\{file}.rx2"), key, images);
             if let Some(path) = file.strip_prefix("screens\\")
-                && !matches!(key,"s1-trick"|"s3-trick"|"s1-radar"|"s3-radar"|"s1-board"|"s1-hom")
+                && !matches!(key,"s1-trick"|"s3-trick"|"s1-radar"|"s3-radar"|"s1-hom")
                 && let Some(movie) = Movie::load(&b,path,key.starts_with("s1-")) {
                 panels.insert(key,movie);
             }
