@@ -979,7 +979,8 @@ pub(in crate::marker_ui::studio::menus) fn list(
             (true, "SKATE PROFILE", _) => "s1-book",
             (true, "UNLIMITED", "Mods" | "Installed Content" | "Downloadable Content") => "s1-phone",
             (true, "REPLAY EDITOR" | "HALL OF MEAT" | "SLAPPY'S BLOG", _) => "s1-settings",
-            (true, "SETTINGS", _) => "s1-settings",
+            (true, "SETTINGS" | "MODS", _) => "s1-settings",
+            (true, "UNLIMITED", "Play" | "Options") => "s1-settings",
             (true, "UNLIMITED", "Extras") => "s1-extras",
             (true, "UNLIMITED", "Free Skate") => "s1-free",
             (true, "UNLIMITED", "Skate.Reel" | "Online" | "Lobby Browser")
@@ -991,6 +992,7 @@ pub(in crate::marker_ui::studio::menus) fn list(
                 "CONTACTS" | "REPLAY EDITOR" | "HALL OF MEAT" | "SLAPPY'S BLOG" | "SETTINGS",
                 _,
             ) => "s3-settings",
+            (false, "MODS", _) | (false, "UNLIMITED", "Options") => "s3-settings",
             (false, "UNLIMITED", "Extras") => "s3-extras",
             (false, "UNLIMITED", "Free Skate") | (false, "PARTY PLAY", _) => "s3-free",
             (false, "UNLIMITED", "Mods" | "Installed Content" | "Downloadable Content") => "s3-dlc",
@@ -1024,7 +1026,7 @@ pub(in crate::marker_ui::studio::menus) fn list(
     };
     let default = [("A", action), ("B", "Back")];
     let buttons = buttons.unwrap_or(&default);
-    if key == "s3-settings" && tag == "SETTINGS" {
+    if key == "s3-settings" && matches!(tag,"SETTINGS"|"MODS"|"UNLIMITED") {
         return settings3(c, title, items, selected, help, buttons);
     }
     if key == "s3-dlc" {
@@ -1089,7 +1091,7 @@ pub(in crate::marker_ui::studio::menus) fn list(
             _ => ("from_other", 53, [458., 74., 614., 572.]),
         };
         let scene = Entrance::new(c.assets, key, label)?;
-        if key == "s1-extras" || key == "s1-settings" && tag == "SETTINGS" {
+        if key == "s1-extras" || key == "s1-settings" && matches!(tag,"SETTINGS"|"MODS"|"UNLIMITED") {
             hubs::backdrop(c);
         }
         for e in scene
@@ -1138,7 +1140,7 @@ pub(in crate::marker_ui::studio::menus) fn list(
         w
     };
     let start = begin(c);
-    if key == "s1-extras" || key == "s1-settings" && tag == "SETTINGS" {
+    if key == "s1-extras" || key == "s1-settings" && matches!(tag,"SETTINGS"|"MODS"|"UNLIMITED") {
         let [px, py] = location(track.rest);
         classic::face(c, "studio-newcourierblotstroke");
         let shared = c.assets.panel_motion.contains_key("s1-letterbox");

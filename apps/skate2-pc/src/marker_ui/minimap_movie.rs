@@ -82,11 +82,27 @@ impl super::MarkerUi {
             .ok_or("minimap custom component absent")?;
         if component.clip.visible {
             let transform=concatenate(matrix,component.entry.matrix);
+            let fixed = style.index(Setting::MapMotion) == 1;
+            let heading = if fixed { 0. } else { self.minimap_heading };
+            if fixed {
+                // Rotate only the little centre glyph on the original 1280x720 stage.
+                let (sin,cos) = self.minimap_heading.sin_cos();
+                for b in &mut batches[start..] {
+                    let offset = |v:&[f32;10]| [(1.+v[0])*640.-transform.tx, (1.-v[1])*360.-transform.ty];
+                    if b.vertices.iter().all(|v| {let [x,y]=offset(v); x.hypot(y)<21.}) {
+                        for v in &mut b.vertices {
+                            let [x,y]=offset(v);
+                            v[0]=(transform.tx+x*cos-y*sin)/640.-1.;
+                            v[1]=1.-(transform.ty+x*sin+y*cos)/360.;
+                        }
+                    }
+                }
+            }
             let linked = skate2_core::skate3::district_active() || self.district_sheet.is_some();
             let local = if linked { &[][..] } else { &self.minimap_icons[..] };
             for icon in local.iter().chain(&self.minimap_frame.dynamic_icons) {
                 let Some((offset,alpha))=skate2_core::ui::minimap::placement(icon,
-                    self.minimap_frame.position,self.minimap_heading) else {continue};
+                    self.minimap_frame.position,heading) else {continue};
                 // An unregistered texture draws the native's "missingtexture" (0x8262ea90),
                 // which none of the loaded arenas holds.
                 let Ok(texture) = self.assets.texture(&icon.texture) else {
@@ -101,7 +117,7 @@ impl super::MarkerUi {
                     vertices:quad(concatenate(transform,icon_matrix),[-half,-half,half,half],
                         [0.,0.,1.,1.],[1.,1.,1.,alpha],(1280,720),true)});
             }
-            super::online_names::radar(batches,(1280,720),transform,[0.;2],&self.minimap_frame,self.minimap_heading,1.,69.);
+            super::online_names::radar(batches,(1280,720),transform,[0.;2],&self.minimap_frame,heading,1.,69.);
         }
         super::project_focus_right(size,&mut batches[start..]);
         super::hud_themes::edge(&mut batches[start..], size, 1.);

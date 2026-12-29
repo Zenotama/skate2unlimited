@@ -1427,6 +1427,10 @@ impl MarkerUi {
         self.minimap.show(&self.assets,facts.visible && !pause.visible && minimap_shown)?;
         self.minimap.no_skate_zone(&self.assets,minimap_frame.no_skate_zone)?;
         self.minimap_heading=self.minimap_direction.update(minimap_frame);
+        if skate2_core::hud_theme::current().index(skate2_core::hud_theme::Setting::MapHeading)==1 {
+            let (x,z)=(clip_from_world[3],clip_from_world[11]);
+            if x.hypot(z)>0.01 { self.minimap_heading=(-x).atan2(-z); }
+        }
         if fatal {self.flat_since.get_or_insert(now);}else{self.flat_since=None;}
         self.studio_bearing.update(clip_from_world);
         let delta=[minimap_frame.position[0]-self.minimap_frame.position[0],minimap_frame.position[1]-self.minimap_frame.position[1]];
@@ -1434,7 +1438,23 @@ impl MarkerUi {
             || self.minimap_frame.no_skate_zone!=minimap_frame.no_skate_zone {
             self.attention.wake();
         }
-        self.minimap_frame=minimap_frame.clone();
+        // Use one presentation pose per peer, including at the +/- pi seam.
+        // Keep new arrivals and teleports immediate, with no stale slot history.
+        let mut next=minimap_frame.clone();
+        next.peers.sort_by_key(|p|p.index);
+        if self.minimap_frame.district_key == next.district_key && delta[0].hypot(delta[1])<12. {
+            for peer in &mut next.peers {
+                let Some(old)=self.minimap_frame.peers.iter().find(|p|p.index==peer.index && p.colour==peer.colour) else {continue};
+                let dx=peer.position[0]-old.position[0];
+                let dz=peer.position[1]-old.position[1];
+                if dx.hypot(dz)>6. {continue;}
+                let diff=peer.heading-old.heading;
+                peer.heading=old.heading+diff.sin().atan2(diff.cos())*0.18;
+                let amount=(dx.hypot(dz)*0.35).clamp(0.2,0.8);
+                peer.position=[old.position[0]+dx*amount,old.position[1]+dz*amount];
+            }
+        }
+        self.minimap_frame=next;
         if skate2_core::hud_theme::current().menus() && let Some(label)=self.preview.nearest(minimap_frame.position,locations) {
             self.minimap_frame.district_name=Some(label);
         }
@@ -2974,7 +2994,8 @@ impl MarkerUi {
             self.theme_preview(size,&mut batches)?;
             sample=start..batches.len();
         }
-        let music_studio=studio || self.music_player.target.source.is_some();
+        let music_studio=studio || self.music_player.target.source.is_some()
+            || (self.music_player.target.ambient.is_some() && self.music_player.target.state==skate2_core::ui::music_player::AptState::Ambient);
         if music_studio {
             studio::menus::music(&self.assets,renderer.dimensions(),&mut batches,&self.music_player.target)?;
         }
@@ -3257,6 +3278,23 @@ impl MarkerUi {
             self.attention.fade(&dock,&mut batches,prefs.index(Setting::Visibility));
         }
         dock.apply(&mut batches);
+        // Keep song changes independent of the session bar and passive HUD fading.
+        let notice = prefs.index(Setting::SongNotice);
+        if notice != 3 && self.chyron.root.visible && let Some(start) = self.chyron.started {
+            let first = batches.len();
+            flatten(&self.assets, &self.chyron.root, IDENTITY, Colour::default(), size, &mut batches)?;
+            let elapsed = start.elapsed().as_secs_f32();
+            let group = &mut batches[first..];
+            if notice == 0 {
+                studio_screens::motion(group, elapsed, false);
+            } else if elapsed < 0.23 {
+                let phase = (1. - elapsed / 0.23).powi(2);
+                for v in group.iter_mut().flat_map(|b| &mut b.vertices) {
+                    if notice == 1 { v[0] -= 0.12 * phase * v[3]; }
+                    v[9] *= 1. - phase;
+                }
+            }
+        }
         if modern_settings { self.draw_workspace(size,&mut batches)?; }
         scene.marker_ui=renderer.upload_ui_batches(&self.textures,batches)?;
         Ok(())

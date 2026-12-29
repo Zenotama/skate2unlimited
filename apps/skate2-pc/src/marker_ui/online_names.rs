@@ -176,14 +176,16 @@ pub(super) fn radar(out: &mut Vec<Batch>, size: (u32,u32), m: super::Matrix,
         let dz = peer.position[1]-frame.position[1];
         let distance = dx.hypot(dz);
         if !distance.is_finite() { continue; }
-        let [x,y] = if distance < 0.01 {
+        // Do not amplify sub-metre network corrections around a common spawn.
+        let [x,y] = if distance < 1. {
+
             let a = f32::from(peer.index)*std::f32::consts::TAU/16.;
             [a.sin()*14., a.cos()*14.]
         } else {
             let k = (distance*scale).clamp(14.,radius)/distance;
             [(c*dx-s*dz)*k, (s*dx+c*dz)*k]
         };
-        let point = separate([x,y], &mut occupied, 12., |[x,y]| (14.0..=radius).contains(&x.hypot(y)));
+        let point = separate([x,y], &mut occupied, 12., |[x,y]| (13.99..=radius+0.01).contains(&x.hypot(y)));
         arrow(out,size,m,[center[0]+point[0],center[1]+point[1]],peer,angle,5.5,true);
     }
 }

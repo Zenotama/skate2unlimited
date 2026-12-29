@@ -411,7 +411,10 @@ pub(super) fn crossbar_label(
         } else {
             [0.9, 0.96, 1., 0.92]
         };
-        for (dx, dy) in [(-1.5, -1.), (1.5, 1.), (-1.5, 1.), (1.5, -1.)] {
+        // Offsets in stage coordinates otherwise overpower the reduced
+        // unselected text as the picker scales down.
+        let r = title.matrix.a.abs().clamp(0.3, 1.);
+        for (dx, dy) in [(-r,-r), (r,r), (-r,r), (r,-r)] {
             title
                 .shift(dx, dy)
                 .text_run(c, &item.text, 382., Some(edge), true)?;
@@ -480,6 +483,7 @@ pub(in crate::marker_ui::studio::menus) fn core_menu(
     let scene = Entrance::new(c.assets, "s3-menu", "animatein")?;
     let player = &c.assets.package_motion;
     let main = pause.is_none();
+    let play = main && items.len() == 2;
     // GetProgressionData has no team-sales record in Unlimited.
     // Use the negative-tier branch (0xc120), never invented progress.
     if let Some(welcome) = scene.at(1) {
@@ -528,7 +532,8 @@ pub(in crate::marker_ui::studio::menus) fn core_menu(
     // The visible crossbar column can have a different order to the
     // action table. Navigate by the displayed rank within that column.
     let rank = columns[section].iter().position(|&i| i==selected)?;
-    crate::desktop::page(if main {"MAIN"} else {"PAUSE"}, CATEGORIES[section].1, rank, 1);
+    let section_name = if play { "Play" } else { CATEGORIES[section].1 };
+    crate::desktop::page(if main {"MAIN"} else {"PAUSE"}, section_name, rank, 1);
     player.focus("picker", selected);
     player.focus("category", section);
     let title = scene.at(43)?;
@@ -537,7 +542,7 @@ pub(in crate::marker_ui::studio::menus) fn core_menu(
     breadcrumb(
         c,
         if main { "Unlimited" } else { "Paused" },
-        CATEGORIES[section].1,
+        section_name,
         x,
         y,
     )?;
@@ -645,7 +650,7 @@ pub(in crate::marker_ui::studio::menus) fn core_menu(
         x,
         660.,
         740.,
-        buttons.unwrap_or(if folder.is_some() {
+        buttons.unwrap_or(if folder.is_some() || play {
             &[("A", "Select"), ("B", "Back")]
         } else if main {
             &[("A", "Select"), ("LB", "Previous"), ("RB", "Next")]

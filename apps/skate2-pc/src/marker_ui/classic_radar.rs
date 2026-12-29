@@ -237,6 +237,9 @@ pub(super) fn draw(
     let fallback = if film { [1088.3, 144.4] } else { [1127., 110.] };
     let center = layer(if film { 9 } else { 6 }).map_or(fallback, |e| [e.matrix.tx, e.matrix.ty]);
     let [x, y] = center;
+    let fixed=skate2_core::hud_theme::current().index(skate2_core::hud_theme::Setting::MapMotion)==1;
+    let arrow_angle=if fixed {angle} else {0.};
+    let angle=if fixed {0.} else {angle};
     // Keep the pivot stationary even when the district name changes width.
     c.rect(
         x - 90.,
@@ -352,7 +355,7 @@ pub(super) fn draw(
     } else {
         "s3-map-mini_icon_arrow"
     };
-    if !symbol(c, arrow, center, 0., [-8., -8., 8., 8.], false) {
+    if !symbol(c, arrow, center, -arrow_angle, [-8., -8., 8., 8.], false) {
         ui::studio_pins::draw(
             c.assets,
             c.out,
@@ -360,7 +363,7 @@ pub(super) fn draw(
             &c.assets.local_player_icon,
             center,
             false,
-            Some(std::f32::consts::PI),
+            Some(std::f32::consts::PI+arrow_angle),
             0.45,
             1.,
         );

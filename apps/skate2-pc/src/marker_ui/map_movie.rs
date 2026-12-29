@@ -528,6 +528,13 @@ pub(super) fn update_picker(
         }
     }
     let group = picker.named(&["mItemGroup"])?;
+    // A picker can be reused by a shorter sheet (e.g. Main Menu -> Play).
+    // Do not leave the original lower rows visible behind the new choices.
+    for (&depth, child) in &mut group.children {
+        if depth >= visible_rows as i32 && child.entry.name.as_deref().is_some_and(|n| n.starts_with("item")) {
+            child.clip.visible = false;
+        }
+    }
     // menu_picker SetValue2b00 retains the scrolling window, then UpdateText.
     for i in 0..visible_rows {
         if !group.children.contains_key(&(i as i32)) {

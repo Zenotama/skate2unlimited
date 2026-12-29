@@ -44,6 +44,7 @@ pub(in crate::marker_ui) fn radar(
     }
     let [x, y] = [1124., 141.];
     let bounds = [x - 82., y - 82., x + 82., y + 82.];
+    let rotation=if hud_theme::current().index(Setting::MapMotion)==2 {heading} else {0.};
     let view = SurveyView::local([x, y], bounds, frame.position);
     let (rect, uv) = layout.map_or_else(||view.crop(),|l|view.crop_sheet(l.center,l.span));
     c.rect(
@@ -64,13 +65,25 @@ pub(in crate::marker_ui) fn radar(
         164.,
         [22. / 255., 34. / 255., 38. / 255., 1.],
     );
-    c.paint(rect, uv, WHITE, Some(if layout.is_some(){ui::overhead::LOCAL}else{ui::overhead::IMAGE}));
+    if rotation == 0. {
+        c.paint(rect,uv,WHITE,Some(if layout.is_some(){ui::overhead::LOCAL}else{ui::overhead::IMAGE}));
+    } else {
+        let (origin,span,key)=layout.map_or(([0.;2],4096.,ui::overhead::IMAGE),|l|(l.center,l.span,ui::overhead::LOCAL));
+        let (s,co)=rotation.sin_cos();
+        let vertices=[[-82.,-82.],[82.,-82.],[82.,82.],[-82.,-82.],[82.,82.],[-82.,82.]]
+            .map(|[dx,dy]| {
+                let local=[dx*co+dy*s,dy*co-dx*s];
+                let uv=std::array::from_fn(|i|2048.5/4096.+(frame.position[i]+local[i]-origin[i])/span);
+                ui::vertex(ui::IDENTITY,[x+dx,y+dy],uv,WHITE,size,true)
+            });
+        c.out.push(Batch{texture:Some(key.into()),wrapped:false,vertices:vertices.to_vec()});
+    }
     for pin in icons
         .iter()
         .chain(&frame.dynamic_icons)
         .filter(|p| other(p, a))
     {
-        let Some(([dx, dy], alpha)) = skate2_core::ui::minimap::placement(pin, frame.position, 0.)
+        let Some(([dx, dy], alpha)) = skate2_core::ui::minimap::placement(pin, frame.position, rotation)
         else {
             continue;
         };
@@ -79,9 +92,8 @@ pub(in crate::marker_ui) fn radar(
         }
         marker(&mut c, a, size, pin, [x + dx, y + dy], 0.65, alpha);
     }
-    ui::online_names::radar(c.out,size,ui::IDENTITY,[x,y],frame,0.,1.,71.);
-    let [vx,_,vz]=frame.velocity;
-    let heading=if vx.hypot(vz)>1. {vx.atan2(vz)} else {frame.look[0].atan2(frame.look[1])};
+    ui::online_names::radar(c.out,size,ui::IDENTITY,[x,y],frame,rotation,1.,71.);
+    let heading=heading-rotation+std::f32::consts::PI;
     ui::studio_pins::draw(a,
         c.out,
         size,

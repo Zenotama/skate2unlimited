@@ -18,24 +18,25 @@ impl ui::MarkerUi {
                 let p = editor.position(hud_theme::current());
                 let xspan = 640. * (size.0 as f32 / size.1.max(1) as f32 * 9. / 16.).max(1.);
                 let yspan = 360. * (size.1 as f32 / size.0.max(1) as f32 * 16. / 9.).max(1.);
-                for i in 1..16 {
-                    let x = 640. + xspan * (i as f32 / 8. - 1.);
+                let (cols, rows) = [(16,10), (100,100), (40,40), (20,20)][hud_theme::current().index(GridSnap)];
+                for i in 1..cols {
+                    let x = 640. + xspan * (2. * i as f32 / cols as f32 - 1.);
                     c.rect(
                         x,
                         360. - yspan,
                         1.,
                         2. * yspan,
-                        [1., 1., 1., if i == 8 { 0.23 } else { 0.065 }],
+                        [1., 1., 1., if 2*i == cols { 0.23 } else { 0.065 }],
                     );
                 }
-                for i in 1..10 {
-                    let y = 360. + yspan * (i as f32 / 5. - 1.);
+                for i in 1..rows {
+                    let y = 360. + yspan * (2. * i as f32 / rows as f32 - 1.);
                     c.rect(
                         640. - xspan,
                         y,
                         2. * xspan,
                         1.,
-                        [1., 1., 1., if i == 5 { 0.23 } else { 0.065 }],
+                        [1., 1., 1., if 2*i == rows { 0.23 } else { 0.065 }],
                     );
                 }
                 // Muted landmarks use the same preview and transforms as the selected module.

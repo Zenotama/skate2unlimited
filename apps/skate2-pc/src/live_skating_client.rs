@@ -1273,7 +1273,12 @@ impl LiveSkatingClient {
         let mut scene = view.initialize(renderer)?;
         if let Some(catalogue) = view.music_player_song_ids() {
             use skate2_audio::music::imported;
-            self.session.set_music_catalogue(catalogue, imported::songs(1), imported::songs(3))?;
+            let disc=|id| {
+                let mut songs=imported::songs(id);
+                songs.extend(imported::cues(id));
+                songs
+            };
+            self.session.set_music_catalogue(catalogue, disc(1), disc(3))?;
         }
         if let Some(audio) = view.audio_interface() {
             self.session.set_audio_interface(audio);
@@ -4366,21 +4371,10 @@ impl LiveSkatingClient {
         let (audio_state,audio_world)=self.audio_inputs();
         let local = audio_world.as_ref().and_then(|w| w.skaters.as_ref())
             .and_then(|skaters| skaters.iter().find(|skater| skater.local)).map(|s| &s.phys_out);
-        let fall = local.filter(|p| p.is_wiping_out).map(|p| {
-            let [x, y, z, _] = p.centre_of_mass_velocity;
-            x.hypot(y).hypot(z)
-        });
         let playing = local.is_some() && !self.session.audio_playback().0
             && !self.session.audio_rewinding() && !self.session.pause_menu_snapshot().visible;
-        // hom_bail_in_progress is also set during ordinary wipeouts.
-        // Use the match rule, not that per-frame scoring flag.
-        let incidental = self.session.audio_challenge().0 == 52
-            && !skate2_core::gore::online_hall_of_meat();
-        let chance = if incidental {
-            skate2_core::hud_theme::current().pants_drop_chance()
-        } else { 0 };
         if skate2_core::ui::components::Component::PantsDrop.enabled() {
-            self.pad.gag.step(view.outfit, self.session.controller_slot(), playing, fall, chance);
+            self.pad.gag.step(view.outfit, self.session.controller_slot(), playing);
         } else {
             // Release the chord and trick lock even if paused in the lowered pose.
             self.pad.gag = Default::default();

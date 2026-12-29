@@ -14,6 +14,7 @@ pub(super) struct ChyronMovie {
     /// `FrontEndManager::mChyron`.
     chyron: Chyron,
     track: [String; 2],
+    pub(super) started: Option<std::time::Instant>,
     /// The front-end state the chyron last entered.
     state: Option<i32>,
 }
@@ -33,7 +34,7 @@ impl ChyronMovie {
                 _ => return Err(format!("untranslated chyron callback {call}").into()),
             }
         }
-        Ok(Self { root, chyron: Chyron::default(), state: None, track: Default::default() })
+        Ok(Self { root, chyron: Chyron::default(), state: None, started: None, track: Default::default() })
     }
 
     /// The front-end state now on top; a new one runs its `UpdateOnEnter`.
@@ -66,6 +67,7 @@ impl ChyronMovie {
         let (artist, title, _) = Self::song_info(assets, song);
         // Preserve full names before the original narrow fields ellipsize them.
         self.track = track_labels(&artist, &title);
+        self.started = Some(std::time::Instant::now());
         self.chyron.display(song);
         self.apply(assets)
     }

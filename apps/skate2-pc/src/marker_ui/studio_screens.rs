@@ -56,7 +56,7 @@ impl Screens {
     }
 }
 
-pub(super) fn motion(batches:&mut [Batch], elapsed:f32, replay:bool) {
+pub(in crate::marker_ui) fn motion(batches:&mut [Batch], elapsed:f32, replay:bool) {
     let prefs=hud_theme::current();
     if prefs.menu_game() != 0 && !replay {
         super::packages::motion(batches, elapsed, prefs.menu_game());

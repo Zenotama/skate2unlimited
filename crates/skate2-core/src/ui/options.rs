@@ -456,7 +456,7 @@ impl ModGroup {
             Self::Startup => &[C(Startup), T(Theme::VanillaMenus), T(Theme::LiveMenus),
                 T(Theme::Startup), T(Theme::CitySpawn), T(Theme::CityReconnect)],
             Self::Skater => &[C(Skater), C(Animated), C(TrouserMotion), C(ChainMotion),
-                C(DeckWear), C(DeckBreak), C(PantsDrop), T(Theme::PantsDrop)],
+                C(DeckWear), C(DeckBreak), C(PantsDrop)],
             Self::Clothing => &[C(Wardrobe), C(ShirtFits), C(Layering), C(HoodHats)],
             Self::Sidekick => &[C(Sidekick), C(PhoneSound), T(Theme::PhoneZoom)],
             Self::Sound => &[C(Sound), C(Music), C(Skate1Music), C(Skate3Music), T(Theme::MuteReda)],
@@ -504,16 +504,18 @@ impl ThemeSection {
             Self::Menus => &[
                 T(MenuLayout), T(Windows), T(Anchor), T(Opacity), T(RowStyle), T(Animation),
                 T(MotionSpeed), T(MenuSounds), T(Backdrop), T(Palette), T(Type), T(MenuText), T(Case), T(Symbols)],
+            Self::Gameplay if prefs.index(TrickStyle)>=4 => &[T(TrickStyle), T(ChallengeStyle), T(OwnedStyle),
+                T(KilledStyle), T(TimerStyle), T(MeatStyle), T(RevertPop), T(HelperStyle), T(SpotReplay)],
             Self::Gameplay => &[T(TrickStyle), T(TrickAccent), T(ChallengeStyle), T(OwnedStyle),
                 T(KilledStyle), T(TimerStyle), T(MeatStyle), T(RevertPop), T(HelperStyle), T(SpotReplay)],
             Self::Navigation => match prefs.index(MinimapStyle) {
-                1 => &[T(NewMap), T(TrailStyle), T(MapIcons), T(MinimapStyle), T(CompassStyle)],
-                2 => &[T(NewMap), T(TrailStyle), T(MapIcons), T(MinimapStyle)],
-                _ => &[T(NewMap), T(TrailStyle), T(MapIcons), T(MinimapStyle), T(Location)],
+                1 => &[T(NewMap), T(TrailStyle), T(MapIcons), T(MinimapStyle), T(MapHeading), T(MapMotion), T(CompassStyle)],
+                2 => &[T(NewMap), T(TrailStyle), T(MapIcons), T(MinimapStyle), T(MapHeading), T(MapMotion)],
+                _ => &[T(NewMap), T(TrailStyle), T(MapIcons), T(MinimapStyle), T(MapHeading), T(MapMotion), T(Location)],
             },
             Self::Session => &[T(LobbyStyle), T(OnlineStyle), T(EventsStyle), T(Sidekick), T(PhoneStyle),
-                T(BarStyle), T(BarLayout), T(SongOrder), T(ClockStyle), T(ClockFormat)],
-            Self::Layout => &[Row::HudEditor, Row::HudProfiles, T(HudScale), T(ScreenEdges),
+                T(BarStyle), T(BarLayout), T(SongNotice), T(SongOrder), T(ClockStyle), T(ClockFormat)],
+            Self::Layout => &[Row::HudEditor, T(GridSnap), Row::HudProfiles, T(HudScale), T(ScreenEdges),
                 T(PanelPalette), T(Visibility)],
         }
     }
@@ -536,7 +538,7 @@ fn theme_rows(prefs: crate::hud_theme::Preferences, in_game: bool) -> &'static [
                 } else {
                     rows.extend([Theme::BarLayout, Theme::Location].map(Row::Theme));
                 }
-                rows.extend([Theme::ClockFormat, Theme::SongOrder, Theme::ScreenEdges, Theme::RevertPop].map(Row::Theme));
+                rows.extend([Theme::MapHeading, Theme::MapMotion, Theme::SongNotice, Theme::ClockFormat, Theme::SongOrder, Theme::ScreenEdges, Theme::RevertPop].map(Row::Theme));
             }
             rows
         })
@@ -691,7 +693,6 @@ impl Snapshot {
         match row {
             Row::Component(c) if c.parent().is_some_and(|p| !self.components.enabled(p)) => Some("Disc Music off"),
             Row::Travel(i) if [Component::MapFlight, Component::TimeFlight, Component::LoadingCover].get(i).is_some_and(|&c| !self.components.enabled(c)) => Some("Off"),
-            Row::Theme(Theme::PantsDrop) if !self.components.enabled(Component::PantsDrop) => Some("Pants Drop off"),
             Row::WeatherSettings if !self.clock.dynamic() => Some("Vanilla"),
             Row::Weather => Some("Vanilla"),
             Row::PostFx | Row::PostFxMenu | Row::LightingPage(_) | Row::Lighting(_)

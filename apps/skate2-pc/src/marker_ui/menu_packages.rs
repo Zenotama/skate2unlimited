@@ -361,11 +361,13 @@ pub(super) fn list(
                 [0.012, 0.044, 0.077, 0.81]
             };
             let margin = if icons { 27. } else { 0. };
-            c.rect(x + margin, cy - 21., w - margin, 42., fill);
+            let glow = active && screens::movies::attempt(c, |c|
+                screens::movies::specialized::glow(c, [x+margin, cy-21., w-margin, 42.]));
+            if !glow { c.rect(x + margin, cy - 21., w - margin, 42., fill); }
             if let Some(key) = icon(&row.text).filter(|k| c.assets.textures.contains_key(*k)) {
                 category(c, key, x + 27., cy, active);
             }
-            if active {
+            if active && !glow {
                 c.rect(x + w - 4., cy - 21., 4., 42., tint);
             }
         }

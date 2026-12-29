@@ -116,7 +116,7 @@ impl Component {
             Self::Music => "Include music from linked games. Link new discs before launch.",
             Self::TrouserMotion => "Animate loose denim without changing waist height or cuffs.",
             Self::ChainMotion => "Let jewellery swing as skaters move.",
-            Self::PantsDrop => "Allow the stick shortcut and random drops on minor bails.",
+            Self::PantsDrop => "Toggle with both stick clicks and D-pad Down.",
             Self::DeckWear => "Show accumulated scratches without changing board damage.",
             Self::PublicSpots => "Show join arrows and prompts in full-city online freeskate.",
             Self::MapFlight => "Use your saved camera on map trips.",

@@ -69,6 +69,38 @@ impl ui::MarkerUi {
                 layouts::draw(&mut preview, "SKATE 2", "Unlimited", &rows, sel, "", false, false, false, None);
                 crate::desktop::discard(&mut sample);
             }
+            TrailStyle => {
+                let style = prefs.index(TrailStyle);
+                let mut c = canvas(a, size, &mut sample)?;
+                c.rect(0., 0., 280., 126., [0.027,0.039,0.055,0.93]);
+                if style == 4 {
+                    c.text("Markers off", 72., 50., 24., 150., WHITE);
+                } else {
+                    let tint = [[1.,0.32,0.05,1.], [1.,0.86,0.09,1.],
+                                [1.,0.49,0.12,1.], [0.73,0.38,1.,1.]][style];
+                    let mut vertices = Vec::new();
+                    let mut chevron = |x:f32, y:f32, w:f32, h:f32, thickness:f32, color| {
+                        for side in [-w,w] {
+                            let a = [x,y];
+                            let b = [x+side,y+h];
+                            let d = [x,y+thickness];
+                            let e = [x+side,y+h+thickness];
+                            for point in [a,b,d,d,b,e] {
+                                vertices.push(ui::vertex(ui::IDENTITY,point,[0.;2],color,size,true));
+                            }
+                        }
+                    };
+                    let bob = 3. * (t * 4.).sin();
+                    chevron(140., 53.+bob, 25., -21., -10., tint);
+                    if style >= 2 { chevron(140., 37.+bob, 25., -21., -6., WHITE); }
+                    for i in 0..3 {
+                        let mut color = tint;
+                        color[3] = 0.7 + 0.3*(t*5. + i as f32).sin();
+                        chevron(140., 65.+17.*i as f32, 23.+13.*i as f32, 6., 5., color);
+                    }
+                    sample.push(Batch { texture: None, wrapped: false, vertices });
+                }
+            }
             Visibility => {
                 let mode=prefs.index(Visibility);
                 let alpha=ui::hud_themes::passive_alpha(mode,(t%4.)*2.);
@@ -106,7 +138,7 @@ impl ui::MarkerUi {
                     }
                 }
             }
-            MinimapStyle | CompassStyle | Location | RadarPosition => {
+            MinimapStyle | MapMotion | MapHeading | CompassStyle | Location | RadarPosition => {
                 target = Some(if prefs.index(MinimapStyle) == 1 { 2 } else { 3 });
                 match prefs.index(MinimapStyle) {
                     0 | 3 | 4 if self.studio_radar || prefs.index(MinimapStyle)==4 => radar(

@@ -1,4 +1,4 @@
-//! Unsaved wardrobe gag. Only the owner rolls the odds. Polling can happen several times per tick.
+//! Unsaved wardrobe gag. Polling can happen several times per tick.
 //! Only the active pad owns the chord. Animation uses simulation ticks.
 use skate2_core::XboxPadSample;
 
@@ -31,17 +31,6 @@ impl Outfit {
 
 pub(crate) use skate2_core::online::effects::PantsPose as Pose;
 
-// Use a fresh process-seeded hasher only on recovery. This leaves the
-// simulation's random stream and network determinism alone.
-fn wins(chance: u8, tick: u32) -> bool {
-    use std::hash::{BuildHasher, RandomState};
-    match chance {
-        0 => false,
-        100.. => true,
-        _ => RandomState::new().hash_one(tick) % 100 < u64::from(chance),
-    }
-}
-
 #[derive(Default)]
 pub(crate) struct State {
     pad: Option<usize>,
@@ -53,8 +42,8 @@ pub(crate) struct State {
     phase: u32,
     start: f32,
     pub pose: Pose,
-    fall_ticks: u32,
-    heavy: bool,
+    pending_down: Option<u32>,
+    forwarded_down: bool,
 }
 fn smooth(t: f32) -> f32 {
     let x = t.clamp(0., 1.);
@@ -71,8 +60,6 @@ impl State {
         outfit: Outfit,
         pad: Option<usize>,
         playing: bool,
-        fall: Option<f32>,
-        chance: u8,
     ) {
         let Outfit {
             model,
@@ -90,33 +77,14 @@ impl State {
         let dt = tick.saturating_sub(self.tick);
         self.tick = tick;
         if self.pad.is_none() {
+            self.pending_down = None;
+            self.forwarded_down = false;
             self.consumed = 0;
             self.was_pressed = false;
             return;
         }
         if dt == 0 {
             return;
-        }
-        // Measure the entire fall before deciding. A short first contact
-        // on a major crash must never be mistaken for a minor wipeout.
-        if let Some(speed) = fall {
-            self.fall_ticks = self.fall_ticks.saturating_add(dt);
-            self.heavy |= chance == 0 || !speed.is_finite() || speed > 7.5 || self.down;
-        } else if self.fall_ticks > 0 {
-            if !self.heavy && (6..=180).contains(&self.fall_ticks) && !self.down {
-                let won = wins(chance, tick);
-                if std::env::var_os("SKATE2_TRACE_SOCKS").is_some() {
-                    eprintln!(
-                        "Minor wipeout {} ticks chance={chance} drop={won}",
-                        self.fall_ticks
-                    );
-                }
-                if won {
-                    self.toggle();
-                }
-            }
-            self.fall_ticks = 0;
-            self.heavy = false;
         }
         self.phase = self.phase.saturating_add(dt);
         let t = self.phase as f32 / if self.down { 33. } else { 51. };
@@ -153,6 +121,21 @@ impl State {
         self.was_pressed = pressed;
         self.consumed &= sample.buttons;
         sample.buttons &= !self.consumed;
+        // Stick clicks can arrive several polls after Down. Hold a standalone
+        // Down briefly, releasing short taps once. Never replay chord input.
+        if self.consumed & 2 != 0 || sample.buttons & 0xc0 != 0 {
+            self.pending_down = None;
+            self.forwarded_down = false;
+            if sample.buttons & 2 != 0 { self.consumed |= 2; }
+            sample.buttons &= !2;
+        } else if sample.buttons & 2 == 0 {
+            if self.pending_down.take().is_some() { sample.buttons |= 2; }
+            self.forwarded_down = false;
+        } else if !self.forwarded_down && sample.buttons == 2 {
+            let start = *self.pending_down.get_or_insert(self.tick);
+            if self.tick.saturating_sub(start) < 5 { sample.buttons &= !2; }
+            else { self.pending_down = None; self.forwarded_down = true; }
+        }
         if self.down {
             sample.right_x = 0;
             sample.right_y = 0;
@@ -182,19 +165,13 @@ mod tests {
             right_trigger: 240,
         }
     }
-    fn step(s: &mut State, tick: u32, fall: Option<f32>) {
-        s.step(
-            Outfit::read([1, LINER].into_iter(), tick, true),
-            Some(0),
-            true,
-            fall,
-            100,
-        );
+    fn step(s: &mut State, tick: u32) {
+        s.step(Outfit::read([1, LINER].into_iter(), tick, true),Some(0),true);
     }
     #[test]
     fn toggle_preserves_steering_and_single_push_and_consumes_releases() {
         let mut s = State::default();
-        step(&mut s, 1, None);
+        step(&mut s, 1);
         assert_eq!(s.filter(1, raw(CHORD)), raw(CHORD));
         for _ in 0..4 {
             let p = s.filter(0, raw(CHORD | 0x1000));
@@ -203,51 +180,24 @@ mod tests {
                 (800, 1200, 0x1000, 0, 0)
             );
         }
-        step(&mut s, 38, None);
+        step(&mut s, 38);
         assert_eq!(s.pose.drop, 1.);
         assert_eq!(s.filter(0, raw(0x5002)).buttons, 0);
         s.filter(0, raw(CHORD));
-        step(&mut s, 93, None);
+        step(&mut s, 93);
         assert_eq!(s.pose.drop, 0.);
         assert_eq!(s.filter(0, raw(0)), raw(0));
     }
     #[test]
-    fn off_still_allows_the_shortcut() {
-        let mut s = State::default();
-        for tick in 1..=120 {
-            let fall = (tick % 20 != 0).then_some(3.);
-            s.step(
-                Outfit::read([1, LINER].into_iter(), tick, true),
-                Some(0),
-                true,
-                fall,
-                0,
-            );
-            assert!(!s.down);
+    fn down_first_does_not_queue_a_gesture() {
+        let mut s=State::default();
+        for (i,b) in [2,0x42,CHORD,0x82,2,0].into_iter().enumerate() {
+            step(&mut s, i as u32+1);
+            assert_eq!(s.filter(0,raw(b)).buttons & 2, 0);
         }
-        s.filter(0, raw(CHORD));
         assert!(s.down);
-        assert!(wins(100, 42));
-        assert!(!wins(0, 42));
-    }
-    #[test]
-    fn small_wipeouts_only_and_no_invisible_lock() {
-        let mut s = State::default();
-        step(&mut s, 1, None);
-        for (i, v) in [14., 3.].into_iter().enumerate() {
-            let t = 10 + i as u32 * 20;
-            step(&mut s, t, Some(v));
-            step(&mut s, t + 1, None);
-            assert_eq!(s.down, i == 1);
-        }
-        s.step(
-            Outfit::read([1].into_iter(), 95, true),
-            Some(0),
-            true,
-            None,
-            100,
-        );
-        assert_eq!(s.filter(0, raw(CHORD)), raw(CHORD));
-        assert_eq!(s.pose.drop, 0.);
+        assert_eq!(s.filter(0,raw(2)).buttons,0);
+        assert_eq!(s.filter(0,raw(0)).buttons,2);
+        assert_eq!(s.filter(0,raw(0)).buttons,0);
     }
 }

@@ -142,6 +142,7 @@ pub struct Editor {
     pub draft: Layout,
     pub error: bool,
     held: [bool; 2],
+    grid_hold: (i16, i16, u8),
 }
 impl Editor {
     pub fn position(self, prefs: Preferences) -> Placement {
@@ -181,10 +182,24 @@ impl Editor {
         let dy = drift(-input.left_stick_y) + i16::from(input.dpad_down) - i16::from(input.dpad_up);
         let dz = i16::from(input.triggers[1] > 0.35 || input.right_shift)
             - i16::from(input.triggers[0] > 0.35 || input.left_shift);
+        let grid = [0, 10, 25, 50][current().index(GridSnap)];
+        let (dx,dy) = if grid > 0 {
+            let direction = (dx.signum(),dy.signum());
+            let (x,y,held) = self.grid_hold;
+            let wait = if direction != (x,y) {0} else {held};
+            self.grid_hold = (direction.0,direction.1,if wait == 0 {if held==0 {14} else {6}} else {wait-1});
+            if wait==0 { direction } else { (0,0) }
+        } else { (dx,dy) };
         if (dx, dy, dz) != (0, 0, 0) {
             let mut p = self.position(current());
-            p.x = p.x.saturating_add_signed(dx).min(1000);
-            p.y = p.y.saturating_add_signed(dy).min(1000);
+            let advance = |v:u16, delta:i16| match (grid,delta) {
+                (0,_) => v.saturating_add_signed(delta).min(1000),
+                (_,0) => v,
+                (_,1) => ((v/grid+1)*grid).min(1000),
+                _ => v.saturating_sub(1)/grid*grid,
+            };
+            p.x = advance(p.x,dx);
+            p.y = advance(p.y,dy);
             p.scale = p.scale.saturating_add_signed(dz).clamp(40, 200);
             self.draft.0[self.index] = Some(p);
         }
@@ -250,6 +265,9 @@ const FIELDS: &[Setting] = &[
     Visibility,
     OnlineStyle,
     MenuLayout,
+    MapHeading,
+    MapMotion,
+    SongNotice,
 ];
 const VERSION: &str = "S2U-HUD-1";
 fn profile(slot: usize) -> String {
@@ -280,7 +298,7 @@ fn decode(text: &str, mut prefs: Preferences) -> Option<(&str, Preferences, Layo
     }
     for &key in FIELDS {
         // Profiles written before Studio gained layouts end after OnlineStyle.
-        if key == MenuLayout && lines.clone().next().is_none() {
+        if matches!(key, MenuLayout | MapHeading | MapMotion | SongNotice) && lines.clone().next().is_none() {
             prefs.0[key as usize] = 0;
             continue;
         }
@@ -288,7 +306,7 @@ fn decode(text: &str, mut prefs: Preferences) -> Option<(&str, Preferences, Layo
         if file != key.file() {
             return None;
         }
-        prefs.0[key as usize] = key.choices().iter().position(|v| v.0 == value)?;
+        prefs.0[key as usize] = key.load_choice(value)?;
     }
     if lines.next().is_some() {
         return None;
@@ -467,7 +485,7 @@ mod tests {
         let mut prefs = Preferences::default();
         for (anchor, slot) in [3,5,0,1,2,4,6,7,8].into_iter().enumerate() {
             prefs.0[Anchor as usize] = anchor;
-            for (i, fixed) in [0,6,8,5,3].into_iter().enumerate() {
+            for (i, fixed) in [0].into_iter().enumerate() {
                 prefs.0[MenuLayout as usize] = i+1;
                 assert_eq!(prefs.menu_slot(), fixed);
                 assert_eq!(prefs.right(), fixed%3 == 2);
@@ -478,35 +496,14 @@ mod tests {
     }
 
     #[test]
-    fn magazine_moves_between_printed_rows_and_skips_disabled_items() {
-        let mut prefs = Preferences::default();
-        prefs.0[MenuLayout as usize] = 5;
-        assert_eq!(prefs.hub_target(0, 5, 0, 1, |_| true), 3);
-        assert_eq!(prefs.hub_target(2, 5, 0, 1, |_| true), 4);
-        assert_eq!(prefs.hub_target(4, 5, 0, -1, |_| true), 1);
-        assert_eq!(prefs.hub_target(4, 5, 1, 0, |_| true), 0);
-        assert_eq!(prefs.hub_target(0, 7, 0, 1, |i| i != 3), 4);
-        assert_eq!(prefs.hub_target(0, 7, 0, -1, |_| true), 6);
-        assert_eq!(prefs.hub_target(0, 7, 0, 1, |_| false), 0);
-        assert_eq!(prefs.hub_target(1, 2, -1, 0, |_| true), 0);
-        for layout in 1..=4 {
-            prefs.0[MenuLayout as usize] = layout;
-            assert_eq!(prefs.hub_target(0, 5, -1, 0, |i| i != 4), 3);
-            assert_eq!(prefs.hub_target(0, 5, 0, 1, |_| true), 1);
-        }
-    }
-
-    #[test]
-    fn artwork_layouts_survive_preset_round_trip() {
-        for (index, key) in [(4, "chrome"), (5, "magazine")] {
-            let mut prefs = Preferences::default();
-            prefs.0[MenuLayout as usize] = index;
-            let data = encode("ART", prefs, Layout::default());
-            assert!(data.contains(&format!("skate2-menu-layout.txt={key}\n")));
-            let restored = decode(&data, Preferences::default()).unwrap().1;
-            assert_eq!(restored.studio_layout(), index as usize);
-            assert!(restored.horizontal_hub());
-        }
+    fn retired_artwork_preserves_coordinates() {
+        let mut layout = Layout::default();
+        layout.0[0]=Some(Placement{x:257,y:330,scale:120});
+        let data=encode("OLD", Preferences::default(), layout)
+            .replace("menu-layout.txt=classic","menu-layout.txt=magazine");
+        let (_,prefs,restored)=decode(&data,Preferences::default()).unwrap();
+        assert_eq!(prefs.studio_layout(),0);
+        assert_eq!(restored,layout);
     }
 
     #[test]
@@ -515,7 +512,8 @@ mod tests {
         prefs.0[MenuLayout as usize] = 1;
         let data = encode("RAIL", prefs, Layout::default());
         assert!(decode(&data, Preferences::default()).unwrap().1.horizontal_hub());
-        let legacy = data.replace("skate2-menu-layout.txt=rail\n", "");
+        let (header, _) = data.split_once("skate2-menu-layout.txt=").unwrap();
+        let legacy = format!("{header}[layout]\n{}", Layout::default().encode());
         assert_eq!(decode(&legacy, prefs).unwrap().1.studio_layout(), 0);
         for package in 1..Menus.choices().len() {
             prefs.0[Menus as usize] = package;

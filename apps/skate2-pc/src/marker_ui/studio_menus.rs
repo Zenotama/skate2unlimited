@@ -909,7 +909,12 @@ pub(in crate::marker_ui) fn music(
             rows.push(Line::option("Playlist", s.playlist_label()));
             rows.push(Line::option("Shuffle", toggle(s.shuffle)));
             help = if s.playlist_number > 5 { "A  Edit playlist" } else { "A  Edit playlist    X  Add song" }.into();
-        } else { help = "Adjust ambient music volume".into(); }
+        } else {
+            if let Some(source)=s.ambient {
+                rows.push(Line::option("Ambient music",["Skate 2","Skate 1","Skate 3"][source]));
+            }
+            help=String::new();
+        }
         rows.push(Line::option("Volume", format!("{}%", s.volume * 10)));
         if s.state == AptState::Player {
             for (i, &song) in s.play_items.iter().enumerate() {

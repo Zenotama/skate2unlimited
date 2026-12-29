@@ -12,7 +12,11 @@ pub(super) fn choices(mode: usize, locations: Vec<Destination>) -> Vec<Shot> {
     // Diagnostic captures may pin a mounted district without changing saves.
     let requested = std::env::var("SKATE2_DIAGNOSTIC_STUDIO_WORLD").ok();
     let mut groups = std::collections::BTreeMap::new();
-    for (world, render, m) in locations {
+    // Native San Van is mounted separately from the legacy city archive.
+    let one = skate2_core::skate1::linked();
+    let native = one.iter().flat_map(|data| data.district.spots.iter().map(|spot|
+        (skate2_core::skate1::SPEC.stream.to_owned(), Some(data.district.render_location), spot.transform)));
+    for (world, render, m) in locations.into_iter().chain(native) {
         if requested
             .as_ref()
             .is_some_and(|name| !world.eq_ignore_ascii_case(name))
@@ -20,11 +24,21 @@ pub(super) fn choices(mode: usize, locations: Vec<Destination>) -> Vec<Shot> {
             continue;
         }
         let base = world.eq_ignore_ascii_case("BAM");
-        if (mode == 1 && !base) || (mode == 2 && base) || !m.iter().all(|v| v.is_finite()) {
+        if (mode == 1 && !base) || (mode == 2 && base)
+            || (mode == 3 && !skate2_core::skate1_city::is_city(&world))
+            || (mode == 4 && (!skate2_core::skate3::is_district_world(&world) || skate2_core::skate1::is_world(&world)))
+            || !m.iter().all(|v| v.is_finite()) {
             continue;
         }
         let focus = [m[12], m[13], m[14]];
         if dot(focus, focus) < 1. {
+            continue;
+        }
+        // The San Van spawn backs the orbit into a bright wall.
+        if skate2_core::skate1::is_world(&world)
+            && (focus[0] - 326.09).abs() < 1.
+            && (focus[2] - 1190.02).abs() < 1.
+        {
             continue;
         }
         // The Industrial pier points out of the loaded district, exposing
