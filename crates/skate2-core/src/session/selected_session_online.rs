@@ -227,6 +227,7 @@ pub(super) struct OnlineGame {
     remotes: BTreeMap<u64, RemoteSkater>,
     /// Recipes that arrived before the world could build them.
     recipes: BTreeMap<u64, Vec<u8>>,
+    ce_recipes: BTreeMap<u64, Vec<u8>>,
     /// Players whose join has been announced (`OnlineEventLog::OnMessage` 0x82619e80 announces
     /// a joiner once its skater can show).
     announced: Vec<u64>,
@@ -566,6 +567,11 @@ impl<T, C> SelectedLiveSession<T, C> {
         let events = self.online.client.as_ref().map(Client::poll).unwrap_or_default();
         for event in events {
             match event {
+                ClientEvent::Cosmetics{user_id,items} => {
+                    if let Some(data)=self.online.game.as_ref().and_then(|game|game.ce_recipes.get(&user_id)).cloned() {
+                        self.online_build_look(user_id,data,items)?;
+                    }
+                }
                 ClientEvent::LobbyClients(enabled) => self.online.client_filters = enabled,
                 ClientEvent::SignedIn { user_id } => {
                     trace(format_args!("signed in as {user_id:016x}"));
@@ -1145,6 +1151,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             participants,
             remotes,
             recipes: BTreeMap::new(),
+            ce_recipes: BTreeMap::new(),
             announced: Vec::new(),
             entered: false,
             character_sent: false,
@@ -1557,6 +1564,7 @@ impl<T, C> SelectedLiveSession<T, C> {
         game.extended_peers.remove(&user_id);
         game.remotes.remove(&user_id);
         game.recipes.remove(&user_id);
+        game.ce_recipes.remove(&user_id);
         game.announced.retain(|&announced| announced != user_id);
         self.online.lobby_hud_dirty = true;
         if game.entered && !apart {
@@ -1638,12 +1646,26 @@ impl<T, C> SelectedLiveSession<T, C> {
             game.recipes.insert(user_id, data);
             return Ok(());
         }
-        let Some(remote) = game.remotes.get_mut(&user_id) else { return Ok(()) };
+        if !game.remotes.contains_key(&user_id) {return Ok(());}
+        let keys=crate::custom_graphics::ce_receive::keys(&data);
+        let previous=game.ce_recipes.remove(&user_id);
+        if !keys.is_empty() {
+            trace(format_args!("CE look requests {} materials", keys.len()));
+            game.ce_recipes.insert(user_id,data.clone());
+        }
+        if (!keys.is_empty() || previous.is_some()) && let Some(client)=&self.online.client {
+            client.want_cosmetics(user_id,keys);
+        }
+        self.online_build_look(user_id,data,Vec::new())
+    }
+
+    fn online_build_look(&mut self,user_id:u64,data:Vec<u8>,items:Vec<crate::custom_graphics::ce_receive::Item>)->Result<(),SelectedLiveError> {
+        let Some(remote)=self.online.game.as_mut().and_then(|game|game.remotes.get_mut(&user_id)) else {return Ok(())};
         let assets = self.inner.assets.as_ref().ok_or_else(|| error("assets absent"))?;
         trace(format_args!("{user_id:016x}'s character building ({} bytes)", data.len()));
         remote.received_recipe();
         let hierarchy = online_hierarchy(&self.inner);
-        remote.build_character(data, hierarchy, Arc::clone(&assets.mounts), Arc::clone(&assets.vault), assets.cvars.clone()).map_err(error)
+        remote.build_character(data, items, hierarchy, Arc::clone(&assets.mounts), Arc::clone(&assets.vault), assets.cvars.clone()).map_err(error)
     }
 
     /// The game ended under the player (lost connection, kicked): back to the main menu with

@@ -244,12 +244,12 @@ impl Catalog {
         Ok(())
     }
     pub fn get(r:&mut Reader<'_>,mounts:&MountSet,vault:&Arc<AttributeRuntimeVault>)->Result<Self> {
-        Self::get_at_most(r,mounts,vault,REPLAY_LIMITS,None)
+        Self::get_at_most(r,mounts,vault,REPLAY_LIMITS,None,&[])
     }
     /// A catalog of at most `scenes` looks, `palettes` palettes and `rigs` rigs, each count
     /// checked before the first of its entries is built.
     pub fn get_at_most(r:&mut Reader<'_>,mounts:&MountSet,vault:&Arc<AttributeRuntimeVault>,
-        [scenes,palettes,rigs]:[usize;3],hierarchy:Option<&CharacterHierarchy>)->Result<Self> {
+        [scenes,palettes,rigs]:[usize;3],hierarchy:Option<&CharacterHierarchy>,items:&[crate::custom_graphics::ce_receive::Item])->Result<Self> {
         let mut result=Self::default();
         let count=usize::get(r)?;if count>scenes {return Err("replay character count".into());}
         for _ in 0..count {
@@ -265,7 +265,9 @@ impl Catalog {
                 recipe.has_customizations = false;
                 recipe.customizations = None;
             }
+            let selected=if items.is_empty(){Vec::new()}else{crate::custom_graphics::ce_receive::selections(&recipe)};
             if category=="createacharacter" {
+                result.parts_replaced|=crate::custom_graphics::ce_receive::restore(mounts,&mut recipe,&selected,items);
                 if hierarchy.is_some() && let Some(custom)=recipe.customizations.as_mut() {
                     crate::custom_graphics::unpack_online(custom);
                     crate::custom_graphics::online_motion::mark_remote(custom);
@@ -283,7 +285,9 @@ impl Catalog {
                 result.parts_replaced|=!replaced.is_empty();
             }
             recipe.customizations=recipe.customizations.map(shared);
-            result.scenes.push(Arc::new(crate::mounted_character_scene::own_character_scene_category(mounts,&recipe,&category).map_err(|e|e.to_string())?));
+            let mut scene=crate::mounted_character_scene::own_character_scene_category(mounts,&recipe,&category).map_err(|e|e.to_string())?;
+            crate::custom_graphics::ce_receive::apply(&mut scene,&selected,items);
+            result.scenes.push(Arc::new(scene));
         }
         let count=usize::get(r)?;if count>palettes {return Err("replay palette count".into());}
         for _ in 0..count {

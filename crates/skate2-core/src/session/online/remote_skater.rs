@@ -187,7 +187,7 @@ impl Character {
     ///
     /// # Errors
     /// A malformed message or a recipe the assets cannot build.
-    fn decode(data: &[u8], mounts: &MountSet, vault: &Arc<AttributeRuntimeVault>, hierarchy: Option<&CharacterHierarchy>) -> Result<Self, String> {
+    fn decode(data: &[u8], mounts: &MountSet, vault: &Arc<AttributeRuntimeVault>, hierarchy: Option<&CharacterHierarchy>, items: &[crate::custom_graphics::ce_receive::Item]) -> Result<Self, String> {
         let (&version, body) = data.split_first().ok_or("empty character")?;
         if version != CHARACTER_VERSION {
             return Err(format!("character format {version}"));
@@ -195,7 +195,7 @@ impl Character {
         let mut reader = Reader::new(body);
         // `encode_character` sends one look, palette and rig; a message with more is refused
         // before any of them loads.
-        let catalog = Catalog::get_at_most(&mut reader, mounts, vault, [1, 1, 1], hierarchy)?;
+        let catalog = Catalog::get_at_most(&mut reader, mounts, vault, [1, 1, 1], hierarchy, items)?;
         if catalog.parts_replaced && hierarchy.is_none() {
             return Err("parts this console lacks".into());
         }
@@ -259,8 +259,8 @@ impl Character {
     /// The recipe message's skater with its entity's materials, which `UpdatePresEntity` constructs
     /// from the first header: their only header inputs are the frame's peer, the remote
     /// player's, and its locality, never this console's, so the build need not wait for a frame.
-    pub(super) fn build(data: &[u8], user_id: u64, mounts: &MountSet, vault: &Arc<AttributeRuntimeVault>, cvars: &InputCvarReferences, hierarchy: Option<&CharacterHierarchy>) -> Result<Self, String> {
-        let mut character = Self::decode(data, mounts, vault, hierarchy)?;
+    pub(super) fn build(data: &[u8], items: &[crate::custom_graphics::ce_receive::Item], user_id: u64, mounts: &MountSet, vault: &Arc<AttributeRuntimeVault>, cvars: &InputCvarReferences, hierarchy: Option<&CharacterHierarchy>) -> Result<Self, String> {
+        let mut character = Self::decode(data, mounts, vault, hierarchy, items)?;
         character.first_materials(user_id, vault, cvars)?;
         Ok(character)
     }
@@ -651,13 +651,13 @@ impl RemoteSkater {
     ///
     /// # Errors
     /// The thread could not start.
-    pub(super) fn build_character(&mut self, data: Vec<u8>, hierarchy: Option<CharacterHierarchy>, mounts: Arc<MountSet>, vault: Arc<AttributeRuntimeVault>, cvars: InputCvarReferences) -> Result<(), String> {
+    pub(super) fn build_character(&mut self, data: Vec<u8>, items: Vec<crate::custom_graphics::ce_receive::Item>, hierarchy: Option<CharacterHierarchy>, mounts: Arc<MountSet>, vault: Arc<AttributeRuntimeVault>, cvars: InputCvarReferences) -> Result<(), String> {
         let user_id = self.user_id;
         let thread = std::thread::Builder::new()
             .name("sk8 remote character".into())
             .spawn(move || {
                 let start = std::time::Instant::now();
-                (Character::build(&data, user_id, &mounts, &vault, &cvars, hierarchy.as_ref()), start.elapsed())
+                (Character::build(&data, &items, user_id, &mounts, &vault, &cvars, hierarchy.as_ref()), start.elapsed())
             })
             .map_err(|e| format!("remote character thread: {e}"))?;
         self.building = Some(thread);

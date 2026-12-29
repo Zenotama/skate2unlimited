@@ -1,0 +1,271 @@
+//! Read CE's equipped materials, never a path from the network. The v1
+//! recipe supplies the skinned base and S3LOOK1 identifies each override.
+use super::{Image, blocks, ce_profile, replace_texture};
+use crate::character::CharacterScene;
+use base64::prelude::{BASE64_STANDARD, Engine as _};
+use skate2_formats::{material::LinearTextureLevel, recipe::CharacterRecipe};
+use skate2_net::{ce_items, codec::Reader};
+use std::sync::Arc;
+
+pub(crate) type Item = (u64, Arc<[u8]>);
+
+#[derive(Debug, PartialEq)]
+pub(crate) struct Selection {
+    slot: String,
+    model: u64,
+    key: u64,
+}
+
+fn profile(text: &str) -> Option<Vec<Selection>> {
+    let bytes = BASE64_STANDARD
+        .decode(text.strip_prefix("S3LOOK1:")?)
+        .ok()?;
+    let rest = bytes.strip_prefix(b"S3\x01\x02")?;
+    let (len, body) = rest.split_at_checked(2)?;
+    if usize::from(u16::from_be_bytes(len.try_into().ok()?)) != body.len() {
+        return None;
+    }
+    let body = std::str::from_utf8(body).ok()?;
+    let mut result = Vec::new();
+    for line in body.lines() {
+        let mut f = line.split('\t');
+        if f.next() != Some("select") {
+            continue;
+        }
+        let slot = f.next()?;
+        let hex = |s: &str| u64::from_str_radix(s.trim_start_matches("0x"), 16).ok();
+        let model = hex(f.next()?)?;
+        let key = hex(f.next()?)?;
+        if f.next().is_some()
+            || key >> 48 != 0xce5c
+            || !matches!(
+                slot,
+                "SkateBoard"
+                    | "SkateWheel"
+                    | "SkateTruck"
+                    | "Feet"
+                    | "Hat"
+                    | "Pants"
+                    | "OuterTorso"
+                    | "InnerTorso"
+                    | "Sock"
+                    | "Glasses"
+                    | "Belt"
+                    | "WristItem"
+                    | "Equipment"
+            )
+        {
+            continue;
+        }
+        if !result.iter().any(|s: &Selection| s.slot == slot) {
+            result.push(Selection {
+                slot: slot.to_owned(),
+                model,
+                key,
+            });
+        }
+    }
+    Some(result)
+}
+
+pub(crate) fn selections(recipe: &CharacterRecipe) -> Vec<Selection> {
+    recipe
+        .customizations
+        .as_ref()
+        .and_then(|c| c.stamps.iter().find_map(|s| profile(&s.path)))
+        .unwrap_or_default()
+}
+
+pub(crate) fn keys(data: &[u8]) -> Vec<u64> {
+    if skate2_net::clients::Family::from_look(data) != Some(skate2_net::clients::Family::Community)
+    {
+        return Vec::new();
+    }
+    let Some((_, recipe, _)) = ce_profile::local_recipe(data) else {
+        return Vec::new();
+    };
+    selections(&recipe).into_iter().map(|s| s.key).collect()
+}
+
+fn header<'a>(bytes: &'a [u8], pick: &Selection) -> Option<(u64, Reader<'a>)> {
+    ce_items::check_item(bytes).ok()?;
+    let mut r = Reader::new(bytes);
+    r.raw(8).ok()?;
+    for field in 0..5 {
+        let n = usize::from(r.u8().ok()?);
+        let value = r.raw(n).ok()?;
+        if field == 3 && !value.is_empty() && value != pick.slot.as_bytes() {
+            return None;
+        }
+    }
+    if r.u64().ok()? != pick.model {
+        return None;
+    }
+    let material = r.u64().ok()?;
+    r.raw(12).ok()?;
+    Some((material, r))
+}
+
+// CE may retain the custom material and diffuse IDs in its v1
+// recipe even when the companion text has a retail fallback.
+// Resolve a real local model before fill_missing_parts can drop
+// an optional slot such as Hat. Never use a peer-supplied path.
+pub(crate) fn restore(
+    mounts: &skate2_formats::mount::MountSet,
+    recipe: &mut CharacterRecipe,
+    selected: &[Selection],
+    items: &[Item],
+) -> bool {
+    use skate2_formats::{
+        cac_parts::{CacPartDb, DATABASE_PATH, SLOT_NAMES},
+        skater_profile::CacPartId,
+    };
+    let Some(custom) = recipe.customizations.as_ref() else {
+        return false;
+    };
+    if selected.is_empty() {
+        return false;
+    }
+    let game = crate::skate3::linked();
+    let mut native: Option<Option<CacPartDb>> = None;
+    let mut changed = false;
+    for pick in selected {
+        let Some(slot) = SLOT_NAMES.iter().position(|name| *name == pick.slot) else {
+            continue;
+        };
+        let Some(part) = recipe.components.iter_mut().find(|c| c.name == pick.slot) else {
+            continue;
+        };
+        let Some(worn) = part.models.iter_mut().find(|m| m.asset_id == pick.model) else {
+            continue;
+        };
+        let Some((_, bytes)) = items.iter().find(|(key, _)| *key == pick.key) else {
+            continue;
+        };
+        let Some((material, _)) = header(bytes, pick) else {
+            continue;
+        };
+        let resolve = |db: &CacPartDb| {
+            let base = db.find(slot as u8, pick.model, material).or_else(|| {
+                db.parts_in_slot(slot as u8)
+                    .find(|p| p.model_id == pick.model)
+            })?;
+            let master = db.master.components.iter().find(|p| p.name == pick.slot)?;
+            let id = CacPartId {
+                model: base.model_id,
+                material: base.material_id,
+            };
+            crate::edit_skater_character::compose_model(db, master, id, custom).ok()
+        };
+        let model = game
+            .as_ref()
+            .and_then(|g| g.clothing.as_deref())
+            .and_then(resolve)
+            .or_else(|| {
+                let db = native.get_or_insert_with(|| {
+                    CacPartDb::parse(&mounts.read_path(DATABASE_PATH).ok()?).ok()
+                });
+                resolve(db.as_ref()?)
+            });
+        if let Some(model) = model {
+            if std::env::var_os("SKATE2_TRACE_ONLINE").is_some() {
+                eprintln!("online: CE restored {} model {:016x}", pick.slot, model.asset_id);
+            }
+            *worn = model;
+            changed = true;
+        }
+    }
+    changed
+}
+
+fn image(bytes: &[u8], pick: &Selection) -> Option<Image> {
+    let (_, mut r) = header(bytes, pick)?;
+    let mut base = None;
+    for _ in 0..r.u8().ok()? {
+        let role = r.u8().ok()?;
+        let bc3 = r.u8().ok()? == 3;
+        let width = u32::from(r.u16().ok()?);
+        let height = u32::from(r.u16().ok()?);
+        let bytes_per_block = if bc3 { 16 } else { 8 };
+        let row_pitch = width / 4 * bytes_per_block;
+        let data = r.raw((row_pitch * (height / 4)) as usize).ok()?;
+        if role == 0 {
+            base = Some((
+                LinearTextureLevel {
+                    level: 0,
+                    face: 0,
+                    width,
+                    height,
+                    width_in_blocks: width / 4,
+                    height_in_blocks: height / 4,
+                    bytes_per_block,
+                    row_pitch,
+                    data: data.to_vec(),
+                },
+                bc3,
+            ));
+        }
+    }
+    // A replacement mesh can have an unrelated UV layout.
+    if r.u8().ok()? != 0 {
+        return None;
+    }
+    let (level, bc3) = base?;
+    let pixels = blocks::expand(&level, bc3)
+        .ok()?
+        .chunks_exact(4)
+        // BC expands to RGBA. A8R8G8B8 is BGRA in little-endian memory.
+        .map(|p| [p[2], p[1], p[0], p[3]])
+        .collect();
+    Some(Image {
+        width: level.width as usize,
+        height: level.height as usize,
+        pixels,
+        gif: None,
+    })
+}
+
+pub(crate) fn apply(scene: &mut CharacterScene, selected: &[Selection], items: &[Item]) {
+    for pick in selected {
+        let Some((_, data)) = items.iter().find(|(key, _)| *key == pick.key) else {
+            continue;
+        };
+        let Some(item) = image(data, pick) else {
+            continue;
+        };
+        let Some(part) = scene.components.iter().find(|c| c.name == pick.slot) else {
+            continue;
+        };
+        let ids = |part: &crate::character::CharacterComponentAsset| {
+            part.models
+                .iter()
+                .flat_map(|m| &m.lods)
+                .filter_map(|l| l.material_instances.first())
+                .flat_map(|i| &i.materials)
+                .flat_map(|m| &m.shader_parameters)
+                .filter(|p| p.channel_name == "diffuse")
+                .map(|p| p.asset_id)
+                .collect::<Vec<_>>()
+        };
+        let mut diffuse = ids(part);
+        for other in scene.components.iter().filter(|c| c.name != pick.slot) {
+            let shared = ids(other);
+            diffuse.retain(|id| !shared.contains(id));
+        }
+        let mut count = 0;
+        for asset in &mut scene.textures {
+            if diffuse.contains(&asset.source_asset_id) || diffuse.contains(&asset.loaded_asset_id)
+            {
+                replace_texture(&mut asset.texture, item.clone());
+                asset.animation = None;
+                count += 1;
+            }
+        }
+        if std::env::var_os("SKATE2_TRACE_ONLINE").is_some() {
+            eprintln!(
+                "online: CE applied {} {:016x} {}x{} to {count} maps",
+                pick.slot, pick.key, item.width, item.height
+            );
+        }
+    }
+}

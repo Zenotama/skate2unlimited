@@ -276,6 +276,36 @@ ordinary recipe remains usable. Item delivery can finish after joining.
 A server granting the extension does not guarantee a particular client
 supports the embedded look or every item kind.
 
+### Seeing Community Edition cosmetics in Unlimited
+
+A CE peer can send a portable Skate 2 character with an embedded S3LOOK1 outfit.
+When the server grants item sharing, Unlimited requests the equipped pack materials
+from that peer's manifest. While the files arrive the ordinary outfit can appear.
+The remote skater is rebuilt in the background using locally available base models
+and the verified BC1 or BC3 color textures. This also restores optional slots such
+as a cap that would otherwise be dropped for an unknown material ID.
+
+For best results link the Skate 3 data in Unlimited. Missing models may still
+fall back to standard parts, which can fit a print differently. This path does
+not import replacement geometry, separate lighting maps or pack files into
+Edit Skater. A profile without the portable character, a server without item
+sharing or a client with `SKATE2_NO_CE_ITEMS=1` cannot use this path.
+
+To check both join orders, equip a CE skater with three distinct asymmetric
+color patterns on a cap, shoes and deck. Use a local relay with item sharing.
+Compare captures in Unlimited after the second character build. With
+`SKATE2_TRACE_ONLINE=1`, check the requested material count, the restored
+models and each slot's applied texture count. Repeat with item sharing off
+to check the portable fallback.
+
+On December 29, 2026 a loopback comparison with the stock CE executable
+used 256-square striped test images on a fitted cap, skate shoes and deck.
+The old receiver substituted all three parts. The new receiver restored all
+11 components without substitution and rendered the pink cap, turquoise shoes
+and yellow board both in Unlimited-hosted freeskate and when joining a
+CE-hosted Clocktower S.K.A.T.E. lobby. The three checked payloads totaled
+98,496 bytes before transport overhead. Both games had the other disc linked.
+
 ### Checking CE picture compatibility offline
 
 Run `cargo run --release -p skate2-core --example ce_picture -- input.gif output.s3ci`
