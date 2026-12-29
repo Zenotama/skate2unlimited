@@ -188,6 +188,7 @@ pub struct CharacterMaterialView<'a> {
     pub grip: Option<([f32; 4], [f32; 4])>,
     pub grip_bounds: [f32; 4],
     pub finish: [[f32; 4]; 15],
+    pub ce_motion: Option<[f32;3]>,
     pub ce_surface: bool,
     pub normal: Option<&'a NativeTexture>,
     pub decal: Option<&'a NativeTexture>,
@@ -1084,6 +1085,7 @@ impl CharacterMaterialAdmission {
         };
         let ce = self.scene.textures[entry.texture].ce_maps.as_deref();
         Ok(CharacterMaterialView {
+            ce_motion: self.scene.textures[entry.texture].ce_motion,
             ce_surface: ce.is_some(),
             bone_names: &model.bone_names,
             inverse_bind_pose: &model.inverse_bind_pose,

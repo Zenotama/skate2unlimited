@@ -125,6 +125,8 @@ pub struct CharacterLodAsset {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct CharacterTextureAsset {
+    /// Top, inverse height and signed flexibility (negative for a hanging rope).
+    pub ce_motion: Option<[f32;3]>,
     /// Remote CE normal/roughness/metallic and emissive/occlusion planes.
     pub ce_maps: Option<std::sync::Arc<[NativeTexture; 2]>>,
     pub animation: Option<crate::custom_graphics::Animation>,

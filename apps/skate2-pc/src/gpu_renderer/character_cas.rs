@@ -520,6 +520,13 @@ fn cas_colour(input:Output)->vec4<f32>{
    let soft=csm_shadow_parameters(world,bias,filter_radius);
    self_shadow=mix(1.,soft,.55);
  }
+ // Allow for animated fabric moving between the shadow and beauty
+ // passes. Keep the world shadow intact and filter only cloth self-shadow.
+ if mode==0. && stamp.attributes[2].w!=1. && !belt {
+   let bias=max(stamp.attributes[0].x,.015*length(stamp.csm[3].xyz));
+   let cloth_shadow=csm_shadow_parameters(world,bias,max(1.75,abs(stamp.attributes[0].z)));
+   self_shadow=mix(1.,cloth_shadow,.42);
+ }
  let shadow=self_shadow*world_shadow;
  let rim=normalize(light*vec3<f32>(-1.,.2,-1.)-view);
  let facing=1.-clamp(dot(n,view),0.,1.);

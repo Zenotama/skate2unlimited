@@ -366,7 +366,7 @@ fn decode_character_scene(
             .into());
         }
         textures.push(CharacterTextureAsset {
-            ce_maps: None,
+            ce_motion: None, ce_maps: None,
             animation: None,
             source_asset_id: request.source_asset_id,
             loaded_asset_id: request.loaded_asset_id,
@@ -470,7 +470,7 @@ fn add_missing_texture(
     let guid = skate2_formats::hash::rw_hash64_string(MISSING_TEXTURE);
     let texture = own_texture_asset(&arena, &resources, guid)?;
     scene.textures.push(CharacterTextureAsset {
-        ce_maps: None,
+        ce_motion: None, ce_maps: None,
         animation: None,
         source_asset_id: guid,
         loaded_asset_id: guid,

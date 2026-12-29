@@ -188,7 +188,7 @@ pub(crate) fn create_objects_with_decals(
             let inputs = cas_inputs(&view, environment, frame, irradiance, camera)?;
             renderer.bind_character_surface(&mut object, &view.geometry.geometry, &normal, alpha.as_ref(), &inputs)?;
             // PC port: a deck's griptape colour (`surface_custom`).
-            if view.ce_surface || view.grip.is_some() || view.finish.iter().flatten().any(|&value| value != 0.0) {
+            if view.ce_motion.is_some() || view.ce_surface || view.grip.is_some() || view.finish.iter().flatten().any(|&value| value != 0.0) {
                 renderer.update_character_surface_constants(&object, &inputs, surface_custom(&view))?;
             }
         }
@@ -422,7 +422,8 @@ fn cas_custom(
         damage_b,
     ]);
     custom[7..].copy_from_slice(&view.finish);
-    if view.ce_surface { custom[6][3] = -77.; }
+    if let Some([top,inv,k])=view.ce_motion {custom[6]=[top,inv,k,-78.];}
+    if view.ce_surface {custom[6][3] = -77.; if view.ce_motion.is_none(){custom[6][2]=0.;}}
     custom
 }
 
@@ -440,7 +441,8 @@ fn surface_custom(view: &skate2_core::character::material_admission::CharacterMa
     let mut custom = [[0.0; 4]; 22];
     custom[2..4].copy_from_slice(&grip_rows(view));
     custom[7..].copy_from_slice(&view.finish);
-    if view.ce_surface { custom[6][3] = -77.; }
+    if let Some([top,inv,k])=view.ce_motion {custom[6]=[top,inv,k,-78.];}
+    if view.ce_surface {custom[6][3] = -77.; if view.ce_motion.is_none(){custom[6][2]=0.;}}
     custom
 }
 

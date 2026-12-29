@@ -834,7 +834,7 @@ impl LiveSkatingView {
                     bindings.push(binding);
                     scene.objects.push(object);
                 }
-                frontend_ai.push(PartySkaterObjects { palette: skater.palette.identity(), bindings, lighting, sidekick: Default::default(), trousers: Default::default(), chain: Default::default() });
+                frontend_ai.push(PartySkaterObjects { palette: skater.palette.identity(), bindings, lighting, sidekick: Default::default(), trousers: Default::default(), cloth: Default::default(), chain: Default::default() });
             }
         }
         Ok(())
@@ -1897,6 +1897,7 @@ const ENTITY_DYNAMIC_OBJECT: u32 = 0x42;
 struct PartySkaterObjects {
     // Keep the integration history with the outfit, never a lobby index.
     trousers: trouser_motion::Motion,
+    cloth: std::collections::BTreeMap<u64,ChainMotion>,
     chain: ChainMotion,
     sidekick: sidekick::Sidekick,
     palette: skate2_core::character::palette::CharacterPaletteIdentity,
@@ -1966,7 +1967,7 @@ impl LiveSkatingView {
                     renderer, &self.mounts, skater.palette, &materials, camera, skater.ghost,
                     self.map.environment(), self.map.frame_environment(), lighting.coefficients,
                 )?.into_iter().unzip();
-                (PartySkaterObjects { palette: identity, bindings, lighting, sidekick: Default::default(), trousers: Default::default(), chain: Default::default() }, owned)
+                (PartySkaterObjects { palette: identity, bindings, lighting, sidekick: Default::default(), trousers: Default::default(), cloth: Default::default(), chain: Default::default() }, owned)
             };
             objects.lighting.update_tick(probe, simulation_tick);
             let fx = skater.effects;
@@ -2011,7 +2012,11 @@ impl LiveSkatingView {
                         eprintln!("Remote {name} {model:x} tick={simulation_tick} {tug:?} posed={}", arms.is_some());
                     }
                 }
-                if name == "Jewellery" {
+                if materials.view(palette,part,mesh)?.ce_motion.is_some() {
+                    let rows=palette.mesh_rows(part,mesh)?;
+                    let state=objects.cloth.entry(component.models[slot.model_index].asset_id).or_default();
+                    object.set_chain_swing(state.advance(simulation_tick,rows.rows));
+                } else if name == "Jewellery" {
                     let rows = palette.mesh_rows(part, mesh)?;
                     object.set_chain_swing(objects.chain.advance(simulation_tick, rows.rows));
                 }

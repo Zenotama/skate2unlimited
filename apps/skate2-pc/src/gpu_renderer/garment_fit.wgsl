@@ -1,5 +1,5 @@
 struct Stamp { material:array<vec4<f32>,7>, sh:array<vec4<f32>,9>, attributes:array<vec4<f32>,3>,
-    light:vec4<f32>, csm:array<vec4<f32>,4>, camera_lod:vec4<f32>, custom:array<vec4<f32>,22>, injuries:array<vec4<f32>,154> }
+    light:vec4<f32>, csm:array<vec4<f32>,4>, camera_lod:vec4<f32>, custom:array<vec4<f32>,22>, drape:vec4<f32>, injuries:array<vec4<f32>,154> }
 // Legacy fit for imported waistlines and shirt hems only.
 fn hip_contour(xz:vec2<f32>,y:f32)->vec2<f32> {
     let hip=1.-smoothstep(.876,1.043,y);

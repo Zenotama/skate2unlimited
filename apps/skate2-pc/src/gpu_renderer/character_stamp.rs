@@ -13,13 +13,13 @@ pub(crate) struct Inputs {
     pub material_lod: f32,
 }
 impl Inputs {
-    fn bytes(&self) -> [u8; 201 * 16] {
+    fn bytes(&self) -> [u8; 202 * 16] {
         self.bytes_custom([[0.; 4]; 22])
     }
-    fn bytes_custom(&self, custom: [[f32; 4]; 22]) -> [u8; 201 * 16] {
-        self.bytes_with_injuries(custom, None)
+    fn bytes_custom(&self, custom: [[f32; 4]; 22]) -> [u8; 202 * 16] {
+        self.bytes_with_injuries(custom, None, [0.; 2])
     }
-    fn bytes_with_injuries(&self, custom: [[f32; 4]; 22], injuries: Option<&crate::live_injuries::Rows>) -> [u8; 201 * 16] {
+    fn bytes_with_injuries(&self, custom: [[f32; 4]; 22], injuries: Option<&crate::live_injuries::Rows>, swing: [f32; 2]) -> [u8; 202 * 16] {
         let camera = [self.camera[0], self.camera[1], self.camera[2], self.material_lod];
         // PC weather: overcast keeps the ambient SH and takes the direct key and rim sunlight.
         let mut material = self.material;
@@ -33,6 +33,9 @@ impl Inputs {
             }
             light[3] = cloud;
         }
+        // Hardware scale, cuffs and artwork already use custom[21]. Keep
+        // peer cloth motion independent even when several effects coexist.
+        let drape = [swing[0], swing[1], 0., 0.];
         let lanes = material
             .iter()
             .chain(&self.irradiance)
@@ -41,9 +44,10 @@ impl Inputs {
             .chain(&self.csm)
             .chain(std::iter::once(&camera))
             .chain(custom.iter())
+            .chain(std::iter::once(&drape))
             .chain(injuries.into_iter().flatten())
             .flatten();
-        let mut data = [0; 201 * 16];
+        let mut data = [0; 202 * 16];
         for (bytes, value) in data.chunks_exact_mut(4).zip(lanes) {
             bytes.copy_from_slice(&value.to_ne_bytes());
         }
@@ -603,7 +607,8 @@ impl GpuRenderer {
             custom[20][1] = c.deck_break.wear;
         }
         self.character_uploads
-            .write(&binding.constants, 0, &inputs.bytes_with_injuries(custom, object.character.as_ref().and_then(|c| c.injuries.as_deref())));
+            .write(&binding.constants, 0, &inputs.bytes_with_injuries(custom, object.character.as_ref().and_then(|c| c.injuries.as_deref()),
+                object.character.as_ref().map_or([0.;2], |c| c.chain_swing)));
         binding.exposure.supplied(inputs.attributes[2][2]);
         Ok(())
     }
@@ -643,7 +648,8 @@ impl GpuRenderer {
             custom[20][1] = c.deck_break.wear;
         }
         self.character_uploads
-            .write(&binding.constants, 0, &inputs.bytes_with_injuries(custom, object.character.as_ref().and_then(|c| c.injuries.as_deref())));
+            .write(&binding.constants, 0, &inputs.bytes_with_injuries(custom, object.character.as_ref().and_then(|c| c.injuries.as_deref()),
+                object.character.as_ref().map_or([0.;2], |c| c.chain_swing)));
         binding.exposure.supplied(inputs.attributes[2][2]);
         Ok(())
     }
@@ -878,7 +884,20 @@ fn surface_vertex(position:vec3<f32>,uv:vec2<f32>,stored_weights:vec4<u32>,store
     let n=vec3<f32>(dot(binormal,a),dot(binormal,b),dot(binormal,c));
     let bind=position*2.+vec3<f32>(0.,.8,0.);
     let shaped=fit_pants(gauge_position(bind,stored_weights.w==255u),uv);
-    let bent=ear_position(shaped,bind,stored_weights.w==255u);
+    var drape=shaped;
+    let ce=stamp.custom[6];
+    if (ce.w == -77. || ce.w == -78.) && ce.z!=0. {
+        // The item defines compliance, not a retail Ropa binding. Pin the
+        // top, move the hem with the remote palette spring, and shorten
+        // the hanging length as it swings to keep the arc bounded.
+        let drop=max(ce.x-bind.y,0.);
+        let h=clamp(drop*ce.y,0.,1.);
+        let k=select(h*h,h,ce.z<0.);
+        let sway=stamp.drape.xy*(2.*abs(ce.z)*k);
+        let lift=min(.4*drop,dot(sway,sway)/max(.02,2.*drop));
+        drape+=vec3<f32>(sway.x,lift,sway.y);
+    }
+    let bent=ear_position(drape,bind,stored_weights.w==255u);
     let fitted=skull_position(bent);
     var world=fitted_world(position,bind,fitted,uv,stored_weights,stored_indices);
     let fragment_pose=deck_piece(world,fitted,uv,piece,stored_weights,stored_indices);

@@ -55,7 +55,7 @@ fn profile(text: &str) -> Option<Vec<Selection>> {
                     | "Glasses"
                     | "Belt"
                     | "WristItem"
-                    | "Equipment"
+                    | "Equipment" | "Accessory" | "Piercings" | "Jewellery" | "Misc"
             )
         {
             continue;
@@ -90,7 +90,7 @@ pub(crate) fn keys(data: &[u8]) -> Vec<u64> {
     selections(&recipe).into_iter().map(|s| s.key).collect()
 }
 
-fn header<'a>(bytes: &'a [u8], pick: &Selection) -> Option<(u64, u64, u16, Reader<'a>)> {
+fn header<'a>(bytes: &'a [u8], pick: &Selection) -> Option<(u64, u64, u16, f32, Reader<'a>)> {
     ce_items::check_item(bytes).ok()?;
     let mut r = Reader::new(bytes);
     r.raw(6).ok()?;
@@ -107,8 +107,9 @@ fn header<'a>(bytes: &'a [u8], pick: &Selection) -> Option<(u64, u64, u16, Reade
         return None;
     }
     let material = r.u64().ok()?;
-    r.raw(12).ok()?;
-    Some((model, material, flags, r))
+    r.u64().ok()?; // base-under material
+    let strength=r.f32().ok()?;
+    Some((model,material,flags,strength,r))
 }
 
 // CE may retain the custom material and diffuse IDs in its v1
@@ -141,7 +142,7 @@ pub(crate) fn restore(
         let Some((_, bytes)) = items.iter().find(|(key, _)| *key == pick.key) else {
             continue;
         };
-        let Some((base_id, material, _, _)) = header(bytes, pick) else {
+        let Some((base_id, material, _, _, _)) = header(bytes, pick) else {
             continue;
         };
         let resolve = |db: &CacPartDb| {
@@ -197,14 +198,20 @@ pub(crate) fn restore(
     changed
 }
 
-pub(crate) fn apply(scene: &mut CharacterScene, selected: &[Selection], items: &[Item]) {
+pub(crate) fn apply(
+    mounts: &skate2_formats::mount::MountSet,
+    recipe: &CharacterRecipe,
+    scene: &mut CharacterScene,
+    selected: &[Selection],
+    items: &[Item],
+) {
     // Bound decoded resident planes separately from the compressed transfer budget.
     let mut pixels = 16 * 1024 * 1024;
     for pick in selected {
         let Some((_, data)) = items.iter().find(|(key, _)| *key == pick.key) else {
             continue;
         };
-        let Some((base, _, flags, mut reader)) = header(data, pick) else {
+        let Some((base, _, flags, strength, mut reader)) = header(data, pick) else {
             continue;
         };
         let Some(surface) = surface::read(&mut reader, flags, &mut pixels) else {
@@ -213,20 +220,25 @@ pub(crate) fn apply(scene: &mut CharacterScene, selected: &[Selection], items: &
         let Ok(count) = reader.u8() else {
             continue;
         };
-        if count > 0 {
-            let Some(primary) = mesh::read_primary(&mut reader, count) else {
-                continue;
-            };
-            if !mesh::install(scene, &pick.slot, base, &primary) {
-                continue;
+        let Some([primary,skin])=mesh::read_layers(&mut reader,count) else { continue; };
+        let mut private=None;
+        let mut motion=None;
+        if let Some(primary)=primary {
+            if !mesh::install(scene,&pick.slot,base,&primary) {
+                if surface.image.is_none() {continue;}
+                private=mesh::attach(scene,&pick.slot,pick.key,&primary);
+                if private.is_none(){continue;}
             }
+            motion=primary.motion(flags & 1 != 0,strength);
             if std::env::var_os("SKATE2_TRACE_ONLINE").is_some() {
-                eprintln!(
-                    "online: CE mesh {} {} vertices {} joints",
-                    pick.slot,
-                    primary.points.len(),
-                    primary.names.len()
-                );
+                eprintln!("online: CE mesh {} {} vertices {} joints prop={} motion={motion:?}",
+                    pick.slot,primary.points.len(),primary.names.len(),private.is_some());
+            }
+        }
+        if let Some(layer)=skin {
+            let applied=mesh::skin(mounts,recipe,scene,&pick.slot,&layer);
+            if std::env::var_os("SKATE2_TRACE_ONLINE").is_some(){
+                eprintln!("online: CE skin {} applied={applied}",pick.slot);
             }
         }
         let Some(part) = scene.components.iter().find(|c| c.name == pick.slot) else {
@@ -243,7 +255,7 @@ pub(crate) fn apply(scene: &mut CharacterScene, selected: &[Selection], items: &
                 .map(|p| p.asset_id)
                 .collect::<Vec<_>>()
         };
-        let mut diffuse = ids(part);
+        let mut diffuse = private.map_or_else(||ids(part),|id|vec![id]);
         for other in scene.components.iter().filter(|c| c.name != pick.slot) {
             let shared = ids(other);
             diffuse.retain(|id| !shared.contains(id));
@@ -255,6 +267,7 @@ pub(crate) fn apply(scene: &mut CharacterScene, selected: &[Selection], items: &
                 if let Some(image) = &surface.image {
                     replace_texture(&mut asset.texture, image.clone());
                 }
+                asset.ce_motion=motion;
                 asset.ce_maps = surface.maps(&asset.texture, pick.key);
                 asset.animation = None;
                 count += 1;

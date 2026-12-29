@@ -57,7 +57,7 @@ pub(crate) fn add_catalog_item(db: &mut CacPartDb) -> Result<()> {
 
 // Use the same thigh-down family as No Pants. The original recipe can have
 // no legs at all, or a knee-down cut selected for the saved cuff rolls.
-fn supply_legs(db: &CacPartDb, recipe: &mut CharacterRecipe) -> Option<()> {
+pub(crate) fn supply_legs(db: &CacPartDb, recipe: &mut CharacterRecipe) -> Option<()> {
     use skate2_formats::{recipe::CharacterComponent, skater_profile::CacPartId};
     let custom = recipe.customizations.as_ref()?;
     let parts = |slot: u8| {

@@ -271,7 +271,7 @@ pub(crate) fn add_swatches(mounts: &MountSet, scene: &mut CharacterScene) {
     texture.linear_levels.truncate(4);
     texture.mip_levels = texture.linear_levels.len() as u32;
     scene.textures.push(CharacterTextureAsset {
-        ce_maps: None,
+        ce_motion: None, ce_maps: None,
         animation: None,
         source_asset_id: SWATCH_ID,
         loaded_asset_id: SWATCH_ID,

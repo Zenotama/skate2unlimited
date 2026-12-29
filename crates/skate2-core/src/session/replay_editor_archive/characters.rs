@@ -286,7 +286,10 @@ impl Catalog {
             }
             recipe.customizations=recipe.customizations.map(shared);
             let mut scene=crate::mounted_character_scene::own_character_scene_category(mounts,&recipe,&category).map_err(|e|e.to_string())?;
-            crate::custom_graphics::ce_receive::apply(&mut scene,&selected,items);
+            if !selected.is_empty() {
+                crate::custom_graphics::ce_receive::apply(mounts,&recipe,&mut scene,&selected,items);
+                result.parts_replaced=true;
+            }
             result.scenes.push(Arc::new(scene));
         }
         let count=usize::get(r)?;if count>palettes {return Err("replay palette count".into());}

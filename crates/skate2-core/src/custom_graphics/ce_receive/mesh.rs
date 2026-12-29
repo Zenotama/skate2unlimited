@@ -30,7 +30,8 @@ fn vectors<const N: usize>(r: &mut Reader<'_>, n: usize) -> Option<Vec<[f32; N]>
         .collect()
 }
 
-pub(super) fn read_primary(r: &mut Reader<'_>, count: u8) -> Option<Mesh> {
+pub(super) fn read_layers(r: &mut Reader<'_>, count: u8) -> Option<[Option<Mesh>;2]> {
+    let mut layers=[None,None];
     // check_item has validated counts, finite coordinates, indices and byte lengths.
     for _ in 0..count {
         let role = r.u8().ok()?;
@@ -54,19 +55,168 @@ pub(super) fn read_primary(r: &mut Reader<'_>, count: u8) -> Option<Mesh> {
             .collect();
         let weights = vectors(r, skin)?;
         let indices = (0..m).map(|_| r.u32().ok()).collect::<Option<_>>()?;
-        if role == 0 {
-            return Some(Mesh {
-                points,
-                normals,
-                uv,
-                names,
-                joints,
-                weights,
-                indices,
-            });
+        layers[usize::from(role)]=Some(Mesh{points,normals,uv,names,joints,weights,indices});
+    }
+    Some(layers)
+}
+
+impl Mesh {
+    pub(super) fn motion(&self, rope:bool, strength:f32)->Option<[f32;3]> {
+        if !rope && strength<=0. {return None;}
+        let (lo,hi)=self.points.iter().fold((f32::MAX,f32::MIN),|(lo,hi),p|(lo.min(p[1]),hi.max(p[1])));
+        if hi-lo < 0.015 {return None;}
+        Some([hi, (hi-lo).recip(), if rope {-strength.max(0.23)} else {strength}])
+    }
+}
+
+fn rebuild(model:&mut crate::character::CharacterModelAsset,m:&Mesh)->bool {
+    let (ts,bs)=basis(m);
+    let mut lods=model.lods.clone();
+    if lods.is_empty() || !lods.iter_mut().all(|l|replace(l,m,&ts,&bs).is_some()){return false;}
+    model.lods=lods;
+    true
+}
+
+/// The CE skin layer supplies replacement topology, not an extra piece of
+/// fabric. Keep local skin, tattoos and tone by changing geometry only.
+pub(super) fn skin(
+    mounts: &skate2_formats::mount::MountSet,
+    recipe: &skate2_formats::recipe::CharacterRecipe,
+    scene: &mut CharacterScene,
+    slot: &str,
+    mesh: &Mesh,
+) -> bool {
+    use skate2_formats::{cac_parts::{CacPartDb, DATABASE_PATH}, skater_profile::CacPartId};
+    let (name, index) = match slot {
+        "OuterTorso" | "InnerTorso" | "WristItem" | "Accessory" => ("Arm", 0),
+        "Pants" | "Sock" | "Feet" => ("Leg", 1),
+        _ => return false,
+    };
+    if let Some(body) = scene.components.iter_mut().find(|p| p.name == name)
+        .and_then(|p| p.models.first_mut())
+        && rebuild(body, mesh)
+    {
+        return true;
+    }
+
+    // The body atlas is shared across limbs. A fully covered limb may be
+    // absent from a CE look. Pair its sibling's already resolved skin shader
+    // with the rig from the garment over the missing limb. In particular,
+    // never skin exposed calves to an arm's nearest vertex.
+    let sibling = if index == 1 { "Arm" } else { "Leg" };
+    let sources = if index == 1 {
+        ["Pants", "Feet", "Sock"]
+    } else {
+        ["InnerTorso", "OuterTorso", "WristItem"]
+    };
+    if let Some(skin) = scene.components.iter().find(|part| part.name == sibling)
+        .and_then(|part| part.models.first()).and_then(|model| model.lods.first())
+    {
+        let material = skin.arena.instances.iter().find_map(|i| i.render_model)
+            .and_then(|id| skin.arena.models.get(id))
+            .and_then(|model| model.meshes.first())
+            .and_then(|link| skin.arena.meshes.get(link.mesh_index))
+            .and_then(|m| skin.arena.materials.get(m.material?));
+        if let Some(material) = material {
+            for source in sources {
+                let Some(mut model) = scene.components.iter().find(|part| part.name == source)
+                    .and_then(|part| part.models.first()).cloned() else { continue; };
+                if !rebuild(&mut model, mesh) { continue; }
+                model.asset_id = 0xce73_0000_0000_0000 | u64::from(index);
+                for lod in &mut model.lods {
+                    lod.material_instances.clone_from(&skin.material_instances);
+                    let id = lod.arena.materials.len();
+                    lod.arena.materials.push(material.clone());
+                    for target in &mut lod.arena.meshes { target.material = Some(id); }
+                    for link in lod.arena.models.iter_mut().flat_map(|m| &mut m.meshes) {
+                        link.material = Some(id);
+                    }
+                }
+                if let Some(old) = scene.components.iter_mut().find(|p| p.name == name) {
+                    old.models = vec![model];
+                } else {
+                    scene.components.push(crate::character::CharacterComponentAsset {
+                        name: name.into(), models: vec![model],
+                    });
+                }
+                return true;
+            }
         }
     }
-    None
+
+    // Full length trousers and sleeves may omit the body component entirely.
+    // Resolve a native exposed limb only when a cut actually needs it. Never
+    // publish the bare donor if the replacement cannot be built.
+    let donor = || {
+        let db = CacPartDb::parse(&mounts.read_path(DATABASE_PATH).ok()?).ok()?;
+        let mut source = recipe.clone();
+        if index == 1 && crate::underwear::supply_legs(&db, &mut source).is_some() {
+            source.components.retain(|p| p.name == name);
+        } else {
+            let custom = recipe.customizations.as_ref()?;
+            let part = crate::edit_skater_record::default_part(&db, index, custom.is_male)?;
+            let master = db.master.components.iter().find(|p| p.name == name)?;
+            let id = CacPartId { model: part.model_id, material: part.material_id };
+            let model = crate::edit_skater_character::compose_model(&db, master, id, custom).ok()?;
+            source.components = vec![skate2_formats::recipe::CharacterComponent {
+                name: name.into(), models: vec![model],
+            }];
+        }
+        crate::mounted_character_scene::own_character_scene_category(
+            mounts, &source, "createacharacter",
+        ).ok()
+    };
+    let Some(mut native) = donor() else { return false; };
+    let Some(mut limb) = native.components.pop() else { return false; };
+    if !limb.models.first_mut().is_some_and(|m| rebuild(m, mesh)) { return false; }
+    for texture in native.textures {
+        if scene.bound_texture_index(texture.source_asset_id).is_none() {
+            scene.textures.push(texture);
+        }
+    }
+    if let Some(old) = scene.components.iter_mut().find(|p| p.name == name) {
+        *old = limb;
+    } else {
+        scene.components.push(limb);
+    }
+    true
+}
+
+// A placed prop can name a skeleton donor instead of a retail garment.
+// Clone only a local renderer and give the new draw a private diffuse ID.
+pub(super) fn attach(scene:&mut CharacterScene,slot:&str,key:u64,mesh:&Mesh)->Option<u64> {
+    let sources=match slot {
+        "Hat"|"Glasses"|"Piercings"=>["Hat","Hair","InnerTorso","Pants"],
+        "WristItem"|"Accessory"|"Equipment"|"Jewellery"|"Belt"|"Misc"=>
+            ["OuterTorso","InnerTorso","Pants","Feet"],
+        _=>return None,
+    };
+    let mut model=sources.iter().find_map(|name|scene.components.iter()
+        .find(|c|c.name==*name)?.models.first())?.clone();
+    if !rebuild(&mut model,mesh){return None;}
+    let id=(key&0xffff_ffff_ffff)|0xce72_0000_0000_0000;
+    if scene.textures.iter().any(|t|t.source_asset_id==id){return None;}
+    let mut source=None;
+    for param in model.lods.iter_mut().flat_map(|l|&mut l.material_instances)
+        .flat_map(|i|&mut i.materials).flat_map(|m|&mut m.shader_parameters)
+        .filter(|p|p.channel_name=="diffuse"){
+        source.get_or_insert(param.asset_id);
+        param.asset_id=id;
+    }
+    let mut tex=scene.textures[scene.bound_texture_index(source?)?].clone();
+    tex.source_asset_id=id;
+    tex.loaded_asset_id=id;
+    tex.texture.guid=id;
+    tex.ce_maps=None;
+    tex.ce_motion=None;
+    scene.textures.push(tex);
+    model.asset_id=key;
+    if let Some(c)=scene.components.iter_mut().find(|c|c.name==slot) {
+        c.models.push(model);
+    } else {
+        scene.components.push(crate::character::CharacterComponentAsset{name:slot.into(),models:vec![model]});
+    }
+    Some(id)
 }
 
 fn sub(a: V, b: V) -> V {
@@ -286,21 +436,35 @@ pub(super) fn install(scene: &mut CharacterScene, slot: &str, base: u64, m: &Mes
     else {
         return false;
     };
-    let (ts, bs) = basis(m);
-    let mut lods = model.lods.clone();
-    if !lods
-        .iter_mut()
-        .all(|lod| replace(lod, m, &ts, &bs).is_some())
-    {
-        return false;
-    }
-    model.lods = lods;
-    true
+    rebuild(model,m)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn body_and_clothing_are_distinct_even_if_skin_arrives_first() {
+        let mut data = Vec::new();
+        for role in [1u8, 0] {
+            data.extend([role, 0]);
+            data.extend(3u32.to_le_bytes());
+            data.extend(3u32.to_le_bytes());
+            for value in [0.,0.,0., 1.,0.,0., 0.,1.+f32::from(role),0.] {
+                data.extend(value.to_le_bytes());
+            }
+            data.extend([0; 3 * (3 + 2) * 4]);
+            for index in 0..3u32 { data.extend(index.to_le_bytes()); }
+        }
+        let [Some(primary), Some(skin)] = read_layers(&mut Reader::new(&data), 2).unwrap()
+            else { panic!("missing layer") };
+        assert_eq!(primary.motion(false, 0.5), Some([1., 1., 0.5]));
+        assert_eq!(skin.points[2][1], 2.);
+        assert_eq!(primary.motion(false, 0.), None);
+        assert!(primary.motion(true, 0.).unwrap()[2] < 0.);
+        data.pop();
+        assert!(read_layers(&mut Reader::new(&data), 2).is_none());
+    }
+
     #[test]
     fn named_weights_have_an_exact_byte_sum() {
         assert_eq!(quantize([0.; 4]), None);
