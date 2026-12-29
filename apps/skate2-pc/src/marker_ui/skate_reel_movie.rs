@@ -8,11 +8,9 @@ use skate2_core::ui::skate_reel::{Page,Snapshot,ONLINE_LABELS,DESCRIPTIONS};
 pub(super) const ONLINE:usize=97;
 pub(super) const GENERAL:usize=98;
 pub(super) const PHOTO:usize=99;
-/// main_onlineoptions' board (shape 2, 512 high in its own units) in `shape_bands`, a row pitch
-/// shorter (`dummy0`'s 31.4 at `mMenu`'s 1.1875, over the board's 0.95: 39.25 units), so that the
-/// space under the port's seventh row is nearer the space over the first. The cut is where the
-/// board above and below it match.
-const BOARD_BANDS:[[f32;4];2]=[[0.,208.,0.,208.],[247.25,512.,208.,472.75]];
+// Eight rows fill the original paper. Keep the full bottom edge for
+// Name Color instead of cutting a row out of the middle of the sheet.
+const _: () = assert!(ONLINE_LABELS.len() == 8);
 pub(super) const TITLES:[&str;5]=["ID_SKATE_REEL_MY_FOOTAGE","ID_SKATE_REEL_COMMUNITY",
     "ID_SKATE_REEL_FRIEND_SHARED","ID_SKATE_REEL_RECENTLY_SAVED","ID_SKATE_REEL_RECENTLY_UPLOADED"];
 pub(super) const IMAGES:[&str;3]=["fe\\source\\images\\skatereel\\recentFriend",
@@ -78,9 +76,6 @@ impl Movie {
                 picker.properties.insert("picker_item_export".into(),"ITEMLABEL_HOM".into());
                 map_movie::update_picker(picker,assets,&rows,state.selected,0,ONLINE_LABELS.len(),false)?;
                 picker.named(&["mIndicator"])?.goto(assets,"dark")?;
-                let board=[1,1,1].into_iter().try_fold(&mut self.root,|clip,depth|clip.children.get_mut(&depth).map(|c|&mut c.clip))
-                    .ok_or("Online options board absent")?;
-                board.properties.insert("shape_bands".into(),super::shape_bands(&BOARD_BANDS));
             }
             GENERAL=>{
                 for field in ["txtTitle","txtGlow"] {label(self.root.named(&["mTitle",field])?,assets,"ID_SKATE_REEL_GENERAL_TITLE")?;}

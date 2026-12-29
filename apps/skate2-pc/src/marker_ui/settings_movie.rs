@@ -252,14 +252,16 @@ impl SettingsMovie {
                 .get(snapshot.selected)
                 .is_some_and(|row| matches!(row, Row::FieldOfView | Row::Brightness | Row::TriggerThreshold | Row::InputDelay))
         };
+        // Changing a master switch can re-enable A without a page or focus change.
         let knob = on_knob(&state);
         let was_knob = previous.page == state.page && on_knob(previous);
         let selected_row = |snapshot: &Snapshot| snapshot.rows().get(snapshot.selected).copied();
         let selected_item = selected_row(&state);
-        if moved || previous.page != state.page || knob != was_knob
+        if moved || previous.page != state.page || state.rows().len() != previous.rows().len() || knob != was_knob
             || selected_item != selected_row(previous) || previous.clock != state.clock
+            || selected_item.is_some_and(|row| state.disabled_reason(row) != previous.disabled_reason(row))
         {
-            if moved || previous.page != state.page {
+            if moved || previous.page != state.page || state.rows().len() != previous.rows().len() {
                 let title = state.title();
                 let title = if title.starts_with("ID_") { assets.localize(title)? } else { title.into() };
                 let title = if visible.len() < state.rows().len() {
@@ -308,9 +310,12 @@ impl SettingsMovie {
         }
         // Static and PC Clock can change a selector into a read-only option
         // without changing its row ID. The option clip has no subtitle.
-        let availability_changed = (previous.components != state.components || previous.clock != state.clock || previous.improvements != state.improvements || previous.hdr.enabled != state.hdr.enabled) && state.rows().iter().any(|&row|
-            previous.disabled_reason(row) != state.disabled_reason(row));
-        if moved || previous.page != state.page || previous.rows() != state.rows() || availability_changed {
+        let rows_changed = previous.rows() != state.rows();
+        let availability_changed = !rows_changed && state.rows().iter().any(|&row| {
+            previous.disabled_reason(row) != state.disabled_reason(row)
+                || previous.mod_enabled(row) != state.mod_enabled(row)
+        });
+        if moved || previous.page != state.page || rows_changed || availability_changed {
             // options.CreateOptions0008e5..ab1: first position is dummy0;
             // subsequent y = previous.y + previous.GetHeight(), no CAC gap.
             let mut matrix = child(&mut self.root, "dummy0")?.entry.matrix;
@@ -656,7 +661,7 @@ mod tests {
         }
         let assets = Assets::load(&mounts).unwrap();
         let mut wall = super::super::main_movie::MainMovie::new(&assets).unwrap();
-        wall.update(&assets, true, 5, false).unwrap();
+        wall.update(&assets, true, 0, false, false).unwrap();
         wall.link(&assets).unwrap();
         for _ in 0..90 {
             wall.tick(&assets).unwrap();

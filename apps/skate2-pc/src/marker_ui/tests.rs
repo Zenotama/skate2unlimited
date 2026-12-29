@@ -489,7 +489,8 @@ fn original_objective_movie_lists_scales_and_completes() {
     assert_eq!(text(localizer::format_custom(&assets,"ID_CHALLENGE_M_1A_04_TUTORIAL_MANUALS_OBJ1","2").unwrap()),"Manual for 2.0 s");
     assert_eq!(text(localizer::format_custom(&assets,"ID_CHALLENGE_F_1A_12_HOM","46000").unwrap()),"46,000 pts Anywhere");
     assert_eq!(text(localizer::format_custom(&assets,"ID_CHALLENGE_F_3A_13_HOM","17.7778,2.5").unwrap()),"40.0 MPH and 2.5 s of Air Time");
-    assert_eq!(text(localizer::format_custom(&assets,"#Jump through the O","").unwrap())," ");
+    // Custom objectives prefixed with # carry a literal label.
+    assert_eq!(text(localizer::format_custom(&assets,"#Jump through the O","").unwrap()),"Jump through the O");
     assert_eq!(localizer::format_float(&assets,1234.56,1),"1,234.6");
     assert_eq!(localizer::format_float(&assets,0.96,1),"1.0");
     let mut movie=objective_movie::ObjectiveMovie::new(&assets).unwrap();

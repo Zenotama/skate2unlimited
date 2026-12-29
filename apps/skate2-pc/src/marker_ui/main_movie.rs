@@ -44,7 +44,7 @@ impl MainMovie {
     /// OnGainFocus8264a018 after Options pops: SetState4 retitles the
     /// shared letterbox without animating it.
     pub fn gain_focus(&mut self, assets: &Assets) -> RenderResult<()> {
-        update_letterbox_info(&mut self.letterbox, assets)
+        update_letterbox_info(&mut self.letterbox, assets, self.play)
     }
     pub fn pending(&self) -> bool {
         self.pending
@@ -54,7 +54,8 @@ impl MainMovie {
     }
     pub fn update(&mut self, assets: &Assets, visible: bool, selected: usize, new_profile: bool, play: bool) -> RenderResult<()> {
         let simple = skate2_core::hud_theme::current().simplified();
-        let changed = self.play != play || self.simple != simple || self.selected != selected || self.new_profile != new_profile;
+        let changed_page = self.play != play;
+        let changed = changed_page || self.simple != simple || self.selected != selected || self.new_profile != new_profile;
         self.selected = selected;
         self.new_profile = new_profile;
         self.play = play;
@@ -83,6 +84,9 @@ impl MainMovie {
         }
         if visible && !self.pending && !self.studio && changed {
             self.update_picker(assets)?;
+            if changed_page {
+                self.gain_focus(assets)?;
+            }
         }
         self.callbacks(assets)
     }
@@ -106,7 +110,7 @@ impl MainMovie {
         self.update_picker(assets)?;
         // Constructor0641..064c: EnableLetterBox(true), UpdateLetterBoxInfo.
         self.letterbox.enable(assets, true)?;
-        update_letterbox_info(&mut self.letterbox, assets)?;
+        self.gain_focus(assets)?;
         self.root.goto(assets, "intro")?;
         self.callbacks(assets)
     }
@@ -164,12 +168,17 @@ impl MainMovie {
     }
 }
 /// UpdateLetterBoxInfo069e: the title and the A/Select button help.
-fn update_letterbox_info(letterbox: &mut LetterBox, assets: &Assets) -> RenderResult<()> {
-    letterbox.set_title(&assets.localize("ID_SCREEN_MAIN_MENU_TITLE")?)?;
+fn update_letterbox_info(letterbox: &mut LetterBox, assets: &Assets, play: bool) -> RenderResult<()> {
+    let title = if play { "Play".to_owned() } else { assets.localize("ID_SCREEN_MAIN_MENU_TITLE")? };
+    letterbox.set_title(&title)?;
     map_movie::configure_button_items(
         letterbox.clip.named(&["mcLetterbox", "mInfo", "mcBottomMenu", "mButtonMenu"])?,
         assets,
-        &[("A", "ID_COMMON_SELECT")],
+        if play {
+            &[("B", "ID_COMMON_BACK"), ("A", "ID_COMMON_SELECT")]
+        } else {
+            &[("A", "ID_COMMON_SELECT")]
+        },
         0xffffffec,
     )
 }
