@@ -2211,7 +2211,8 @@ impl<T, C> SelectedLiveSession<T, C> {
         let offboard = self.offboard_stick_frames();
         let walking = offboard.is_some();
         let prefs=crate::hud_theme::current();
-        let interactive= self.replay_editor.is_none() && self.replay_clock.is_none()
+        let interactive= !self.map_menu.snapshot().visible && !self.skate_profile.visible()
+            && self.replay_editor.is_none() && self.replay_clock.is_none()
             && self.main_menu.is_none() && !self.pause_menu.snapshot().visible
             && !self.options_menu.visible() && self.editor.is_none()
             // Online front ends keep skating live. Give PRES the raw D-pad before
@@ -3616,7 +3617,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             // GameModule::DoGameUpdate (0x82730418): PlayerUI has the focus only while no popup is
             // open and PauseMan's top state lets the front end open (CheckForPauseState); a free
             // skate's Spectate keeps it while the console watches another player (PC port addition).
-            let game_focus = policy.has_focus && !map_challenge_loading && !spectating && !spot_controls
+            let game_focus = policy.has_focus && !frontend_takes_input && !was_paused && !map_challenge_loading && !spectating && !spot_controls
                 && !self.career.as_ref().or(self.freeskate.challenges.as_ref()).is_some_and(career::CareerSession::popup_open)
                 && input.try_can_open_frontend().map_err(|e| SelectedLiveError::failed(Stage::PreupdateInput, e))?;
             // Observe the same packet as PlayerUI. Require a real wipeout transition before snapping.

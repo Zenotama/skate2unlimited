@@ -29,6 +29,9 @@ pub(crate) struct Rider {
     next: u32,
     previous: Option<[f32; 3]>,
     speed: f32,
+    route: Option<(skate2_formats::ai_path::AiPathId, usize)>,
+    pace: f32,
+    flip_board: bool,
 }
 
 impl Rider {
@@ -76,6 +79,8 @@ impl Rider {
             }
             let mut score = 18.;
             let mut pop = false;
+            let mut route = None;
+            let mut flip_board = false;
             if let Some(paths) = paths.and_then(|p| p.lock().ok()) {
                 for entry in paths.first_paths() {
                     let line = entry.path();
@@ -101,24 +106,37 @@ impl Rider {
                         if !(2.0..12.).contains(&d) || dx * fx + dz * fz < 0.2 * d {
                             continue;
                         }
+                        let same = self.route.filter(|(id,_)| *id == line.id);
+                        if same.is_some_and(|(_,cursor)| i < cursor) { continue; }
+                        let vel = path::velocity(n);
+                        let pace = vel[0].hypot(vel[2]);
+                        let alignment = (vel[0]*fx + vel[2]*fz)/pace.max(0.01);
+                        if alignment < -0.25 { continue; }
                         let cost = (d - reach).abs() + (dx * fz - dz * fx).abs() * 1.4
-                            - (n.direction[0] * fx + n.direction[2] * fz).clamp(-1., 1.);
+                            - alignment - if same.is_some() { 5. } else { 0. };
                         if cost < score {
                             self.target = Some(n.position);
                             score = cost;
-                            pop = line.nodes[i.saturating_sub(2)..=i].iter().any(|p| {
-                                p.event_type == path::EVENT_START_TRICK
-                                    || p.bit_flags & path::NODE_AIRBORNE != 0
-                            });
+                            route = Some((line.id,i));
+                            self.pace = pace.clamp(2.8, 8.5);
+                            // Anticipate the recorded takeoff, without restarting a
+                            // trick repeatedly along a long airborne segment.
+                            let segment = &line.nodes[i.saturating_sub(3)..=i];
+                            pop = segment.iter().any(|p| p.event_type == path::EVENT_START_TRICK)
+                                || segment.windows(2).any(|w| w[0].bit_flags & path::NODE_AIRBORNE == 0
+                                    && w[1].bit_flags & path::NODE_AIRBORNE != 0);
+                            flip_board = segment.iter().any(|p| p.bit_flags & path::NODE_BOARD_FLIPPED != 0);
                         }
                     }
                 }
             }
+            self.route = route;
             if self.speed > 1.7
                 && self.avoid == 0.
                 && t >= self.next
-                && (pop || t >= self.next + 145)
+                && pop
             {
+                self.flip_board = flip_board;
                 self.flip = t;
                 self.next = t + 118;
             }
@@ -142,9 +160,9 @@ impl Rider {
             drive.flick = if age < 16 {
                 [0, -31500]
             } else {
-                [if self.flip % 3 == 0 { 18500 } else { 0 }, 32000]
+                [if self.flip_board { 18500 } else { 0 }, 32000]
             };
-        } else if (self.flip == 0 || age > 60) && self.speed < 5.8 && t % 46 < 16 {
+        } else if (self.flip == 0 || age > 60) && self.speed < (if self.route.is_some() { self.pace } else { 5.8 }) && t % 46 < 16 {
             drive.buttons = 0x1000;
         }
         drive

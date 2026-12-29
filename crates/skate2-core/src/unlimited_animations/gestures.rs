@@ -48,7 +48,21 @@ fn imported() -> &'static [Option<Clip>; IMPORTS.len()] {
     static IMPORTED: OnceLock<[Option<Clip>; IMPORTS.len()]> = OnceLock::new();
     IMPORTED.get_or_init(|| {
         let root = gesture_root();
-        IMPORTS.map(|stem| Clip::read(root.as_ref()?, stem))
+        IMPORTS.map(|stem| {
+            let mut clip=Clip::read(root.as_ref()?,stem)?;
+            // The original importer baked 120 tocks/s. Stretch just these
+            // four legacy files on load so all consumers keep their 60 Hz clock.
+            let n=clip.bones.len();
+            let mut samples=Vec::with_capacity((2*clip.frames-1)*n);
+            for pair in clip.samples.chunks_exact(n).collect::<Vec<_>>().windows(2) {
+                samples.extend_from_slice(pair[0]);
+                samples.extend(pair[0].iter().zip(pair[1]).map(|(&a,&b)|a.slerp(b,0.5)));
+            }
+            samples.extend_from_slice(&clip.samples[clip.samples.len()-n..]);
+            clip.samples=samples;
+            clip.frames=clip.frames*2-1;
+            Some(clip)
+        })
     })
 }
 
