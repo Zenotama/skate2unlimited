@@ -189,6 +189,7 @@ impl MusicPlayerMovie {
             return self.root.named(&["mMusicPlayer", &format!("listItem{index}")])?.goto(assets, label);
         }
         let Some(&control) = controls(snapshot).get(index) else { return Ok(()) };
+        if control.is_empty() { return Ok(()); }
         self.highlight(assets, snapshot, control, selected)
     }
 
@@ -321,6 +322,7 @@ fn button_help(snapshot: &Snapshot) -> Vec<(&'static str, &'static str)> {
 /// `GetSelectionItem`'s controls for the player and ambient screens.
 fn controls(snapshot: &Snapshot) -> &'static [&'static str] {
     match snapshot.state {
+        AptState::Ambient if snapshot.ambient.is_some() => &["", "mSlider"],
         AptState::Ambient => &["mSlider"],
         AptState::Player => &["mPlaylist", "mShuffle", "mSlider"],
         AptState::Edit => &[],

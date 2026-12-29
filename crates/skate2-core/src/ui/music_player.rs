@@ -55,6 +55,9 @@ pub struct Manager {
     pub profile: ProfileMusicPlayer,
     library: super::soundtracks::Library,
     discs: [Vec<u32>; 2],
+    ambient: [Vec<u32>;2],
+    source: usize,
+    ambient_index:i32,
     /// `MusicCore::GetMusicPlayerSongIDFromIndex` for each index below `GetNumMusicPlayerSongs`.
     catalogue: Vec<u32>,
     /// `MusicSystem::GetCurrentMusicPlayerSongID` as the audio system last reported it.
@@ -76,7 +79,7 @@ impl Snapshot {
 impl Manager {
     #[must_use]
     pub fn new(profile: ProfileMusicPlayer, catalogue: Vec<u32>) -> Self {
-        Self { discs: Default::default(), library: Default::default(), profile, catalogue, current_song: 0, requests: Vec::new(), chyron: Vec::new() }
+        Self { ambient:Default::default(),source:0,ambient_index:0,discs: Default::default(), library: Default::default(), profile, catalogue, current_song: 0, requests: Vec::new(), chyron: Vec::new() }
     }
     pub fn take_chyron(&mut self) -> Vec<u32> {
         std::mem::take(&mut self.chyron)
@@ -88,12 +91,51 @@ impl Manager {
     pub(crate) fn original(&self) -> &[u32] { &self.catalogue }
     pub(crate) fn mount(&mut self, one:Vec<u32>, three:Vec<u32>) {
         self.discs = [one, three];
+        self.source=Self::ambient_file().and_then(|p|std::fs::read_to_string(p).ok())
+            .and_then(|s|s.trim().parse::<usize>().ok()).filter(|&i|i<3).unwrap_or(0);
         self.rebuild_sources(super::components::current().soundtracks());
+        if self.playing_world_cues(){ self.start_world(); }
+    }
+
+    fn ambient_file()->Option<std::path::PathBuf>{
+        custom_songs::path().ok().map(|p|p.with_file_name("unlimited-ambient.txt"))
+    }
+    pub(crate) fn playing_world_cues(&self)->bool{
+        self.profile.music_mode==profile_music_mode::WORLD && self.source!=0
+    }
+    fn start_world(&mut self){
+        self.ambient_index=0;
+        if self.source==0 {
+            self.requests.push(MusicRequest::SetDefaultMode(music_mode::ENVIRONMENT));
+        } else {
+            self.requests.push(MusicRequest::SetDefaultMode(music_mode::IPOD));
+            self.trigger(ipod_trigger::START,self.ambient[self.source-1][0]);
+        }
+    }
+    pub(crate) fn playback(&self)->(&[u32],i32) {
+        if self.playing_world_cues(){(&self.ambient[self.source-1],self.ambient_index)}
+        else {(self.current_playlist(),self.index())}
+    }
+    pub(crate) fn playback_index(&mut self,index:i32) {
+        if self.playing_world_cues(){self.ambient_index=index;}
+        else {self.set_index(index);}
+    }
+    fn cycle_world(&mut self,right:bool){
+        loop {
+            self.source=(self.source+if right {1} else {2})%3;
+            if self.source==0 || !self.ambient[self.source-1].is_empty(){break;}
+        }
+        if let Some(path)=Self::ambient_file(){
+            if let Err(e)=std::fs::write(path,self.source.to_string()){eprintln!("Ambient choice: {e}");}
+        }
+        self.start_world();
     }
 
     pub(crate) fn change_sources(&mut self, active: [bool; 2]) {
         let was_disc = self.number() >= 5 || self.discs.iter().any(|songs| songs.contains(&self.current_song));
+        let source=self.source;
         self.rebuild_sources(active);
+        if self.profile.music_mode==profile_music_mode::WORLD && self.source!=source {self.start_world();}
         if self.profile.music_mode != profile_music_mode::MUSIC_PLAYER || (!was_disc && self.number() < 5) {
             return;
         }
@@ -106,7 +148,13 @@ impl Manager {
     }
 
     fn rebuild_sources(&mut self, active: [bool; 2]) {
-        let [one, three] = [0, 1].map(|i| if active[i] { self.discs[i].clone() } else { Vec::new() });
+        let [one,three]=[0,1].map(|i|{
+            let (ambient,songs)=self.discs[i].iter().copied().filter(|_|active[i])
+                .partition::<Vec<_>,_>(|id|id>>24==0x5b);
+            self.ambient[i]=ambient;
+            songs
+        });
+        if self.source!=0 && self.ambient[self.source-1].is_empty(){self.source=0;}
         let two = self.catalogue.iter().copied().filter(|&id| id!=0 && !custom_songs::is_custom(id)).collect();
         self.library = super::soundtracks::Library::load(one,two,three);
         if self.profile.shuffle {
@@ -195,7 +243,7 @@ impl Manager {
     /// `MusicPlayerManager::SwitchMusicMode` 0x82629fc8.
     pub fn switch_music_mode(&mut self, mode: i32) {
         match mode {
-            profile_music_mode::WORLD => self.requests.push(MusicRequest::SetDefaultMode(music_mode::ENVIRONMENT)),
+            profile_music_mode::WORLD => self.start_world(),
             profile_music_mode::MUSIC_PLAYER => {
                 self.requests.push(MusicRequest::SetDefaultMode(music_mode::IPOD));
                 self.play_playlist(self.number(), self.index());
@@ -208,6 +256,7 @@ impl Manager {
     /// `MusicPlayerManager::RevertMusicMode` 0x8262a088: the music system's default mode back to
     /// the profile's, without `SwitchMusicMode`'s playlist start.
     pub fn revert_music_mode(&mut self) {
+        if self.playing_world_cues(){self.start_world();return;}
         let mode = match self.profile.music_mode {
             profile_music_mode::WORLD => music_mode::ENVIRONMENT,
             profile_music_mode::MUSIC_PLAYER => music_mode::IPOD,
@@ -420,6 +469,7 @@ pub struct Snapshot {
     pub source: Option<usize>,
     pub custom_page: bool,
     pub discs: [bool; 4],
+    pub ambient:Option<usize>,
     pub visible: bool,
     pub state: AptState,
     pub selected: usize,
@@ -540,6 +590,7 @@ impl Controller {
                 self.set_state(AptState::Ambient, manager, settings);
             }
         }
+        self.view.ambient=manager.ambient.iter().any(|v|!v.is_empty()).then_some(manager.source);
         self.view.discs = std::array::from_fn(|n| !manager.playlist(n as i32 + 5).is_empty());
         self.num_playlists = if self.view.discs[3] { 9 } else { manager.profile.num_playlists };
     }
@@ -734,7 +785,17 @@ impl Controller {
     fn adjust(&mut self, right: bool, manager: &mut Manager, settings: &mut ProfileSettings) -> Result<(), RandomError> {
         let step: i32 = if right { 1 } else { -1 };
         let screen = SCREENS[self.screen as usize];
-        let Some(&control) = usize::try_from(self.current_index).ok().and_then(|i| screen.get(i)) else { return Ok(()) };
+        let mut at=self.current_index;
+        if self.screen==Screen::Ambient && self.view.ambient.is_some(){
+            if at==0 {
+                manager.cycle_world(right);
+                self.view.ambient=Some(manager.source);
+                self.sounds.push("FE_SOUND_CORE_TAB");
+                return Ok(());
+            }
+            at-=1;
+        }
+        let Some(&control) = usize::try_from(at).ok().and_then(|i| screen.get(i)) else { return Ok(()) };
         let sound = if right { "FE_SOUND_CORE_MUSIC_VOLUME_RIGHT" } else { "FE_SOUND_CORE_MUSIC_VOLUME_LEFT" };
         match control {
             Control::PlayList => {
@@ -917,7 +978,7 @@ impl Controller {
     /// `GetMaxScroll`.
     fn max_scroll(&self) -> usize {
         match self.view.state {
-            AptState::Ambient => 1,
+            AptState::Ambient => 1+usize::from(self.view.ambient.is_some()),
             AptState::Player => 3,
             AptState::Edit => self.view.catalogue_len.min(EDIT_LIST_SIZE),
         }

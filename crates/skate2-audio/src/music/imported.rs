@@ -7,6 +7,10 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
+#[path="ambient_import.rs"]
+mod ambient;
+pub use ambient::cues;
+
 struct Disc {
     game: u32,
     key: &'static str,
@@ -86,6 +90,7 @@ fn mount(root: &str, disc: Disc) -> Option<Bank> {
     })
 }
 pub fn configure(one: &str, three: &str) {
+    ambient::configure(one,three);
     BANKS.get_or_init(|| {
         [mount(one, ONE), mount(three, THREE)]
             .into_iter()
@@ -117,9 +122,12 @@ fn locate(song: u32) -> Option<(&'static Disc, usize, usize)> {
     None
 }
 pub(super) fn index(song: u32) -> Option<i32> {
-    Some(locate(song)?.2 as i32)
+    ambient::index(song).or_else(|| Some(locate(song)?.2 as i32))
 }
 pub(super) fn info(song: u32) -> Option<(String, String, String)> {
+    if ambient::index(song).is_some() {
+        return Some((format!("#Skate {}", (song>>16)&255),format!("#Ambient {}",song&65535), "#World".into()));
+    }
     let (d, n, _) = locate(song)?;
     let (artist, title) = d.names[n];
     Some((
@@ -129,9 +137,13 @@ pub(super) fn info(song: u32) -> Option<(String, String, String)> {
     ))
 }
 pub(crate) fn source(key: &str) -> Option<PathBuf> {
+    if let Some(b)=ambient::banks().iter().find(|b|b.key==key){return Some(b.path.clone());}
     Some(banks().iter().find(|b| b.disc.key == key)?.path.clone())
 }
 pub(super) fn sample(offset: i32) -> Option<(Arc<[u8]>, i32, &'static str)> {
+    if let Some(b)=ambient::banks().iter().find(|b|b.tag==(offset as u32 >> 24) as u8) {
+        return Some((b.header.clone(),offset & 0x00ff_ffff,b.key));
+    }
     let b = banks()
         .iter()
         .find(|b| b.disc.game == (offset as u32 >> 24))?;
@@ -214,6 +226,7 @@ pub(super) fn extend(native: &[u8]) -> Option<Arc<[u8]>> {
             samples.extend_from_slice(&row[1..]);
         }
     }
+    ambient::append(&mut out,&mut table,&mut samples,parts)?;
     put(&mut out, 18, table.len())?;
     let base = out.len();
     for pos in table {

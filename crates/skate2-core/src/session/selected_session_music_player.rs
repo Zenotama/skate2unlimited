@@ -326,7 +326,7 @@ impl<T, C> SelectedLiveSession<T, C> {
     pub fn set_music_player_song(&mut self, song: u32, song_index: i32) {
         if let Some(manager) = self.audio.manager.as_mut() {
             manager.set_current_song(song);
-            manager.set_index(song_index);
+            manager.playback_index(song_index);
         }
     }
     /// The `MusicSystem` calls the front end made since the last call.
@@ -334,6 +334,15 @@ impl<T, C> SelectedLiveSession<T, C> {
         if !crate::phone_music::custom() {
             let command=crate::phone_music::take_request();
             if matches!(command,4|8) && let Some(m)=self.audio.manager.as_mut(){
+                if m.playing_world_cues(){
+                    let (list,i)=m.playback();
+                    let at=(i+if command==4{-1}else{1}).rem_euclid(list.len() as i32);
+                    let song=list[at as usize];
+                    m.playback_index(at);
+                    let mut requests=m.take_requests();
+                    requests.push(MusicRequest::IPodTrigger{trigger:1,song});
+                    return requests;
+                }
                 let len=m.current_playlist().len() as i32;
                 if len>0 {
                     let i=(m.index()+if command==4{-1}else{1}).rem_euclid(len);
@@ -346,12 +355,12 @@ impl<T, C> SelectedLiveSession<T, C> {
     /// The current playlist's songs and `mCurrentSongIndex`.
     #[must_use]
     pub fn music_player_playlist(&self) -> (&[u32], i32) {
-        self.audio.manager.as_ref().map_or((&[], 0), |m| (m.current_playlist(), m.index()))
+        self.audio.manager.as_ref().map_or((&[], 0), |m| m.playback())
     }
     /// `ProfileBackEnd::mMusicPlayer.mMusicMode`.
     #[must_use]
     pub fn music_mode(&self) -> i32 {
-        self.audio.manager.as_ref().map_or(profile_music_mode::WORLD, |m| m.profile.music_mode)
+        self.audio.manager.as_ref().map_or(profile_music_mode::WORLD, |m| if m.playing_world_cues(){profile_music_mode::MUSIC_PLAYER}else{m.profile.music_mode})
     }
     #[must_use]
     pub fn new_profile(&self) -> bool {
