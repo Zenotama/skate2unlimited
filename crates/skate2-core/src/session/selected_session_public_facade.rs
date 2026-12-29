@@ -2238,7 +2238,9 @@ impl<T, C> SelectedLiveSession<T, C> {
         } else { None };
         let custom_input = interactive && policy.has_focus && self.map_travel.is_none()
             && self.bail_ticks == 0 && !self.passive_bail && !self.controls.idle_view;
-        let directions = if !custom_input {
+        let subway_input = local_play && !self.map_flight && (self.subway_choice.is_some()
+            || self.subway_station(false).is_some_and(|id| self.subway_dismissed != Some(id)));
+        let directions = if !custom_input || subway_input {
             0
         } else if free {
             0b1111
@@ -2252,6 +2254,7 @@ impl<T, C> SelectedLiveSession<T, C> {
         let input = self.inner.bound_input.as_mut().expect("ready input");
         let filter=crate::studio_controls::Filter {
             gestures,
+            subway: subway_input,
             scenic,
             idle: local_play && self.controls.idle_view,
             music: local_play && prefs.menus() && prefs.studio_sidekick(),
@@ -2263,6 +2266,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             runtime.gestures.carrying = offboard.is_some_and(|(_, held)| held);
             runtime.gestures.input(packet.map_or(0, |p| p.buttons), gestures, self.completed_frames);
         }
+        let subway_step = self.controls.subway_step(packet.map_or(0, |p| p.buttons));
         // PartyPlayUI keeps the input on the turn's skater (mPlayerIndex).
         let loader = self
             .inner
@@ -3388,10 +3392,8 @@ impl<T, C> SelectedLiveSession<T, C> {
             }
             if let Some(from) = station.filter(|&id| spectate_bumper || self.subway_dismissed != Some(id)) {
                 let selected = self.subway_choice.filter(|p| p.0 == from).map(|p| p.1);
-                let previous = frontend_input.left || frontend_input.up;
-                let next = frontend_input.right || frontend_input.down;
-                if selected.is_none() || previous != next {
-                    self.subway_choice = crate::skate1_city::subway(from, selected, if previous { -1 } else { 1 })
+                if selected.is_none() || subway_step != 0 {
+                    self.subway_choice = crate::skate1_city::subway(from, selected, if subway_step < 0 { -1 } else { 1 })
                         .and_then(|d| d.stop.map(|to| (from, to)));
                     if std::env::var_os("SKATE2_TRACE_CAREER").is_some() {
                         eprintln!("Subway menu {:?} LB={spectate_bumper}", self.subway_choice);

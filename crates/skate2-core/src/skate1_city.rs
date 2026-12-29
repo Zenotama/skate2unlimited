@@ -224,7 +224,7 @@ const STATIONS: &[(&str, &str, [u32; 3])] = &[
 pub fn subway_stops() -> impl Iterator<Item = (usize, &'static str)> {
     (0..STATIONS.len()).filter_map(|index| {
         let stop = map_destinations().iter().find(|d| d.stop == Some(index))?;
-        Some((index, stop.label.trim_start_matches('#').trim_start_matches("Subway - ")))
+        Some((index, stop.label.trim_start_matches('#').trim_start_matches("Subway - ").trim_start_matches("Subway: ")))
     })
 }
 

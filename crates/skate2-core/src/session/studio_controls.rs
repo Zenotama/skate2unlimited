@@ -11,6 +11,7 @@ mod scenic;
 #[derive(Default, Clone, Copy)]
 pub(crate) struct Filter {
     pub gestures: u16,
+    pub subway: bool,
     pub music: bool,
     pub walking: bool,
     pub look_only: bool,
@@ -19,6 +20,10 @@ pub(crate) struct Filter {
 }
 impl Filter {
     pub(crate) fn apply(self, p: &mut XboxPadSample) {
+        if self.subway {
+            // CapturePad has already retained the original packet for the station.
+            p.buttons &= !0x000f;
+        }
         if p.buttons.is_power_of_two() && self.gestures & p.buttons != 0 {
             p.buttons = 0;
         }
@@ -45,6 +50,7 @@ pub(crate) struct Controls {
     pub camera_cut: bool,
     pub idle_view: bool,
     pub pressed: u16,
+    subway_held: u16,
     pub phone_idle:bool,
     idle: u32,
     anchor: Option<[f32; 3]>,
@@ -52,6 +58,17 @@ pub(crate) struct Controls {
     idle_look: [f32; 2],
 }
 impl Controls {
+    pub(crate) fn subway_step(&mut self, buttons: u16) -> i32 {
+        let held = buttons & 3;
+        let edge = held & !self.subway_held;
+        self.subway_held = held;
+        match (held, edge) {
+            (1, 1) => -1,
+            (2, 2) => 1,
+            _ => 0,
+        }
+    }
+
     pub fn cancel_view(&mut self) {
         self.orbit = None;
         self.idle = 0;
@@ -185,6 +202,20 @@ fn view(p: [f32; 3], yaw: f32, pitch: f32, distance: f32, fov: f32) -> NisCamera
 mod tests {
     use super::*;
     #[test]
+    fn subway_keeps_confirm_and_bumper_but_consumes_all_gesture_directions() {
+        let mut controls = Controls::default();
+        for (buttons, step) in [(1, -1), (1, 0), (0, 0), (2, 1), (3, 0), (4, 0), (8, 0)] {
+            let mut p = XboxPadSample {
+                buttons: 0x1100 | buttons, left_trigger: 0, right_trigger: 0,
+                left_x: 0, left_y: 0, right_x: 0, right_y: 0,
+            };
+            assert_eq!(controls.subway_step(p.buttons), step);
+            Filter { subway: true, ..Filter::default() }.apply(&mut p);
+            assert_eq!(p.buttons, 0x1100);
+        }
+    }
+
+    #[test]
     fn camera_filter_preserves_board_flick() {
         let mut p = XboxPadSample {
             buttons: 0x5000,
@@ -196,7 +227,7 @@ mod tests {
             right_y: 234,
         };
         let mut f = Filter {
-            gestures: 0, music: false, walking: false,
+            gestures: 0, subway: false, music: false, walking: false,
             look_only: true, idle: false, scenic: None,
         };
         f.apply(&mut p);

@@ -69,10 +69,12 @@ No original cinematics or game archives are included.
 
 ## Subway and travel
 
-Enter a Skate 1 station on foot or on the board. Use the D-pad to
-choose a different station, A to travel or B to dismiss the list.
-Leaving the station resets dismissal. The LB shortcut still accepts
-left or right and LB+B to travel. Away from stations the ordinary
+Enter a Skate 1 station on foot or on the board. Use D-pad Up or Down
+to choose a different station, A to travel or B to dismiss the list.
+Each press moves one stop. The overlay consumes all four directions
+before native and custom gestures. Steering no longer scrolls the list.
+Leaving the station resets dismissal. LB recalls the station menu and
+LB+B travels to its selected stop. Away from stations the ordinary
 Time Travel action remains available where supported.
 
 The nine train_stations records in skater.bin supply three local region
