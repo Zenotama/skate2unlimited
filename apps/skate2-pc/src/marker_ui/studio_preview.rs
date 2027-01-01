@@ -353,16 +353,24 @@ impl ui::MarkerUi {
             MapIcons => {
                 let mut c = canvas(a, size, &mut sample)?;
                 c.rect(0., 0., 254., 60., paper());
-                for (i, key) in [
-                    "mini_hom",
-                    "mini_spotfound",
-                    "mini_spotphoto",
-                    "mini_deathrace",
-                    "mini_casowned",
-                ]
-                .iter()
-                .enumerate()
-                {
+                let sample_icons = if prefs.index(MapIcons) == 5 {
+                    [
+                        "mini_pro",
+                        "mini_icon_trainstation",
+                        "mini_spotfound",
+                        "mini_gate",
+                        "mini_casowned",
+                    ]
+                } else {
+                    [
+                        "mini_hom",
+                        "mini_spotfound",
+                        "mini_spotphoto",
+                        "mini_deathrace",
+                        "mini_casowned",
+                    ]
+                };
+                for (i, key) in sample_icons.iter().enumerate() {
                     let x = 28. + i as f32 * 49.;
                     if ui::studio_pins::enabled() {
                         ui::studio_pins::draw(a, c.out, size, key, [x, 30.], false, None, 1., 1.);

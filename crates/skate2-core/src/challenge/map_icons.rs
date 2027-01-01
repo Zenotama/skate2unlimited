@@ -19,6 +19,39 @@ use super::{
 };
 use std::collections::BTreeMap;
 
+// A train's arrival transform is a skateable exit. The HUD and the map
+// use a separate locator. Never move the teleport or its trigger volume.
+fn station_point(
+    spawn: &str,
+    fallback: [f32; 3],
+    locators: Option<&std::collections::HashMap<u32, [f32; 16]>>,
+) -> [f32; 2] {
+    if let Some(locators) = locators
+        && let Some(stem) = spawn.strip_suffix("_spawn")
+        && let Some(pin) = locators.get(&hash_value32(&format!("{stem}_maploc")))
+        && pin[12].is_finite()
+        && pin[14].is_finite()
+    {
+        return [pin[12], pin[14]];
+    }
+    [fallback[0], fallback[2]]
+}
+
+/// The selected Skate 1 destination's station marker, independent of the
+/// currently loaded city. A normal fast-travel point is not a subway stop.
+#[must_use]
+pub fn skate1_station_position(key: u64) -> Option<[f32; 2]> {
+    let station = crate::skate1_city::map_destinations()
+        .iter()
+        .find(|d| d.key == key && d.stop.is_some())?;
+    let linked = crate::skate1::linked();
+    Some(station_point(
+        &station.spawn,
+        station.map,
+        linked.as_ref().map(|d| d.locator_transforms()),
+    ))
+}
+
 // Unlimited's linked cities share coordinates with the base game. Resolve
 // challenge pins against the loaded stream, never the last map tab.
 pub(crate) fn nearby_icons(world: &World, stream: &str, player: [f32; 2], playing: bool) -> Vec<crate::ui::minimap::Icon> {
@@ -69,8 +102,21 @@ pub(crate) fn nearby_icons(world: &World, stream: &str, player: [f32; 2], playin
                     if !at_origin(pos) { spot(key, pos); }
                 }
             }
+            let hud = crate::hud_theme::current();
+            let station_icons = hud.menus()
+                && hud.index(crate::hud_theme::Setting::MapIcons) == 5
+                && hud.index(crate::hud_theme::Setting::MinimapStyle) != 2;
+            let linked = crate::skate1::linked();
+            let locators = linked.as_ref().map(|data| data.locator_transforms());
             for d in crate::skate1_city::map_destinations().iter().filter(|d| d.stop.is_some()) {
-                push([d.transform[12], d.transform[14]], "mini_teleport.Texture");
+                if station_icons {
+                    push(
+                        station_point(&d.spawn, d.map, locators),
+                        "mini_icon_trainstation.Texture",
+                    );
+                } else {
+                    push([d.transform[12], d.transform[14]], "mini_teleport.Texture");
+                }
             }
         }
     }
@@ -1110,6 +1156,64 @@ pub fn minimap_icons(world: &World) -> Vec<crate::ui::minimap::Icon> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skate1_station_uses_the_pin_or_the_catalog_position() {
+        let mut transform = [0.; 16];
+        transform[12] = 13.;
+        transform[14] = -27.;
+        let mut locators =
+            std::collections::HashMap::from([(hash_value32("test_maploc"), transform)]);
+        let fallback = [7., 0., 8.];
+        assert_eq!(
+            station_point("test_spawn", fallback, Some(&locators)),
+            [13., -27.]
+        );
+        assert_eq!(
+            station_point("other_spawn", fallback, Some(&locators)),
+            [7., 8.]
+        );
+        assert_eq!(station_point("test_spawn", fallback, None), [7., 8.]);
+        locators.get_mut(&hash_value32("test_maploc")).unwrap()[12] = f32::NAN;
+        assert_eq!(
+            station_point("test_spawn", fallback, Some(&locators)),
+            [7., 8.]
+        );
+    }
+
+    #[test]
+    #[ignore = "requires SKATE1_GAME_ROOT pointing to the English disc"]
+    fn skate1_station_pairs_on_disc() {
+        let root = std::path::PathBuf::from(std::env::var_os("SKATE1_GAME_ROOT").unwrap());
+        let bytes =
+            skate2_formats::host_path::read(&root.join("data/content/world/stream/BAM.loc"))
+                .unwrap();
+        let table = skate2_formats::location::LocationTable::parse(&bytes).unwrap();
+        let locators = table
+            .locations
+            .iter()
+            .map(|l| (hash_value32(&l.name), l.transform))
+            .collect();
+        let mut count = 0;
+        for exit in &table.locations {
+            let name = exit.name.to_ascii_lowercase();
+            if !name.contains("subway") || !name.ends_with("_spawn") {
+                continue;
+            }
+            let target = name.replace("_spawn", "_maploc");
+            let map = table
+                .locations
+                .iter()
+                .find(|l| l.name.eq_ignore_ascii_case(&target))
+                .unwrap();
+            let arrival = [exit.transform[12], 0., exit.transform[14]];
+            let point = station_point(&exit.name, arrival, Some(&locators));
+            assert_eq!(point, [map.transform[12], map.transform[14]]);
+            assert_ne!(point, [arrival[0], arrival[2]]);
+            count += 1;
+        }
+        assert_eq!(count, 9);
+    }
 
     #[test]
     fn a_pinch_point_pulses_between_the_cvar_scales() {

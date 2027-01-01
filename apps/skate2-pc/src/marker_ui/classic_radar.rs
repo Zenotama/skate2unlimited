@@ -117,6 +117,28 @@ fn zoom(speed: f32) -> f32 {
     1.0562 * (0.8 + 0.2 * (t * std::f32::consts::PI).cos())
 }
 
+fn sheet_uv(
+    offset: [f32; 2],
+    focus: [f32; 2],
+    origin: [f32; 2],
+    span: f32,
+    angle: f32,
+    scale: f32,
+) -> [f32; 2] {
+    let world = rotate(offset, -angle);
+    std::array::from_fn(|i| 2048.5 / 4096. + (focus[i] + world[i] / scale - origin[i]) / span)
+}
+
+fn pin_offset(delta: [f32; 2], angle: f32, scale: f32, radius: f32) -> Option<[f32; 2]> {
+    let d = rotate(delta, angle);
+    let distance = d[0].hypot(d[1]);
+    if distance < 2. {
+        return None;
+    }
+    let k = scale.min(radius / distance);
+    Some(d.map(|v| v * k))
+}
+
 fn tiles(
     c: &mut Canvas<'_>,
     center: [f32; 2],
@@ -133,10 +155,7 @@ fn tiles(
     let point = |step: i32, r: f32, alpha: f32| {
         let (s, cos) = (step as f32 * std::f32::consts::TAU / 80.).sin_cos();
         let d = [cos * r, s * r];
-        let world = rotate(d, -angle);
-        let uv = std::array::from_fn(|i| {
-            2048.5 / 4096. + (focus[i] + world[i] / scale - origin[i]) / span
-        });
+        let uv = sheet_uv(d, focus, origin, span, angle, scale);
         let inside = uv.iter().all(|u| (0.0..=1.0).contains(u));
         ui::vertex(
             ui::IDENTITY,
@@ -278,6 +297,8 @@ pub(super) fn draw(
     fade(c, first, if film { 9 } else { 1 });
     let first = c.out.len();
     let mut states = [0; 2];
+    let theme = hud_theme::current();
+    let skate1_icons = film && theme.menus() && theme.index(Setting::MapIcons) == 5;
     for pin in icons
         .iter()
         .chain(&frame.dynamic_icons)
@@ -296,27 +317,29 @@ pub(super) fn draw(
                 states[i] = states[i].max(1 + u8::from(pin.pinch_point));
             }
         }
-        let d = rotate(
-            [
-                pin.position[0] - frame.position[0],
-                pin.position[1] - frame.position[1],
-            ],
-            angle,
-        );
-        let distance = d[0].hypot(d[1]);
-        if distance < 2. {
+        let delta = [
+            pin.position[0] - frame.position[0],
+            pin.position[1] - frame.position[1],
+        ];
+        let Some([dx, dy]) = pin_offset(delta, angle, scale, if film { 59. } else { 49. }) else {
+            continue;
+        };
+        let point = [x + dx, y + dy];
+        // Rotation is already relative to the player for directional HUD
+        // icons. Rotate the glyph about its projected center, not the sheet.
+        if skate1_icons
+            && ui::studio_pins::skate1_radar_pin(
+                c.assets,
+                c.out,
+                c.size,
+                pin,
+                symbol_transform(point, -pin.rotation),
+                alpha,
+            )
+        {
             continue;
         }
-        let k = scale.min((if film { 59. } else { 49. }) / distance);
-        marker(
-            c,
-            c.assets,
-            c.size,
-            pin,
-            [x + d[0] * k, y + d[1] * k],
-            0.54,
-            alpha,
-        );
+        marker(c, c.assets, c.size, pin, point, 0.54, alpha);
     }
     crate::marker_ui::online_names::radar(c.out,c.size,crate::marker_ui::IDENTITY,[x,y],frame,angle,scale,if film {59.} else {49.});
     fade(c, first, if film { 9 } else { 11 });
@@ -430,6 +453,47 @@ mod tests {
         assert!((world[1] + 46.).abs() < 0.001);
         assert!(rotate([10., 0.], a)[1] < 0.);
     }
+    #[test]
+    fn pin_and_sheet_agree_at_both_zoom_limits_and_with_north_up() {
+        let focus = [113., -52.];
+        let origin = [-19., 60.];
+        let delta = [27., -12.];
+        for angle in [0., std::f32::consts::FRAC_PI_2, -1.3] {
+            for scale in [zoom(0.), zoom(5.), zoom(20.)] {
+                let offset = pin_offset(delta, angle, scale, 59.).unwrap();
+                let uv = sheet_uv(offset, focus, origin, 2048., angle, scale);
+                for i in 0..2 {
+                    let world = (uv[i] - 2048.5 / 4096.) * 2048. + origin[i];
+                    assert!((world - focus[i] - delta[i]).abs() < 0.001);
+                }
+                let rim = pin_offset([500., -300.], angle, scale, 59.).unwrap();
+                assert!((rim[0].hypot(rim[1]) - 59.).abs() < 0.001);
+            }
+        }
+        assert!(pin_offset([0., 0.], 0., 1., 59.).is_none());
+    }
+
+    #[test]
+    #[ignore = "requires SKATE1_GAME_ROOT pointing to the English disc"]
+    fn skate1_minimap_movie_on_disc() {
+        let root = std::path::PathBuf::from(std::env::var_os("SKATE1_GAME_ROOT").unwrap());
+        let screens =
+            skate2_formats::mount::MountedBig::open(root.join("data/fe/screens.big"), false)
+                .unwrap();
+        let movie = Movie::load(&screens, r"hud\hud_minimap", true).unwrap();
+        let intro = movie.tracks[0].span("intro").unwrap();
+        assert_eq!(intro.len(), 9);
+        assert_eq!(movie.tracks[0].span("outro").unwrap().len(), 10);
+        let map = intro
+            .last()
+            .unwrap()
+            .iter()
+            .find(|entry| entry.depth == 9)
+            .unwrap();
+        assert!((map.matrix.tx - 1088.3).abs() < 0.001);
+        assert!((map.matrix.ty - 144.4).abs() < 0.001);
+    }
+
     #[test]
     fn speed_zoom_has_bounded_endpoints() {
         assert_eq!(zoom(0.), zoom(2.8));

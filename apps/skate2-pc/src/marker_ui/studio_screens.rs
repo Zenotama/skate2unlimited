@@ -569,10 +569,23 @@ pub(in crate::marker_ui) fn atlas(
                     && p.kind != skate2_core::ui::region::Kind::Travel && district_keys.is_none_or(|keys| keys.contains(&p.key)))
                     .map(|p| (p.key, sheet.unproject(p.point))).collect::<Vec<_>>()
             }));
+        let use_stations = hud_theme::current().index(Setting::MapIcons) == 5
+            && skate2_core::skate1_city::is_city(&preview.world);
+        let station = |key| {
+            if use_stations {
+                skate2_core::challenge::map_icons::skate1_station_position(key)
+            } else {
+                None
+            }
+        };
         let target = if let Some(spots) = &spots {
             spots.iter().find(|(key, _)| Some(*key) == preview.key).map(|(_, pos)| *pos)
         } else {
-            preview.points.iter().find(|p| Some(p.key) == preview.key).map(|p| p.world_position)
+            preview
+                .points
+                .iter()
+                .find(|p| Some(p.key) == preview.key)
+                .map(|p| station(p.key).unwrap_or(p.world_position))
         };
         let view = if let Some(sheet)=preview.layout {
             SurveyView::sheet(center,bounds,sheet.center,sheet.span,if full {target}else{None})
@@ -604,8 +617,17 @@ pub(in crate::marker_ui) fn atlas(
                     continue;
                 }
                 for spot in &preview.points {
-                    if (Some(spot.key)==preview.key)==highlight && let Some(point)=view.pin(spot.world_position){
-                        ui::studio_pins::draw(a, c.out,size,"mini_landmark.Texture",point,highlight,None,0.85,1.);
+                    if (Some(spot.key) == preview.key) != highlight {
+                        continue;
+                    }
+                    let (pos, icon) = match station(spot.key) {
+                        Some(pin) => (pin, "mini_icon_trainstation.Texture"),
+                        None => (spot.world_position, "mini_landmark.Texture"),
+                    };
+                    if let Some(point) = view.pin(pos) {
+                        ui::studio_pins::draw(
+                            a, c.out, size, icon, point, highlight, None, 0.85, 1.,
+                        );
                     }
                 }
             }

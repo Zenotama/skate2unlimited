@@ -242,6 +242,132 @@ fn cell(mark: Mark) -> (&'static str, [f32; 4]) {
     let v=(id/COLS)as f32/ROWS as f32;
     (KEY,[u,v,u+1./COLS as f32,v+1./ROWS as f32])
 }
+// Resolve the original basename before collapsing it into a Studio glyph.
+// Skate 1's pro is the one map_icon entry in the minimap dictionary.
+fn skate1_icon(name: &str) -> String {
+    let base = name
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(name)
+        .to_ascii_lowercase();
+    let stem = base.strip_suffix(".texture").unwrap_or(&base);
+    let icon = match stem.strip_prefix("mini_").unwrap_or(stem) {
+        "pro" | "danny" | "rob" | "prochallenge" | "map_icon_chal_pro" => "map_icon_chal_pro",
+        "skater" => "mini_icon_skater",
+        "trainstation" => "mini_icon_trainstation",
+        "spotfound" | "cas" => "mini_icon_spot",
+        "spotowned" | "casowned" | "spotkilled" | "caskilled" | "killed" | "capped" => {
+            "mini_icon_spotowned"
+        }
+        "thrasher" | "thrash" => "mini_icon_chal_photo_thrash",
+        "smag" | "spotphoto" | "friendfilm" | "spotfilm" => "mini_icon_chal_photo_smag",
+        "besttrick" => "mini_icon_chal_besttrick_nopath",
+        "skate" | "1up" | "gvr" => "mini_icon_chal_skate_nopath",
+        "spotracegate" | "gate" | "gate_next" | "gate_final" => "mini_icon_racegate",
+        "deathrace" | "hom" => "mini_icon_chal_deathrace_smag",
+        "follow" => "mini_icon_follow",
+        "chaser" => "mini_icon_chaserarrow",
+        "jam" | "fa_simultaneous" | "fa_tag" => "mini_icon_chal_jam_nopath",
+        "security" | "noskatezone" | "bigblack" => "mini_icon_security",
+        "demo" => "mini_icon_chal_demo_smag",
+        "tutorial" => "mini_icon_chal_tutorial_smag",
+        "megaramp" => "mini_icon_megapark",
+        "marker" => "mini_icon_marker",
+        // Preserve explicit disc variants, including magazine paths and numbered skaters.
+        key if key.starts_with("icon_") => return format!("s1-map-mini_{key}"),
+        _ => "mini_icon_waypoint",
+    };
+    format!("s1-map-{icon}")
+}
+
+fn imported_icon(style: usize, name: &str) -> Option<String> {
+    match style {
+        5 => Some(skate1_icon(name)),
+        6 => {
+            let icon = match symbol(name) {
+                Mark::Double => "mini_spotkilled",
+                Mark::Check => "mini_spotowned",
+                Mark::Spot => "mini_spotfound",
+                Mark::Camera => "mini_photographer",
+                Mark::Film => "mini_spotfilm",
+                Mark::Star => "mini_pro",
+                Mark::Flag | Mark::Finish => "mini_deathrace",
+                Mark::Trophy => "mini_skate",
+                Mark::Skull => "mini_hom",
+                Mark::Ramp => "mini_vert",
+                Mark::Book => "mini_tutorial",
+                Mark::Play => "mini_demo",
+                Mark::Bolt => "mini_street",
+                _ => "mini_landmark",
+            };
+            Some(format!("s3-map-{icon}"))
+        }
+        _ => None,
+    }
+}
+
+enum PinSize {
+    Radius(f32),
+    Radar(f32),
+}
+
+impl PinSize {
+    fn bounds(self, width: u32, height: u32) -> [f32; 4] {
+        let (x, y) = match self {
+            Self::Radius(r) => (r, r),
+            Self::Radar(scale) => (width as f32 * 0.5 * scale, height as f32 * 0.5 * scale),
+        };
+        [-x, -y, x, y]
+    }
+}
+
+fn draw_imported(
+    assets: &Assets,
+    out: &mut Vec<Batch>,
+    size: (u32, u32),
+    key: String,
+    matrix: super::Matrix,
+    extent: PinSize,
+    opacity: f32,
+) -> bool {
+    let Some(texture) = assets.textures.get(&key) else {
+        return false;
+    };
+    let vertices = quad(
+        matrix,
+        extent.bounds(texture.width, texture.height),
+        [0., 0., 1., 1.],
+        [1., 1., 1., opacity],
+        size,
+        true,
+    );
+    out.push(Batch {
+        texture: Some(key),
+        wrapped: false,
+        vertices,
+    });
+    true
+}
+
+pub(super) fn skate1_radar_pin(
+    assets: &Assets,
+    out: &mut Vec<Batch>,
+    size: (u32, u32),
+    pin: &skate2_core::ui::minimap::Icon,
+    matrix: super::Matrix,
+    opacity: f32,
+) -> bool {
+    draw_imported(
+        assets,
+        out,
+        size,
+        skate1_icon(&pin.texture),
+        matrix,
+        PinSize::Radar(pin.scale),
+        opacity,
+    )
+}
+
 pub(super) fn enabled() -> bool {
     let theme = hud_theme::current();
     theme.menus() && theme.index(Setting::MapIcons) != 1
@@ -260,42 +386,23 @@ pub(super) fn draw(
 ) {
     let accent = super::studio::menus::accent();
     let style = hud_theme::current().index(Setting::MapIcons);
-    if heading.is_none() && matches!(style, 5 | 6) {
-        let icon = match (style, symbol(name)) {
-            (5, Mark::Check | Mark::Double) => "mini_icon_spotowned",
-            (5, Mark::Spot) => "mini_icon_spot",
-            (5, Mark::Film | Mark::Camera) => "mini_icon_chal_photo_smag",
-            (5, Mark::Star) => "mini_icon_chal_pro_smag",
-            (5, Mark::Trophy) => "mini_icon_chal_skate_nopath",
-            (5, Mark::Skull | Mark::Flag | Mark::Finish) => "mini_icon_chal_deathrace_smag",
-            (5, Mark::Group) => "mini_icon_chal_jam_nopath",
-            (5, Mark::Stop) => "mini_icon_security",
-            (5, Mark::Play) => "mini_icon_chal_demo_smag",
-            (5, _) => "mini_icon_waypoint",
-            (_, Mark::Double) => "mini_spotkilled",
-            (_, Mark::Check) => "mini_spotowned",
-            (_, Mark::Spot) => "mini_spotfound",
-            (_, Mark::Camera) => "mini_photographer",
-            (_, Mark::Film) => "mini_spotfilm",
-            (_, Mark::Star) => "mini_pro",
-            (_, Mark::Flag | Mark::Finish) => "mini_deathrace",
-            (_, Mark::Trophy) => "mini_skate",
-            (_, Mark::Skull) => "mini_hom",
-            (_, Mark::Ramp) => "mini_vert",
-            (_, Mark::Book) => "mini_tutorial",
-            (_, Mark::Play) => "mini_demo",
-            (_, Mark::Bolt) => "mini_street",
-            _ => "mini_landmark",
-        };
-        let key = format!("s{}-map-{icon}", if style == 5 {1} else {3});
-        if assets.textures.contains_key(&key) {
-            let [x,y] = point;
-            let r = scale * if selected {24.} else {17.};
-            let mut vertices = Vec::new();
-            vertices.extend(quad(IDENTITY, [x-r,y-r,x+r,y+r], [0.,0.,1.,1.], [1.,1.,1.,opacity],size,true));
-            out.push(Batch {texture:Some(key),wrapped:false,vertices});
-            return;
-        }
+    if heading.is_none()
+        && let Some(key) = imported_icon(style, name)
+        && draw_imported(
+            assets,
+            out,
+            size,
+            key,
+            super::Matrix {
+                tx: point[0],
+                ty: point[1],
+                ..IDENTITY
+            },
+            PinSize::Radius(scale * if selected { 24. } else { 17. }),
+            opacity,
+        )
+    {
+        return;
     }
     let dark = [0.03, 0.05, 0.07, 1.];
     let light = [0.96, 0.98, 1., 1.];
@@ -372,6 +479,103 @@ pub(super) fn draw(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn radar_uses_disc_dimensions_and_live_scale_while_map_keeps_its_selection_size() {
+        assert_eq!(PinSize::Radar(1.).bounds(32, 32), [-16., -16., 16., 16.]);
+        assert_eq!(PinSize::Radar(1.5).bounds(16, 16), [-12., -12., 12., 12.]);
+        assert_eq!(PinSize::Radius(24.).bounds(16, 16), [-24., -24., 24., 24.]);
+    }
+
+    #[test]
+    fn skate1_pins_keep_activity_and_disc_identity() {
+        for (name, expected) in [
+            ("mini_pro.Texture", "map_icon_chal_pro"),
+            ("mini_skater.Texture", "mini_icon_skater"),
+            ("mini_besttrick", "mini_icon_chal_besttrick_nopath"),
+            ("mini_gate_final", "mini_icon_racegate"),
+            ("mini_spotowned", "mini_icon_spotowned"),
+            ("mini_teleport", "mini_icon_waypoint"),
+            ("mini_icon_trainstation.Texture", "mini_icon_trainstation"),
+            (
+                r"minimap\minimap_icons\MINI_ICON_CHAL_PRO_THRASH.Texture",
+                "mini_icon_chal_pro_thrash",
+            ),
+        ] {
+            assert_eq!(skate1_icon(name), format!("s1-map-{expected}"));
+        }
+        assert_eq!(
+            imported_icon(6, "mini_pro").as_deref(),
+            Some("s3-map-mini_pro")
+        );
+        assert_eq!(
+            imported_icon(6, "mini_besttrick").as_deref(),
+            Some("s3-map-mini_skate")
+        );
+        for style in 0..=4 {
+            assert!(imported_icon(style, "mini_pro").is_none());
+        }
+    }
+
+    #[test]
+    #[ignore = "requires SKATE1_GAME_ROOT pointing to the English disc"]
+    fn skate1_icon_bank_on_disc() {
+        let root = std::path::PathBuf::from(std::env::var_os("SKATE1_GAME_ROOT").unwrap());
+        let bank =
+            skate2_formats::mount::MountedBig::open(root.join("data/big/miscboot.big"), false)
+                .unwrap();
+        let raw = bank.read_path(r"data\maps\minimap.rx2").unwrap();
+        let mut keys = std::collections::BTreeSet::new();
+        for texture in super::super::assets::textures(&raw).unwrap() {
+            let stem = texture
+                .name
+                .rsplit(['/', '\\'])
+                .next()
+                .unwrap()
+                .split('.')
+                .next()
+                .unwrap();
+            let key = format!("s1-map-{}", stem.to_ascii_lowercase());
+            assert_eq!(skate1_icon(&texture.name), key);
+            assert!(!texture.linear_levels.is_empty());
+            let dimensions = (texture.width, texture.height);
+            match stem {
+                "mini_icon_trainstation" | "map_icon_chal_pro" | "mini_icon_north" => {
+                    assert_eq!(dimensions, (32, 32));
+                }
+                "mini_icon_skater" | "mini_icon_arrow" => assert_eq!(dimensions, (16, 16)),
+                _ => {}
+            }
+            keys.insert(key);
+        }
+        assert_eq!(keys.len(), 54);
+        for pin in [
+            "mini_pro",
+            "mini_skater",
+            "mini_icon_trainstation",
+            "mini_spotfound",
+            "mini_spotowned",
+            "mini_smag",
+            "mini_thrasher",
+            "mini_besttrick",
+            "mini_skate",
+            "mini_gate",
+            "mini_deathrace",
+            "mini_follow",
+            "mini_chaser",
+            "mini_jam",
+            "mini_security",
+            "mini_demo",
+            "mini_tutorial",
+            "mini_megaramp",
+            "mini_marker",
+            "mini_teleport",
+            "mini_icon_arrow",
+            "mini_icon_north",
+        ] {
+            assert!(keys.contains(&skate1_icon(pin)), "{pin}");
+        }
+    }
 
     #[test]
     fn map_symbols_preserve_status_and_activity() {
