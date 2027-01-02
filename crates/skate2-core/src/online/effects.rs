@@ -35,6 +35,7 @@ pub struct Effects {
     pub sky: Option<Sky>,
     pub arrival: Option<Arrival>,
     pub pants: PantsPose,
+    pub interaction: crate::world_interactions::Snapshot,
     pub phone: bool,
     pub tap: bool,
     pub deck: Pose,

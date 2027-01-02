@@ -326,6 +326,39 @@ fn pose_fingers(
     }
 }
 
+/// Correct the stock drink reach after skater proportions have been applied.
+/// The can centre is recomputed from the solved wrist, including at full reach.
+pub(super) fn drink(
+    skin:&mut [Matrix;BONES], inverse_bind:&[Matrix;BONES],
+    action:skate2_core::world_interactions::Snapshot, grips:Option<&[HandGrip;2]>
+)->Option<Matrix>{
+    let mut bones=std::array::from_fn(|i|multiply(&skin[i],&inverse(&inverse_bind[i])));
+    let arm=if action.left{&LEFT}else{&RIGHT};
+    let sign=if action.left{-1.}else{1.};
+    let up=(origin(&bones[5])-origin(&bones[1])).unit();
+    let side=(origin(&bones[10])-origin(&bones[14])).unit();
+    let front=up.cross(side).unit();
+    let sip=action.sip();
+    let y=(up*(1.-sip*0.9)-front*sip).unit();
+    let z=side.cross(y).unit();
+    let x=y.cross(z).unit();
+    let hand=origin(&bones[arm.wrist]);
+    let mouth=origin(&bones[8])+front*0.103-up*0.024;
+    let offset=front*0.082-side*(0.038*sign)+up*0.017;
+    let target=mouth-y*0.057-offset;
+    let weight=smooth(f32::from(action.tick.saturating_sub(skate2_core::world_interactions::COLLECT))/10.);
+    let hand_x=(front-side*(sign*0.32)).unit();
+    let hand_z=hand_x.cross(y).unit()*sign;
+    reach(skin,&mut bones,arm,hand.lerp(target,sip),hand_x,hand_z,
+        side*(sign*0.5)-up,up,weight);
+    if let Some(poses)=grips{
+        pose_fingers(skin,&mut bones,inverse_bind,arm,&poses[usize::from(!action.left)],weight);
+    }
+    let center=origin(&bones[arm.wrist])+offset;
+    let transform=matrix(x,y,z,center);
+    transform.iter().all(|v|v.is_finite()).then_some(transform)
+}
+
 pub(super) fn tug(
     skin: &mut [Matrix; BONES],
     inverse_bind: &[Matrix; BONES],

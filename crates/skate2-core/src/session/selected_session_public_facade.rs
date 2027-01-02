@@ -282,6 +282,7 @@ pub struct SelectedVisualSnapshot<'a> {
     pub hom_visual: Option<replay_session::BailVisual>,
     pub fatal_bail: bool,
     pub sidekick_held: bool,
+    pub interaction: crate::world_interactions::View,
     pub phone_buttons: u16,
     pub phone_idle:bool,
     pub minimap: crate::ui::minimap::Frame,
@@ -562,6 +563,8 @@ pub struct SelectedLiveSession<T, C> {
     bail_ticks: u16,
     passive_bail: bool,
     controls: crate::studio_controls::Controls,
+    interactions: crate::world_interactions::Session,
+    motion_bank: std::sync::OnceLock<Option<Arc<crate::world_interactions::animation::Bank>>>,
     deck_break: crate::deck_break::BreakState,
     weather_contacts: (Option<[f32; 16]>, Option<[[f32; 3]; 2]>),
     snow_contacts: SnowContacts,
@@ -754,6 +757,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             shoe_motion: Default::default(),
             approach: [0.;8],
             rest_ticks: 0, burst_held:false, burst_pending:0, bail_ticks: 0, passive_bail: false, controls: Default::default(),
+            interactions: Default::default(), motion_bank: Default::default(),
             deck_break: Default::default(),
             weather_contacts: (None, None),
             snow_contacts: SnowContacts::default(),
@@ -2099,6 +2103,9 @@ impl<T, C> SelectedLiveSession<T, C> {
             return Err(SelectedLiveError::AlreadyFailed(stage));
         }
         let mut result = self.try_tick_once(pad, policy, clamp);
+        if matches!(result, Ok(SelectedQueuedFrameOutcome::Frontend) | Err(_)) {
+            self.clear_interactions();
+        }
         // GameModule::DoGameUpdate (0x82730418) runs PlayerUI::Update on paused frames too:
         // CheckForPauseState (0x826477b0) fails, so the focus is cleared without simulating, and
         // the first unpaused update regains it (PlayerInputGainFocusData).
@@ -2241,7 +2248,12 @@ impl<T, C> SelectedLiveSession<T, C> {
             && self.bail_ticks == 0 && !self.passive_bail && !self.controls.idle_view;
         let subway_input = local_play && !self.map_flight && (self.subway_choice.is_some()
             || self.subway_station(false).is_some_and(|id| self.subway_dismissed != Some(id)));
-        let directions = if !custom_input || subway_input {
+        let allow_interaction=custom_input && !subway_input && !self.career_spawn_pending
+            && (free || self.vending_online());
+        let offer=offboard.filter(|_|allow_interaction)
+            .and_then(|(_,carrying)|self.interaction_offer(carrying));
+        let interacting=self.interactions.current().is_some();
+        let directions = if !custom_input || subway_input || interacting {
             0
         } else if free {
             0b1111
@@ -2251,10 +2263,11 @@ impl<T, C> SelectedLiveSession<T, C> {
         // Claim only assigned directions, using the same mask for the native
         // input filter and the custom player so the two poses never compete.
         let gestures = self.inner.presentation_runtime.as_ref().filter(|_| directions != 0)
-            .map_or(0, |r| r.gestures.mask() & directions);
+            .map_or(0, |r| r.gestures.mask() & directions) & if offer.is_some(){!1}else{u16::MAX};
         let input = self.inner.bound_input.as_mut().expect("ready input");
         let filter=crate::studio_controls::Filter {
-            gestures,
+            gestures:gestures|u16::from(offer.is_some() || interacting),
+            interacting,
             subway: subway_input,
             scenic,
             idle: local_play && self.controls.idle_view,
@@ -2264,6 +2277,7 @@ impl<T, C> SelectedLiveSession<T, C> {
         input.poll_gamepad(pad,self.passive_bail && interactive,filter,&mut packet)
             .map_err(|e| SelectedLiveError::failed(Stage::DevicePoll, e))?;
         if let Some(runtime) = self.inner.presentation_runtime.as_mut() {
+            let gestures=if offer.is_some() && packet.is_some_and(|p|p.buttons==1) {0}else{gestures};
             runtime.gestures.carrying = offboard.is_some_and(|(_, held)| held);
             runtime.gestures.input(packet.map_or(0, |p| p.buttons), gestures, self.completed_frames);
         }
@@ -3376,6 +3390,7 @@ impl<T, C> SelectedLiveSession<T, C> {
         let frontend_input = if was_paused || pause.visible { Default::default() } else { frontend_input };
         let hud_dpad = if was_paused || pause.visible || hub_open || online_popup { Default::default() } else { hud_dpad };
         let spectate_cycle = spectate_cycle && !(was_paused || pause.visible || hub_open || online_popup);
+        if !policy.has_focus || map_challenge_loading {self.clear_interactions();}
         let mut spot_controls = false;
         if policy.has_focus && !map_challenge_loading {
             self.online_vote_input(frontend_input);
@@ -3449,6 +3464,8 @@ impl<T, C> SelectedLiveSession<T, C> {
                 self.career_instant_restart();
             }
             // The activity overlay's D-pad up comes before the other HUD components'.
+            self.update_interaction(offer,packet,allow_interaction && transit && !spot_controls
+                && !spectate_bumper && !spectate_cycle && !self.sidekick_held() && self.map_travel.is_none())?;
             let hud_dpad = self.online_activity_input(hud_dpad);
             self.career_input(frontend_input, hud_dpad);
             if self.career.is_none() && !self.free_skate_challenge_input(frontend_input, hud_dpad) {self.queue_prop_input(hud_dpad);}
@@ -5828,6 +5845,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             hom_visual: self.bail_visual(),
             fatal_bail: self.passive_bail,
             sidekick_held: self.sidekick_held(),
+            interaction: self.interactions.view,
             phone_buttons: self.controls.pressed,
             phone_idle:self.controls.phone_idle,
             minimap: self.try_minimap_frame().map_err(|e| SelectedLiveError::failed(Stage::Visual,e))?,
@@ -6228,6 +6246,8 @@ mod minimap;
 
 #[path = "selected_session_props.rs"]
 mod props;
+#[path = "world_interactions.rs"]
+mod world_interaction_session;
 
 #[path = "selected_session_extras.rs"]
 mod extras_session;

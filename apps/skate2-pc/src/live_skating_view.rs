@@ -46,6 +46,8 @@ pub(crate) fn load_pair<A, B: Send>(
 mod trick_guide_room;
 #[path = "sidekick.rs"]
 mod sidekick;
+#[path = "world_interactions.rs"]
+mod world_interactions;
 #[path = "travel_camera.rs"]
 mod travel_camera;
 #[path="city_arrival.rs"]
@@ -83,6 +85,7 @@ pub(crate) struct LiveSkatingView {
     audio: Option<crate::game_audio::GameAudio>,
     snapped:bool,
     sidekick: sidekick::Sidekick,
+    interaction: skate2_core::world_interactions::Snapshot,
     replay_watermarks:Option<[crate::gpu_renderer::GpuTexture;2]>,
     /// `m_pTex_DeckAO`, which `SetTexturePointers` 0x82828728 leaves null when absent.
     chain: ChainMotion,
@@ -438,6 +441,7 @@ impl LiveSkatingView {
             audio: None,
             snapped:false,
             sidekick: sidekick::Sidekick::default(),
+            interaction: Default::default(),
             replay_watermarks:None,
             chain: ChainMotion::default(),
             outfit: Default::default(),
@@ -578,6 +582,7 @@ impl LiveSkatingView {
             view.crowd = Default::default();
             view.held_phone = None;
             view.peer_phones.clear();
+            view.interaction_props.clear();
         }
         self.viewer = None;
         self.frontend_ai.clear();
@@ -912,6 +917,9 @@ impl LiveSkatingView {
         career: Option<&skate2_core::CareerHud>,
     ) -> RenderResult<()> {
         self.sidekick = sidekick::Sidekick::default();
+        scene.interaction_props.clear();
+        self.interaction=Default::default();
+        if let Some(ui)=self.marker_ui.as_mut(){ui.interaction=Default::default();}
         for phone in scene.peer_phones.iter_mut().flatten() { phone.hidden = true; }
         if let Some(phone) = &mut scene.held_phone {
             phone.hidden = true;
@@ -1014,6 +1022,16 @@ impl LiveSkatingView {
             visual.simulation_tick, active_skater.is_some() && !pause.visible && replay.is_none()
                 && visual.scene_characters.is_empty() && !visual.sidekick_held && !visual.fatal_bail,
         );
+        let interaction=if active_skater.is_some() && !pause.visible && replay.is_none()
+            && visual.scene_characters.is_empty() && !visual.fatal_bail {
+            visual.interaction
+        } else {Default::default()};
+        if let Some(ui)=self.marker_ui.as_mut(){ui.interaction=interaction;}
+        let sound=interaction.action.sound();
+        if sound>self.interaction.sound() && let Some(audio)=&self.audio{
+            audio.play_gameplay_one_shot(world_interactions::cue(sound));
+        }
+        self.interaction=interaction.action;
         if let Some(skater) = active_skater
             && !pause.visible && replay.is_none() && visual.scene_characters.is_empty()
         {
@@ -1380,6 +1398,10 @@ impl LiveSkatingView {
         if let Some(palette) = &loose {
             local.palette = palette;
         }
+        let grounded=launch.is_none();
+        let drink=if matches!(retained.shadow_skater,ShadowSkater::Local) && grounded{
+            sidekick::drink(local.palette,&self.mounts,self.interaction)?
+        }else{None};
         let active_skater = match retained.shadow_skater {
             ShadowSkater::Local => Some(&mut local),
             ShadowSkater::Party(_) => None,
@@ -1388,7 +1410,9 @@ impl LiveSkatingView {
         let mut sidekick = None;
         let mut phone_owner = None;
         if let Some(skater) = active_skater.filter(|_| launch.is_none()) {
-            sidekick = self.sidekick.pose(skater.palette, &self.mounts)?;
+            if let Some((palette,_))=&drink {skater.palette=palette;}else{
+                sidekick = self.sidekick.pose(skater.palette, &self.mounts)?;
+            }
             if let Some(frame) = &sidekick {
                 skater.palette = &frame.palette;
                 phone_owner = Some((skater.entity_type, skater.players_recipe, skater.ghost));
@@ -1544,6 +1568,9 @@ impl LiveSkatingView {
         let owner = phone_owner.filter(|(kind, recipe, _)| drawn(*kind, 0, *recipe));
         let phone = sidekick.as_ref().filter(|_| owner.is_some() && dust < 0.18 && travel_shift == [0.;3]);
         let ghost = owner.map_or(local.ghost, |(_, _, ghost)| ghost);
+        let action=if drawn(local.entity_type,0,local.players_recipe) && grounded {self.interaction}else{Default::default()};
+        world_interactions::draw(renderer,&self.mounts,&mut scene.interaction_props[0],&camera,ghost,
+            action,drink.as_ref().filter(|_|action.holding()).map(|(_,m)|*m))?;
         if let Some(samples) = self.sidekick.draw(renderer, &mut scene.held_phone, &camera, ghost, phone, true)?
             && let Some(audio) = &self.audio
         {
@@ -1954,7 +1981,8 @@ impl LiveSkatingView {
             previous.push((objects, owned));
         }
         scene.peer_phones.resize_with(skaters.len(), || None);
-        for (skater, handset) in skaters.iter().zip(&mut scene.peer_phones) {
+        scene.interaction_props.resize_with(skaters.len()+1,||None);
+        for (index,(skater, handset)) in skaters.iter().zip(&mut scene.peer_phones).enumerate() {
             let probe = self.map.light_probe_at(skater.hips_position);
             let identity = skater.palette.identity();
             let materials = skater.materials.lock().map_err(|_| "party skater materials lock poisoned")?;
@@ -1974,6 +2002,10 @@ impl LiveSkatingView {
             objects.sidekick.tick(simulation_tick, skater.palette.identity(), skate2_core::ui::components::Component::Sidekick.enabled() && fx.is_some_and(|f| f.phone),
                 u16::from(fx.is_some_and(|f| f.tap)), false);
             let phone = objects.sidekick.pose(skater.palette, &self.mounts)?;
+            let action=fx.map(|fx|fx.interaction).unwrap_or_default();
+            let drink=sidekick::drink(skater.palette,&self.mounts,action)?;
+            world_interactions::draw(renderer,&self.mounts,&mut scene.interaction_props[index+1],
+                camera,skater.ghost,action,drink.as_ref().map(|(_,m)|*m))?;
             // The owner sends a complete target pose so joining mid-animation
             // or losing a packet never requires predicting a bail locally.
             let tug = fx.filter(|f| skate2_core::ui::components::Component::PantsDrop.enabled()
@@ -1983,7 +2015,7 @@ impl LiveSkatingView {
                 sidekick::tug_pose(skater.palette, tug)?
             } else { None };
             let palette = phone.as_ref().map(|frame| &frame.palette)
-                .or(arms.as_ref()).unwrap_or(skater.palette);
+                .or_else(||drink.as_ref().map(|(p,_)|p)).or(arms.as_ref()).unwrap_or(skater.palette);
             let _ = objects.sidekick.draw(renderer, handset, camera, skater.ghost, phone.as_ref(), false)?;
             let mut injuries = fx.and_then(|f| crate::live_injuries::Frame::new(f.injuries, f.footwear,
                 f.headwear, f.separated, f.spray, f.soft, f.pelvis_legs));

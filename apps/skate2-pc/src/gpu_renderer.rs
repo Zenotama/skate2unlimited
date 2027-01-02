@@ -226,6 +226,7 @@ pub struct GpuScene {
     /// The local skater's phone, outside the ordered skater and pedestrian bindings.
     pub(crate) held_phone: Option<GpuObject>,
     pub(crate) peer_phones: Vec<Option<GpuObject>>,
+    pub(crate) interaction_props: Vec<Option<GpuObject>>,
     /// This frame's DMOs in entity-map order; drawn only with a map, whose
     /// globals they read.
     pub(crate) dynamic_objects: Vec<DynamicObjectDraw>,
@@ -1343,7 +1344,7 @@ impl GpuRenderer {
         let settings = self.effective_display_settings();
         // Frozen scenes preview exposure immediately, without changing any
         // material gains. Cached owners upload only when the value changes.
-        for object in scene.objects.iter().chain(&scene.held_phone).chain(scene.peer_phones.iter().flatten()) {
+        for object in scene.objects.iter().chain(&scene.held_phone).chain(scene.peer_phones.iter().flatten()).chain(scene.interaction_props.iter().flatten()) {
             for (_, target, playback) in &object.graphics {
                 if let Some(update) = playback.poll() {
                     self.update_decal(target, &update);
@@ -1456,7 +1457,7 @@ impl GpuRenderer {
         self.particles.set_eye(&self.queue,vertex_eye);
         self.crowd.set_eye(&self.queue,eye.as_ref());
         if vertex_eye.is_some() || objects_corrected {
-            for object in scene.objects.iter().chain(&scene.held_phone).chain(scene.peer_phones.iter().flatten()) {
+            for object in scene.objects.iter().chain(&scene.held_phone).chain(scene.peer_phones.iter().flatten()).chain(scene.interaction_props.iter().flatten()) {
                 let central=*object.central_clip.lock().map_err(|_| "object projection lock")?;
                 // Skinned objects bypass accumulation, so keep their native projection.
                 let projection = if object.character.is_some() { eye.as_ref() } else { vertex_eye };
@@ -1766,7 +1767,7 @@ impl GpuRenderer {
             let mut objects = scene
                 .objects
                 .iter()
-                .chain(&scene.held_phone).chain(scene.peer_phones.iter().flatten())
+                .chain(&scene.held_phone).chain(scene.peer_phones.iter().flatten()).chain(scene.interaction_props.iter().flatten())
                 .filter(|object| !object.hidden && view_clip.is_none_or(|clip| object.in_view(&clip)))
                 .collect::<Vec<_>>();
             objects.sort_by_key(|object| {

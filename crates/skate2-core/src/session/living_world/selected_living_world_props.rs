@@ -110,6 +110,7 @@ impl PropRecipeFrame<'_>{
         let events=living.game_sim_events.as_ref().ok_or("GameSim broadcaster absent")?;
         let props=living.props.as_mut().ok_or("PropMan absent")?;
         if props.waypoint_chunks.remove(&id).is_none(){return Err("native unregistered waypoint chunk assertion".into());}
+        props.interactions.unload(id);
         let pedestrians=living.pedestrian_entities.as_mut().ok_or("pedestrian EntityMan absent")?;
         for index in 0..asset.count()?{props.notify_waypoint_deregister(asset.group(index)?.local_guid()?,pedestrians)?;}
         let mut removed=Vec::new();
@@ -266,6 +267,7 @@ impl PropRecipeFrame<'_>{
             return Err("native waypoint chunk map capacity128".into());
         }
         props.waypoint_chunks.entry(id).or_insert_with(||asset.clone());
+        props.interactions.load(id,&asset);
         for index in 0..asset.count()?{
             let source=asset.group(index)?;let key=source.entity_key()?;
             if living.props.as_ref().ok_or("PropMan absent")?.factory_callback(key,self.vault)?

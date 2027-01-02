@@ -130,17 +130,32 @@ pub(crate) fn identify(custom: &mut CharacterCustomizations, empty: bool) {
     if let Some([r,g,b]) = crate::ui::skate_reel::name_colour() {
         tag.push_str(&format!(":RGB={r:02X}{g:02X}{b:02X}"));
     }
-    tag.push_str(":X2");
+    // A legacy replay reader recognizes a bare tutorial stamp only after
+    // trimming trailing X2 markers. Reserve the doubled suffix solely for
+    // that empty, untinted identity. Other stamps advertise WI1 by name.
+    let bare = tag == EMPTY;
+    tag.push_str(if bare { ":X2:X2" } else { ":X2:WI1" });
     append(custom, 0, tag);
 }
 
 pub(crate) fn peer_extended(data: &[u8]) -> bool {
+    effect_tag(data).starts_with(b":X2")
+}
+
+pub(crate) fn peer_interactions(data: &[u8]) -> bool {
+    let suffix = effect_tag(data);
+    suffix.starts_with(b":X2:WI1")
+        || (suffix.starts_with(b":X2:X2")
+            && data.windows(EMPTY.len() + 6).any(|w| w == b"ULCLIENT:FX1:empty:X2:X2"))
+}
+
+fn effect_tag(data: &[u8]) -> &[u8] {
     const TAG: &[u8] = b"ULCLIENT:FX1";
-    let Some(start) = data.windows(TAG.len()).position(|s| s == TAG) else { return false };
+    let Some(start) = data.windows(TAG.len()).position(|s| s == TAG) else { return &[] };
     let tail = &data[start + TAG.len()..];
     let tail = tail.strip_prefix(b":empty").unwrap_or(tail);
     let tail = tail.strip_prefix(b":RGB=").map_or(tail, |rgb| rgb.get(6..).unwrap_or_default());
-    tail.starts_with(b":X2")
+    tail
 }
 
 pub(crate) fn peer_rgb(data: &[u8]) -> Option<[u8;3]> {
@@ -155,6 +170,12 @@ pub(crate) fn peer_rgb(data: &[u8]) -> Option<[u8;3]> {
 fn name_tint_is_optional_and_bounded() {
     assert!(peer_extended(b"ULCLIENT:FX1:empty:RGB=123aFE:X2"));
     assert!(peer_extended(b"ULCLIENT:FX1:X2"));
+    assert!(!peer_interactions(b"ULCLIENT:FX1:X2"));
+    assert!(!peer_interactions(b"ULCLIENT:FX1:empty:X2"));
+    assert!(!peer_interactions(b"ULCLIENT:FX1:X2:X2"));
+    assert!(peer_interactions(b"ULCLIENT:FX1:empty:X2:X2"));
+    assert!(peer_interactions(b"ULCLIENT:FX1:empty:RGB=123aFE:X2:WI1"));
+    assert!(!peer_interactions(b"ULCLIENT:FX1:RGB=123aFE:WI1"));
     assert!(!peer_extended(b"ULCLIENT:FX1:RGB=123aFE"));
     assert_eq!(peer_rgb(b"ULCLIENT:FX1:empty:RGB=123aFE"), Some([18,58,254]));
     assert_eq!(peer_rgb(b"ULCLIENT:FX1:RGB=000000"), Some([0;3]));
@@ -164,7 +185,10 @@ fn name_tint_is_optional_and_bounded() {
 }
 
 pub(crate) fn identity_only(custom: &CharacterCustomizations) -> bool {
-    matches!(custom.stamps.as_slice(), [stamp] if stamp.user_generated && stamp.model_id == 0 && matches!(stamp.path.trim_end_matches(":X2").split(":RGB=").next(), Some(EMPTY | "ULCLIENT:empty")))
+    let [stamp] = custom.stamps.as_slice() else { return false };
+    let path = stamp.path.strip_suffix(":X2:WI1").unwrap_or(&stamp.path);
+    stamp.user_generated && stamp.model_id == 0
+        && matches!(path.trim_end_matches(":X2").split(":RGB=").next(), Some(EMPTY | "ULCLIENT:empty"))
         && custom.colours.is_empty()
         && custom.morph_bits.is_empty()
         && custom.embedded.is_empty()
@@ -175,7 +199,10 @@ fn tutorial_identity_round_trips_without_adding_a_customization() {
     let mut custom = CharacterCustomizations::default();
     identify(&mut custom, true);
     let bytes = custom.encode().unwrap();
+    assert!(peer_interactions(&bytes));
     let (mut decoded, _) = CharacterCustomizations::parse_prefix(&bytes).unwrap();
+    let legacy = decoded.stamps[0].path.trim_end_matches(":X2");
+    assert_eq!(legacy.split(":RGB=").next(), Some(EMPTY));
     assert!(identity_only(&decoded));
     decoded.morph_bits.push(0);
     assert!(!identity_only(&decoded));

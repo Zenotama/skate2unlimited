@@ -1841,6 +1841,7 @@ impl Inspection {
             objects: Vec::new(),
             held_phone: None,
             peer_phones: Vec::new(),
+            interaction_props: Vec::new(),
             dynamic_objects: Vec::new(),
             tick_due: None,
             unchanged: false,

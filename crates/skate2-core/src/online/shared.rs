@@ -7,6 +7,7 @@ const MAGIC: u32 = 0xF220_0000;
 const BODY: u32 = 1 << 16;
 const SKY: u32 = 1 << 17;
 const ARRIVAL: u32 = 1 << 18;
+const INTERACTION: u32 = 1 << 19;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Sky {
@@ -127,7 +128,8 @@ impl Effects {
         };
         let scales = self.scales.filter(|s| *s != Scales::default());
         let arrival = self.arrival.filter(|a| a.near(root));
-        if wear == 0 && scales.is_none() && self.sky.is_none() && arrival.is_none() {
+        let action=self.interaction;
+        if wear == 0 && scales.is_none() && self.sky.is_none() && arrival.is_none() && action.machine==0 {
             return base;
         }
         let mut out = vec![MAGIC | wear];
@@ -145,13 +147,19 @@ impl Effects {
             out[0] |= ARRIVAL;
             arrival.put(&mut out)
         }
+        if action.machine!=0 {
+            out[0]|=INTERACTION;
+            out.extend([action.machine as u32,(action.machine>>32) as u32,
+                u32::from(action.tick)|(u32::from(action.left)<<16)|(u32::from(action.loose.is_some())<<17)]);
+            if let Some(p)=action.loose {out.extend(p.map(f32::to_bits));}
+        }
         out.extend(base);
         out
     }
     pub(crate) fn decode(data: &[u32]) -> Option<Self> {
         let mut words = data.iter();
         let flags = *words.next()?;
-        if flags & 0xfff8_0000 != MAGIC {
+        if flags & 0xfff0_0000 != MAGIC {
             return Self::legacy(data);
         }
         let mut scales = None;
@@ -174,6 +182,20 @@ impl Effects {
         } else {
             None
         };
+        let mut interaction=crate::world_interactions::Snapshot::default();
+        if flags&INTERACTION!=0 {
+            use crate::world_interactions::{DISCARD,LAST};
+            interaction.machine=u64::from(*words.next()?) | (u64::from(*words.next()?)<<32);
+            let state=*words.next()?;
+            interaction.tick=state as u16;
+            interaction.left=state & (1<<16)!=0;
+            if interaction.machine==0 || state>>18!=0 || interaction.tick>=LAST{return None}
+            if state & (1<<17)!=0 {
+                let p=[*words.next()?,*words.next()?,*words.next()?].map(f32::from_bits);
+                if interaction.tick<DISCARD || !p.iter().all(|x|x.is_finite() && x.abs()<1_000_000.) {return None}
+                interaction.loose=Some(p);
+            }
+        }
         let mut fx = if words.len() == 0 {
             Self::default()
         } else {
@@ -185,12 +207,28 @@ impl Effects {
         fx.sky = sky;
         fx.scales = scales;
         fx.arrival = arrival;
+        fx.interaction=interaction;
         Some(fx)
     }
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn vending_snapshot_is_bounded_self_contained_and_optional(){
+        let mut fx=super::Effects::default();
+        let p=[10.,0.,5.];
+        let legacy=fx.encode(p);
+        fx.interaction=crate::world_interactions::Snapshot{machine:u64::MAX,tick:550,left:true,loose:Some(p)};
+        assert_eq!(legacy,fx.encode(p));
+        let data=fx.extended(p);
+        assert_eq!(super::Effects::decode(&data).unwrap().interaction,fx.interaction);
+        for n in 0..data.len(){assert!(super::Effects::decode(&data[..n]).is_none())}
+        let mut bad=data;
+        bad[4]=f32::NAN.to_bits();
+        assert!(super::Effects::decode(&bad).is_none());
+    }
+
     use super::*;
     #[test]
     fn snapshot_preserves_base_and_recovers_defaults() {

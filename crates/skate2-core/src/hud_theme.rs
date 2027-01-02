@@ -83,6 +83,10 @@ pub enum Setting {
     MapHeading,
     MapMotion,
     SongNotice,
+    Interactions,
+    Vending,
+    InteractionPrompts,
+    CanPhysics,
     // Derived from the persisted fields above. Keep this sentinel last.
     Preset,
 }
@@ -153,6 +157,10 @@ impl Setting {
             Self::CityLife => "City Activity",
             Self::MenuLayout => "Menu Layout",
             Self::SongNotice => "Song Notification",
+            Self::Interactions => "World Interactions",
+            Self::Vending => "Vending Machines",
+            Self::InteractionPrompts => "Interaction Prompts",
+            Self::CanPhysics => "Discarded Drink Can Physics",
             Self::MapMotion => "Minimap Rotation",
             Self::MapHeading => "Player Arrow",
             Self::GridSnap => "Grid Snap",
@@ -244,6 +252,8 @@ impl Setting {
             Self::NewMap => &[("off","Off"),("on","On")],
             Self::MenuLayout => &[("classic","Classic"),("rail","Rail")],
             Self::SongNotice => &[("menu","Menu animation"),("slide","Slide"),("fade","Fade"),("off","Off")],
+            Self::Interactions | Self::Vending | Self::InteractionPrompts | Self::CanPhysics =>
+                &[("on","On"),("off","Off")],
             Self::MapMotion => &[("style","By style"),("north","Static"),("follow","Dynamic")],
             Self::MapHeading => &[("board","Board"),("camera","Camera")],
             Self::GridSnap => &[("off","Off"),("10","1%"),("25","2.5%"),("50","5%")],
@@ -309,6 +319,10 @@ impl Setting {
             Self::CityLife => "skate2-city-activity.txt",
             Self::MenuLayout => "skate2-menu-layout.txt",
             Self::SongNotice => "skate2-menu-now-playing.txt",
+            Self::Interactions => "skate2-world-interactions.txt",
+            Self::Vending => "skate2-world-vending.txt",
+            Self::InteractionPrompts => "skate2-world-prompts.txt",
+            Self::CanPhysics => "skate2-world-cans.txt",
             Self::MapMotion => "skate2-menu-motion-map.txt",
             Self::MapHeading => "skate2-menu-heading.txt",
             Self::GridSnap => "skate2-menu-grid.txt",
@@ -516,7 +530,8 @@ fn preferences() -> &'static RwLock<Preferences> {
         let root = save_root();
         let settings = [Setting::ScreenEdges, Setting::RevertPop, Setting::Studio, Setting::Menus, Setting::Backdrop, Setting::Palette, Setting::Type, Setting::Symbols, Setting::Anchor, Setting::Opacity, Setting::Scale, Setting::MapIcons, Setting::MinimapStyle, Setting::SongOrder, Setting::Sidekick, Setting::ClockFormat, Setting::CompassStyle,
             Setting::Location, Setting::Case, Setting::AutoCenter, Setting::LookOnly, Setting::IdleView, Setting::IdleDelay, Setting::PhoneZoom,
-            Setting::TrickPosition, Setting::GoalPosition, Setting::PulsePosition, Setting::BailScorePosition, Setting::RadarPosition, Setting::PhonePosition, Setting::BarPosition, Setting::HelperPosition, Setting::EventsPosition, Setting::ClockPosition, Setting::WindowsMusic, Setting::Windows, Setting::WindowWidth, Setting::HudScale, Setting::TrickStyle, Setting::Animation, Setting::MotionSpeed, Setting::RoundFade, Setting::RowStyle, Setting::TimerPosition, Setting::MenuSounds, Setting::MuteReda, Setting::TrickAccent, Setting::ChallengeStyle, Setting::TimerStyle, Setting::PhoneStyle, Setting::MeatStyle, Setting::BarStyle, Setting::ClockStyle, Setting::EventsStyle, Setting::HelperStyle, Setting::PanelPalette, Setting::BarLayout, Setting::OwnedStyle, Setting::KilledStyle, Setting::NewMap, Setting::TrailStyle, Setting::CityLife, Setting::SpotReplay, Setting::LiveMenus, Setting::VanillaMenus, Setting::MenuText, Setting::Startup, Setting::CitySpawn, Setting::CityReconnect, Setting::LobbyStyle, Setting::Visibility, Setting::OnlineStyle, Setting::Skate1Sky, Setting::MenuLayout, Setting::GridSnap, Setting::MapHeading, Setting::MapMotion, Setting::SongNotice];
+            Setting::TrickPosition, Setting::GoalPosition, Setting::PulsePosition, Setting::BailScorePosition, Setting::RadarPosition, Setting::PhonePosition, Setting::BarPosition, Setting::HelperPosition, Setting::EventsPosition, Setting::ClockPosition, Setting::WindowsMusic, Setting::Windows, Setting::WindowWidth, Setting::HudScale, Setting::TrickStyle, Setting::Animation, Setting::MotionSpeed, Setting::RoundFade, Setting::RowStyle, Setting::TimerPosition, Setting::MenuSounds, Setting::MuteReda, Setting::TrickAccent, Setting::ChallengeStyle, Setting::TimerStyle, Setting::PhoneStyle, Setting::MeatStyle, Setting::BarStyle, Setting::ClockStyle, Setting::EventsStyle, Setting::HelperStyle, Setting::PanelPalette, Setting::BarLayout, Setting::OwnedStyle, Setting::KilledStyle, Setting::NewMap, Setting::TrailStyle, Setting::CityLife, Setting::SpotReplay, Setting::LiveMenus, Setting::VanillaMenus, Setting::MenuText, Setting::Startup, Setting::CitySpawn, Setting::CityReconnect, Setting::LobbyStyle, Setting::Visibility, Setting::OnlineStyle, Setting::Skate1Sky, Setting::MenuLayout, Setting::GridSnap, Setting::MapHeading, Setting::MapMotion, Setting::SongNotice,
+            Setting::Interactions, Setting::Vending, Setting::InteractionPrompts, Setting::CanPhysics];
         debug_assert!(settings.iter().enumerate().all(|(i, &key)| key as usize == i));
         RwLock::new(Preferences(settings.map(|setting| {
             std::fs::read_to_string(root.join(setting.file())).ok()
@@ -716,6 +731,24 @@ fn retired_styles_migrate_without_reindexing_renderers() {
         (Setting::Symbols,"key",0),(Setting::MapIcons,"line",1),(Setting::Visibility,"auto",0),
         (Setting::TrickStyle,"ticket",0),(Setting::MapIcons,"skate3",6)] {
         assert_eq!(s.load_choice(value),Some(id));
+    }
+}
+
+#[test]
+fn world_interactions_settings_are_independent_of_every_preset() {
+    let settings = [Setting::Interactions, Setting::Vending, Setting::InteractionPrompts, Setting::CanPhysics];
+    for col in 0..PRESETS {
+        let mut prefs = Preferences::default();
+        for &(key, values) in STYLES { prefs.0[key as usize] = values[col]; }
+        for s in settings {
+            assert_eq!(prefs.label(s), "On");
+            assert_eq!(s.fallback(), 0);
+            for (i, &(value, _)) in s.choices().iter().enumerate() {
+                assert_eq!(s.load_choice(value), Some(i));
+                prefs.0[s as usize] = i;
+                assert_eq!(prefs.index(Setting::Preset), col + 1);
+            }
+        }
     }
 }
 

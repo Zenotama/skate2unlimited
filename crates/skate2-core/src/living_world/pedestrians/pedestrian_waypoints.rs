@@ -230,6 +230,7 @@ pub(crate) struct PropMan {
     pub(crate) culls:Vec<Prop>,
     pub(crate) waypoint_guids:WaypointGuidMap,
     pub(crate) waypoint_chunks:WaypointChunkMap,
+    pub(crate) interactions:crate::world_interactions::Registry,
     pub(crate) factory_callbacks:Option<[bool;11]>,
 }
 impl PropMan {
@@ -312,7 +313,7 @@ impl PropMan {
         let mut entities=EntityMan::try_construct().map_err(|e|format!("PropMan: {e:?}"))?;
         entities.try_initialize().map_err(|e|format!("PropMan: {e:?}"))?;
         Ok(Self{actor_tracker:None,entities,memory:PropMemory::new(),execution:crate::living_world_grind_services::execution::ExecutionMan::new(),unfinished:None,
-            waypoint_guids:BTreeMap::new(),waypoint_chunks:BTreeMap::new(),factory_callbacks:None,culls:Vec::new(),failed_containers:Vec::new()})
+            interactions:Default::default(),waypoint_guids:BTreeMap::new(),waypoint_chunks:BTreeMap::new(),factory_callbacks:None,culls:Vec::new(),failed_containers:Vec::new()})
     }
     pub(crate) fn group(&self,id:u32)->Result<&WaypointGroup,String>{
         self.entities.get(id).ok_or("waypoint Prop absent")?.waypoint.as_ref().ok_or("Prop is not a waypoint group".into())

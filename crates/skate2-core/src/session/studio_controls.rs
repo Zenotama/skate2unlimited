@@ -12,6 +12,7 @@ mod scenic;
 pub(crate) struct Filter {
     pub gestures: u16,
     pub subway: bool,
+    pub interacting: bool,
     pub music: bool,
     pub walking: bool,
     pub look_only: bool,
@@ -20,6 +21,14 @@ pub(crate) struct Filter {
 }
 impl Filter {
     pub(crate) fn apply(self, p: &mut XboxPadSample) {
+        if self.interacting {
+            // CapturePad saved the raw sample. A hard movement or any other
+            // command cancels and reaches its original owner on the same poll.
+            if p.buttons==0x2000 {p.buttons=0;}
+            if p.buttons & !1==0 && p.left_x.unsigned_abs()<18000 && p.left_y.unsigned_abs()<18000 {
+                p.left_x=0;p.left_y=0;p.right_x=0;p.right_y=0;
+            }
+        }
         if self.subway {
             // CapturePad has already retained the original packet for the station.
             p.buttons &= !0x000f;
@@ -227,7 +236,7 @@ mod tests {
             right_y: 234,
         };
         let mut f = Filter {
-            gestures: 0, subway: false, music: false, walking: false,
+            gestures: 0, subway: false, interacting:false, music: false, walking: false,
             look_only: true, idle: false, scenic: None,
         };
         f.apply(&mut p);

@@ -206,6 +206,7 @@ pub(super) struct OnlineGame {
     colours: std::collections::BTreeMap<u64, [u8;3]>,
     effects_peers: std::collections::BTreeSet<u64>,
     extended_peers: std::collections::BTreeSet<u64>,
+    interaction_peers: std::collections::BTreeSet<u64>,
     pub(super) arrival_pending: bool,
     arrival: Option<crate::online::effects::Arrival>,
     effect_words: Vec<u32>,
@@ -1137,6 +1138,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             colours: Default::default(),
             effects_peers: Default::default(),
             extended_peers: Default::default(),
+            interaction_peers: Default::default(),
             arrival_pending: false,
             arrival: None,
             effect_words: Vec::new(),
@@ -1562,6 +1564,8 @@ impl<T, C> SelectedLiveSession<T, C> {
         game.families.remove(&user_id);
         game.effects_peers.remove(&user_id);
         game.extended_peers.remove(&user_id);
+        game.interaction_peers.remove(&user_id);
+        game.effect_words.clear();
         game.remotes.remove(&user_id);
         game.recipes.remove(&user_id);
         game.ce_recipes.remove(&user_id);
@@ -1638,6 +1642,9 @@ impl<T, C> SelectedLiveSession<T, C> {
             if supports { game.effects_peers.insert(user_id); } else { game.effects_peers.remove(&user_id); }
             let extended = supports && crate::custom_graphics::online_motion::peer_extended(&data);
             if extended { game.extended_peers.insert(user_id); } else { game.extended_peers.remove(&user_id); }
+            if extended && crate::custom_graphics::online_motion::peer_interactions(&data) {
+                game.interaction_peers.insert(user_id);
+            } else {game.interaction_peers.remove(&user_id);}
             game.effect_words.clear();
             trace(format_args!("player client {} effects={supports} extended={extended}", family.tag()));
             self.online.lobby_hud_dirty |= game.families.insert(user_id, family) != Some(family);
@@ -1881,6 +1888,26 @@ impl<T, C> SelectedLiveSession<T, C> {
         if let Some(game) = self.online.game.as_mut() { game.arrival = value; }
     }
 
+    pub(super) fn vending_online(&self)->bool {
+        self.online.round.is_none() && self.online.game.as_ref().is_some_and(|g|
+            g.entered && !g.watching_city() && g.attributes.challenge_type==challenge::ONLINE_FREE_SKATE)
+            && self.online_gesture_buttons() & 1 != 0
+    }
+
+    pub(super) fn machine_busy(&self,target:crate::world_interactions::Target)->bool{
+        let Some(game)=&self.online.game else{return false};
+        let ours=self.interactions.view.action;
+        game.remotes.values().any(|remote|{
+            if !game.interaction_peers.contains(&remote.user_id){return false}
+            let Some(visual)=remote.visual() else {return false};
+            let Some(fx)=visual.effects else{return false};
+            let peer=fx.interaction;
+            let near=glam::Vec3::from_array(visual.hips_position).distance_squared(target.point)<9.;
+            near && peer.active() && peer.machine==target.id &&
+                (!ours.active() || ours.yields_to(peer,self.online.user_id.unwrap_or(u64::MAX),remote.user_id))
+        })
+    }
+
     fn peer_effects(&self) -> crate::online::effects::Effects {
         let phone = self.sidekick_held();
         let mut fx = crate::online::effects::Effects {
@@ -1888,6 +1915,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             sky: self.online.sky.filter(|_| self.online_is_host()),
             arrival: self.online.game.as_ref().and_then(|g| g.arrival),
             pants: self.online.pants,
+            interaction: self.interactions.view.action,
             phone, tap: phone && self.controls.pressed & 0xf00f != 0,
             deck: self.displayed_deck(), injuries: self.displayed_injuries(),
             headwear: self.displayed_headwear(), footwear: self.displayed_footwear(),
@@ -2049,6 +2077,9 @@ impl<T, C> SelectedLiveSession<T, C> {
                     fx.deck.wear = (tick % 300 - 210) as f32 / 90.;
                 }
                 fx.restrict();
+                // One effects baseline serves the room. An older FX reader
+                // must continue to receive its own unmodified schema.
+                if game.interaction_peers != game.effects_peers {fx.interaction=Default::default();}
                 game.effect_words = if game.extended_peers == game.effects_peers {
                     fx.extended(root)
                 } else { fx.encode(root) };
@@ -2292,6 +2323,12 @@ impl<T, C> SelectedLiveSession<T, C> {
             .filter_map(|remote| {
                 let mut visual = remote.visual()?;
                 if !game.effects_peers.contains(&remote.user_id) { visual.effects = None; }
+                if let Some(fx)=visual.effects.as_mut() && fx.interaction.machine!=0 &&
+                    (!game.interaction_peers.contains(&remote.user_id) || !crate::world_interactions::enabled()
+                     || fx.interaction.loose.is_some_and(|p|glam::Vec3::from_array(p)
+                         .distance_squared(glam::Vec3::from_array(visual.hips_position))>400.)){
+                    Arc::make_mut(fx).interaction=Default::default();
+                }
                 visual.name_tag = game.players.iter().position(|player| player.user_id == remote.user_id).and_then(|row| {
                     let name = &game.players[row].name;
                     let index = round.and_then(|round| round.player_index(remote.user_id)).unwrap_or(row);

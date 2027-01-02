@@ -78,6 +78,7 @@ pub enum Page {
     Theme,
     ThemeSection(ThemeSection),
     Camera,
+    WorldInteractions,
     CityMap,
     /// `eSk8FEGameOptionsScreen_ControlSettings`.
     Control,
@@ -142,6 +143,7 @@ pub enum Row {
     ThemeSettings,
     ThemeSection(ThemeSection),
     CameraSettings,
+    WorldInteractions,
     CityMapSettings,
     CityMap(crate::skate1_city::settings::Setting),
     HudEditor,
@@ -245,7 +247,7 @@ impl Row {
             Self::MusicPlayer | Self::AudioSettings | Self::VideoSettings | Self::ControlSettings | Self::DisplaySettings
             | Self::OnlineSettings | Self::StickSettings | Self::LeftStick | Self::RightStick | Self::ResetSticks
             | Self::PhysicsSettings | Self::WeatherSettings | Self::PollingDelay
-            | Self::GraphicsSettings | Self::GraphicsGroup(_) | Self::HdrCalibration | Self::PostFxMenu | Self::LightingPage(_) | Self::Mods | Self::ModGroup(_) | Self::InstalledContent | Self::GoreSettings | Self::TravelStyle | Self::CameraSettings | Self::ThemeSettings | Self::HudEditor | Self::HudProfiles | Self::ThemeSection(_) | Self::CityMapSettings => "option",
+            | Self::GraphicsSettings | Self::GraphicsGroup(_) | Self::HdrCalibration | Self::PostFxMenu | Self::LightingPage(_) | Self::Mods | Self::ModGroup(_) | Self::InstalledContent | Self::GoreSettings | Self::TravelStyle | Self::WorldInteractions | Self::CameraSettings | Self::ThemeSettings | Self::HudEditor | Self::HudProfiles | Self::ThemeSection(_) | Self::CityMapSettings => "option",
             Self::SfxVolume | Self::DialogueVolume | Self::MusicVolume | Self::RainVolume => "slider",
             Self::NightAmbient => "morph",
             Self::StickDeadzone | Self::StickAntiDeadzone | Self::TriggerThreshold | Self::InputDelay
@@ -281,6 +283,7 @@ impl Row {
             Self::GoreSettings => "Gore Settings",
             Self::Gore(s) => s.title(),
             Self::CameraSettings => "Camera Settings",
+            Self::WorldInteractions => "World Interactions",
             Self::ThemeSettings => "Theme Settings",
             Self::HudEditor => "HUD Editor",
             Self::HudProfiles => "Saved Presets",
@@ -660,6 +663,7 @@ impl Snapshot {
             Row::ThemeSettings => self.components.enabled(Component::Themes),
             Row::TravelStyle => self.components.enabled(Component::Travel),
             Row::CameraSettings => self.components.enabled(Component::Camera),
+            Row::WorldInteractions => self.hud_theme.index(Theme::Interactions)==0,
             Row::CityMapSettings => self.components.enabled(Component::Map),
             Row::GoreSettings => self.gore.on(crate::gore::Setting::Master),
             Row::GraphicsGroup(super::graphics::Group::Improvements) => self.improvements,
@@ -749,7 +753,7 @@ impl Snapshot {
                 const ROWS: &[Row] = &[
                     Row::ThemeSettings, Group(Startup), Row::CameraSettings, Row::TravelStyle,
                     Group(Skater), Group(Clothing), Row::GoreSettings, Group(Sidekick),
-                    Group(Sound), Group(Nodes), Group(Graphics),
+                    Group(Sound), Group(Nodes), Group(Graphics), Row::WorldInteractions,
                     Row::GraphicsGroup(super::graphics::Group::Improvements), Row::HdrCalibration,
                     Row::CityMapSettings, Row::InstalledContent,
                 ];
@@ -779,6 +783,8 @@ impl Snapshot {
                     Row::Component(TimeFlight), Row::Travel(1), Row::Component(LoadingCover), Row::Travel(2)]
             }
             Page::Camera => linked(CAMERA, 2),
+            Page::WorldInteractions => &[Row::Theme(Theme::Interactions), Row::Theme(Theme::Vending),
+                Row::Theme(Theme::InteractionPrompts), Row::Theme(Theme::CanPhysics)],
             Page::Theme => theme_rows(self.hud_theme, self.in_game),
             Page::ThemeSection(group) => group.rows(self.hud_theme),
             Page::CityMap => CITY_MAP,
@@ -830,6 +836,7 @@ impl Snapshot {
             Page::Video => "Gameplay Settings",
             Page::Travel => "Travel Camera",
             Page::Camera => "Camera Settings",
+            Page::WorldInteractions => "World Interactions",
             Page::Theme => "Theme Settings",
             Page::ThemeSection(group) => group.title(),
             Page::CityMap => "Map Settings",
@@ -1224,6 +1231,7 @@ impl Controller {
                 Page::Gore => self.mods_focus(Row::GoreSettings),
                 Page::Travel => self.mods_focus(Row::TravelStyle),
                 Page::Camera => self.mods_focus(Row::CameraSettings),
+                Page::WorldInteractions => self.mods_focus(Row::WorldInteractions),
                 Page::Theme => self.mods_focus(Row::ThemeSettings),
                 Page::CityMap => self.mods_focus(Row::CityMapSettings),
                 Page::Graphics => (Page::ModGroup(ModGroup::Graphics), 1),
@@ -1298,6 +1306,7 @@ impl Controller {
                 Row::GoreSettings => self.state.page = Page::Gore,
                 Row::TravelStyle => self.state.page = Page::Travel,
                 Row::CameraSettings => self.state.page = Page::Camera,
+                Row::WorldInteractions => self.state.page = Page::WorldInteractions,
                 Row::ThemeSettings => self.state.page = Page::Theme,
                 Row::ThemeSection(group) => self.state.page = Page::ThemeSection(group),
                 Row::CityMapSettings => {
@@ -1861,6 +1870,15 @@ mod tests {
                 Row::Improvements => state.improvements,
                 Row::Hdr(super::super::hdr::Control::Output) => state.hdr.enabled,
                 Row::DayCycle => state.clock.dynamic(),
+                Row::Theme(Theme::Interactions) => {
+                    assert_eq!(*row, Row::WorldInteractions);
+                    assert_eq!(state.page, Page::WorldInteractions);
+                    assert_eq!(state.rows(), &[
+                        Row::Theme(Theme::Interactions), Row::Theme(Theme::Vending),
+                        Row::Theme(Theme::InteractionPrompts), Row::Theme(Theme::CanPhysics),
+                    ]);
+                    state.hud_theme.index(Theme::Interactions) == 0
+                }
                 other => panic!("Missing switch for {row:?}, found {other:?}"),
             };
             assert_eq!(enabled, actual);

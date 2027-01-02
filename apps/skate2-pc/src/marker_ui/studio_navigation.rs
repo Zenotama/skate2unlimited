@@ -224,6 +224,21 @@ pub(in crate::marker_ui) fn compass(
 }
 
 /// Station list shared by the original and replacement menu styles.
+pub(in crate::marker_ui) fn interaction(a:&Assets,size:(u32,u32),out:&mut Vec<Batch>,
+    label:&str,opacity:f32)->RenderResult<()> {
+    let start=out.len();
+    let mut c=canvas(a,size,out)?;
+    let x=32.;
+    let y=146.+(1.-opacity)*8.;
+    let width=(c.measure(label,17.)+78.).max(190.);
+    panels::panel(&mut c,Setting::PhoneStyle,[x,y,width,44.]);
+    action_button(&mut c,"UP",x,y+22.,accent());
+    c.text(label,x+51.,y+13.,17.,width-64.,WHITE);
+    for v in c.out[start..].iter_mut().flat_map(|b|&mut b.vertices){v[9]*=opacity;}
+    ui::hud_themes::edge(&mut c.out[start..],size,-1.);
+    Ok(())
+}
+
 pub(in crate::marker_ui) fn public_spot(
     assets: &Assets, size: (u32, u32), out: &mut Vec<Batch>,
     spot: &skate2_core::ui::phonelist::PublicSpotPrompt,

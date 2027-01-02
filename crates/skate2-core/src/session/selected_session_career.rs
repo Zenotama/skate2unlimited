@@ -779,6 +779,11 @@ impl LinkedGames {
 }
 
 impl CareerSession {
+    pub(super) fn interaction_busy(&self)->bool {
+        self.main_challenge_active() || self.bail_menu_visible() || self.system.world().signup_hud.visible
+            || self.hud.press_a.is_some() || self.hud.poster.is_some()
+    }
+    pub(super) fn interaction_cash(&self)->i32 {signpost_progress::cash(self.system.world())}
     /// `cActivityManager::GetMainChallenge` is set.
     pub(crate) fn main_challenge_active(&self) -> bool {
         self.system.main_challenge().is_some()
@@ -2215,6 +2220,14 @@ impl<T, C> SelectedLiveSession<T, C> {
             owners.services.skaters.backend().update_additive_statistic(item, value, force, &owners.cvars).map_err(error)?;
         }
         Ok(())
+    }
+
+    pub(super) fn collect_drink(&mut self,price:i32)->Result<bool,SelectedLiveError>{
+        let Some(career)=self.career.as_mut() else{return Ok(false)};
+        if career.interaction_cash()<price || price!=2 {return Ok(false)}
+        signpost_progress::subtract_cash(career.system.world_mut(),price,0);
+        self.save_career()?;
+        Ok(true)
     }
 
     /// The autosave (the memcard save of every savable) for the ported
