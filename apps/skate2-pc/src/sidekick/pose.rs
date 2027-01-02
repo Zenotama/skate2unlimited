@@ -246,6 +246,7 @@ fn reach(
     pole: Vec3,
     up: Vec3,
     weight: f32,
+    grip_extension: f32,
 ) {
     if weight <= 0. {
         return;
@@ -260,6 +261,9 @@ fn reach(
     if upper < 0.05 || lower < 0.05 {
         return;
     }
+    // A rigid grip continues the lower arm to the prop's centre. Solve
+    // to that point, then move back to the wrist along the same line.
+    let lower = lower + grip_extension;
     let reach = hand.lerp(wrist, weight) - shoulder;
     let distance = reach
         .length()
@@ -272,7 +276,12 @@ fn reach(
     let projection = (upper * upper + distance * distance - lower * lower) / (2. * distance);
     let side = (upper * upper - projection * projection).max(0.).sqrt();
     let new_elbow = shoulder + direction * projection + bend * side;
-    let new_hand = shoulder + direction * distance;
+    let tip = shoulder + direction * distance;
+    let new_hand = if grip_extension == 0. {
+        tip
+    } else {
+        tip - (tip - new_elbow).unit() * grip_extension
+    };
     let deltas = [
         align(
             elbow - shoulder,
@@ -329,34 +338,86 @@ fn pose_fingers(
 /// Correct the stock drink reach after skater proportions have been applied.
 /// The can centre is recomputed from the solved wrist, including at full reach.
 pub(super) fn drink(
-    skin:&mut [Matrix;BONES], inverse_bind:&[Matrix;BONES],
-    action:skate2_core::world_interactions::Snapshot, grips:Option<&[HandGrip;2]>
-)->Option<Matrix>{
-    let mut bones=std::array::from_fn(|i|multiply(&skin[i],&inverse(&inverse_bind[i])));
-    let arm=if action.left{&LEFT}else{&RIGHT};
-    let sign=if action.left{-1.}else{1.};
-    let up=(origin(&bones[5])-origin(&bones[1])).unit();
-    let side=(origin(&bones[10])-origin(&bones[14])).unit();
-    let front=up.cross(side).unit();
-    let sip=action.sip();
-    let y=(up*(1.-sip*0.9)-front*sip).unit();
-    let z=side.cross(y).unit();
-    let x=y.cross(z).unit();
-    let hand=origin(&bones[arm.wrist]);
-    let mouth=origin(&bones[8])+front*0.103-up*0.024;
-    let offset=front*0.082-side*(0.038*sign)+up*0.017;
-    let target=mouth-y*0.057-offset;
-    let weight=smooth(f32::from(action.tick.saturating_sub(skate2_core::world_interactions::COLLECT))/10.);
-    let hand_x=(front-side*(sign*0.32)).unit();
-    let hand_z=hand_x.cross(y).unit()*sign;
-    reach(skin,&mut bones,arm,hand.lerp(target,sip),hand_x,hand_z,
-        side*(sign*0.5)-up,up,weight);
-    if let Some(poses)=grips{
-        pose_fingers(skin,&mut bones,inverse_bind,arm,&poses[usize::from(!action.left)],weight);
+    skin: &mut [Matrix; BONES],
+    inverse_bind: &[Matrix; BONES],
+    action: skate2_core::world_interactions::Snapshot,
+    grips: Option<&[HandGrip; 2]>,
+) -> Option<Matrix> {
+    let mut bones = std::array::from_fn(|i| multiply(&skin[i], &inverse(&inverse_bind[i])));
+    let arm = if action.left { &LEFT } else { &RIGHT };
+    let sign = if action.left { -1. } else { 1. };
+    let side = (origin(&bones[10]) - origin(&bones[14])).unit();
+    let front = (origin(&bones[5]) - origin(&bones[1])).cross(side).unit();
+    let up = side.cross(front).unit();
+    if front.length() < 0.99 || up.length() < 0.99 {
+        return None;
     }
-    let center=origin(&bones[arm.wrist])+offset;
-    let transform=matrix(x,y,z,center);
-    transform.iter().all(|v|v.is_finite()).then_some(transform)
+    let sip = action.sip();
+    let y = (up * (1. - sip * 0.8) - front * sip).unit();
+    let z = side.cross(y).unit();
+    let x = y.cross(z).unit();
+    let hand = origin(&bones[arm.wrist]);
+    let mouth = origin(&bones[8]) + front * 0.104 - up * 0.024;
+    let weight = smooth(
+        f32::from(
+            action
+                .tick
+                .saturating_sub(skate2_core::world_interactions::COLLECT),
+        ) / 8.,
+    );
+    // Let the forearm point into the grip. A fixed chest-forward hand axis
+    // folds the wrist back when the elbow comes under the raised can.
+    let inward = side * (-sign * 0.039);
+    let rim = y * 0.059;
+    let pole = side * (sign * 0.50) - up;
+    let target = hand.lerp(mouth - rim - inward, sip);
+    let grip = bones[arm.wrist];
+    reach(
+        skin,
+        &mut bones,
+        arm,
+        target,
+        lane(&grip, 0),
+        lane(&grip, 2),
+        pole,
+        up,
+        weight,
+        0.08 * sip,
+    );
+    let wrist = origin(&bones[arm.wrist]);
+    let axis = (wrist - origin(&bones[arm.elbow])).unit();
+    if axis.length() < 0.99 {
+        return None;
+    }
+    let offset = axis * 0.08 + inward;
+    // Keep the thumb toward the rim as the can tips. Project onto the
+    // plane of the palm so the grip stays stable at full flexion.
+    let thumb = y - axis * y.dot(axis);
+    let roll = if thumb.length() > 0.12 {
+        thumb.unit() * -sign
+    } else {
+        lane(&bones[arm.wrist], 2)
+    };
+    let delta = align_axes(&bones[arm.wrist], axis, roll, wrist, weight);
+    for bone in std::iter::once(arm.wrist)
+        .chain(arm.thumb..=arm.thumb + 16)
+        .chain(std::iter::once(arm.reparented_hand))
+    {
+        apply(skin, &mut bones, bone, &delta);
+    }
+    if let Some(poses) = grips {
+        pose_fingers(
+            skin,
+            &mut bones,
+            inverse_bind,
+            arm,
+            &poses[usize::from(!action.left)],
+            weight,
+        );
+    }
+    let center = wrist + offset;
+    let transform = matrix(x, y, z, center);
+    transform.iter().all(|v| v.is_finite()).then_some(transform)
 }
 
 pub(super) fn tug(
@@ -387,8 +448,18 @@ pub(super) fn tug(
         let wrist = hip + side * (sign * 0.16) + front * 0.12 - up * (amount * pose.depth - 0.05);
         let axis = (front * 0.28 - up).unit();
         let palm = axis.cross(side).unit() * sign;
-        reach(skin, &mut bones, arm, wrist, axis, palm,
-            side * (sign * 0.55) - up * 0.65 - front * 0.35, up, pose.reach);
+        reach(
+            skin,
+            &mut bones,
+            arm,
+            wrist,
+            axis,
+            palm,
+            side * (sign * 0.55) - up * 0.65 - front * 0.35,
+            up,
+            pose.reach,
+            0.,
+        );
     }
     true
 }
@@ -451,6 +522,7 @@ pub fn gesture(
             side * (sign * 0.45) - up * 0.90,
             up,
             blend,
+            0.,
         );
     };
     let mut pos = phone_at;
@@ -611,6 +683,41 @@ mod tests {
             Vec3(0., 0., 1.),
             Vec3(x, y, z),
         )
+    }
+
+    #[test]
+    fn vending_grip_follows_the_forearm_and_rim_reaches_the_mouth() {
+        use skate2_core::world_interactions::{COLLECT, DISCARD, Snapshot};
+        let bind = [translated(0., 0., 0.); BONES];
+        for (arm, sign) in [(&RIGHT, -1.), (&LEFT, 1.)] {
+            let mut rest = bind;
+            rest[5] = translated(0., 0.43, 0.);
+            rest[8] = translated(0., 0.65, 0.);
+            rest[10] = translated(-0.19, 0.41, 0.);
+            rest[14] = translated(0.19, 0.41, 0.);
+            rest[arm.elbow] = translated(sign * 0.23, 0.135, 0.10);
+            rest[arm.wrist] = translated(sign * 0.19, 0.24, 0.32);
+            for tick in COLLECT..DISCARD {
+                let action = Snapshot {
+                    tick,
+                    machine: 1,
+                    left: sign > 0.,
+                    loose: None,
+                };
+                let mut skin = rest;
+                let can = drink(&mut skin, &bind, action, None).unwrap();
+                let wrist = origin(&skin[arm.wrist]);
+                let forearm = (wrist - origin(&skin[arm.elbow])).unit();
+                if tick >= COLLECT + 8 {
+                    assert!(lane(&skin[arm.wrist], 0).dot(forearm) > 0.97);
+                }
+                assert!((origin(&can) - wrist).length() < 0.125);
+                if action.sip() > 0.99 {
+                    let rim = origin(&can) + lane(&can, 1) * 0.059;
+                    assert!((rim - Vec3(0., 0.626, 0.104)).length() < 0.02);
+                }
+            }
+        }
     }
 
     #[test]

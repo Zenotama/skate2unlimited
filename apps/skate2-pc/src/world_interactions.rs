@@ -21,6 +21,21 @@ struct Can {
     mesh: NativeMeshGeometry,
     diffuse: NativeTexture,
 }
+fn bounds(points: &[[f32; 3]]) -> Option<([f32; 3], [f32; 3])> {
+    let mut lo = *points.first()?;
+    let mut hi = lo;
+    for p in points {
+        for i in 0..3 {
+            if !p[i].is_finite() {
+                return None;
+            }
+            lo[i] = lo[i].min(p[i]);
+            hi[i] = hi[i].max(p[i]);
+        }
+    }
+    Some((lo, hi))
+}
+
 impl Can {
     fn load(mounts: &MountSet) -> Option<Self> {
         // zprop_pop_can.recipe, Accessory LOD 0 and its diffuse sampler.
@@ -39,20 +54,17 @@ impl Can {
             .ok()?
             .decode_geometry(&arena, &data)
             .ok()?;
-        // The prop is authored below the NPC hand joint, in half units.
-        let (low, high) = mesh
-            .positions
-            .iter()
-            .fold((f32::INFINITY, f32::NEG_INFINITY), |(l, h), p| {
-                (l.min(p[1]), h.max(p[1]))
-            });
-        if !(0.02..0.2).contains(&(high - low)) {
+        // Character skin_world decodes 2 * position + (0, 0.8, 0).
+        // Centre the decoded accessory on its grip, then encode it exactly once.
+        let (lo, hi) = bounds(&mesh.positions)?;
+        let height = hi[1] - lo[1];
+        if !(0.02..0.2).contains(&height) {
             return None;
         }
         for p in &mut mesh.positions {
-            p[1] -= (low + high) * 0.5;
-            for v in p {
-                *v *= 0.122 / (high - low);
+            for axis in 0..3 {
+                let metres = (p[axis] - (lo[axis] + hi[axis]) * 0.5) * (0.122 / height);
+                p[axis] = (metres - if axis == 1 { 0.8 } else { 0. }) * 0.5;
             }
         }
         for a in &mut mesh.attributes {
@@ -215,7 +227,18 @@ mod tests {
             .unwrap(),
         );
         let can = Can::load(&mounts).unwrap();
-        assert!(!can.mesh.positions.is_empty() && !can.diffuse.linear_levels.is_empty());
+        assert!(!can.mesh.indices.is_empty() && !can.diffuse.linear_levels.is_empty());
+        let (lo, hi) = bounds(&can.mesh.positions).unwrap();
+        for i in 0..3 {
+            let centre = lo[i] + hi[i] + if i == 1 { 0.8 } else { 0. };
+            assert!(centre.abs() < 0.0001);
+            let size = (hi[i] - lo[i]) * 2.;
+            if i == 1 {
+                assert!((size - 0.122).abs() < 0.0001);
+            } else {
+                assert!((0.055..0.075).contains(&size));
+            }
+        }
         assert_eq!(
             can.mesh.position_format,
             skate2_formats::render::VERTEX_FORMAT_SHORT4N

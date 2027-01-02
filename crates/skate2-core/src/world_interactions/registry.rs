@@ -41,6 +41,11 @@ pub(crate) struct Target {
     pub forward: Vec3,
 }
 impl Target {
+    // The waypoint faces the cabinet. Leave room for the skater's head and hat.
+    pub(crate) fn stance(self) -> Vec3 {
+        self.point - self.forward * 0.18
+    }
+
     pub(crate) fn accessible(self, feet: Vec3, heading: Vec3) -> bool {
         let d = feet - self.point;
         let depth = d.dot(self.forward);
@@ -115,7 +120,52 @@ pub(crate) struct Offer {
     pub online: Option<u32>,
     pub balance: Option<i32>,
     pub carrying: bool,
-    pub left: bool,
+    pub board_right: bool,
+}
+
+const PASS_TICKS: u32 = 54;
+const STOP_DISTANCE: f32 = 0.105;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Board {
+    Empty,
+    Left,
+    Pass,
+    Drop,
+}
+
+impl Board {
+    fn choose(offer: Offer, coin: impl FnOnce() -> bool) -> Self {
+        if !offer.carrying {
+            Self::Empty
+        } else if !offer.board_right {
+            Self::Left
+        } else if coin() {
+            Self::Pass
+        } else {
+            Self::Drop
+        }
+    }
+}
+
+#[derive(Default, Clone, Copy)]
+pub(crate) struct Approach {
+    pub stick: [i16; 2],
+    pub release: bool,
+}
+
+// Invert the horizontal camera basis used by OffBoardStickFrames. The
+// camera's first axis points left. The physical walker supplies the steps.
+fn walk(delta: Vec3, camera: [[f32; 3]; 3]) -> [i16; 2] {
+    let [l, _, f] = camera.map(Vec3::from_array);
+    let det = l.x * f.z - l.z * f.x;
+    if det.abs() < 0.01 {
+        return [0; 2];
+    }
+    let x = (f.x * delta.z - f.z * delta.x) / det;
+    let y = (l.x * delta.z - l.z * delta.x) / det;
+    let stick = glam::Vec2::new(x, y).normalize_or_zero() * 22500.;
+    [stick.x.round() as i16, stick.y.round() as i16]
 }
 
 #[derive(Clone, Copy)]
@@ -124,6 +174,20 @@ struct Use {
     charge: i32,
     delivered: bool,
     start: u32,
+    board: Board,
+    release_sent: bool,
+    vend: Option<u32>,
+}
+
+impl Use {
+    fn ready(&self, now: u32, held: bool) -> bool {
+        let age = now.wrapping_sub(self.start);
+        match self.board {
+            Board::Drop => self.release_sent && !held && age >= 32,
+            Board::Pass => age >= PASS_TICKS,
+            _ => true,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -139,6 +203,54 @@ impl Session {
     pub fn current(&self) -> Option<Target> {
         self.active.map(|u| u.offer.target)
     }
+    pub fn compatible(&self, online: Option<u32>) -> bool {
+        self.active.is_none_or(|u| u.offer.online == online)
+    }
+
+    pub fn walking(&self) -> bool {
+        self.active.is_some_and(|u| u.delivered)
+    }
+
+    pub fn attached(&self, tick: u32) -> bool {
+        self.active.is_some_and(|u| {
+            !u.delivered
+                && u.vend
+                    .is_none_or(|start| tick.wrapping_sub(start) < u32::from(COLLECT))
+        })
+    }
+
+    pub fn approach(&mut self, offer: Option<Offer>, tick: u32, camera: [[f32; 3]; 3]) -> Approach {
+        let mut drive = Approach::default();
+        if let (Some(u), Some(o)) = (&mut self.active, offer)
+            && u.vend.is_none()
+            && u.offer.target == o.target
+        {
+            if u.board == Board::Drop && o.carrying && !u.release_sent {
+                // Leave a neutral sample before the one full RT edge.
+                if tick.wrapping_sub(u.start) >= 2 {
+                    drive.release = true;
+                    u.release_sent = true;
+                }
+            } else if u.ready(tick, o.carrying) {
+                let delta = (o.target.stance() - o.feet).with_y(0.);
+                if delta.length() > STOP_DISTANCE {
+                    drive.stick = walk(delta, camera);
+                }
+            }
+        }
+        drive
+    }
+
+    pub fn handoff(&self, tick: u32) -> f32 {
+        let Some(u) = self.active.filter(|u| u.board == Board::Pass) else {
+            return 0.;
+        };
+        let incoming = tick.wrapping_sub(u.start) as f32 / PASS_TICKS as f32;
+        let outgoing =
+            f32::from(FINISH.saturating_sub(self.view.action.tick)) / f32::from(FINISH - DISCARD);
+        incoming.min(outgoing).clamp(0., 1.)
+    }
+
     pub fn reset(&mut self) {
         *self = Self {
             held: self.held,
@@ -153,13 +265,33 @@ impl Session {
         cancel: bool,
         prompts: bool,
     ) -> Option<i32> {
+        self.accept_with(offer, tick, buttons, cancel, prompts, || {
+            // Draw once, only for an accepted right-hand purchase. Do not
+            // advance simulation RNG or ask remote clients to flip again.
+            use std::hash::BuildHasher;
+            std::collections::hash_map::RandomState::new().hash_one(tick) & 1 != 0
+        })
+    }
+
+    fn accept_with(
+        &mut self,
+        offer: Option<Offer>,
+        tick: u32,
+        buttons: u16,
+        cancel: bool,
+        prompts: bool,
+        coin: impl FnOnce() -> bool,
+    ) -> Option<i32> {
         let pressed = buttons == 1 && !self.held;
         self.held = buttons & 1 != 0;
         if cancel {
             self.reset();
             return None;
         }
-        let Some(offer) = offer else {
+        // Delivery ends the dependency on the streamed prop, its lock,
+        // the player's original position and the career balance.
+        let delivered = self.active.filter(|u| u.delivered);
+        let Some(offer) = delivered.map(|u| u.offer).or(offer) else {
             if self.active.is_some() {
                 self.reset()
             }
@@ -180,6 +312,9 @@ impl Session {
                         charge: cost,
                         delivered: false,
                         start: tick,
+                        board: Board::choose(offer, coin),
+                        release_sent: false,
+                        vend: None,
                     });
                     self.drop = None;
                     self.view.action = Snapshot::default();
@@ -196,16 +331,25 @@ impl Session {
         }
         let action = self.active.as_mut()?;
         let original = action.offer;
-        if original.target != offer.target
-            || original.online != offer.online
-            || action.charge != cost
-            || original.carrying != offer.carrying
-            || original.feet.distance_squared(offer.feet) > 0.14
+        let delta = (offer.feet - offer.target.stance()).with_y(0.);
+        let preparing = action.vend.is_none();
+        let dropping = action.board == Board::Drop && action.release_sent;
+        if !action.delivered
+            && (original.target != offer.target
+                || original.online != offer.online
+                || action.charge != cost
+                || (!dropping && original.carrying != offer.carrying)
+                || (dropping && !preparing && offer.carrying)
+                || (preparing && tick.wrapping_sub(action.start) > 180)
+                || (!preparing && delta.length_squared() > 0.14))
         {
             self.reset();
             return None;
         }
-        let age = tick.wrapping_sub(action.start);
+        if preparing && action.ready(tick, offer.carrying) && delta.length() <= STOP_DISTANCE {
+            action.vend = Some(tick);
+        }
+        let age = action.vend.map_or(0, |start| tick.wrapping_sub(start));
         if age >= u32::from(FINISH) {
             self.active = None;
             if self.drop.is_none() {
@@ -218,7 +362,9 @@ impl Session {
         self.view.action = Snapshot {
             machine: offer.target.id,
             tick: age as u16,
-            left: original.left,
+            // Keep the stock right-hand track. A right-hand deck has
+            // already been passed to the left or physically released.
+            left: false,
             loose: self.view.action.loose,
         };
         if !action.delivered && age >= u32::from(COLLECT) {
@@ -237,7 +383,7 @@ impl Session {
     pub fn debris(
         &mut self,
         now: u32,
-        release: Option<Vec3>,
+        release: Option<(Vec3, Vec3)>,
         mut sweep: impl FnMut(Vec3, Vec3) -> Result<Option<(Vec3, f32)>, ()>,
     ) {
         let view = &mut self.view.action;
@@ -245,12 +391,15 @@ impl Session {
             *view = Snapshot::default();
             return;
         }
-        if let Some(origin) = release
+        if let Some((origin, heading)) = release
             && view.tick == DISCARD
             && self.drop.is_none()
             && let Some(action) = self.active
         {
-            let f = action.offer.target.forward;
+            let f = heading
+                .with_y(0.)
+                .try_normalize()
+                .unwrap_or(action.offer.target.forward);
             let side = if view.left { -1. } else { 1. };
             self.drop = Some(Discard {
                 position: origin,

@@ -94,7 +94,7 @@ impl<T, C> SelectedLiveSession<T, C> {
         {
             return None;
         }
-        let left = if carrying {
+        let board_right = if carrying {
             let deck = Mat4::from_cols_array(&palette.deck_world()?).inverse();
             let distance = |hand| -> Option<f32> {
                 let p = deck.transform_point3(joint(palette, hand)?);
@@ -121,7 +121,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             online,
             balance,
             carrying,
-            left,
+            board_right,
         })
     }
 
@@ -136,14 +136,16 @@ impl<T, C> SelectedLiveSession<T, C> {
         &mut self,
         offer: Option<Offer>,
         pad: Option<crate::input_pad::XboxPadSample>,
+        held_board: Option<bool>,
         allow: bool,
     ) -> Result<(), SelectedLiveError> {
         let prefs = crate::hud_theme::current();
         let buttons = pad.map_or(0, |p| p.buttons);
+        let tick = self.completed_frames;
         let cancel = !allow
             || !actions::enabled()
             || pad.is_none()
-            || self.interactions.current().is_some()
+            || self.interactions.attached(tick)
                 && pad.is_some_and(|p| {
                     p.buttons & !1 != 0
                         || p.left_x.unsigned_abs() >= 18000
@@ -151,7 +153,6 @@ impl<T, C> SelectedLiveSession<T, C> {
                         || p.left_trigger > 60
                         || p.right_trigger > 60
                 });
-        let tick = self.completed_frames;
         let price = self.interactions.accept(
             offer,
             tick,
@@ -172,6 +173,12 @@ impl<T, C> SelectedLiveSession<T, C> {
                 .as_ref()
                 .and_then(|r| r.palette().ok())
                 .and_then(|p| joint(p, if view.left { 16 } else { 12 }))
+                .map(|hand| {
+                    let facing = self
+                        .map_player_pose()
+                        .map_or(Vec3::ZERO, |(_, d)| Vec3::new(d[0], 0., d[1]));
+                    (hand, facing)
+                })
         } else {
             None
         };
@@ -187,7 +194,8 @@ impl<T, C> SelectedLiveSession<T, C> {
                     bank: self.motion_bank.get()?.clone()?,
                     target,
                     action: self.interactions.view.action,
-                    carrying: offer?.carrying,
+                    carrying: held_board?,
+                    pass: self.interactions.handoff(tick),
                 })
             });
         }

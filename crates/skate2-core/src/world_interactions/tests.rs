@@ -36,12 +36,130 @@ fn vending() -> Offer {
             point: Vec3::ZERO,
             forward: Vec3::Z,
         },
-        feet: Vec3::NEG_Z,
+        feet: Vec3::NEG_Z * 0.18,
         online: None,
         balance: Some(4),
-        carrying: true,
-        left: false,
+        carrying: false,
+        board_right: false,
     }
+}
+
+#[test]
+fn right_carry_flips_once_and_waits_for_the_native_drop_or_pass() {
+    let camera = glam::Mat3::IDENTITY.to_cols_array_2d();
+    for pass in [true, false] {
+        let mut v = Offer {
+            carrying: true,
+            board_right: true,
+            ..vending()
+        };
+        let mut s = Session::default();
+        let mut decisions = 0;
+        let mut pulses = 0;
+        for tick in 0..=100 {
+            let drive = s.approach(Some(v), tick, camera);
+            if drive.release {
+                let mut p = crate::input_pad::XboxPadSample {
+                    buttons: 0,
+                    left_trigger: 0,
+                    right_trigger: 0,
+                    left_x: 0,
+                    left_y: 0,
+                    right_x: 0,
+                    right_y: 0,
+                };
+                crate::studio_controls::Filter {
+                    interacting: true,
+                    approach: drive,
+                    ..Default::default()
+                }
+                .apply(&mut p);
+                assert_eq!((p.left_trigger, p.right_trigger), (0, 255));
+                pulses += 1;
+            }
+            if !pass && tick == 45 {
+                v.carrying = false;
+            }
+            s.accept_with(Some(v), tick, 1, false, true, || {
+                decisions += 1;
+                pass
+            });
+            assert!(s.current().is_some());
+            if tick <= if pass { PASS_TICKS } else { 45 } {
+                assert_eq!(s.view.action.tick, 0);
+            }
+        }
+        assert_eq!(decisions, 1);
+        assert_eq!(pulses, i32::from(!pass));
+        assert!(!s.view.action.left);
+        assert!(s.view.action.tick > 0);
+        assert_eq!(s.handoff(100), if pass { 1. } else { 0. });
+        let mut stalled = Session::default();
+        let held = Offer {
+            carrying: true,
+            board_right: true,
+            ..vending()
+        };
+        stalled.accept_with(Some(held), 0, 1, false, true, || pass);
+        assert_eq!(stalled.accept(Some(held), 181, 0, false, true), None);
+        assert!(stalled.current().is_none());
+    }
+    for carrying in [true, false] {
+        let mut s = Session::default();
+        let v = Offer {
+            carrying,
+            ..vending()
+        };
+        s.accept_with(Some(v), 0, 1, false, true, || {
+            panic!("unexpected board choice")
+        });
+        assert_eq!(s.active.unwrap().vend, Some(0));
+    }
+}
+
+#[test]
+fn locomotion_releases_on_pickup_and_no_longer_requires_machine_or_balance() {
+    let mut s = Session::default();
+    let v = vending();
+    s.accept(Some(v), 0, 1, false, true);
+    assert!(s.attached(u32::from(COLLECT - 1)));
+    assert!(!s.attached(u32::from(COLLECT)));
+    assert_eq!(
+        s.accept(Some(v), u32::from(COLLECT), 0, false, true),
+        Some(2)
+    );
+    for tick in COLLECT..FINISH {
+        assert!(s.walking());
+        assert!(s.compatible(None));
+        assert!(!s.compatible(Some(7)));
+        assert!(!s.attached(u32::from(tick)));
+        assert_eq!(s.accept(None, u32::from(tick), 0x1000, false, true), None);
+        assert_eq!(s.view.action.tick, tick);
+        assert_eq!(s.view.action.holding(), tick < DISCARD);
+    }
+    s.accept(None, u32::from(FINISH), 0, false, true);
+    assert!(s.current().is_none());
+}
+
+#[test]
+fn approach_uses_camera_axes_and_does_not_vend_while_blocked() {
+    let mut s = Session::default();
+    let mut v = Offer {
+        feet: Vec3::NEG_Z,
+        ..vending()
+    };
+    s.accept(Some(v), 0, 1, false, true);
+    let front = glam::Mat3::IDENTITY.to_cols_array_2d();
+    assert_eq!(s.approach(Some(v), 8, front).stick, [0, 22500]);
+    let reverse = glam::Mat3::from_rotation_y(std::f32::consts::PI).to_cols_array_2d();
+    assert_eq!(s.approach(Some(v), 9, reverse).stick, [0, -22500]);
+    s.accept(Some(v), 40, 0, false, true);
+    assert_eq!(s.view.action.tick, 0);
+    v.feet = v.target.stance();
+    assert_eq!(s.approach(Some(v), 44, front).stick, [0; 2]);
+    s.accept(Some(v), 44, 0, false, true);
+    s.accept(Some(v), 50, 0, false, true);
+    assert_eq!(s.view.action.tick, 6);
 }
 
 #[test]
@@ -167,14 +285,18 @@ fn swept_empty_can_bounces_and_expires() {
     for tick in DISCARD..=LAST {
         let now = u32::from(tick);
         s.accept(Some(v), now, 0, false, true);
-        s.debris(now, (tick == DISCARD).then_some(Vec3::Y), |a, b| {
-            Ok(if b.y <= 0.034 {
-                collisions += 1;
-                Some((Vec3::Y, (a.y - 0.034) / (a.y - b.y)))
-            } else {
-                None
-            })
-        });
+        s.debris(
+            now,
+            (tick == DISCARD).then_some((Vec3::Y, Vec3::X)),
+            |a, b| {
+                Ok(if b.y <= 0.034 {
+                    collisions += 1;
+                    Some((Vec3::Y, (a.y - 0.034) / (a.y - b.y)))
+                } else {
+                    None
+                })
+            },
+        );
         if let Some(p) = s.view.action.loose {
             assert!(p[1] > 0.)
         }
@@ -220,6 +342,7 @@ fn mounted_body_tracks_cover_every_tick_and_keep_board_separate() {
                 bank: bank.clone(),
                 target: vending().target,
                 carrying,
+                pass: 0.,
                 action: Snapshot {
                     machine: 19,
                     tick,
@@ -248,6 +371,89 @@ fn mounted_body_tracks_cover_every_tick_and_keep_board_separate() {
         }
     }
 }
+#[test]
+#[ignore = "requires mounted owner media"]
+fn mounted_skater_clears_cabinet_and_walks_with_the_can() {
+    use glam::{Mat4, Quat};
+    use skate2_formats::{
+        andale::AndaleDatabase,
+        mount::{MountSet, MountedBig},
+    };
+    let root = std::path::PathBuf::from(std::env::var_os("SKATE2_GAME_ROOT").unwrap());
+    let mut mounts = MountSet::new();
+    mounts.push(MountedBig::open(root.join("data/big/anim.big"), false).unwrap());
+    let bank = animation::Bank::load(&mounts).unwrap();
+    let db = AndaleDatabase::parse(
+        &mounts
+            .read_path("data/anim/SkaterPresentationDB.abin")
+            .unwrap(),
+    )
+    .unwrap();
+    let rest: Vec<_> = db.poses[0]
+        .parts
+        .iter()
+        .take(6)
+        .flat_map(|part| part.sample_raw_pose_sqt().unwrap())
+        .collect();
+    let parents = &db.hierarchy.parents;
+    assert_eq!(db.hierarchy.bone_names[12], "righthand");
+    assert_eq!(db.hierarchy.bone_names[16], "lefthand");
+    let target = vending().target;
+    for size in [0.85, 1., 1.18] {
+        let mut bind = rest.clone();
+        for b in &mut bind[..25] {
+            for c in &mut b.translation[..3] {
+                *c *= size;
+            }
+        }
+        let pos = |pose: &[_], i| animation::pivot(pose, parents, i).unwrap();
+        let mut live = bind.clone();
+        let deck = pos(&live, 12) - Vec3::Y * 0.09;
+        live[25].translation[..3].copy_from_slice(&deck.to_array());
+        let mut motion = animation::Motion {
+            bank: bank.clone(),
+            target,
+            carrying: true,
+            pass: 0.,
+            action: Snapshot {
+                machine: 19,
+                ..Snapshot::default()
+            },
+        };
+        let mut last = deck;
+        for step in 0..=PASS_TICKS {
+            motion.pass = step as f32 / PASS_TICKS as f32;
+            let mut pose = live.clone();
+            assert!(motion.apply(&mut pose, &bind, parents, Mat4::IDENTITY.to_cols_array()));
+            let board = pos(&pose, 25);
+            assert!(board.distance(last) < 0.115, "pass discontinuity {step}");
+            if step == PASS_TICKS {
+                assert!(board.distance(pos(&pose, 16)) < 0.10);
+            }
+            last = board;
+        }
+        for tick in 0..FINISH {
+            let mut pose = live.clone();
+            motion.action.tick = tick;
+            let walking = tick >= COLLECT + 16;
+            let world = if walking {
+                Mat4::from_rotation_translation(Quat::from_rotation_y(1.2), Vec3::X * 8.)
+            } else {
+                Mat4::from_translation(target.stance())
+            };
+            assert!(motion.apply(&mut pose, &bind, parents, world.to_cols_array()));
+            if tick < COLLECT {
+                let head = world.transform_point3(pos(&pose, 8));
+                assert!(head.z <= 0.201, "size {size}, tick {tick}, head {head:?}");
+            } else if walking {
+                for i in [1, 17, 18, 19, 20, 21, 22, 23, 24] {
+                    assert_eq!(pose[i], live[i], "overwrote the walking pose at {tick}");
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn interaction_snapshot_survives_transport_and_late_join() {
     use crate::online::effects::Effects;
@@ -367,7 +573,9 @@ fn repeated_use_clears_the_preceding_empty_and_its_network_position() {
     let v = vending();
     s.accept(Some(v), 0, 1, false, true);
     s.accept(Some(v), u32::from(DISCARD), 0, false, true);
-    s.debris(u32::from(DISCARD), Some(Vec3::Y), |_, _| Ok(None));
+    s.debris(u32::from(DISCARD), Some((Vec3::Y, Vec3::ZERO)), |_, _| {
+        Ok(None)
+    });
     s.accept(Some(v), u32::from(FINISH), 0, false, true);
     s.accept(Some(v), u32::from(FINISH) + 1, 1, false, true);
     assert!(s.view.action.active());

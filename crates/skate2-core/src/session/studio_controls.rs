@@ -13,6 +13,7 @@ pub(crate) struct Filter {
     pub gestures: u16,
     pub subway: bool,
     pub interacting: bool,
+    pub approach: crate::world_interactions::Approach,
     pub music: bool,
     pub walking: bool,
     pub look_only: bool,
@@ -24,9 +25,19 @@ impl Filter {
         if self.interacting {
             // CapturePad saved the raw sample. A hard movement or any other
             // command cancels and reaches its original owner on the same poll.
-            if p.buttons==0x2000 {p.buttons=0;}
-            if p.buttons & !1==0 && p.left_x.unsigned_abs()<18000 && p.left_y.unsigned_abs()<18000 {
-                p.left_x=0;p.left_y=0;p.right_x=0;p.right_y=0;
+            if p.buttons == 0x2000 {
+                p.buttons = 0;
+                p.left_x = 0;
+                p.left_y = 0;
+            } else if p.buttons & !1 == 0 && p.left_x.unsigned_abs() < 18000
+                && p.left_y.unsigned_abs() < 18000 && p.left_trigger <= 60 && p.right_trigger <= 60
+            {
+                [p.left_x, p.left_y] = self.approach.stick;
+                p.right_x = 0;
+                p.right_y = 0;
+                if self.approach.release {
+                    p.right_trigger = u8::MAX;
+                }
             }
         }
         if self.subway {
@@ -236,7 +247,7 @@ mod tests {
             right_y: 234,
         };
         let mut f = Filter {
-            gestures: 0, subway: false, interacting:false, music: false, walking: false,
+            gestures: 0, subway: false, interacting:false, approach: Default::default(), music: false, walking: false,
             look_only: true, idle: false, scenic: None,
         };
         f.apply(&mut p);

@@ -2249,11 +2249,17 @@ impl<T, C> SelectedLiveSession<T, C> {
         let subway_input = local_play && !self.map_flight && (self.subway_choice.is_some()
             || self.subway_station(false).is_some_and(|id| self.subway_dismissed != Some(id)));
         let allow_interaction=custom_input && !subway_input && !self.career_spawn_pending
-            && (free || self.vending_online());
-        let offer=offboard.filter(|_|allow_interaction)
+            && (free || self.vending_online())
+            && self.interactions.compatible(self.online.game.as_ref().map(|g| g.id));
+        let busy = self.interactions.current().is_some();
+        let interacting = self.interactions.attached(self.completed_frames);
+        let drinking = self.interactions.walking();
+        let offer = offboard.filter(|_| allow_interaction && !drinking)
             .and_then(|(_,carrying)|self.interaction_offer(carrying));
-        let interacting=self.interactions.current().is_some();
-        let directions = if !custom_input || subway_input || interacting {
+        let approach = offboard.map_or_else(Default::default, |(frames, _)| {
+            self.interactions.approach(offer, self.completed_frames, frames.camera.map(|v| v.xyz))
+        });
+        let directions = if !custom_input || subway_input || busy {
             0
         } else if free {
             0b1111
@@ -2266,8 +2272,9 @@ impl<T, C> SelectedLiveSession<T, C> {
             .map_or(0, |r| r.gestures.mask() & directions) & if offer.is_some(){!1}else{u16::MAX};
         let input = self.inner.bound_input.as_mut().expect("ready input");
         let filter=crate::studio_controls::Filter {
-            gestures:gestures|u16::from(offer.is_some() || interacting),
+            gestures:gestures|u16::from(offer.is_some() || busy),
             interacting,
+            approach,
             subway: subway_input,
             scenic,
             idle: local_play && self.controls.idle_view,
@@ -3464,7 +3471,8 @@ impl<T, C> SelectedLiveSession<T, C> {
                 self.career_instant_restart();
             }
             // The activity overlay's D-pad up comes before the other HUD components'.
-            self.update_interaction(offer,packet,allow_interaction && transit && !spot_controls
+            self.update_interaction(offer,packet,offboard.map(|(_, held)| held),
+                allow_interaction && walking && (!busy || drinking || offer.is_some()) && transit && !spot_controls
                 && !spectate_bumper && !spectate_cycle && !self.sidekick_held() && self.map_travel.is_none())?;
             let hud_dpad = self.online_activity_input(hud_dpad);
             self.career_input(frontend_input, hud_dpad);
