@@ -3,6 +3,8 @@
 use crate::actor_construction::ActorConstruction;
 use std::sync::atomic::{AtomicU8, Ordering};
 
+#[path = "carry_pose.rs"]
+pub(crate) mod carry_pose;
 #[path = "hand_transfer.rs"]
 mod motion;
 #[cfg(test)]
@@ -258,7 +260,7 @@ impl Controls {
             threshold,
             f64::from(seconds) * 1000.,
         );
-        if let Some(right) = out.change {
+        if out.motion.is_some() || out.change.is_some() {
             let changed = actor
                 .retained_animation()
                 .ok()
@@ -267,10 +269,13 @@ impl Controls {
                     let Ok(mut anim) = anim.lock() else {
                         return false;
                     };
-                    if anim.player().is_none() || !board.transfer_grip(right) {
-                        return false;
+                    if let Some(right) = out.change {
+                        if anim.player().is_none() || !board.transfer_grip(right) {
+                            return false;
+                        }
+                        anim.set_carry_foot(right);
                     }
-                    anim.set_carry_foot(right);
+                    anim.carry_motion = out.motion;
                     true
                 });
             if !changed {

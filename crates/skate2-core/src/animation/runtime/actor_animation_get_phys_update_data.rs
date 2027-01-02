@@ -347,6 +347,27 @@ impl<K, W> ActorAnimationConstruction<K, W> {
         cvars: &InputCvarReferences,
     ) -> Result<(), AnimationPhysicsDataError> {
         self.copy_physics_pose_buffers(destination, destination.size as usize)?;
+        let motion = self.carry_motion.take();
+        if self.carry_held && (motion.is_some() || self.pending_carry.is_some()) {
+            let hierarchy = self
+                .initialization
+                .as_ref()
+                .and_then(|init| init.hierarchy.as_ref())
+                .and_then(|db| db.lock().ok()?.hierarchy_snapshot());
+            if let (Some(rig), Some(local), Some(global)) = (
+                hierarchy,
+                destination.local_pose.as_mut(),
+                destination.global_pose.as_mut(),
+            ) {
+                crate::advanced_offboard::carry_pose::apply(
+                    local,
+                    global,
+                    &rig.parents,
+                    motion,
+                    self.pending_carry,
+                );
+            }
+        }
         self.publish_physics_state_flags(destination)?;
         self.publish_air_wipeout_flags(destination, cvars)
     }

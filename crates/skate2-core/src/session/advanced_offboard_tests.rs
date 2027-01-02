@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "transfer_gait_tests.rs"]
+mod gait;
+
 fn press(right: bool) -> [f32; 2] {
     if right { [0., 0.79] } else { [0.79, 0.] }
 }
@@ -281,6 +284,7 @@ fn skater_grips_locomotion_and_pose_transport() {
                 "ar_1_cyc_ofb_run_0_board",
             ] {
                 let clip = locomotion.clips.iter().find(|c| c.name == name).unwrap();
+                let mut previous = [None; 4];
                 let mut prev_rotation: Option<Quat> = None;
                 let mut prev: Option<Vec3> = None;
                 let mut sender = FrameSender::default();
@@ -307,22 +311,19 @@ fn skater_grips_locomotion_and_pose_transport() {
                         .zip(&bind)
                         .map(|(delta, b)| numeric::add_sqt(delta, *b, true))
                         .collect();
+                    let mut stride = base.clone();
+                    if !from {
+                        gait::mirror(&mut stride);
+                    }
+                    gait::check(
+                        &stride,
+                        &locomotion.hierarchy.parents,
+                        Transfer { from, phase },
+                        scale,
+                        &mut previous,
+                    );
                     if grip == 16 {
-                        for i in [1, 25] {
-                            let q = Quat::from_array(base[i].rotation)
-                                * Quat::from_rotation_y(std::f32::consts::PI);
-                            base[i].rotation = [q.x, -q.y, -q.z, q.w];
-                            base[i].translation[0] *= -1.;
-                        }
-                        for b in &mut base[2..25] {
-                            b.translation[2] *= -1.;
-                            b.rotation[0] *= -1.;
-                            b.rotation[1] *= -1.;
-                        }
-                        for j in 0..4 {
-                            base.swap(9 + j, 13 + j);
-                            base.swap(17 + j, 21 + j);
-                        }
+                        gait::mirror(&mut base);
                     }
                     for bone in &mut base[1..=25] {
                         for v in &mut bone.translation[..3] {

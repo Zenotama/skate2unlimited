@@ -592,18 +592,19 @@ impl SelectedPresentationRuntime {
                 .ok_or(E::Missing("frame header"))?,
         );
         let mut pose = self.replay.read().map_err(E::ReplayOverride)?.1;
-        // Publish one pose for local correction, recorded replays and every
-        // network reader, before the twist solver derives its helper bones.
-        if let Some(transfer) = self.transfer {
-            if transfer.apply(&mut pose, &self.skeleton.parents) {
-                self.replay.extract(&pose).map_err(E::ReplayOverride)?;
-            }
-        } else if (self.interaction.is_some() || self.gestures.active()) && let Some(bind) = animation.bind.as_ref() {
+        // The handoff already drives the physics targets. Applying the reach
+        // twice would pull the recorded pose away from the simulated grips.
+        if self.transfer.is_none()
+            && (self.interaction.is_some() || self.gestures.active())
+            && let Some(bind) = animation.bind.as_ref()
+        {
             let rest = bind.read().map_err(E::ReplayOverride)?.1;
-            let changed=if let Some(motion)=&self.interaction {
-                let root=self.producer.same_frame_root(&frame,0).map_err(E::Frame)?;
-                motion.apply(&mut pose,&rest,&self.skeleton.parents,root)
-            }else{self.gestures.apply(&mut pose, &rest, &self.skeleton.parents)};
+            let changed = if let Some(motion) = &self.interaction {
+                let root = self.producer.same_frame_root(&frame, 0).map_err(E::Frame)?;
+                motion.apply(&mut pose, &rest, &self.skeleton.parents, root)
+            } else {
+                self.gestures.apply(&mut pose, &rest, &self.skeleton.parents)
+            };
             if changed {
                 self.replay.extract(&pose).map_err(E::ReplayOverride)?;
             }

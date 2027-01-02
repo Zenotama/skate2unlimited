@@ -116,6 +116,36 @@ fn reach(
     Some(())
 }
 
+fn reflected(q: Quat) -> Quat {
+    Quat::from_xyzw(-q.x, -q.y, q.z, q.w)
+}
+
+// The walking clip still belongs to the original foot. Exchange just the arm
+// rotations in the chest frame and keep the grip offset on the receiving wrist.
+pub(super) fn carry(p: &mut [AndaleSqt], parents: &[i32], right: bool) -> Option<()> {
+    let (source, target) = if right { (LEFT, RIGHT) } else { (RIGHT, LEFT) };
+    let deck = joint(p, parents, DECK)?;
+    let offset = deck.pos - joint(p, parents, source)?.pos;
+    let side = (joint(p, parents, 10)?.pos - joint(p, parents, 14)?.pos).try_normalize()?;
+    for i in 9..=12 {
+        let a = Quat::from_array(p[i].rotation);
+        let b = Quat::from_array(p[i + 4].rotation);
+        p[i].rotation = reflected(b).to_array();
+        p[i + 4].rotation = reflected(a).to_array();
+    }
+    let reflect = |v: Vec3| v - 2. * v.dot(side) * side;
+    let position = joint(p, parents, target)?.pos + reflect(offset);
+    let q = deck.rot;
+    let rotation = Quat::from_mat3(&Mat3::from_cols(
+        reflect(q * Vec3::X),
+        reflect(q * Vec3::Y),
+        -reflect(q * Vec3::Z),
+    ))
+    .normalize();
+    p[DECK].translation[..3].copy_from_slice(&position.to_array());
+    set_orientation(p, parents, DECK, rotation)
+}
+
 impl Transfer {
     pub(crate) fn apply(self, pose: &mut [AndaleSqt], parents: &[i32]) -> bool {
         let Some(original) = pose.get(..=DECK) else {
@@ -140,8 +170,8 @@ impl Transfer {
         }
         let hip = joint(p, parents, 1)?.pos;
         let chest = joint(p, parents, 5)?.pos;
-        // Stay close to the trajectory frame. Torso sway changes sign on the
-        // mirror frame during a run and must not kick the deck sideways.
+        // The skater root may face any heading. Pelvis and shoulders
+        // counter-rotate as the skater walks. Use both to follow that heading.
         let up = Vec3::Y
             .lerp((chest - hip).try_normalize()?, 0.30)
             .try_normalize()?;
@@ -152,7 +182,8 @@ impl Transfer {
         let native_offset = native.pos - wrist;
         let axis = joint(p, parents, 10)?.pos - joint(p, parents, 14)?.pos;
         let width = axis.length().clamp(0.25, 0.60);
-        let axis = Vec3::NEG_X.lerp(axis.try_normalize()?, 0.24);
+        let hips = joint(p, parents, 17)?.pos - joint(p, parents, 21)?.pos;
+        let axis = hips.try_normalize()?.lerp(axis.try_normalize()?, 0.25);
         let side = (axis - up * axis.dot(up)).try_normalize()?;
         let front = up.cross(side).try_normalize()?;
         let scale = ((chest - hip).length() / 0.47).clamp(0.77, 1.3);
@@ -163,12 +194,11 @@ impl Transfer {
         // Ease each local roll toward the reflected pair's midpoint first.
         // The subsequent reaches still use the live shoulder positions.
         for i in 9..=12 {
-            let mirror = |q: Quat| Quat::from_xyzw(-q.x, -q.y, q.z, q.w);
             let a = Quat::from_array(p[i].rotation);
-            let b = mirror(Quat::from_array(p[i + 4].rotation));
+            let b = reflected(Quat::from_array(p[i + 4].rotation));
             let mix = 0.5 * support;
             p[i].rotation = a.slerp(b, mix).normalize().to_array();
-            p[i + 4].rotation = mirror(b.slerp(a, mix)).normalize().to_array();
+            p[i + 4].rotation = reflected(b.slerp(a, mix)).normalize().to_array();
         }
         let clearance = (width * 0.34 + 0.20).clamp(0.30, 0.405);
         let center = hip + up * (0.115 * scale) + front * clearance;

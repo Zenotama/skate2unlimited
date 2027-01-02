@@ -87,8 +87,8 @@ pub(crate) mod physics_update_data;
 #[path = "actor_animation_construction_tests.rs"]
 mod tests;
 
-#[test]
-fn advanced_offboard_carry_drives_mirror_and_foot_without_resetting_spawn() {
+#[cfg(test)]
+fn carry_fixture() -> ActorAnimationConstruction<u32, ()> {
     struct Registry;
     impl ActorAnimationRegistry<u32> for Registry {
         type Error = std::convert::Infallible;
@@ -121,6 +121,12 @@ fn advanced_offboard_carry_drives_mirror_and_foot_without_resetting_spawn() {
     );
     anim.try_mark_sim_allocation().unwrap();
     anim.try_construct_prefix(&mut Registry).unwrap();
+    anim
+}
+
+#[test]
+fn advanced_offboard_carry_drives_mirror_and_foot_without_resetting_spawn() {
+    let mut anim = carry_fixture();
     for natural in [0, 1] {
         let player = anim.player.as_mut().unwrap();
         player.natural_stance = natural;
@@ -135,6 +141,103 @@ fn advanced_offboard_carry_drives_mirror_and_foot_without_resetting_spawn() {
             assert_eq!(player.relative_stance, u32::from(natural != u32::from(right)));
         }
     }
+}
+
+#[test]
+fn advanced_offboard_walking_handoff_keeps_current_input_foot() {
+    let mut anim = carry_fixture();
+    anim.before_sprint = Some(ActorAnimationBeforeSprint::new());
+    for natural in [0, 1] {
+        for right in [true, false] {
+            for locked in 0..4 {
+                let player = anim.player.as_mut().unwrap();
+                player.natural_stance = natural;
+                player.flags_known_mask |= 0x0018_0000;
+                anim.set_carry_foot(right);
+                let stride = &mut anim.skater.as_mut().unwrap().trajectory;
+                stride.foot_locked = locked;
+                stride.current_state = 0;
+                stride.time = 0.;
+                for (index, foot) in stride.input_feet.iter_mut().enumerate() {
+                    foot.initialized = index != ((locked + 3) % 4) as usize;
+                }
+                let inputs = stride.input_feet;
+                let down = (locked + i32::from(!right)) % 2;
+                let old = anim.player().unwrap().flags_bits;
+                for state in [0x0010_0000, 0x0018_0000, 0x0008_0000] {
+                    anim.player.as_mut().unwrap().flags_bits = old | state;
+                    for next in [!right, right, !right] {
+                        anim.set_carry_foot(next);
+                        anim.try_update_phase1_holding(true, true).unwrap();
+                        assert_eq!(anim.pending_carry, (next != right).then_some(next));
+                        assert_eq!(anim.try_foot_forward().unwrap(), u32::from(!next));
+                        assert_eq!(anim.player().unwrap().flags_bits, old | state);
+                        assert!(anim.motion_locomotion_foot_down(down).unwrap());
+                        let stride = &anim.skater.as_ref().unwrap().trajectory;
+                        assert_eq!(stride.foot_locked, locked);
+                        assert_eq!(stride.input_feet, inputs);
+                    }
+                }
+                anim.player.as_mut().unwrap().flags_bits = old;
+                anim.try_update_phase1_holding(true, true).unwrap();
+                assert_eq!(anim.pending_carry, None);
+                assert_eq!(anim.try_camera_mirrored().unwrap(), right);
+            }
+        }
+    }
+
+    // Sequence 0 selects slot 1 in a mirrored stride. Flipping the mirror
+    // during that sequence goes back to the expired slot 0. The real intent
+    // update only initializes the two *following* slots.
+    use crate::input_cvar_runtime::{InputCvarManager, InputCvarReferences};
+    use locomotion_params::{LocomotionParamsError, PhysicsParamsError};
+    let refs = InputCvarReferences::new_static_initialized();
+    let mut manager = InputCvarManager::new();
+    manager.try_link(&refs).unwrap();
+    let step = |mirrored: bool| {
+        let mut t = AnimationLocomotionTrajectory::new();
+        t.foot_locked = 1;
+        t.current_state = 0;
+        t.physical_foot_index = 1;
+        t.first_update = false;
+        for (index, foot) in t.input_feet.iter_mut().enumerate() {
+            foot.initialized = index != 0;
+            let x = |v| WalkVector::known([v, 0., 0., 0.]);
+            for state in &mut foot.states {
+                state.time = 0.5;
+            }
+            foot.states[0].vectors[2] = x(0.2);
+            foot.states[1].vectors[0] = x(0.2);
+            foot.states[1].vectors[2] = x(0.2);
+            foot.states[1].vectors[3] = x(1.);
+            foot.states[2].vectors[0] = x(0.4);
+            foot.states[2].vectors[1] = WalkVector::known([1., 2.4525, 0., 0.]);
+        }
+        t.try_set_state(i32::from(mirrored), 0).unwrap();
+        t.try_update_intent_data(|_, _| Ok::<_, ()>(())).unwrap();
+        let locked = t.foot_locked as usize;
+        t.try_update_physics_data(
+            t.input_feet[locked + 1].data,
+            t.input_feet[locked + 2].data,
+            &refs,
+            &mut crate::reckoning_numeric::HostReckoningNumeric,
+            &mut crate::reckoning_sin_cos::HostReckoningSinCosNumeric,
+            |_, _, _| Ok::<_, ()>(()),
+        )
+    };
+    anim.set_carry_foot(false);
+    anim.player.as_mut().unwrap().flags_bits |= 0x0018_0000;
+    anim.set_carry_foot(true);
+    assert!(matches!(
+        step(false),
+        Err(PhysicsParamsError::Params(
+            LocomotionParamsError::Assertion("current input foot initialized")
+        ))
+    ));
+    step(anim.try_camera_mirrored().unwrap()).unwrap();
+    assert_eq!(anim.pending_carry, Some(true));
+    anim.try_reset_to_spawn_stance().unwrap();
+    assert_eq!(anim.pending_carry, None);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -758,6 +861,9 @@ pub(crate) struct ActorAnimationConstruction<K, W> {
     channel: Option<ActorChannelAnimatable>,
     skater: Option<ActorSkaterAnimationPrefix<W>>,
     player: Option<ActorAnimationPlayerFields>,
+    pending_carry: Option<bool>,
+    pub(crate) carry_motion: Option<crate::advanced_offboard::Transfer>,
+    carry_held: bool,
     offboard_attributes: Option<AttributeRuntimeInstance>,
     locomotion_global_attributes: Option<AttributeRuntimeInstance>,
     before_sprint: Option<ActorAnimationBeforeSprint>,
@@ -828,6 +934,9 @@ impl<K, W> ActorAnimationConstruction<K, W> {
             channel: None,
             skater: None,
             player: None,
+            pending_carry: None,
+            carry_motion: None,
+            carry_held: false,
             offboard_attributes: None,
             locomotion_global_attributes: None,
             before_sprint: None,
@@ -1004,9 +1113,23 @@ impl<K, W> ActorAnimationConstruction<K, W> {
                 right,
             );
             player.relative_stance = relative;
+            // A live trajectory indexes its locked foot by (sequence / 3 +
+            // mirror) % 4. Switching the mirror here would skip a foot slot
+            // without running the corresponding contact and intent updates.
+            if !self.skate3_movement && player.flags_bits & 0x0018_0000 != 0 {
+                self.pending_carry = (flags != player.flags_bits).then_some(right);
+                return;
+            }
+            self.pending_carry = None;
             player.flags_bits = flags;
             player.flags_known_mask |= 0xc000_0000;
         }
+    }
+
+    fn reset_carry(&mut self) {
+        self.carry_motion = None;
+        self.pending_carry = None;
+        self.carry_held = false;
     }
 
     pub(crate) fn player(&self) -> Option<&ActorAnimationPlayerFields> {

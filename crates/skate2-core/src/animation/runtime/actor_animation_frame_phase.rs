@@ -116,6 +116,19 @@ impl<K, W> ActorAnimationConstruction<K, W> {
         is_offboard: bool,
         physical_holding: bool,
     ) -> Result<bool, AnimationPhaseError> {
+        // Wait until both the current and previous native stride have retired.
+        if let Some(right) = self.pending_carry
+            && self
+                .player
+                .as_ref()
+                .is_some_and(|p| p.flags_bits & 0x0018_0000 == 0)
+        {
+            self.set_carry_foot(right);
+        }
+        self.carry_held = is_offboard && physical_holding;
+        if !self.carry_held {
+            self.carry_motion = None;
+        }
         let holding = physical_holding || !is_offboard || self.phase_flag(0x0001_0000)?;
         let fields = self
             .before_sprint

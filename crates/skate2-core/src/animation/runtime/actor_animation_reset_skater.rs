@@ -54,6 +54,7 @@ impl<K, W> ActorAnimationConstruction<K, W> {
             player.spawn_relative_stance = 0; // 7858
         }
         player.flags_known_mask |= 0xc000_0000;
+        self.reset_carry();
         Ok(())
     }
 
@@ -76,6 +77,7 @@ impl<K, W> ActorAnimationConstruction<K, W> {
         }
         #[cfg(feature="skate3-runtime")]
         if let Some(playback)=&mut self.pc_gesture_playback {playback.reset();}
+        self.reset_carry();
         let player = self.player.as_mut().expect("checked player");
         player.relative_stance = 0; // 82c8b6c0, SkaterAnim+0xe60
         self.before_sprint
