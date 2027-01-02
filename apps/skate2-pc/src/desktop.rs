@@ -192,6 +192,7 @@ pub fn cursor() -> bool {
 
 impl State {
     fn clear(&mut self) {
+        skate2_core::advanced_offboard::release_keys();
         self.held.fill(false);
         self.pulses.clear();
         self.request = None;
@@ -408,6 +409,7 @@ pub fn event(e: &WindowEvent, allow: bool) {
             WindowEvent::KeyboardInput { .. } | WindowEvent::MouseInput { .. }
         ) {
             let mut s = lock();
+            skate2_core::advanced_offboard::release_keys();
             s.held.fill(false);
             s.drag = false;
         }
@@ -418,6 +420,14 @@ pub fn event(e: &WindowEvent, allow: bool) {
         WindowEvent::KeyboardInput { event, .. } => {
             use KeyCode::*;
             if let PhysicalKey::Code(code) = event.physical_key {
+                if matches!(code, KeyZ | KeyC) && !s.active {
+                    if !event.repeat {
+                        let down = event.state == ElementState::Pressed;
+                        skate2_core::advanced_offboard::key(code == KeyC, down);
+                        s.connected |= down;
+                    }
+                    return;
+                }
                 // Analog-only editors (colour, decal placement and scale).
                 let axes = [KeyF, KeyH, KeyG, KeyR, Numpad4, Numpad6, Numpad2, Numpad8];
                 if let Some(index) = axes.iter().position(|&k| k == code) {

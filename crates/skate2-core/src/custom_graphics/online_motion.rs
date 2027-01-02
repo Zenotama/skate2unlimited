@@ -134,7 +134,13 @@ pub(crate) fn identify(custom: &mut CharacterCustomizations, empty: bool) {
     // trimming trailing X2 markers. Reserve the doubled suffix solely for
     // that empty, untinted identity. Other stamps advertise WI1 by name.
     let bare = tag == EMPTY;
-    tag.push_str(if bare { ":X2:X2" } else { ":X2:WI1" });
+    tag.push_str(if !crate::world_interactions::AVAILABLE {
+        ":X2"
+    } else if bare {
+        ":X2:X2"
+    } else {
+        ":X2:WI1"
+    });
     append(custom, 0, tag);
 }
 
@@ -199,7 +205,8 @@ fn tutorial_identity_round_trips_without_adding_a_customization() {
     let mut custom = CharacterCustomizations::default();
     identify(&mut custom, true);
     let bytes = custom.encode().unwrap();
-    assert!(peer_interactions(&bytes));
+    assert!(peer_extended(&bytes));
+    assert_eq!(peer_interactions(&bytes), crate::world_interactions::AVAILABLE);
     let (mut decoded, _) = CharacterCustomizations::parse_prefix(&bytes).unwrap();
     let legacy = decoded.stamps[0].path.trim_end_matches(":X2");
     assert_eq!(legacy.split(":RGB=").next(), Some(EMPTY));

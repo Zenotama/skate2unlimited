@@ -28,6 +28,38 @@ use std::{
 #[path = "skateboard_controller_tests.rs"]
 mod tests;
 
+#[test]
+fn transfer_grip_requires_possession_and_keeps_board_state() {
+    for first in [0, 1] {
+        let mut board = SkateboardController::<()>::new();
+        board.hand = Some(first);
+        let target = first == 0;
+        assert!(!board.transfer_grip(target));
+        board.state = Some(1);
+        board.system_on = Some(true);
+        board.dynamics = std::array::from_fn(|i| {
+            let drive = if i == first as usize { HARD } else { NO_DRIVE };
+            Some(Arc::new(RwLock::new(SimulationDriveDynamics {
+                linear: drive,
+                angular: drive,
+            })))
+        });
+        assert!(board.transfer_grip(target));
+        assert_eq!(board.hand(), Some(1 - first));
+        let old = board.dynamics(first as usize).unwrap();
+        let new = board.dynamics((1 - first) as usize).unwrap();
+        assert_eq!(old.read().unwrap().linear, NO_DRIVE);
+        assert_eq!(new.read().unwrap().angular, HARD);
+        assert_eq!(board.state(), Some(1));
+        assert_eq!(board.system_on(), Some(true));
+        assert!(!board.transfer_grip(target));
+        assert!(board.transfer_grip(!target));
+        assert_eq!(board.hand(), Some(first));
+        board.state = Some(2);
+        assert!(!board.transfer_grip(target));
+    }
+}
+
 const CLASS: u64 = 0x7dea_05dc_70a1_ed7d;
 const DEFAULT: u64 = 0xd7ed_bd36_2d7d_2152;
 const IDENTITY: [f32; 16] = [
@@ -203,6 +235,27 @@ impl<D> SkateboardController<D> {
     pub(crate) fn drive(&self, slot: usize) -> Option<&D> {
         self.drives.get(slot).and_then(Option::as_ref)
     }
+    /// Change the held drive at double support. Keep the existing board,
+    /// controller state, collisions and velocity. The normal grip update
+    /// refreshes the receiving hand's frames from this tick's skeleton.
+    pub(crate) fn transfer_grip(&mut self, right: bool) -> bool {
+        let target = u32::from(right);
+        if self.state != Some(1) || self.hand != Some(1 - target) {
+            return false;
+        }
+        match (&self.dynamics[0], &self.dynamics[1]) {
+            (Some(left), Some(right)) if !Arc::ptr_eq(left, right) => {
+                let (Ok(mut a), Ok(mut b)) = (left.write(), right.write()) else {
+                    return false;
+                };
+                std::mem::swap(&mut *a, &mut *b);
+            }
+            _ => return false,
+        }
+        self.hand = Some(target);
+        true
+    }
+
     pub(crate) fn hand(&self) -> Option<u32> {
         self.hand
     }

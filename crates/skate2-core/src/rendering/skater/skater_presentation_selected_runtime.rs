@@ -124,6 +124,7 @@ impl<
 /// The original gather allocations, scratch, model palette and replay handles.
 /// No copied pose, independent animation manager or inferred model membership.
 pub(crate) struct SelectedPresentationRuntime {
+    pub(crate) transfer: Option<crate::advanced_offboard::Transfer>,
     pub(crate) gestures: crate::unlimited_animations::gestures::Player,
     pub(crate) interaction: Option<crate::world_interactions::animation::Motion>,
     policy: SelectedPresentationPolicy,
@@ -220,6 +221,7 @@ impl SelectedPresentationRuntime {
         Ok(Self {
             policy,
             gestures: Default::default(),
+            transfer: None,
             interaction: None,
             palette_template: Arc::new(palette.clone()),
             quiet_bones: hierarchy.bone_names.iter().enumerate().filter_map(|(i,name)| {
@@ -592,7 +594,11 @@ impl SelectedPresentationRuntime {
         let mut pose = self.replay.read().map_err(E::ReplayOverride)?.1;
         // Publish one pose for local correction, recorded replays and every
         // network reader, before the twist solver derives its helper bones.
-        if (self.interaction.is_some() || self.gestures.active()) && let Some(bind) = animation.bind.as_ref() {
+        if let Some(transfer) = self.transfer {
+            if transfer.apply(&mut pose, &self.skeleton.parents) {
+                self.replay.extract(&pose).map_err(E::ReplayOverride)?;
+            }
+        } else if (self.interaction.is_some() || self.gestures.active()) && let Some(bind) = animation.bind.as_ref() {
             let rest = bind.read().map_err(E::ReplayOverride)?.1;
             let changed=if let Some(motion)=&self.interaction {
                 let root=self.producer.same_frame_root(&frame,0).map_err(E::Frame)?;

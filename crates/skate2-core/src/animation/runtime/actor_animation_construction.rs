@@ -87,6 +87,56 @@ pub(crate) mod physics_update_data;
 #[path = "actor_animation_construction_tests.rs"]
 mod tests;
 
+#[test]
+fn advanced_offboard_carry_drives_mirror_and_foot_without_resetting_spawn() {
+    struct Registry;
+    impl ActorAnimationRegistry<u32> for Registry {
+        type Error = std::convert::Infallible;
+
+        fn register_animation_interface(
+            &mut self,
+            _: &MotionGraphEntityAuthority<u32>,
+            _: ActorAnimationInterface,
+            _: &Arc<()>,
+        ) -> Result<(), Self::Error> {
+            Ok(())
+        }
+
+        fn actor_player_index(
+            &mut self,
+            _: &MotionGraphEntityAuthority<u32>,
+        ) -> Result<u32, Self::Error> {
+            Ok(0)
+        }
+    }
+    let authority = ActorGraphAuthority::new(0);
+    let mut anim = ActorAnimationConstruction::new(
+        &authority,
+        ActorAnimationInputs {
+            physics_world: Arc::new(()),
+            life: AnimationLifetime::Transient,
+            use_low_blend_cull_threshold: false,
+            face_name: None,
+        },
+    );
+    anim.try_mark_sim_allocation().unwrap();
+    anim.try_construct_prefix(&mut Registry).unwrap();
+    for natural in [0, 1] {
+        let player = anim.player.as_mut().unwrap();
+        player.natural_stance = natural;
+        player.spawn_relative_stance = 1;
+        for right in [true, false, true, false] {
+            anim.set_carry_foot(right);
+            assert_eq!(anim.try_camera_mirrored().unwrap(), !right);
+            assert_eq!(anim.try_foot_forward().unwrap(), u32::from(!right));
+            let player = anim.player().unwrap();
+            assert_eq!(player.natural_stance, natural);
+            assert_eq!(player.spawn_relative_stance, 1);
+            assert_eq!(player.relative_stance, u32::from(natural != u32::from(right)));
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ActorAnimationInterface {
     Animatable,
@@ -944,6 +994,21 @@ impl<K, W> ActorAnimationConstruction<K, W> {
         player.flags_bits |= 0x400;
         Ok(())
     }
+    /// The two stance bits follow ResetToSpawnStance. Keep the stored
+    /// spawn choice, natural stance, trick state and all unrelated flags.
+    pub(crate) fn set_carry_foot(&mut self, right: bool) {
+        if let Some(player) = self.player.as_mut() {
+            let (relative, flags) = crate::advanced_offboard::stance(
+                player.natural_stance,
+                player.flags_bits,
+                right,
+            );
+            player.relative_stance = relative;
+            player.flags_bits = flags;
+            player.flags_known_mask |= 0xc000_0000;
+        }
+    }
+
     pub(crate) fn player(&self) -> Option<&ActorAnimationPlayerFields> {
         self.player.as_ref()
     }

@@ -563,6 +563,7 @@ pub struct SelectedLiveSession<T, C> {
     bail_ticks: u16,
     passive_bail: bool,
     controls: crate::studio_controls::Controls,
+    board_controls: crate::advanced_offboard::Controls,
     interactions: crate::world_interactions::Session,
     motion_bank: std::sync::OnceLock<Option<Arc<crate::world_interactions::animation::Bank>>>,
     deck_break: crate::deck_break::BreakState,
@@ -757,6 +758,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             shoe_motion: Default::default(),
             approach: [0.;8],
             rest_ticks: 0, burst_held:false, burst_pending:0, bail_ticks: 0, passive_bail: false, controls: Default::default(),
+            board_controls: Default::default(),
             interactions: Default::default(), motion_bank: Default::default(),
             deck_break: Default::default(),
             weather_contacts: (None, None),
@@ -2105,6 +2107,10 @@ impl<T, C> SelectedLiveSession<T, C> {
         let mut result = self.try_tick_once(pad, policy, clamp);
         if matches!(result, Ok(SelectedQueuedFrameOutcome::Frontend) | Err(_)) {
             self.clear_interactions();
+            self.board_controls.interrupt();
+            if let Some(runtime) = self.inner.presentation_runtime.as_mut() {
+                runtime.transfer = None;
+            }
         }
         // GameModule::DoGameUpdate (0x82730418) runs PlayerUI::Update on paused frames too:
         // CheckForPauseState (0x826477b0) fails, so the focus is cleared without simulating, and
@@ -2248,7 +2254,7 @@ impl<T, C> SelectedLiveSession<T, C> {
             && self.bail_ticks == 0 && !self.passive_bail && !self.controls.idle_view;
         let subway_input = local_play && !self.map_flight && (self.subway_choice.is_some()
             || self.subway_station(false).is_some_and(|id| self.subway_dismissed != Some(id)));
-        let allow_interaction=custom_input && !subway_input && !self.career_spawn_pending
+        let allow_interaction=crate::world_interactions::AVAILABLE && custom_input && !subway_input && !self.career_spawn_pending
             && (free || self.vending_online())
             && self.interactions.compatible(self.online.game.as_ref().map(|g| g.id));
         let busy = self.interactions.current().is_some();
@@ -3471,9 +3477,22 @@ impl<T, C> SelectedLiveSession<T, C> {
                 self.career_instant_restart();
             }
             // The activity overlay's D-pad up comes before the other HUD components'.
-            self.update_interaction(offer,packet,offboard.map(|(_, held)| held),
-                allow_interaction && walking && (!busy || drinking || offer.is_some()) && transit && !spot_controls
-                && !spectate_bumper && !spectate_cycle && !self.sidekick_held() && self.map_travel.is_none())?;
+            if crate::world_interactions::AVAILABLE {
+                self.update_interaction(
+                    offer,
+                    packet,
+                    offboard.map(|(_, held)| held),
+                    allow_interaction
+                        && walking
+                        && (!busy || drinking || offer.is_some())
+                        && transit
+                        && !spot_controls
+                        && !spectate_bumper
+                        && !spectate_cycle
+                        && !self.sidekick_held()
+                        && self.map_travel.is_none(),
+                )?;
+            }
             let hud_dpad = self.online_activity_input(hud_dpad);
             self.career_input(frontend_input, hud_dpad);
             if self.career.is_none() && !self.free_skate_challenge_input(frontend_input, hud_dpad) {self.queue_prop_input(hud_dpad);}
@@ -3615,7 +3634,9 @@ impl<T, C> SelectedLiveSession<T, C> {
         if trace_boundary {
             self.trace_boundary_not_held(online_boundaries.is_some());
         }
-        let offboard_stick = self.offboard_stick_frames().map(|(frames, _)| frames);
+        let carry = self.offboard_stick_frames();
+        let offboard_stick = carry.map(|(frames, _)| frames);
+        let mut board_motion = None;
         let frontend_takes_input = self.pause_menu.snapshot().visible || self.options_menu.visible()
             || self.map_menu.snapshot().visible || self.skate_profile.visible()
             || hub_open || online_popup || career_overlay_open || spot_controls
@@ -3773,10 +3794,47 @@ impl<T, C> SelectedLiveSession<T, C> {
                     successful_sets: marker.player_ui.successful_sets,
                     ..marker.hud
                 };
+                let holding = carry.is_some_and(|(_, held)| held);
+                let active = game_focus
+                    && custom_input
+                    && !forced
+                    && !boundary_teleport
+                    && !marker.teleport.respawn_pending()
+                    && !self.map_flight
+                    && self.map_travel.is_none()
+                    && offboard_stick.is_some()
+                    && !input.raw_controller().is_some_and(|p| p.buttons & 0x8000 != 0);
+                let player = input.player_index();
+                let actor = (active && holding && prefs.board_threshold().is_some())
+                    .then(|| local.try_find_by_index(player as i32).ok().flatten())
+                    .flatten();
+                let action = self.board_controls.sample(
+                    actor.as_deref(),
+                    player,
+                    self.online.game.as_ref().map(|game| game.id),
+                    input.mapped_triggers(),
+                    active,
+                    holding,
+                    prefs.board_threshold(),
+                    policy.dt,
+                );
+                board_motion = action.motion;
                 input
-                    .try_player_ui_sample_and_sync::<P>(loader, game_focus, offboard_stick.as_ref(), &sync)
+                    .try_player_ui_sample_and_sync::<P>(
+                        loader,
+                        game_focus,
+                        offboard_stick.as_ref(),
+                        &sync,
+                        action.triggers,
+                    )
                     .map_err(|e| SelectedLiveError::failed(Stage::PreupdateInput, e))?;
             }
+        }
+        if !has_sim_input || !policy.has_focus || frontend_takes_input {
+            self.board_controls.interrupt();
+        }
+        if let Some(runtime) = self.inner.presentation_runtime.as_mut() {
+            runtime.transfer = board_motion;
         }
         drop(profile_marker);
         self.apply_prop_actions()?;

@@ -28,7 +28,14 @@ impl Kind {
     }
 }
 
+// Keep the player experiment dormant independently of old preference files.
+// Pedestrian plugins and their native reservations do not consult this gate.
+pub const AVAILABLE: bool = false;
+
 pub fn enabled() -> bool {
+    if !AVAILABLE {
+        return false;
+    }
     let p = hud_theme::current();
     p.index(Setting::Interactions) == 0 && p.index(Setting::Vending) == 0
 }
@@ -476,6 +483,9 @@ impl Registry {
     }
     pub(crate) fn load(&mut self, chunk: u64, asset: &WaypointAsset) {
         self.unload(chunk);
+        if !AVAILABLE {
+            return;
+        }
         for i in 0..asset.count().unwrap_or(0) {
             let Ok(group) = asset.group(i) else { break };
             let Ok(key) = group.entity_key() else {

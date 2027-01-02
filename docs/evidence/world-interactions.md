@@ -1,5 +1,7 @@
 # World Interactions
 
+> Suspended until further notice. The Mods entry, player prompts, input capture, actions and peer events are disabled even with saved settings enabled. NPC interactions are unchanged. The notes below describe the preserved experiment. [Advanced Off-Board Controls](advanced-offboard.md) works independently.
+
 This is a PC gameplay extension. The pedestrian graph and waypoint data establish how NPCs use the environment. Player controls, eligibility, pricing and peer presentation are Unlimited decisions.
 
 ## Playing

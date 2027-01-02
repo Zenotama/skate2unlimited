@@ -244,6 +244,13 @@ pub(in crate::marker_ui) fn settings(
         Some(Row::Mods) => "Open Mods to change switches and settings.",
         Some(Row::ThemeSettings) => "Menu styles, HUD editor, custom presets and interface options.",
         Some(Row::CameraSettings) => "Stick controls, idle behavior and linked camera options.",
+        Some(Row::AdvancedOffboard) => "Use LT and RT to drop, throw or change hands.",
+        Some(Row::Theme(Setting::AdvancedOffboard)) => {
+            "Tap to drop. Hold to throw. Pull both to switch hands. X resets."
+        }
+        Some(Row::Theme(Setting::TapHold)) => {
+            "Lower values throw sooner. Higher values give more time to drop. X resets."
+        }
         Some(Row::TravelStyle) => "Configure map trips, time travel and loading effects.",
         Some(Row::GoreSettings) => "Injuries, recovery and Hall of Meat effects.",
         Some(Row::CityMapSettings) => "Traffic, pedestrians, rosters and gates.",

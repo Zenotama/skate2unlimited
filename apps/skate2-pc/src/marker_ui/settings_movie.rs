@@ -296,6 +296,19 @@ impl SettingsMovie {
             } else {
                 &[("B", "ID_COMMON_BACK")]
             };
+            let help: &[(&str, &str)] = match selected_item {
+                Some(Row::Theme(skate2_core::hud_theme::Setting::TapHold)) => &[
+                    ("B", "ID_COMMON_BACK"),
+                    (
+                        "X",
+                        "#Reset. Lower values throw sooner. Higher values give more time to drop.",
+                    ),
+                ],
+                _ if state.page == Page::AdvancedOffboard => {
+                    &[("B", "ID_COMMON_BACK"), ("X", "#Reset"), ("A", "#Toggle")]
+                }
+                _ => help,
+            };
             map_movie::configure_button_items(
                 letterbox.clip.named(&[
                     "mcLetterbox",

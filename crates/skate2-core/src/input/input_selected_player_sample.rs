@@ -90,6 +90,10 @@ pub(crate) struct SelectedPlayerSample {
     receiver_id: u32,
 }
 impl SelectedPlayerSample {
+    pub(crate) fn board_intent(&mut self, triggers: [f32; 2]) {
+        self.input.sample.values[10..12].copy_from_slice(&triggers);
+    }
+
     /// Copy the same produced payload into the retained ordinary command proxy.
     /// Native send and admitted command consumption occur separately later.
     pub(crate) fn try_queue_into<N: crate::game_input_command::GameInputCommandNumeric>(

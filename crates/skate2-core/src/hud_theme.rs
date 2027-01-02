@@ -87,6 +87,8 @@ pub enum Setting {
     Vending,
     InteractionPrompts,
     CanPhysics,
+    AdvancedOffboard,
+    TapHold,
     // Derived from the persisted fields above. Keep this sentinel last.
     Preset,
 }
@@ -97,7 +99,13 @@ impl Setting {
         !matches!((self, i), (Self::MapIcons,0|2..=4) | (Self::Symbols,1|3)
             | (Self::TrickStyle | Self::Visibility,1))
     }
-    fn fallback(self) -> usize { usize::from(matches!(self,Self::Type|Self::MapIcons)) }
+    fn fallback(self) -> usize {
+        match self {
+            Self::TapHold => 4,
+            Self::Type | Self::MapIcons => 1,
+            _ => 0,
+        }
+    }
     fn load_choice(self, token: &str) -> Option<usize> {
         if matches!((self, token), (Self::Menus,"beta"|"dev")
             | (Self::MenuLayout,"stack"|"district"|"chrome"|"magazine")) {return Some(0);}
@@ -157,6 +165,8 @@ impl Setting {
             Self::CityLife => "City Activity",
             Self::MenuLayout => "Menu Layout",
             Self::SongNotice => "Song Notification",
+            Self::AdvancedOffboard => "Advanced Off-Board Controls",
+            Self::TapHold => "Tap/Hold Threshold",
             Self::Interactions => "World Interactions",
             Self::Vending => "Vending Machines",
             Self::InteractionPrompts => "Interaction Prompts",
@@ -252,6 +262,26 @@ impl Setting {
             Self::NewMap => &[("off","Off"),("on","On")],
             Self::MenuLayout => &[("classic","Classic"),("rail","Rail")],
             Self::SongNotice => &[("menu","Menu animation"),("slide","Slide"),("fade","Fade"),("off","Off")],
+            Self::TapHold => &[
+                ("100", "100 ms"),
+                ("125", "125 ms"),
+                ("150", "150 ms"),
+                ("175", "175 ms"),
+                ("200", "200 ms"),
+                ("225", "225 ms"),
+                ("250", "250 ms"),
+                ("275", "275 ms"),
+                ("300", "300 ms"),
+                ("325", "325 ms"),
+                ("350", "350 ms"),
+                ("375", "375 ms"),
+                ("400", "400 ms"),
+                ("425", "425 ms"),
+                ("450", "450 ms"),
+                ("475", "475 ms"),
+                ("500", "500 ms"),
+            ],
+            Self::AdvancedOffboard => &[("on", "On"), ("off", "Off")],
             Self::Interactions | Self::Vending | Self::InteractionPrompts | Self::CanPhysics =>
                 &[("on","On"),("off","Off")],
             Self::MapMotion => &[("style","By style"),("north","Static"),("follow","Dynamic")],
@@ -319,6 +349,8 @@ impl Setting {
             Self::CityLife => "skate2-city-activity.txt",
             Self::MenuLayout => "skate2-menu-layout.txt",
             Self::SongNotice => "skate2-menu-now-playing.txt",
+            Self::AdvancedOffboard => "skate2-advanced-offboard.txt",
+            Self::TapHold => "skate2-tap-hold-ms.txt",
             Self::Interactions => "skate2-world-interactions.txt",
             Self::Vending => "skate2-world-vending.txt",
             Self::InteractionPrompts => "skate2-world-prompts.txt",
@@ -402,6 +434,7 @@ impl Default for Preferences {
         let mut values=[0;Setting::Preset as usize];
         values[Setting::Type as usize]=1;
         values[Setting::MapIcons as usize]=1;
+        values[Setting::TapHold as usize] = Setting::TapHold.fallback();
         Self(values)
     }
 }
@@ -409,6 +442,10 @@ impl Preferences {
     pub(crate) fn preferred_city_spawn(self) -> Option<u64> {
         let slot = self.index(Setting::CitySpawn);
         (slot != 0).then(|| u64::from_str_radix(Setting::CitySpawn.choices()[slot].0, 16).ok()).flatten()
+    }
+    pub(crate) fn board_threshold(self) -> Option<u32> {
+        (self.index(Setting::AdvancedOffboard) == 0)
+            .then(|| 100 + 25 * self.index(Setting::TapHold) as u32)
     }
     pub fn index(self,s:Setting)->usize{
         if s == Setting::Preset {
@@ -531,7 +568,8 @@ fn preferences() -> &'static RwLock<Preferences> {
         let settings = [Setting::ScreenEdges, Setting::RevertPop, Setting::Studio, Setting::Menus, Setting::Backdrop, Setting::Palette, Setting::Type, Setting::Symbols, Setting::Anchor, Setting::Opacity, Setting::Scale, Setting::MapIcons, Setting::MinimapStyle, Setting::SongOrder, Setting::Sidekick, Setting::ClockFormat, Setting::CompassStyle,
             Setting::Location, Setting::Case, Setting::AutoCenter, Setting::LookOnly, Setting::IdleView, Setting::IdleDelay, Setting::PhoneZoom,
             Setting::TrickPosition, Setting::GoalPosition, Setting::PulsePosition, Setting::BailScorePosition, Setting::RadarPosition, Setting::PhonePosition, Setting::BarPosition, Setting::HelperPosition, Setting::EventsPosition, Setting::ClockPosition, Setting::WindowsMusic, Setting::Windows, Setting::WindowWidth, Setting::HudScale, Setting::TrickStyle, Setting::Animation, Setting::MotionSpeed, Setting::RoundFade, Setting::RowStyle, Setting::TimerPosition, Setting::MenuSounds, Setting::MuteReda, Setting::TrickAccent, Setting::ChallengeStyle, Setting::TimerStyle, Setting::PhoneStyle, Setting::MeatStyle, Setting::BarStyle, Setting::ClockStyle, Setting::EventsStyle, Setting::HelperStyle, Setting::PanelPalette, Setting::BarLayout, Setting::OwnedStyle, Setting::KilledStyle, Setting::NewMap, Setting::TrailStyle, Setting::CityLife, Setting::SpotReplay, Setting::LiveMenus, Setting::VanillaMenus, Setting::MenuText, Setting::Startup, Setting::CitySpawn, Setting::CityReconnect, Setting::LobbyStyle, Setting::Visibility, Setting::OnlineStyle, Setting::Skate1Sky, Setting::MenuLayout, Setting::GridSnap, Setting::MapHeading, Setting::MapMotion, Setting::SongNotice,
-            Setting::Interactions, Setting::Vending, Setting::InteractionPrompts, Setting::CanPhysics];
+            Setting::Interactions, Setting::Vending, Setting::InteractionPrompts, Setting::CanPhysics,
+            Setting::AdvancedOffboard, Setting::TapHold];
         debug_assert!(settings.iter().enumerate().all(|(i, &key)| key as usize == i));
         RwLock::new(Preferences(settings.map(|setting| {
             std::fs::read_to_string(root.join(setting.file())).ok()
@@ -620,7 +658,18 @@ fn decode_mix(text: &str) -> Option<Preferences> {
     (mix.index(Setting::Preset) == 0).then_some(mix)
 }
 
+pub(crate) fn reset_offboard(setting: Setting) -> io::Result<()> {
+    if matches!(setting, Setting::AdvancedOffboard | Setting::TapHold) {
+        return adjust_value(setting, true, true);
+    }
+    Ok(())
+}
+
 pub(crate) fn adjust(setting: Setting, forward: bool) -> io::Result<()> {
+    adjust_value(setting, forward, false)
+}
+
+fn adjust_value(setting: Setting, forward: bool, reset: bool) -> io::Result<()> {
     let mut current = preferences().write().unwrap_or_else(std::sync::PoisonError::into_inner);
     let root = save_root();
     std::fs::create_dir_all(&root)?;
@@ -649,6 +698,12 @@ pub(crate) fn adjust(setting: Setting, forward: bool) -> io::Result<()> {
         for &(k, values) in STYLES {save(k,values[col])?;}
     } else {
         let len = setting.choices().len();
+        if reset {
+            return save(setting, setting.fallback());
+        }
+        if setting == Setting::TapHold {
+            return save(setting, if forward { (at + 1).min(len - 1) } else { at.saturating_sub(1) });
+        }
         if matches!(setting,Setting::PhoneStyle | Setting::ClockStyle) {
             save(Setting::Sidekick,1)?;
         }

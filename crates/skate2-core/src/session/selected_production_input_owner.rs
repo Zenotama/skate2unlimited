@@ -348,6 +348,13 @@ impl<C> SelectedProductionInputOwner<C> {
         samples.get(self.controller).copied().flatten()
     }
 
+    /// Logical axes after pad conversion and controller remapping.
+    pub(crate) fn mapped_triggers(&self) -> Option<[f32; 2]> {
+        self.raw_controller()?;
+        let line = self.input.raw_current_cache_line(self.controller).ok()?;
+        (line.count >= 12).then_some([line.values[10], line.values[11]])
+    }
+
     /// The `Vibration` of this owner's controller (`PlayerUI::mControllerIndex`).
     pub(crate) fn vibration_mut(&mut self) -> Option<&mut crate::input_pad::vibration::Vibration> {
         self.input.vibration_mut(self.controller)
@@ -388,7 +395,7 @@ impl<C> SelectedProductionInputOwner<C> {
         if !self.try_player_ui_prefix::<P>(can_simulate, has_focus)? {
             return Ok(false);
         }
-        self.try_player_ui_sample_and_sync::<P>(loader, has_focus, None, game_info)
+        self.try_player_ui_sample_and_sync::<P>(loader, has_focus, None, game_info, None)
     }
 
     /// `Sk8AppMan::PreUpdate`8272c4d8 `InputManager::LastInput(kINPUT_SIM)`:
@@ -436,9 +443,10 @@ impl<C> SelectedProductionInputOwner<C> {
             &crate::input_pad::device_manager::selected_runtime::player_sample::OffBoardStickFrames,
         >,
         game_info: &PhysicalGameInfo,
+        controls: Option<[f32; 2]>,
     ) -> Result<bool, ProductionInputFrameError<P::Error>> {
         let mut pause = Arc::clone(&self.pause);
-        let sample = self
+        let mut sample = self
             .input
             .try_player_sample(
                 loader,
@@ -450,6 +458,9 @@ impl<C> SelectedProductionInputOwner<C> {
                 &mut self.queue,
             )
             .map_err(ProductionInputFrameError::Player)?;
+        if has_focus && let Some(triggers) = controls {
+            sample.board_intent(triggers);
+        }
         sample
             .try_queue_into(&mut self.queue, &mut HostReckoningNumeric)
             .map_err(ProductionInputFrameError::Queue)?;

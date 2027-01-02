@@ -32,6 +32,8 @@ mod underwear;
 pub mod gore;
 #[path = "session/studio_controls.rs"]
 mod studio_controls;
+#[path = "session/advanced_offboard.rs"]
+pub mod advanced_offboard;
 #[path = "world_interactions/registry.rs"]
 pub mod world_interactions;
 pub mod hud_theme;

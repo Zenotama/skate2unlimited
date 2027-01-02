@@ -1642,7 +1642,10 @@ impl<T, C> SelectedLiveSession<T, C> {
             if supports { game.effects_peers.insert(user_id); } else { game.effects_peers.remove(&user_id); }
             let extended = supports && crate::custom_graphics::online_motion::peer_extended(&data);
             if extended { game.extended_peers.insert(user_id); } else { game.extended_peers.remove(&user_id); }
-            if extended && crate::custom_graphics::online_motion::peer_interactions(&data) {
+            if crate::world_interactions::AVAILABLE
+                && extended
+                && crate::custom_graphics::online_motion::peer_interactions(&data)
+            {
                 game.interaction_peers.insert(user_id);
             } else {game.interaction_peers.remove(&user_id);}
             game.effect_words.clear();
@@ -1915,7 +1918,11 @@ impl<T, C> SelectedLiveSession<T, C> {
             sky: self.online.sky.filter(|_| self.online_is_host()),
             arrival: self.online.game.as_ref().and_then(|g| g.arrival),
             pants: self.online.pants,
-            interaction: self.interactions.view.action,
+            interaction: if crate::world_interactions::AVAILABLE {
+                self.interactions.view.action
+            } else {
+                Default::default()
+            },
             phone, tap: phone && self.controls.pressed & 0xf00f != 0,
             deck: self.displayed_deck(), injuries: self.displayed_injuries(),
             headwear: self.displayed_headwear(), footwear: self.displayed_footwear(),

@@ -79,6 +79,7 @@ pub enum Page {
     ThemeSection(ThemeSection),
     Camera,
     WorldInteractions,
+    AdvancedOffboard,
     CityMap,
     /// `eSk8FEGameOptionsScreen_ControlSettings`.
     Control,
@@ -144,6 +145,7 @@ pub enum Row {
     ThemeSection(ThemeSection),
     CameraSettings,
     WorldInteractions,
+    AdvancedOffboard,
     CityMapSettings,
     CityMap(crate::skate1_city::settings::Setting),
     HudEditor,
@@ -247,7 +249,7 @@ impl Row {
             Self::MusicPlayer | Self::AudioSettings | Self::VideoSettings | Self::ControlSettings | Self::DisplaySettings
             | Self::OnlineSettings | Self::StickSettings | Self::LeftStick | Self::RightStick | Self::ResetSticks
             | Self::PhysicsSettings | Self::WeatherSettings | Self::PollingDelay
-            | Self::GraphicsSettings | Self::GraphicsGroup(_) | Self::HdrCalibration | Self::PostFxMenu | Self::LightingPage(_) | Self::Mods | Self::ModGroup(_) | Self::InstalledContent | Self::GoreSettings | Self::TravelStyle | Self::WorldInteractions | Self::CameraSettings | Self::ThemeSettings | Self::HudEditor | Self::HudProfiles | Self::ThemeSection(_) | Self::CityMapSettings => "option",
+            | Self::GraphicsSettings | Self::GraphicsGroup(_) | Self::HdrCalibration | Self::PostFxMenu | Self::LightingPage(_) | Self::Mods | Self::ModGroup(_) | Self::InstalledContent | Self::GoreSettings | Self::TravelStyle | Self::WorldInteractions | Self::AdvancedOffboard | Self::CameraSettings | Self::ThemeSettings | Self::HudEditor | Self::HudProfiles | Self::ThemeSection(_) | Self::CityMapSettings => "option",
             Self::SfxVolume | Self::DialogueVolume | Self::MusicVolume | Self::RainVolume => "slider",
             Self::NightAmbient => "morph",
             Self::StickDeadzone | Self::StickAntiDeadzone | Self::TriggerThreshold | Self::InputDelay
@@ -284,6 +286,7 @@ impl Row {
             Self::Gore(s) => s.title(),
             Self::CameraSettings => "Camera Settings",
             Self::WorldInteractions => "World Interactions",
+            Self::AdvancedOffboard => "Advanced Off-Board Controls",
             Self::ThemeSettings => "Theme Settings",
             Self::HudEditor => "HUD Editor",
             Self::HudProfiles => "Saved Presets",
@@ -664,6 +667,7 @@ impl Snapshot {
             Row::TravelStyle => self.components.enabled(Component::Travel),
             Row::CameraSettings => self.components.enabled(Component::Camera),
             Row::WorldInteractions => self.hud_theme.index(Theme::Interactions)==0,
+            Row::AdvancedOffboard => self.hud_theme.board_threshold().is_some(),
             Row::CityMapSettings => self.components.enabled(Component::Map),
             Row::GoreSettings => self.gore.on(crate::gore::Setting::Master),
             Row::GraphicsGroup(super::graphics::Group::Improvements) => self.improvements,
@@ -751,9 +755,9 @@ impl Snapshot {
                 use ModGroup::*;
                 use Row::ModGroup as Group;
                 const ROWS: &[Row] = &[
-                    Row::ThemeSettings, Group(Startup), Row::CameraSettings, Row::TravelStyle,
+                    Row::ThemeSettings, Group(Startup), Row::CameraSettings, Row::AdvancedOffboard, Row::TravelStyle,
                     Group(Skater), Group(Clothing), Row::GoreSettings, Group(Sidekick),
-                    Group(Sound), Group(Nodes), Group(Graphics), Row::WorldInteractions,
+                    Group(Sound), Group(Nodes), Group(Graphics),
                     Row::GraphicsGroup(super::graphics::Group::Improvements), Row::HdrCalibration,
                     Row::CityMapSettings, Row::InstalledContent,
                 ];
@@ -783,6 +787,11 @@ impl Snapshot {
                     Row::Component(TimeFlight), Row::Travel(1), Row::Component(LoadingCover), Row::Travel(2)]
             }
             Page::Camera => linked(CAMERA, 2),
+            Page::AdvancedOffboard if self.hud_theme.board_threshold().is_some() => &[
+                Row::Theme(Theme::AdvancedOffboard),
+                Row::Theme(Theme::TapHold),
+            ],
+            Page::AdvancedOffboard => &[Row::Theme(Theme::AdvancedOffboard)],
             Page::WorldInteractions => &[Row::Theme(Theme::Interactions), Row::Theme(Theme::Vending),
                 Row::Theme(Theme::InteractionPrompts), Row::Theme(Theme::CanPhysics)],
             Page::Theme => theme_rows(self.hud_theme, self.in_game),
@@ -837,6 +846,7 @@ impl Snapshot {
             Page::Travel => "Travel Camera",
             Page::Camera => "Camera Settings",
             Page::WorldInteractions => "World Interactions",
+            Page::AdvancedOffboard => "Advanced Off-Board Controls",
             Page::Theme => "Theme Settings",
             Page::ThemeSection(group) => group.title(),
             Page::CityMap => "Map Settings",
@@ -1232,6 +1242,7 @@ impl Controller {
                 Page::Travel => self.mods_focus(Row::TravelStyle),
                 Page::Camera => self.mods_focus(Row::CameraSettings),
                 Page::WorldInteractions => self.mods_focus(Row::WorldInteractions),
+                Page::AdvancedOffboard => self.mods_focus(Row::AdvancedOffboard),
                 Page::Theme => self.mods_focus(Row::ThemeSettings),
                 Page::CityMap => self.mods_focus(Row::CityMapSettings),
                 Page::Graphics => (Page::ModGroup(ModGroup::Graphics), 1),
@@ -1306,7 +1317,10 @@ impl Controller {
                 Row::GoreSettings => self.state.page = Page::Gore,
                 Row::TravelStyle => self.state.page = Page::Travel,
                 Row::CameraSettings => self.state.page = Page::Camera,
-                Row::WorldInteractions => self.state.page = Page::WorldInteractions,
+                Row::WorldInteractions if crate::world_interactions::AVAILABLE => {
+                    self.state.page = Page::WorldInteractions;
+                }
+                Row::AdvancedOffboard => self.state.page = Page::AdvancedOffboard,
                 Row::ThemeSettings => self.state.page = Page::Theme,
                 Row::ThemeSection(group) => self.state.page = Page::ThemeSection(group),
                 Row::CityMapSettings => {
@@ -1427,6 +1441,13 @@ impl Controller {
             return Action::None;
         }
         if let Row::Theme(setting) = row {
+            if input.misc && self.state.page == Page::AdvancedOffboard {
+                if crate::hud_theme::reset_offboard(setting).is_ok() {
+                    self.state.hud_theme = crate::hud_theme::current();
+                    self.sounds.push("FE_SOUND_CORE_NAV_RIGHT");
+                }
+                return Action::None;
+            }
             if input.left != input.right || input.select {
                 match crate::hud_theme::adjust(setting, !input.left) {
                     Ok(()) => {
@@ -1857,6 +1878,9 @@ mod tests {
         menu.acknowledge_intro();
         let rows = menu.snapshot().rows();
         assert_eq!(rows.last(), Some(&Row::InstalledContent));
+        assert!(rows.contains(&Row::AdvancedOffboard));
+        assert!(!rows.contains(&Row::WorldInteractions));
+        assert!(!crate::world_interactions::enabled());
         for (index, row) in rows.iter().enumerate() {
             if *row == Row::InstalledContent { continue; }
             let enabled = menu.snapshot().mod_enabled(*row).unwrap();
@@ -1870,6 +1894,15 @@ mod tests {
                 Row::Improvements => state.improvements,
                 Row::Hdr(super::super::hdr::Control::Output) => state.hdr.enabled,
                 Row::DayCycle => state.clock.dynamic(),
+                Row::Theme(Theme::AdvancedOffboard) => {
+                    assert_eq!(*row, Row::AdvancedOffboard);
+                    assert_eq!(state.page, Page::AdvancedOffboard);
+                    assert_eq!(
+                        state.rows().contains(&Row::Theme(Theme::TapHold)),
+                        state.hud_theme.board_threshold().is_some()
+                    );
+                    state.hud_theme.board_threshold().is_some()
+                }
                 Row::Theme(Theme::Interactions) => {
                     assert_eq!(*row, Row::WorldInteractions);
                     assert_eq!(state.page, Page::WorldInteractions);
