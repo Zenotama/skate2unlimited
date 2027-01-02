@@ -1,5 +1,22 @@
 # Menu and HUD comparisons, December 29
 
+## Follow-up on the Skate 3 package
+
+At 1280 by 720 the reference Game Settings picker occupies a centered
+302 by 334 card with six rows. Unlimited previously expanded it to 406
+pixels high for eight actions. Show six chapters at a time and retain
+the absolute action indices for focus and pointer selection. Longer labels
+can still increase the width. Up on the first crossbar action wraps to the
+last enabled action in the same category. Left and right change columns.
+A Studio HUD preset alone leaves the chosen menu navigation in place.
+
+For larger lobbies, the CE fallback now has room for all 16 skaters and
+four viewers. Keep the separate Rust summary and the original small
+movie layouts. The result list pages eight skaters at a time. Check both
+score and letter views with the last skater selected, including the
+four-to-five transition. A mounted fixture cannot verify match handoff,
+completion hints or remote labels.
+
 ## Reference runs
 
 * Skate 1 PC v1.0.2, converted tree 2, 1280 by 720. With an isolated profile, open the second front-end entry, sign in and select Custom Match, Freeskate, Art Gallery and Create a Private Session. The front directory uses a narrow left column. Inside the session, Back opens a handset with an upper information area and a lower menu. Change Event and Spot Battle expose the event and location lists. Start brings up Online Options with separate prompts below the list. Leave Freeskate Session returns to the handset.

@@ -101,6 +101,35 @@ impl Attention {
     }
 }
 
+// The Skate 1 movie already supplies its safe-area registration. Retain
+// explicit Studio placements, scaling and edge docking as user overrides.
+pub(super) fn skate1_stage(prefs: skate2_core::hud_theme::Preferences) -> bool {
+    use skate2_core::hud_theme::{Setting::*, layout};
+    prefs.index(MinimapStyle) == 3
+        && prefs.index(RadarPosition) == 0
+        && !prefs.screen_edges()
+        && prefs.index(Scale) == 0
+        && prefs.index(HudScale) == 0
+        && (prefs.index(Menus) != 0 || layout::layout().get(RadarPosition).is_none())
+}
+
+// Reserve through the lower edge of the fixed radar box for other widgets.
+// A taller clock above it still takes priority over the native inset.
+fn stage_bottom(batches: &[Batch], inset: f32) -> Option<f32> {
+    let mut bottom = 0_f32;
+    for v in bounds(batches).iter().flat_map(|b| &b.vertices) {
+        if v[3] <= 0. {
+            continue;
+        }
+        let down = 1. - v[1] / v[3];
+        if !(inset..=2.).contains(&down) {
+            return None;
+        }
+        bottom = bottom.max(down);
+    }
+    (bottom > 0.).then_some(bottom)
+}
+
 impl Dock {
     pub fn apply(self, batches: &mut [Batch]) {
         use skate2_core::hud_theme::{Setting::*, current};
@@ -147,6 +176,13 @@ impl Dock {
                 let inset=match key { TrickPosition=>trick_height,GoalPosition=>board_height,_=>0. };
                 let height=place(&mut batches[range],p,edge,inset);
                 match key { TrickPosition=>trick_height=height+0.012,GoalPosition=>board_height=height+0.012,_=>{} }
+                continue;
+            }
+            if key == RadarPosition
+                && skate1_stage(prefs)
+                && let Some(bottom) = stage_bottom(&batches[range.clone()], heights[2])
+            {
+                heights[2] = bottom + 0.012;
                 continue;
             }
             let slot = match prefs.index(if key==LobbyStyle {GoalPosition}else{key}) {
@@ -266,6 +302,16 @@ mod tests {
             [-0.5,0.25,0.,1.,0.,0.,1.,1.,1.,1.],
             [0.5,-0.5,0.,2.,0.,0.,1.,1.,1.,1.],
         ]}
+    }
+
+    #[test]
+    fn skate1_dock_reserves_caption_space_and_yields_to_overlapping_widgets() {
+        let mut radar = panel();
+        radar.vertices[0][1] = 1. - 73.4 / 360.;
+        radar.vertices[1][1] = 2. * (1. - 299.4 / 360.);
+        let group = [radar];
+        assert!((stage_bottom(&group, 0.055).unwrap() * 360. - 299.4).abs() < 0.001);
+        assert!(stage_bottom(&group, 0.25).is_none());
     }
 
     #[test]

@@ -259,14 +259,11 @@ pub(super) fn draw(
     let fixed=skate2_core::hud_theme::current().index(skate2_core::hud_theme::Setting::MapMotion)==1;
     let arrow_angle=if fixed {angle} else {0.};
     let angle=if fixed {0.} else {angle};
+    let authored = film && ui::hud_themes::skate1_stage(hud_theme::current());
+    let above = if show_clock { 99. } else { 71. };
+    let below = if authored { 155. } else { 96. };
     // Keep the pivot stationary even when the district name changes width.
-    c.rect(
-        x - 90.,
-        y - if show_clock { 99. } else { 71. },
-        180.,
-        if show_clock { 195. } else { 167. },
-        [0.; 4],
-    );
+    c.rect(x - 90., y - above, 180., above + below, [0.; 4]);
     let first = c.out.len();
     let scale = if film {
         zoom(frame.velocity[0].hypot(frame.velocity[2]))
@@ -297,8 +294,7 @@ pub(super) fn draw(
     fade(c, first, if film { 9 } else { 1 });
     let first = c.out.len();
     let mut states = [0; 2];
-    let theme = hud_theme::current();
-    let skate1_icons = film && theme.menus() && theme.index(Setting::MapIcons) == 5;
+    let bank = ui::studio_pins::radar_bank(hud_theme::current());
     for pin in icons
         .iter()
         .chain(&frame.dynamic_icons)
@@ -327,8 +323,9 @@ pub(super) fn draw(
         let point = [x + dx, y + dy];
         // Rotation is already relative to the player for directional HUD
         // icons. Rotate the glyph about its projected center, not the sheet.
-        if skate1_icons
-            && ui::studio_pins::skate1_radar_pin(
+        if let Some(bank) = bank
+            && ui::studio_pins::imported_radar_pin(
+                bank,
                 c.assets,
                 c.out,
                 c.size,
@@ -427,7 +424,9 @@ pub(super) fn draw(
         );
         let label = localized(c.assets, key);
         let first = c.out.len();
-        let top = if film {
+        let top = if authored {
+            y + 138.
+        } else if film {
             y + 70.
         } else {
             y + 65.
@@ -435,7 +434,7 @@ pub(super) fn draw(
         let h = if film { 15. } else { 12. };
         let w = c.measure(&label, h).min(174.);
         classic::label(c, &label, [x - w * 0.5, top, h, 174.], WHITE);
-        fade(c, first, 11);
+        fade(c, first, if film { 9 } else { 11 });
     }
 }
 

@@ -1,5 +1,26 @@
 # Skate 1 minimap and Map Icons
 
+## Independent icon selection
+
+A 720p Freeskate check puts the player near (1089, 145), consistent
+with the disc movie's (1088.3, 144.4). Generic top-right docking moved
+the center near (1170, 92). Preserve the authored placement and the
+lower district caption at default scale. Custom layouts, explicit slots,
+screen-edge docking and scaling retain the adjustable layout. The sheet
+still depends on the current city and its available map data.
+
+Studio's original radar used to bypass the selected icon set. The round
+radars used donor dimensions and live scale only for the matching Skate 1
+pair. Both paths now resolve the chosen bank, project each center once
+and rotate around it using the live icon angle. A missing texture returns
+control to the local rendering path. Original menu mode stays on the stock
+route. Preserve explicit Skate 3 activity names before mapping generic
+families, including separate gate and pro variants.
+
+Check the original radar with just the icon choice changed, then change
+only the radar. Use a location with visible pins. An empty street can
+confirm the sheet and player marker without exercising any activity icon.
+
 ## Disc observations
 
 The English Xbox 360 disc supplies all assets at runtime. The following

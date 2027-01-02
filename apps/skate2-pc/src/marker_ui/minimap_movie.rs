@@ -100,17 +100,39 @@ impl super::MarkerUi {
             }
             let linked = skate2_core::skate3::district_active() || self.district_sheet.is_some();
             let local = if linked { &[][..] } else { &self.minimap_icons[..] };
+            let bank = super::studio_pins::radar_bank(style);
             for icon in local.iter().chain(&self.minimap_frame.dynamic_icons) {
-                let Some((offset,alpha))=skate2_core::ui::minimap::placement(icon,
-                    self.minimap_frame.position,heading) else {continue};
+                let Some((offset, alpha)) =
+                    skate2_core::ui::minimap::placement(icon, self.minimap_frame.position, heading)
+                else {
+                    continue;
+                };
+                let (sin, cos) = skate2_core::ui::minimap::sin_cos(icon.rotation);
+                let icon_matrix = skate2_formats::apt::Matrix {
+                    a: cos,
+                    b: -sin,
+                    c: sin,
+                    d: cos,
+                    tx: offset[0],
+                    ty: offset[1],
+                };
+                if let Some(bank) = bank
+                    && super::studio_pins::imported_radar_pin(
+                        bank,
+                        &self.assets,
+                        batches,
+                        (1280, 720),
+                        icon,
+                        concatenate(transform, icon_matrix),
+                        alpha,
+                    )
+                {
+                    continue;
+                }
                 // An unregistered texture draws the native's "missingtexture" (0x8262ea90),
                 // which none of the loaded arenas holds.
                 let Ok(texture) = self.assets.texture(&icon.texture) else {
                     continue;
-                };
-                let (sin,cos)=skate2_core::ui::minimap::sin_cos(icon.rotation);
-                let icon_matrix=skate2_formats::apt::Matrix {
-                    a:cos,b:-sin,c:sin,d:cos,tx:offset[0],ty:offset[1],
                 };
                 let half=16.*icon.scale; // kFEMapEventIconSize32, AddIcon scale1
                 batches.push(Batch {texture:Some(texture.name.clone()),wrapped:false,

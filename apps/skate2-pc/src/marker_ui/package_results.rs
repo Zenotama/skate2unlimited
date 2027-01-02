@@ -312,7 +312,7 @@ fn panel(
 #[cfg(test)]
 pub(super) fn check_mounted(c: &mut Canvas<'_>) -> Option<()> {
     use skate2_core::challenge::results::{EndChallengeOptions, ResultsPlayer};
-    for n in [2, 4, 5, 8] {
+    for n in [2, 4, 5, 8, 16] {
         let mut v = EndOptionsView {
             options: EndChallengeOptions {
                 win: false,

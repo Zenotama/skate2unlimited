@@ -833,22 +833,56 @@ pub(in crate::marker_ui::studio::menus) fn free_skate(
     Some(())
 }
 
-// The crossbar opens a compact chapter list before the individual
-// settings forms. At 720p its six-row card is about 302 by 334. Grow
-// around the centre for extra PC chapters, keeping the prompts on paper.
+// The reference picker shows six 36-unit rows on a 302 by 334 card.
+// Scroll extra chapters without moving the card or reindexing actions.
+fn chapter_window(len: usize, selected: usize) -> std::ops::Range<usize> {
+    let count = len.min(6);
+    let first = (selected + 1).saturating_sub(count).min(len - count);
+    first..first + count
+}
+
+#[test]
+fn chapter_window_keeps_the_focused_action_on_the_card() {
+    for len in [2, 4, 5, 6, 8, 16, 20] {
+        for selected in 0..len {
+            let visible = chapter_window(len, selected);
+            assert!(visible.contains(&selected));
+            assert!(visible.end <= len);
+            assert_eq!(visible.len(), len.min(6));
+        }
+    }
+    assert_eq!(chapter_window(8, 5), 0..6);
+    assert_eq!(chapter_window(8, 7), 2..8);
+    assert_eq!(chapter_window(8, 0), 0..6);
+}
+
 fn chapters3(
     c: &mut Canvas<'_>, title: &str, items: &[Line], selected: usize,
     buttons: &[(&str, &str)],
 ) -> Option<()> {
     let paper = [0.88, 0.83, 0.72, 1.];
     let pitch = 36.;
-    let count = items.len().min(12);
-    let first = selected.saturating_sub(count / 2).min(items.len() - count);
+    let visible = chapter_window(items.len(), selected);
+    let count = visible.len();
+    let first = visible.start;
     classic::face(c, "studio-futuraheavy");
-    let labels: Vec<_> = buttons.iter().map(|&(_, key)| localized(c.assets, key)).collect();
-    let prompt_width = labels.iter().map(|s| c.measure(s, 13.).min(108.) + 38.).sum::<f32>();
-    let width = items.iter().map(|v| c.measure(&v.text, 16.) + 42.)
-        .fold(302_f32.max(c.measure(title, 23.) + 42.).max(prompt_width + 20.), f32::max)
+    let labels: Vec<_> = buttons
+        .iter()
+        .map(|&(_, key)| localized(c.assets, key))
+        .collect();
+    let prompt_width = labels
+        .iter()
+        .map(|s| c.measure(s, 15.).min(108.) + 43.)
+        .sum::<f32>();
+    let width = items
+        .iter()
+        .map(|v| c.measure(&v.text, 18.) + 42.)
+        .fold(
+            302_f32
+                .max(c.measure(title, 29.) + 42.)
+                .max(prompt_width + 20.),
+            f32::max,
+        )
         .min(780.);
     let height = 118. + pitch * count as f32;
     let x = (1280. - width) * 0.5;
@@ -856,24 +890,29 @@ fn chapters3(
     c.rect(x - 4., y - 2., width + 8., height + 7., [0., 0., 0., 0.5]);
     c.rect(x, y, width, height, paper);
     panel_frame3(c, [x, y + 7., width, height - 48.])?;
-    c.text(title, x + 18., y + 17., 23., width - 36., paper);
+    c.text(title, x + 18., y + 13., 29., width - 36., paper);
     for (i, row) in items.iter().enumerate().skip(first).take(count) {
         let top = y + 61. + pitch * (i - first) as f32;
         if !row.disabled { c.hit(x, top, width, pitch, i, 0x1000); }
         let active = selected == i;
         if active {
-            let len = (c.measure(&row.text, 16.) + 34.).min(width - 12.);
+            let len = (c.measure(&row.text, 18.) + 34.).min(width - 12.);
             glow(c, [x + 6., top, len, pitch])?;
         }
-        let ink = if row.disabled { [0.36, 0.4, 0.44, 1.] }
-            else if active { WHITE } else { [0.61, 0.7, 0.78, 1.] };
-        c.menu_row(&row.text, x + 18., top + 10., 16., width - 36., ink, active);
+        let ink = if row.disabled {
+            [0.36, 0.4, 0.44, 1.]
+        } else if active {
+            [112. / 255., 187. / 255., 1., 1.]
+        } else {
+            [56. / 255., 85. / 255., 112. / 255., 1.]
+        };
+        c.menu_row(&row.text, x + 18., top + 7., 18., width - 36., ink, active);
     }
-    let mut bx = x + width - prompt_width;
+    let mut bx = x + width - prompt_width - 4.;
     for (&(key, _), label) in buttons.iter().zip(labels) {
-        let by = y + height - 27.;
+        let by = y + height - 30.;
         c.prompt(key, bx, by, WHITE);
-        bx += c.text(&label, bx + 27., by, 13., 108., INK) + 38.;
+        bx += c.text(&label, bx + 31., by, 15., 108., INK) + 43.;
     }
     Some(())
 }
@@ -2451,6 +2490,25 @@ fn mounted_specialized_layouts() {
         check("online score and letter results", &super::results::check_mounted);
     }
     super::BOARD_TIME.set(None);
+    for n in [2, 4, 5, 8, 16, 20] {
+        let members: Vec<_> = (0..n)
+            .map(
+                |slot| skate2_core::challenge::leaderboard_hud::LobbyMember {
+                    name: format!("Player {slot}"),
+                    slot,
+                    variant: "Freeskate",
+                    client: if slot == 0 { "S2R" } else { "S2U" },
+                    local: slot == 1,
+                    host: slot == 0,
+                    watching: slot >= 16,
+                },
+            )
+            .collect();
+        check("extended lobby", &|c| {
+            super::super::roster::draw(c, game(), "Freeskate", &members);
+            Some(())
+        });
+    }
     // Changing turns must move the single pointer, even when the
     // highlighted local player is still on the other row.
     let mut board = ui::hud_leaderboard_movie::LeaderboardMovie::new(&a).unwrap();
@@ -2579,11 +2637,15 @@ fn mounted_specialized_layouts() {
         });
     }
     if game() == 3 {
-        let chapters = (0..14).map(|_| Line::link("Display Settings".into())).collect::<Vec<_>>();
-        for selection in [0, 6, 13] {
-            check("Settings chapters", &|c| {
-                settings3(c, "Game Settings", &chapters, selection, "", &buttons)
-            });
+        for count in [8, 14] {
+            let chapters = (0..count)
+                .map(|_| Line::link("Display Settings".into()))
+                .collect::<Vec<_>>();
+            for selection in [0, 5, 6, count - 1] {
+                check("Settings chapters", &|c| {
+                    settings3(c, "Game Settings", &chapters, selection, "", &buttons)
+                });
+            }
         }
         let mixed = [
             Line::link("Video".into()),

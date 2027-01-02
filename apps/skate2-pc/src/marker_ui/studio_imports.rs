@@ -384,9 +384,14 @@ pub(super) fn load(
                 panels.insert(key,movie);
             }
         }
-        for icon in "1up activities deathrace demo domination follow gate gate_final gate_next hom landmark photographer pro prochallenge skate skater smag spotfilm spotfound spotkilled spotowned spotphoto spotracegate street teleport thrasher tutorial vert".split_whitespace(){
-            if let Some(mut t)=b.read_path(&format!(r"data\fe\source\images\icons\mini_{icon}.rx2")).ok().and_then(|d|textures(&d).ok()?.pop()){
-                t.name=format!("s3-map-mini_{icon}");images.insert(t.name.clone(),t);
+        for icon in crate::marker_ui::studio_pins::SKATE3_ICONS {
+            if let Some(mut t) = b
+                .read_path(&format!(r"data\fe\source\images\icons\mini_{icon}.rx2"))
+                .ok()
+                .and_then(|d| textures(&d).ok()?.pop())
+            {
+                t.name = format!("s3-map-mini_{icon}");
+                images.insert(t.name.clone(), t);
             }
         }
     }
@@ -476,6 +481,11 @@ fn mounted_specialized_menu_movies() {
         "s3-profile",
         "s3-photo",
     ];
+    for icon in crate::marker_ui::studio_pins::SKATE3_ICONS {
+        let key = format!("s3-map-mini_{icon}");
+        let image = &images[&key];
+        assert_eq!((image.width, image.height), (32, 32), "{key}");
+    }
     let missing: Vec<_> = expected.iter().filter(|&&key| !panels.contains_key(key)).collect();
     assert!(missing.is_empty(), "missing movies {missing:?}");
     for (key, label, depth) in [

@@ -62,11 +62,15 @@ impl PauseMenuSnapshot {
         let Some(&first) = rows.first() else { return self.selected };
         if horizontal == 0 && vertical == 0 { return first }
         let Some(current) = rows.iter().position(|&i| i == self.selected) else { return first };
-        // Vertical wrap continues into the next populated column as on the front hub.
-        if horizontal == 0 {
-            return rows[(current as i32 + vertical).rem_euclid(rows.len() as i32) as usize];
-        }
         let category = options[self.selected].crossbar().0;
+        // Up and down wrap inside the visible column. Only horizontal
+        // navigation changes category, even on a one-action column.
+        if horizontal == 0 {
+            let start = rows.partition_point(|&i| options[i].crossbar().0 < category);
+            let end = rows.partition_point(|&i| options[i].crossbar().0 <= category);
+            let offset = (current - start) as i32 + vertical;
+            return rows[start + offset.rem_euclid((end - start) as i32) as usize];
+        }
         for step in 1..5 {
             let next = (category as i32 + step * horizontal).rem_euclid(5) as usize;
             if let Some(&i) = rows.iter().find(|&&i| options[i].crossbar().0 == next) {
@@ -94,11 +98,27 @@ mod quit_tests {
             assert_eq!(state.options()[create], if replay { PauseMenuOption::Replay } else { PauseMenuOption::TrickGuide });
             assert_eq!(state.options()[state.crossbar_move(-1, 0)], PauseMenuOption::Settings);
             let mut visited = Vec::new();
-            while !visited.contains(&state.selected) {
-                visited.push(state.selected);
-                let previous = state.selected;
-                state.selected = state.crossbar_move(0, 1);
-                assert_eq!(state.crossbar_move(0, -1), previous);
+            let start = state.selected;
+            loop {
+                let top = state.selected;
+                loop {
+                    let previous = state.selected;
+                    assert!(!visited.contains(&previous));
+                    visited.push(previous);
+                    state.selected = state.crossbar_move(0, 1);
+                    assert_eq!(state.crossbar_move(0, -1), previous);
+                    assert_eq!(
+                        state.options()[state.selected].crossbar().0,
+                        state.options()[top].crossbar().0
+                    );
+                    if state.selected == top {
+                        break;
+                    }
+                }
+                state.selected = state.crossbar_move(1, 0);
+                if state.selected == start {
+                    break;
+                }
             }
             assert_eq!(visited.len(), state.options().iter().filter(|&&o| state.item_enabled(o)).count());
         }

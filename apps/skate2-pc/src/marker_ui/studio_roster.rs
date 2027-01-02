@@ -68,7 +68,10 @@ pub(super) fn draw(c: &mut Canvas<'_>, style: usize, title: &str, people: &[Lobb
             // 1080p, local first. Reserve its ping column for client tags.
             let w = 310. * 2. / 3.;
             let x = 1264. - w;
-            let n = people.len().min(10);
+            // CE's mounted card ends at eight. Keep all sixteen skaters
+            // and four viewers in its expanded PC fallback. The separate
+            // Rust style retains its ten-row summary.
+            let n = people.len().min(if style == 3 { 20 } else { 10 });
             let h = 27. + 22. * n as f32;
             let y = 704. - h;
             c.rect(x, y, w, h, [0.035, 0.065, 0.10, 0.88]);

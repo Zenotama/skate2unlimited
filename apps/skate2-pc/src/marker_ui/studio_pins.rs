@@ -243,15 +243,22 @@ fn cell(mark: Mark) -> (&'static str, [f32; 4]) {
     (KEY,[u,v,u+1./COLS as f32,v+1./ROWS as f32])
 }
 // Resolve the original basename before collapsing it into a Studio glyph.
-// Skate 1's pro is the one map_icon entry in the minimap dictionary.
-fn skate1_icon(name: &str) -> String {
-    let base = name
+fn icon_stem(name: &str) -> String {
+    let mut base = name
         .rsplit(['/', '\\'])
         .next()
         .unwrap_or(name)
         .to_ascii_lowercase();
-    let stem = base.strip_suffix(".texture").unwrap_or(&base);
-    let icon = match stem.strip_prefix("mini_").unwrap_or(stem) {
+    if base.ends_with(".texture") {
+        base.truncate(base.len() - ".texture".len());
+    }
+    base
+}
+
+// Skate 1's pro is the one map_icon entry in the minimap dictionary.
+fn skate1_icon(name: &str) -> String {
+    let stem = icon_stem(name);
+    let icon = match stem.strip_prefix("mini_").unwrap_or(&stem) {
         "pro" | "danny" | "rob" | "prochallenge" | "map_icon_chal_pro" => "map_icon_chal_pro",
         "skater" => "mini_icon_skater",
         "trainstation" => "mini_icon_trainstation",
@@ -280,10 +287,48 @@ fn skate1_icon(name: &str) -> String {
     format!("s1-map-{icon}")
 }
 
+pub(super) const SKATE3_ICONS: &[&str] = &[
+    "1up",
+    "activities",
+    "deathrace",
+    "demo",
+    "domination",
+    "follow",
+    "gate",
+    "gate_final",
+    "gate_next",
+    "hom",
+    "landmark",
+    "photographer",
+    "pro",
+    "prochallenge",
+    "skate",
+    "skater",
+    "smag",
+    "spotfilm",
+    "spotfound",
+    "spotkilled",
+    "spotowned",
+    "spotphoto",
+    "spotracegate",
+    "street",
+    "teleport",
+    "thrasher",
+    "tutorial",
+    "vert",
+];
+
 fn imported_icon(style: usize, name: &str) -> Option<String> {
     match style {
         5 => Some(skate1_icon(name)),
         6 => {
+            // Preserve exact donor identities before the broader symbol
+            // families (for example, race gates are not deathrace pins).
+            let stem = icon_stem(name);
+            let id = stem.strip_prefix("mini_").unwrap_or(&stem);
+            if SKATE3_ICONS.contains(&id) {
+                return Some(format!("s3-map-mini_{id}"));
+            }
             let icon = match symbol(name) {
                 Mark::Double => "mini_spotkilled",
                 Mark::Check => "mini_spotowned",
@@ -349,7 +394,15 @@ fn draw_imported(
     true
 }
 
-pub(super) fn skate1_radar_pin(
+pub(super) fn radar_bank(theme: hud_theme::Preferences) -> Option<usize> {
+    match theme.index(Setting::MapIcons) {
+        bank @ (5 | 6) if theme.menus() => Some(bank),
+        _ => None,
+    }
+}
+
+pub(super) fn imported_radar_pin(
+    bank: usize,
     assets: &Assets,
     out: &mut Vec<Batch>,
     size: (u32, u32),
@@ -357,11 +410,14 @@ pub(super) fn skate1_radar_pin(
     matrix: super::Matrix,
     opacity: f32,
 ) -> bool {
+    let Some(key) = imported_icon(bank, &pin.texture) else {
+        return false;
+    };
     draw_imported(
         assets,
         out,
         size,
-        skate1_icon(&pin.texture),
+        key,
         matrix,
         PinSize::Radar(pin.scale),
         opacity,
@@ -485,6 +541,19 @@ mod tests {
         assert_eq!(PinSize::Radar(1.).bounds(32, 32), [-16., -16., 16., 16.]);
         assert_eq!(PinSize::Radar(1.5).bounds(16, 16), [-12., -12., 12., 12.]);
         assert_eq!(PinSize::Radius(24.).bounds(16, 16), [-24., -24., 24., 24.]);
+    }
+
+    #[test]
+    fn skate3_exact_names_win_over_generic_symbols() {
+        for icon in SKATE3_ICONS {
+            let path = format!(r"icons\MINI_{}.Texture", icon.to_ascii_uppercase());
+            assert_eq!(imported_icon(6, &path), Some(format!("s3-map-mini_{icon}")));
+        }
+        assert_eq!(imported_icon(1, "mini_pro"), None);
+        assert_eq!(
+            imported_icon(5, "mini_pro"),
+            Some("s1-map-map_icon_chal_pro".into())
+        );
     }
 
     #[test]
