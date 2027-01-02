@@ -2905,11 +2905,20 @@ impl MarkerUi {
             && let Some(spot) = &self.public_spot
         {
             studio_screens::public_spot(&self.assets, renderer.dimensions(), &mut batches, spot)?;
-        } else if self.previous.visible && !self.previous.bumper_held && !self.pause_state.visible
-            && self.previous.subway_route.is_none() && !self.settings.on_stack()
-            && let Some(label)=self.interaction.prompt {
-            studio_screens::interaction(&self.assets, renderer.dimensions(), &mut batches,
-                label,self.interaction.opacity)?;
+        } else if self.previous.visible
+            && !self.previous.bumper_held
+            && !self.pause_state.visible
+            && self.previous.subway_route.is_none()
+            && !self.settings.on_stack()
+            && let Some(label) = self.interaction.prompt
+        {
+            studio_screens::interaction(
+                &self.assets,
+                renderer.dimensions(),
+                &mut batches,
+                label,
+                self.interaction.opacity,
+            )?;
         }
         // StartHub layer2 uses the same FocusLeft matrix as HUD layer5; main.swf's _level0
         // screens draw over it.

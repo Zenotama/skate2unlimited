@@ -21,14 +21,34 @@ mod model;
 mod pose;
 
 pub(super) fn drink(
-    palette:&CharacterPalette, mounts:&MountSet, action:skate2_core::world_interactions::Snapshot,
-)->RenderResult<Option<(CharacterPalette,[f32;16])>>{
-    if !action.holding(){return Ok(None)}
-    let Some((skin,world))=palette.skater_pose().zip(palette.world_transform()) else{return Ok(None)};
-    let Ok(mut skin)=<[pose::Matrix;pose::BONES]>::try_from(skin) else{return Ok(None)};
-    let Ok(bind)=palette.skinning().hierarchy_inverse_bind_pose.as_ref().try_into() else{return Ok(None)};
-    let Some(m)=pose::drink(&mut skin,bind,action,handset_grips(mounts)) else{return Ok(None)};
-    Ok(Some((palette.with_skater_body_pose(&skin)?,pose::multiply(&world,&m))))
+    palette: &CharacterPalette,
+    mounts: &MountSet,
+    action: skate2_core::world_interactions::Snapshot,
+) -> RenderResult<Option<(CharacterPalette, [f32; 16])>> {
+    if !action.holding() {
+        return Ok(None);
+    }
+    let Some((skin, world)) = palette.skater_pose().zip(palette.world_transform()) else {
+        return Ok(None);
+    };
+    let Ok(mut skin) = <[pose::Matrix; pose::BONES]>::try_from(skin) else {
+        return Ok(None);
+    };
+    let Ok(bind) = palette
+        .skinning()
+        .hierarchy_inverse_bind_pose
+        .as_ref()
+        .try_into()
+    else {
+        return Ok(None);
+    };
+    let Some(m) = pose::drink(&mut skin, bind, action, handset_grips(mounts)) else {
+        return Ok(None);
+    };
+    Ok(Some((
+        palette.with_skater_body_pose(&skin)?,
+        pose::multiply(&world, &m),
+    )))
 }
 
 pub(super) fn tug_pose(

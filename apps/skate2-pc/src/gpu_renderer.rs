@@ -1344,7 +1344,13 @@ impl GpuRenderer {
         let settings = self.effective_display_settings();
         // Frozen scenes preview exposure immediately, without changing any
         // material gains. Cached owners upload only when the value changes.
-        for object in scene.objects.iter().chain(&scene.held_phone).chain(scene.peer_phones.iter().flatten()).chain(scene.interaction_props.iter().flatten()) {
+        for object in scene
+            .objects
+            .iter()
+            .chain(&scene.held_phone)
+            .chain(scene.peer_phones.iter().flatten())
+            .chain(scene.interaction_props.iter().flatten())
+        {
             for (_, target, playback) in &object.graphics {
                 if let Some(update) = playback.poll() {
                     self.update_decal(target, &update);
@@ -1420,98 +1426,133 @@ impl GpuRenderer {
         let mut map_wait=Duration::ZERO;
         let mut submit=Duration::ZERO;
         for (eye, pip_pass) in passes {
-        let pip = match (pip_pass, pip_targets.as_ref(), pip_layout) {
-            (true, Some(targets), _) => PipPass::Draw(targets),
-            (false, Some(targets), Some(layout)) => PipPass::Show(targets, layout),
-            _ => PipPass::None,
-        };
-        let (target, depth) = match pip {
-            PipPass::Draw(targets) => (targets.msaa.as_ref().unwrap_or(&targets.colour).clone(), targets.depth.clone()),
-            _ => (
-                self.msaa_color
-                    .as_ref()
-                    .unwrap_or(scene_color(
-                        self.final_pass.as_ref(),
-                        scene,
-                        settings,
-                        self.startup_scene.as_ref(),
-                    ))
-                    .clone(),
-                self.depth.clone(),
-            ),
-        };
-        // The map's selection and runs encode on the render workers while this thread
-        // records the frame's other commands.
-        let runs = MapRuns {
-            device: Arc::clone(&self.device),
-            camera: self.camera_binding.clone(),
-            target,
-            depth,
-            threads: self.map_threads,
-        };
-        // Only world-space draws consume this correction. UI, stereo composition
-        // and the camera used for culling and reprojection stay centred.
-        let vertex_eye = eye.as_ref().or(subpixel.as_ref());
-        self.marker_ui.set_eye(&self.queue,vertex_eye);
-        self.visual_indicators.set_eye(&self.queue,vertex_eye);
-        self.particles.set_eye(&self.queue,vertex_eye);
-        self.crowd.set_eye(&self.queue,eye.as_ref());
-        if vertex_eye.is_some() || objects_corrected {
-            for object in scene.objects.iter().chain(&scene.held_phone).chain(scene.peer_phones.iter().flatten()).chain(scene.interaction_props.iter().flatten()) {
-                let central=*object.central_clip.lock().map_err(|_| "object projection lock")?;
-                // Skinned objects bypass accumulation, so keep their native projection.
-                let projection = if object.character.is_some() { eye.as_ref() } else { vertex_eye };
-                let clip=projection.map_or(central,|e|e.transform(central));
-                let bytes:Vec<_>=clip.into_iter().flat_map(f32::to_ne_bytes).collect();
-                self.character_uploads.write(&object.uniform,0,&bytes);
+            let pip = match (pip_pass, pip_targets.as_ref(), pip_layout) {
+                (true, Some(targets), _) => PipPass::Draw(targets),
+                (false, Some(targets), Some(layout)) => PipPass::Show(targets, layout),
+                _ => PipPass::None,
+            };
+            let (target, depth) = match pip {
+                PipPass::Draw(targets) => (
+                    targets.msaa.as_ref().unwrap_or(&targets.colour).clone(),
+                    targets.depth.clone(),
+                ),
+                _ => (
+                    self.msaa_color
+                        .as_ref()
+                        .unwrap_or(scene_color(
+                            self.final_pass.as_ref(),
+                            scene,
+                            settings,
+                            self.startup_scene.as_ref(),
+                        ))
+                        .clone(),
+                    self.depth.clone(),
+                ),
+            };
+            // The map's selection and runs encode on the render workers while this thread
+            // records the frame's other commands.
+            let runs = MapRuns {
+                device: Arc::clone(&self.device),
+                camera: self.camera_binding.clone(),
+                target,
+                depth,
+                threads: self.map_threads,
+            };
+            // Only world-space draws consume this correction. UI, stereo composition
+            // and the camera used for culling and reprojection stay centred.
+            let vertex_eye = eye.as_ref().or(subpixel.as_ref());
+            self.marker_ui.set_eye(&self.queue, vertex_eye);
+            self.visual_indicators.set_eye(&self.queue, vertex_eye);
+            self.particles.set_eye(&self.queue, vertex_eye);
+            self.crowd.set_eye(&self.queue, eye.as_ref());
+            if vertex_eye.is_some() || objects_corrected {
+                for object in scene
+                    .objects
+                    .iter()
+                    .chain(&scene.held_phone)
+                    .chain(scene.peer_phones.iter().flatten())
+                    .chain(scene.interaction_props.iter().flatten())
+                {
+                    let central = *object
+                        .central_clip
+                        .lock()
+                        .map_err(|_| "object projection lock")?;
+                    // Skinned objects bypass accumulation, so keep their native projection.
+                    let projection = if object.character.is_some() {
+                        eye.as_ref()
+                    } else {
+                        vertex_eye
+                    };
+                    let clip = projection.map_or(central, |e| e.transform(central));
+                    let bytes: Vec<_> = clip.into_iter().flat_map(f32::to_ne_bytes).collect();
+                    self.character_uploads.write(&object.uniform, 0, &bytes);
+                }
+                objects_corrected = vertex_eye.is_some();
             }
-            objects_corrected = vertex_eye.is_some();
-        }
-        // The corner's pass keeps out of the GPU profile, which times the frame's main view.
-        let profile = if pip_pass { self.gpu_profile.take() } else { None };
-        let mut map = None;
-        let (recorded, recorded_end) = rayon::in_place_scope(|scope| {
-            if let Some(source) = map_view {
-                let (runs, map) = (&runs, &mut map);
-                scope.spawn(move |_| *map = Some(runs.encode(source,eye.as_ref())));
+            // The corner's pass keeps out of the GPU profile, which times the frame's main view.
+            let profile = if pip_pass {
+                self.gpu_profile.take()
+            } else {
+                None
+            };
+            let mut map = None;
+            let (recorded, recorded_end) = rayon::in_place_scope(|scope| {
+                if let Some(source) = map_view {
+                    let (runs, map) = (&runs, &mut map);
+                    scope.spawn(move |_| *map = Some(runs.encode(source, eye.as_ref())));
+                }
+                let capture = if pip_pass || eye.is_some_and(|e| e.field == 0) {
+                    None
+                } else {
+                    capture
+                };
+                let recorded = self.record_frame(
+                    scene,
+                    settings,
+                    &render_texture,
+                    &view,
+                    capture,
+                    eye.as_ref(),
+                    pip,
+                    float_hud,
+                );
+                // While the map's runs finish, the submissions the GPU has completed release
+                // their resources here rather than in this frame's submit.
+                let _ = self.device.poll(wgpu::PollType::Poll);
+                (recorded, Instant::now())
+            });
+            if pip_pass {
+                self.gpu_profile = profile;
             }
-            let capture = if pip_pass || eye.is_some_and(|e|e.field==0) {None} else {capture};
-            let recorded = self.record_frame(scene, settings, &render_texture, &view, capture, eye.as_ref(), pip, float_hud);
-            // While the map's runs finish, the submissions the GPU has completed release
-            // their resources here rather than in this frame's submit.
-            let _ = self.device.poll(wgpu::PollType::Poll);
-            (recorded, Instant::now())
-        });
-        if pip_pass {
-            self.gpu_profile = profile;
+            map_wait += recorded_end.elapsed();
+            let RecordedFrame {
+                before,
+                after,
+                diagnostics: mut recorded_diagnostics,
+            } = recorded?;
+            let mut buffers = vec![before];
+            if let Some(map) = map {
+                buffers.extend(map.buffers);
+                recorded_diagnostics.map = map.stats;
+                recorded_diagnostics.map_prepare = map.selection;
+            }
+            buffers.push(after);
+            let field_submit = Instant::now();
+            // Preserve every constant update (including overlapping fog/exposure
+            // writes) in order, before shadow and scene draws consume the buffers.
+            let uploads = self.character_uploads.finish();
+            self.queue.submit(uploads.into_iter().chain(buffers));
+            if let Some(final_pass) = &mut self.final_pass {
+                final_pass.after_submit();
+            }
+            self.shadows.submitted();
+            if let Some(profile) = self.gpu_profile.as_mut().filter(|_| !pip_pass) {
+                profile.submitted();
+            }
+            submit += field_submit.elapsed();
+            diagnostics = recorded_diagnostics;
         }
-        map_wait += recorded_end.elapsed();
-        let RecordedFrame {
-            before,
-            after,
-            diagnostics: mut recorded_diagnostics,
-        } = recorded?;
-        let mut buffers = vec![before];
-        if let Some(map) = map {
-            buffers.extend(map.buffers);
-            recorded_diagnostics.map = map.stats;
-            recorded_diagnostics.map_prepare = map.selection;
-        }
-        buffers.push(after);
-        let field_submit = Instant::now();
-        // Preserve every constant update (including overlapping fog/exposure
-        // writes) in order, before shadow and scene draws consume the buffers.
-        let uploads = self.character_uploads.finish();
-        self.queue.submit(uploads.into_iter().chain(buffers));
-        if let Some(final_pass)=&mut self.final_pass {final_pass.after_submit();}
-        self.shadows.submitted();
-        if let Some(profile) = self.gpu_profile.as_mut().filter(|_| !pip_pass) {
-            profile.submitted();
-        }
-        submit += field_submit.elapsed();
-        diagnostics=recorded_diagnostics;
-        }
-        self.stereo_objects_active=objects_corrected;
+        self.stereo_objects_active = objects_corrected;
         if pip_targets.is_some() {
             self.pip_targets = pip_targets;
         }
@@ -1767,8 +1808,12 @@ impl GpuRenderer {
             let mut objects = scene
                 .objects
                 .iter()
-                .chain(&scene.held_phone).chain(scene.peer_phones.iter().flatten()).chain(scene.interaction_props.iter().flatten())
-                .filter(|object| !object.hidden && view_clip.is_none_or(|clip| object.in_view(&clip)))
+                .chain(&scene.held_phone)
+                .chain(scene.peer_phones.iter().flatten())
+                .chain(scene.interaction_props.iter().flatten())
+                .filter(|object| {
+                    !object.hidden && view_clip.is_none_or(|clip| object.in_view(&clip))
+                })
                 .collect::<Vec<_>>();
             objects.sort_by_key(|object| {
                 object

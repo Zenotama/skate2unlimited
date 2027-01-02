@@ -2029,4 +2029,6 @@ mod classic_radar;
 mod navigation;
 #[path="studio_preview.rs"]
 mod preview;
-pub(in crate::marker_ui) use navigation::{compass, interaction, move_objects, radar, sidekick, phone_clock, public_spot, subway};
+pub(in crate::marker_ui) use navigation::{
+    compass, interaction, move_objects, phone_clock, public_spot, radar, sidekick, subway,
+};
